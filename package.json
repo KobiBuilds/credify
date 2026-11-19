@@ -1,0 +1,35 @@
+{
+  "name": "credify-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0",
+  "packageManager": "pnpm@12.22.0",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "turbo dev",
+    "build": "turbo build",
+    "typecheck": "turbo typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,cjs,json,md,css,yml,yaml}\"",
+    "test": "turbo test",
+    "db:generate": "pnpm --filter @credify/server run db:generate",
+    "db:migrate": "pnpm --filter @credify/server run db:migrate",
+    "db:migrate:deploy": "pnpm --filter @credify/server run db:migrate:deploy",
+    "db:seed": "pnpm --filter @credify/server run db:seed",
+    "config:check": "pnpm --filter @credify/commands run config:check",
+    "verify": "pnpm run lint && pnpm run typecheck && pnpm run test && pnpm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.0.0",
+    "eslint": "^10.15.0",
+    "prettier": "^3.10.1",
+    "turbo": "^2.11.13",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.73.0",
+    "vitest": "^5.1.1"
+  }
+}

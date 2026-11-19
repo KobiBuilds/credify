@@ -1,0 +1,10 @@
+packages:
+  - "apps/*"
+  - "libraries/*"
+  - "sdks/*"
+allowBuilds:
+  "@prisma/engines": true
+  esbuild: true
+  prisma: true
+minimumReleaseAgeExclude:
+  - lucide-react@1.76.0

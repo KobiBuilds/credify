@@ -1,0 +1,105 @@
+services:
+  credify:
+    image: ${CREDIFY_IMAGE:-ghcr.io/kobibuilds/credify:latest}
+    container_name: credify_app
+    restart: unless-stopped
+    ports:
+      - "${CREDIFY_PORT:-5000}:5000"
+    environment:
+      NODE_ENV: production
+      MAIN_URL: ${MAIN_URL:-http://localhost:5000}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5000}
+      API_BASE_URL: ${API_BASE_URL:-http://localhost:5000/api}
+      INTERNAL_API_URL: http://127.0.0.1:4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-credify}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-credify}?schema=public
+      REDIS_URL: redis://redis:6379
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (min 32 chars)}
+      DISABLE_REGISTRATION: ${DISABLE_REGISTRATION:-false}
+      ENCRYPTION_PROVIDER: ${ENCRYPTION_PROVIDER:-local}
+      ENCRYPTION_LOCAL_KEY: ${ENCRYPTION_LOCAL_KEY:-}
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-local}
+      UPLOAD_DIRECTORY: /uploads
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
+      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-Credify}
+      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-credentials@example.com}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      BILLING_ENABLED: "false"
+    volumes:
+      - uploads_data:/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      temporal:
+        condition: service_started
+
+  postgres:
+    image: postgres:18.7-alpine
+    container_name: credify_selfhost_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-credify}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-credify}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-credify} -d ${POSTGRES_DB:-credify}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:8-alpine
+    container_name: credify_selfhost_redis
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  temporal-db-init:
+    image: temporalio/admin-tools:1.28.1-tctl-1.18.4-cli-1.4.1
+    container_name: credify_selfhost_temporal_init
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-credify}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - ./var/docker/init-temporal-db.sh:/init-temporal-db.sh:ro
+    entrypoint: ["/bin/sh", "/init-temporal-db.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  temporal:
+    image: temporalio/auto-setup:1.28.1
+    container_name: credify_selfhost_temporal
+    restart: unless-stopped
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-credify}
+      POSTGRES_PWD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_SEEDS: postgres
+      SKIP_SCHEMA_SETUP: "true"
+      BIND_ON_IP: 0.0.0.0
+    depends_on:
+      temporal-db-init:
+        condition: service_completed_successfully
+
+volumes:
+  postgres_data:
+  redis_data:
+  uploads_data:

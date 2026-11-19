@@ -1,0 +1,25 @@
+FROM node:24-bookworm-slim AS base
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    nginx \
+    ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN addgroup --system www \
+ && adduser --system --ingroup www --home /www --shell /usr/sbin/nologin www \
+ && mkdir -p /www /uploads \
+ && chown -R www:www /www /uploads /var/lib/nginx
+
+RUN npm install -g pnpm@12.22.0 pm2
+
+WORKDIR /app
+COPY . /app
+COPY var/docker/nginx.conf /etc/nginx/nginx.conf
+
+RUN pnpm install --frozen-lockfile
+RUN pnpm run db:generate
+RUN NODE_OPTIONS="--max-old-space-size=4096" pnpm run build
+
+EXPOSE 5000
+
+CMD ["sh", "-c", "nginx && pm2-runtime /app/var/docker/ecosystem.config.cjs"]

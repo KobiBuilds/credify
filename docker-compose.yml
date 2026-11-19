@@ -1,0 +1,84 @@
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    container_name: credify_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: credify
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_dev_only
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d credify"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:8-alpine
+    container_name: credify_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  temporal-db-init:
+    image: temporalio/admin-tools:1.28.1-tctl-1.18.4-cli-1.4.1
+    container_name: credify_temporal_db_init
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres_dev_only
+    volumes:
+      - ./var/docker/init-temporal-db.sh:/init-temporal-db.sh:ro
+    entrypoint: ["/bin/sh", "/init-temporal-db.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  temporal:
+    image: temporalio/auto-setup:1.28.1
+    container_name: credify_temporal
+    restart: unless-stopped
+    ports:
+      - "7233:7233"
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_USER: postgres
+      POSTGRES_PWD: postgres_dev_only
+      POSTGRES_SEEDS: postgres
+      SKIP_SCHEMA_SETUP: "true"
+      SKIP_DEFAULT_NAMESPACE_CREATION: "false"
+      BIND_ON_IP: 0.0.0.0
+    depends_on:
+      temporal-db-init:
+        condition: service_completed_successfully
+
+  temporal-ui:
+    image: temporalio/ui:2.34.0
+    container_name: credify_temporal_ui
+    restart: unless-stopped
+    ports:
+      - "8233:8080"
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CORS_ORIGINS: http://localhost:3000
+    depends_on:
+      temporal:
+        condition: service_started
+
+volumes:
+  postgres_data:
+  redis_data:

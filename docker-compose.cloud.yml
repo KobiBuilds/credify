@@ -1,0 +1,178 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: credify_cloud_caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN_NAME: ${DOMAIN_NAME:?Set DOMAIN_NAME}
+      API_DOMAIN_NAME: ${API_DOMAIN_NAME:?Set API_DOMAIN_NAME}
+      ACME_EMAIL: ${ACME_EMAIL:-ops@example.com}
+    volumes:
+      - ./var/docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - backend
+      - frontend
+
+  backend:
+    image: ${IMAGE_BACKEND:-ghcr.io/kobibuilds/credify-backend:latest}
+    container_name: credify_cloud_backend
+    restart: unless-stopped
+    expose:
+      - "4000"
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      MAIN_URL: https://${DOMAIN_NAME:?Set DOMAIN_NAME}
+      FRONTEND_URL: https://${DOMAIN_NAME:?Set DOMAIN_NAME}
+      API_BASE_URL: https://${API_DOMAIN_NAME:?Set API_DOMAIN_NAME}/api
+      DATABASE_URL: postgresql://${POSTGRES_USER:-credify}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-credify}?schema=public
+      REDIS_URL: redis://redis:6379
+      TEMPORAL_ADDRESS: temporal:7233
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+      ENCRYPTION_PROVIDER: ${ENCRYPTION_PROVIDER:-aws-kms}
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-s3}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-ses}
+      DOMAIN_PROVIDER: ${DOMAIN_PROVIDER:-cloudflare}
+      BILLING_ENABLED: "true"
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:?Set STRIPE_SECRET_KEY}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:?Set STRIPE_WEBHOOK_SECRET}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      temporal:
+        condition: service_started
+
+  orchestrator:
+    image: ${IMAGE_ORCHESTRATOR:-ghcr.io/kobibuilds/credify-orchestrator:latest}
+    container_name: credify_cloud_orchestrator
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: "4100"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-credify}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-credify}?schema=public
+      REDIS_URL: redis://redis:6379
+      TEMPORAL_ADDRESS: temporal:7233
+      ENCRYPTION_PROVIDER: ${ENCRYPTION_PROVIDER:-aws-kms}
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-s3}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-ses}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      temporal:
+        condition: service_started
+
+  frontend:
+    image: ${IMAGE_FRONTEND:-ghcr.io/kobibuilds/credify-frontend:latest}
+    container_name: credify_cloud_frontend
+    restart: unless-stopped
+    expose:
+      - "3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      MAIN_URL: https://${DOMAIN_NAME:?Set DOMAIN_NAME}
+      FRONTEND_URL: https://${DOMAIN_NAME:?Set DOMAIN_NAME}
+      API_BASE_URL: https://${API_DOMAIN_NAME:?Set API_DOMAIN_NAME}/api
+      INTERNAL_API_URL: http://backend:4000
+      BILLING_ENABLED: "true"
+      STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}
+    depends_on:
+      - backend
+
+  postgres:
+    image: postgres:18.7-alpine
+    container_name: credify_cloud_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-credify}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-credify}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-credify} -d ${POSTGRES_DB:-credify}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:8-alpine
+    container_name: credify_cloud_redis
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  temporal-db-init:
+    image: temporalio/admin-tools:1.28.1-tctl-1.18.4-cli-1.4.1
+    container_name: credify_cloud_temporal_init
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-credify}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - ./var/docker/init-temporal-db.sh:/init-temporal-db.sh:ro
+    entrypoint: ["/bin/sh", "/init-temporal-db.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  temporal:
+    image: temporalio/auto-setup:1.28.1
+    container_name: credify_cloud_temporal
+    restart: unless-stopped
+    expose:
+      - "7233"
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-credify}
+      POSTGRES_PWD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_SEEDS: postgres
+      SKIP_SCHEMA_SETUP: "true"
+      BIND_ON_IP: 0.0.0.0
+    depends_on:
+      temporal-db-init:
+        condition: service_completed_successfully
+
+  db_backup:
+    image: prodrigestivill/postgres-backup-local:18
+    container_name: credify_cloud_db_backup
+    restart: unless-stopped
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-credify}
+      POSTGRES_USER: ${POSTGRES_USER:-credify}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      SCHEDULE: "@daily"
+      BACKUP_KEEP_DAYS: "7"
+      BACKUP_KEEP_WEEKS: "4"
+      BACKUP_KEEP_MONTHS: "6"
+    volumes:
+      - db_backups:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  caddy_data:
+  caddy_config:
+  postgres_data:
+  redis_data:
+  db_backups:

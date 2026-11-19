@@ -1,0 +1,41 @@
+# Credify Feature Roadmap (`F001` – `F018`)
+
+> Status lifecycle: `planned` → `draft` → `approved` → `in-progress` → `verified`
+
+## Milestone 0 — COSS Spine & Architecture Foundation
+
+| Spec | Title | Wedge | License Zone | Depends On | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [F001](./features/F001-monorepo-ci-and-config-checker.md) | Monorepo (`pnpm 12`, Turbo, Pure ESM, Vitest), Dual License, CI/CD & `ConfigurationChecker` | Core | `AGPL-3.0` + `MIT` | — | `verified` |
+| [F002](./features/F002-tenancy-auth-oidc-and-rbac.md) | Tenancy (`Organization`, `Workspace`, `Role`), Pure-ESM Auth (`scrypt`/`jose`/`openid-client`) & `DISABLE_REGISTRATION` | Core / W2 | `AGPL-3.0` | `F001` | `draft` |
+| [F003](./features/F003-pluggable-infra-and-selfhost-mode.md) | Pluggable `EncryptionService`, `StorageService`, `EmailService`, & Zero-Gate Self-Host `BillingService` | Core / W1 | `AGPL-3.0` | `F002` | `draft` |
+| [F004](./features/F004-temporal-orchestrator-and-frontend-shell.md) | Dedicated `apps/orchestrator` (Temporal DI Workers, PG 18, No ES) & `apps/frontend` Shell (`Tailwind v4`, `SWR`, `VariableContext`) | Core | `AGPL-3.0` | `F003` | `draft` |
+
+## Milestone 1 — Cryptographic Core, Real Rendering & Developer API
+
+| Spec | Title | Wedge | License Zone | Depends On | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `F005` | Multi-Standard `CredentialStandardManager` + `OpenBadgesV3Provider` (`did:web`, `/.well-known/did.json`, Encrypted Keys, BYOK) | W1 / W3 | `AGPL-3.0` | `F003` | `planned` |
+| `F006` | W3C Bitstring Status List Revocation (Decoupled from `deletedAt`), Live `PATCH` Post-Issuance Updates, & Public Verifier API | W1 / W2 | `AGPL-3.0` | `F005` | `planned` |
+| `F007` | Deterministic Zero-Chromium Renderer (`satori` + `@resvg/resvg-js` + `pdf-lib`), Figma/SVG Import + Lightweight Browser Field Overlay, & Baking | W2 / W3 | `AGPL-3.0` | `F004`, `F005` | `planned` |
+| `F008` | Idempotent B2B API (`Credify-Version`, `Idempotency-Key`, `?dry_run=true`, Scoped Keys, Batch Quota Guard) & Replayable Webhooks | W2 / W3 | `AGPL-3.0` | `F004`, `F006`, `F007` | `planned` |
+
+## Milestone 2 — Zero-Tax White-Label & High-Velocity Operations (MVP Launch)
+
+| Spec | Title | Wedge | License Zone | Depends On | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `F009` | Zero-Tax White-Labeling: `DomainProvider` (Caddy On-Demand TLS + Cloudflare for SaaS) + Per-Org SMTP / SESv2 DKIM Wizard | W2 | `AGPL-3.0` | `F003`, `F008` | `planned` |
+| `F010` | Fuzzy CSV/XLSX Roster Preflight (`POST /v1/rosters/preflight`, `chrono-node`, Levenshtein headers, Overflow Previews) & Batch Studio UI | W2 | `AGPL-3.0` | `F007`, `F008` | `planned` |
+| `F011` | Login-Free White-Label Recipient Portal (`/c/[id]`, Host-Aware SSR OpenGraph, 1-Click LinkedIn, Multi-Format Downloads, Proof Drawer) | W1 / W2 | `AGPL-3.0` | `F006`, `F007`, `F009` | `planned` |
+| `F012` | Privacy-Respecting Engagement Analytics (Views, Claims, Downloads, Shares) & Optional Learner Backpack (`/p/[username]`) | W2 | `AGPL-3.0` | `F011` | `planned` |
+
+## Milestone 3 — Agentic Surface, Badgr Rescue & Cloud Moats
+
+| Spec | Title | Wedge | License Zone | Depends On | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `F013` | Production MCP Server (Streamable HTTP + SSE, API Key + OAuth2 DCR for Claude / ChatGPT / Cursor) | W3 | `AGPL-3.0` | `F008` | `planned` |
+| `F014` | MIT Public Ecosystem: `@credify/sdk` (+ `CertifierCompatClient` shim), `@credify/react-verify`, `@credify/react-certificate` | W3 | `MIT` | `F008`, `F011` | `planned` |
+| `F015` | 1-Click Migration CLI (`@credify/cli migrate` for Badgr/Canvas JSON, Certifier API/CSV, Credly CSV + Redirect Map Generator) | W1 | `MIT` | `F008`, `F014` | `planned` |
+| `F016` | Native LTI 1.3 LMS Connector (Canvas, Moodle, Open edX Auto-Issuance) | W1 | `AGPL-3.0` | `F008` | `planned` |
+| `F017` | Digital Wallet Passes (Apple `.pkpass` & Google Wallet JWT — Cloud Convenience Moat) | W1 / Cloud | `AGPL-3.0` | `F007`, `F011` | `planned` |
+| `F018` | All-in-One Multi-Arch Self-Host Container (Coolify/Railway/Portainer) & Cloud Metering (Active Hosted Credentials + Annual Issuance) | Cloud / OSS | `AGPL-3.0` | `F009`, `F011` | `planned` |

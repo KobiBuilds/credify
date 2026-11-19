@@ -1,0 +1,31 @@
+name: Feature Request / Spec Proposal
+description: Propose a new capability or integration for Credify
+title: "[Spec]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem & Market Need
+      description: Who needs this and why do existing credential tools fall short?
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Primary Area
+      options:
+        - Open Badges 3.0 / Standards & Crypto
+        - Rendering & Templates (Figma/SVG/React)
+        - White-Labeling & Domains / Email
+        - API / SDK / CLI / MCP
+        - LMS / Wallet Integrations
+        - Self-Hosting / Ops
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+    validations:
+      required: true

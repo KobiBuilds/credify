@@ -1,0 +1,61 @@
+"use client";
+
+import { createContext, type ReactNode, useContext, useEffect } from "react";
+
+export interface CredifyRuntimeVars {
+  mainUrl: string;
+  frontendUrl: string;
+  apiBaseUrl: string;
+  billingEnabled: boolean;
+  selfHosted: boolean;
+  genericOauthEnabled: boolean;
+  oauthDisplayName: string;
+  storageProvider: "local" | "s3";
+  disableRegistration: boolean;
+  version: string;
+}
+
+const DEFAULT_VARS: CredifyRuntimeVars = {
+  mainUrl: "http://localhost:3000",
+  frontendUrl: "http://localhost:3000",
+  apiBaseUrl: "http://localhost:4000/api",
+  billingEnabled: false,
+  selfHosted: true,
+  genericOauthEnabled: false,
+  oauthDisplayName: "SSO",
+  storageProvider: "local",
+  disableRegistration: false,
+  version: "0.1.0",
+};
+
+const VariableContext = createContext<CredifyRuntimeVars>(DEFAULT_VARS);
+
+declare global {
+  interface Window {
+    __CREDIFY_VARS__?: CredifyRuntimeVars;
+  }
+}
+
+export function VariableContextComponent({
+  children,
+  ...vars
+}: CredifyRuntimeVars & { children: ReactNode }) {
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.__CREDIFY_VARS__ = vars;
+    }
+  }, [vars]);
+
+  return <VariableContext.Provider value={vars}>{children}</VariableContext.Provider>;
+}
+
+export function useVariables(): CredifyRuntimeVars {
+  return useContext(VariableContext);
+}
+
+export function loadVars(): CredifyRuntimeVars {
+  if (typeof window !== "undefined" && window.__CREDIFY_VARS__) {
+    return window.__CREDIFY_VARS__;
+  }
+  return DEFAULT_VARS;
+}

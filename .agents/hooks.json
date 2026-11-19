@@ -1,0 +1,39 @@
+{
+  "credify-sdd-context": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./hooks/session-context.sh",
+        "timeout": 10
+      }
+    ]
+  },
+  "credify-safety-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/safety-gate.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "credify-secret-guard": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/secret-guard.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,41 @@
+name: Release MIT SDKs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "sdks/**"
+      - ".changeset/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  release-sdks:
+    name: Changesets Publish (MIT SDKs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+          registry-url: "https://registry.npmjs.org"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run lint
+      - run: pnpm --filter "./sdks/*" run test
+      - run: pnpm --filter "./sdks/*" run build
+      - name: Create Release Pull Request or Publish to npm
+        if: ${{ secrets.NPM_TOKEN != '' }}
+        uses: changesets/action@v1
+        with:
+          publish: pnpm --filter "./sdks/*" publish --access public
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  verify:
+    name: Lint, Typecheck, Unit Tests & Build (Node 24)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Generate Prisma 7 client
+        run: pnpm run db:generate
+      - name: Lint (including MIT license boundary)
+        run: pnpm run lint
+      - name: Typecheck
+        run: pnpm run typecheck
+      - name: Unit tests
+        run: pnpm run test
+      - name: Build all apps, libraries & MIT SDKs
+        run: pnpm run build
+
+  integration-and-obv3:
+    name: Integration & OBv3 Conformance (PG 18.7 + Redis 8)
+    needs: verify
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.7-alpine
+        env:
+          POSTGRES_USER: credify
+          POSTGRES_PASSWORD: credify_ci_password
+          POSTGRES_DB: credify_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U credify -d credify_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      DATABASE_URL: postgresql://credify:credify_ci_password@localhost:5432/credify_test?schema=public
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: ci-integration-test-jwt-secret-minimum-32-chars
+      MAIN_URL: http://localhost:3000
+      FRONTEND_URL: http://localhost:3000
+      API_BASE_URL: http://localhost:4000/api
+      STORAGE_PROVIDER: local
+      ENCRYPTION_PROVIDER: local
+      EMAIL_PROVIDER: console
+      BILLING_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run db:generate
+      - name: Run database schema check / migrations
+        run: |
+          if [ -d "libraries/server/src/database/prisma/migrations" ] && [ "$(ls -A libraries/server/src/database/prisma/migrations 2>/dev/null)" ]; then
+            pnpm run db:migrate:deploy
+          else
+            echo "No migrations yet (F001 baseline); verifying schema syntax only."
+            pnpm --filter @credify/server exec prisma validate
+          fi
+      - name: Validate runtime configuration
+        run: pnpm run config:check

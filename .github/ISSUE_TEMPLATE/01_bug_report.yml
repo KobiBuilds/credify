@@ -1,0 +1,37 @@
+name: Bug Report
+description: Report a reproducible bug in Credify
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Description
+      description: Clear summary of what happened vs. what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Run ...
+        2. Call ...
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment Mode
+      options:
+        - Self-Hosted (All-in-One Docker)
+        - Self-Hosted (Split Containers)
+        - Credify Cloud
+        - Local Development
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Credify Version / Commit SHA
+      placeholder: v0.1.0

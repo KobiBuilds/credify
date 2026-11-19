@@ -1,0 +1,33 @@
+{
+  email {$ACME_EMAIL:ops@example.com}
+}
+
+{$API_DOMAIN_NAME:api.localhost} {
+  encode gzip zstd
+  header {
+    X-Content-Type-Options "nosniff"
+    Referrer-Policy "strict-origin-when-cross-origin"
+    Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+    -Server
+  }
+  reverse_proxy backend:4000
+}
+
+{$DOMAIN_NAME:localhost} {
+  encode gzip zstd
+  header {
+    X-Content-Type-Options "nosniff"
+    Referrer-Policy "strict-origin-when-cross-origin"
+    Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+    -Server
+  }
+  handle /api/* {
+    reverse_proxy backend:4000
+  }
+  handle /.well-known/* {
+    reverse_proxy backend:4000
+  }
+  handle {
+    reverse_proxy frontend:3000
+  }
+}
