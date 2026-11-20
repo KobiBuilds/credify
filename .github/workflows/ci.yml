@@ -104,5 +104,7 @@ jobs:
             echo "No migrations yet (F001 baseline); verifying schema syntax only."
             pnpm --filter @credify/server exec prisma validate
           fi
+      - name: Build CLI and workspace dependencies
+        run: pnpm turbo run build --filter=@credify/commands
       - name: Validate runtime configuration
         run: pnpm run config:check
