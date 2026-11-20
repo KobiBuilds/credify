@@ -11,9 +11,6 @@ on:
 jobs:
   analyze:
     name: Analyze (JavaScript / TypeScript)
-    # Code Scanning SARIF upload requires GitHub Advanced Security on private repos.
-    # Automatically re-enables once the repository is made public.
-    if: ${{ github.event.repository.private == false }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -27,3 +24,6 @@ jobs:
       - uses: github/codeql-action/analyze@v3
         with:
           category: "/language:javascript-typescript"
+          # Code Scanning SARIF upload requires GitHub Advanced Security on private repos.
+          # Automatically switches to 'always' once the repository is made public.
+          upload: ${{ github.event.repository.private == false && 'always' || 'never' }}
