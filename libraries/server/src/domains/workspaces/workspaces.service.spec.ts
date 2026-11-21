@@ -133,9 +133,18 @@ describe("WorkspacesService", () => {
   it("rejects adding a non-org-member to a workspace with 400 Bad Request", async () => {
     orgMemberRepo.findMembership.mockResolvedValueOnce(null);
     await expect(
-      service.addWorkspaceMember("org-1", "ws-1", {
+      service.addWorkspaceMember("org-1", "ws-1", "OWNER", {
         userId: "00000000-0000-4000-8000-000000000001",
       }),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it("blocks ADMIN from assigning OWNER role at workspace scope with 403 Forbidden", async () => {
+    await expect(
+      service.addWorkspaceMember("org-1", "ws-1", "ADMIN", {
+        userId: "00000000-0000-4000-8000-000000000001",
+        roleKey: "OWNER",
+      }),
+    ).rejects.toThrow(ForbiddenException);
   });
 });

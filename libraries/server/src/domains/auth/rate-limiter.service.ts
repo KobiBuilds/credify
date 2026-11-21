@@ -30,7 +30,7 @@ export class RateLimiterService implements OnModuleDestroy {
           enableOfflineQueue: false,
           maxRetriesPerRequest: 1,
           connectTimeout: 500,
-          retryStrategy: () => null,
+          retryStrategy: (times: number) => (times > 10 ? null : Math.min(times * 250, 2_000)),
         });
 
         client.on("ready", () => {

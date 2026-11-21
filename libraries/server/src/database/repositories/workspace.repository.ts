@@ -141,7 +141,7 @@ export class WorkspaceRepository {
     data: { name?: string; slug?: string },
   ): Promise<WorkspaceRecord> {
     return this.prisma.workspace.update({
-      where: { id: workspaceId },
+      where: { id: workspaceId, organizationId, deletedAt: null },
       data,
       select: WORKSPACE_PUBLIC_SELECT,
     });
@@ -155,7 +155,7 @@ export class WorkspaceRepository {
     const now = new Date();
     await this.prisma.$transaction(async (tx) => {
       await tx.workspace.update({
-        where: { id: workspaceId },
+        where: { id: workspaceId, organizationId, deletedAt: null },
         data: { deletedAt: now, isDefault: false },
         select: { id: true },
       });

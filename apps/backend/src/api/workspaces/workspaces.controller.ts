@@ -98,10 +98,15 @@ export class WorkspacesController {
   @RequireWorkspaceRoles("OWNER", "ADMIN")
   async addCurrentWorkspaceMember(
     @GetOrgId() organizationId: string,
-    @GetWorkspaceId() workspaceId: string,
+    @CurrentWorkspaceContext() wsCtx: WorkspaceContext,
     @Body() dto: AddWorkspaceMemberDto,
   ) {
-    return this.workspacesService.addWorkspaceMember(organizationId, workspaceId, dto);
+    return this.workspacesService.addWorkspaceMember(
+      organizationId,
+      wsCtx.workspace.id,
+      wsCtx.effectiveRoleKey,
+      dto,
+    );
   }
 
   @Delete("current/members/:userId")

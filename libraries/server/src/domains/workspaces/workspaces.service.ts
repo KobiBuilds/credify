@@ -193,8 +193,13 @@ export class WorkspacesService {
   async addWorkspaceMember(
     organizationId: string,
     workspaceId: string,
+    actorRoleKey: string,
     dto: AddWorkspaceMemberDto,
   ): Promise<WorkspaceMemberSummary> {
+    if (dto.roleKey) {
+      this.rolesService.assertCanManageTargetRole(actorRoleKey, null, dto.roleKey);
+    }
+
     const orgMembership = await this.orgMemberRepository.findMembership(organizationId, dto.userId);
     if (!orgMembership) {
       throw new BadRequestException(

@@ -25,12 +25,18 @@ describe("auth.crypto", () => {
     const encrypted = encryptOAuthTx(payload, signingKey);
     const decrypted = decryptOAuthTx(encrypted, signingKey);
 
-    expect(decrypted).toEqual(payload);
+    expect(decrypted).toMatchObject(payload);
+    expect(typeof decrypted.exp).toBe("number");
+    expect(decrypted.exp!).toBeGreaterThan(Date.now());
 
     // Tamper with ciphertext
     const tampered = `${encrypted.slice(0, -4)}AAAA`;
     expect(() => decryptOAuthTx(tampered, signingKey)).toThrow();
     expect(() => decryptOAuthTx(encrypted, wrongKey)).toThrow();
+
+    // Expired payload must be rejected even with valid key and ciphertext
+    const expired = encryptOAuthTx({ ...payload, exp: Date.now() - 1_000 }, signingKey);
+    expect(() => decryptOAuthTx(expired, signingKey)).toThrow(/expired/i);
   });
 
   it("sanitizes returnTo paths against open redirects", () => {

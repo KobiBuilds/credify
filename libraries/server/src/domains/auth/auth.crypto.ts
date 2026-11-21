@@ -13,8 +13,10 @@ export interface OAuthTransactionPayload {
   nonce: string;
   inviteToken?: string;
   returnTo?: string;
+  exp?: number;
 }
 
+export const OAUTH_TX_TTL_MS = 10 * 60 * 1000;
 const OAUTH_TX_SALT = "credify-oauth-tx";
 const OAUTH_TX_INFO = "aes-256-gcm";
 const OAUTH_TX_KEY_LEN = 32;
@@ -64,7 +66,11 @@ export function encryptOAuthTx(payload: OAuthTransactionPayload, jwtSecret: stri
   const key = deriveOAuthTxKey(jwtSecret);
   const iv = randomBytes(AES_GCM_IV_LEN);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
-  const plaintext = Buffer.from(JSON.stringify(payload), "utf8");
+  const payloadWithExp: OAuthTransactionPayload = {
+    ...payload,
+    exp: payload.exp ?? Date.now() + OAUTH_TX_TTL_MS,
+  };
+  const plaintext = Buffer.from(JSON.stringify(payloadWithExp), "utf8");
   const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   const authTag = cipher.getAuthTag();
   return Buffer.concat([iv, authTag, encrypted]).toString("base64url");
@@ -92,10 +98,16 @@ export function decryptOAuthTx(ciphertext: string, jwtSecret: string): OAuthTran
     typeof (parsed as Record<string, unknown>).provider !== "string" ||
     typeof (parsed as Record<string, unknown>).state !== "string" ||
     typeof (parsed as Record<string, unknown>).codeVerifier !== "string" ||
-    typeof (parsed as Record<string, unknown>).nonce !== "string"
+    typeof (parsed as Record<string, unknown>).nonce !== "string" ||
+    typeof (parsed as Record<string, unknown>).exp !== "number"
   ) {
     throw new Error("Malformed OAuth transaction payload.");
   }
 
-  return parsed as OAuthTransactionPayload;
+  const tx = parsed as OAuthTransactionPayload & { exp: number };
+  if (tx.exp <= Date.now()) {
+    throw new Error("OAuth transaction payload has expired.");
+  }
+
+  return tx;
 }
