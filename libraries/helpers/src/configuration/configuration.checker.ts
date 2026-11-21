@@ -17,6 +17,7 @@ const VALID_STORAGE_PROVIDERS = new Set(["local", "s3"]);
 const VALID_ENCRYPTION_PROVIDERS = new Set(["local", "aws-kms"]);
 const VALID_EMAIL_PROVIDERS = new Set(["console", "nodemailer", "resend", "ses"]);
 const VALID_DOMAIN_PROVIDERS = new Set(["caddy", "cloudflare"]);
+const VALID_GENERIC_OIDC_DEFAULT_ROLES = new Set(["MEMBER", "VIEWER"]);
 
 export class ConfigurationChecker {
   private readonly env: Record<string, string | undefined>;
@@ -42,6 +43,7 @@ export class ConfigurationChecker {
     this.checkEnum("EMAIL_PROVIDER", VALID_EMAIL_PROVIDERS, false);
     this.checkEnum("DOMAIN_PROVIDER", VALID_DOMAIN_PROVIDERS, false);
 
+    this.checkAuthProviders();
     this.checkProviderRequirements();
     this.checkBilling();
 
@@ -233,6 +235,67 @@ export class ConfigurationChecker {
       this.addIssue("RESEND_API_KEY", "error", "RESEND_API_KEY is required for EMAIL_PROVIDER=resend.");
     } else if (email === "nodemailer" && !this.get("SMTP_HOST")) {
       this.addIssue("SMTP_HOST", "error", "SMTP_HOST is required for EMAIL_PROVIDER=nodemailer.");
+    }
+  }
+
+  private checkAuthProviders(): void {
+    this.checkCredentialPair("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET");
+    this.checkCredentialPair("GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET");
+
+    if (this.get("GENERIC_OIDC_ENABLED") === "true") {
+      const issuerUrl = this.get("GENERIC_OIDC_ISSUER_URL");
+      if (!issuerUrl) {
+        this.addIssue(
+          "GENERIC_OIDC_ISSUER_URL",
+          "error",
+          "GENERIC_OIDC_ISSUER_URL is required when GENERIC_OIDC_ENABLED=true.",
+        );
+      } else {
+        try {
+          const parsed = new URL(issuerUrl);
+          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            this.addIssue(
+              "GENERIC_OIDC_ISSUER_URL",
+              "error",
+              "GENERIC_OIDC_ISSUER_URL must use http:// or https://.",
+            );
+          }
+        } catch {
+          this.addIssue(
+            "GENERIC_OIDC_ISSUER_URL",
+            "error",
+            "GENERIC_OIDC_ISSUER_URL is not a valid URL.",
+          );
+        }
+      }
+
+      if (!this.get("GENERIC_OIDC_CLIENT_ID")) {
+        this.addIssue(
+          "GENERIC_OIDC_CLIENT_ID",
+          "error",
+          "GENERIC_OIDC_CLIENT_ID is required when GENERIC_OIDC_ENABLED=true.",
+        );
+      }
+      if (!this.get("GENERIC_OIDC_CLIENT_SECRET")) {
+        this.addIssue(
+          "GENERIC_OIDC_CLIENT_SECRET",
+          "error",
+          "GENERIC_OIDC_CLIENT_SECRET is required when GENERIC_OIDC_ENABLED=true.",
+        );
+      }
+
+      this.checkEnum("GENERIC_OIDC_DEFAULT_ROLE", VALID_GENERIC_OIDC_DEFAULT_ROLES, false);
+    }
+  }
+
+  private checkCredentialPair(idKey: string, secretKey: string): void {
+    const idVal = this.get(idKey);
+    const secretVal = this.get(secretKey);
+
+    if (idVal && !secretVal) {
+      this.addIssue(secretKey, "error", `${secretKey} is required when ${idKey} is configured.`);
+    } else if (!idVal && secretVal) {
+      this.addIssue(idKey, "error", `${idKey} is required when ${secretKey} is configured.`);
     }
   }
 

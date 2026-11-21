@@ -1,0 +1,184 @@
+import { Injectable } from "@nestjs/common";
+import { PrismaService } from "../prisma.service.js";
+import { ROLE_PUBLIC_SELECT, type RoleRecord } from "./role.repository.js";
+
+export const WORKSPACE_PUBLIC_SELECT = {
+  id: true,
+  organizationId: true,
+  name: true,
+  slug: true,
+  isDefault: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+export interface WorkspaceRecord {
+  id: string;
+  organizationId: string;
+  name: string;
+  slug: string;
+  isDefault: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface WorkspaceWithOptionalMemberRole extends WorkspaceRecord {
+  memberRole: RoleRecord | null;
+}
+
+@Injectable()
+export class WorkspaceRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async listVisibleForUser(
+    organizationId: string,
+    userId: string,
+    isOrgAdmin: boolean,
+  ): Promise<WorkspaceWithOptionalMemberRole[]> {
+    if (isOrgAdmin) {
+      const workspaces = await this.prisma.workspace.findMany({
+        where: { organizationId, deletedAt: null },
+        select: WORKSPACE_PUBLIC_SELECT,
+        orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+      });
+      return workspaces.map((ws) => ({ ...ws, memberRole: null }));
+    }
+
+    const memberships = await this.prisma.workspaceMember.findMany({
+      where: {
+        userId,
+        workspace: {
+          organizationId,
+          deletedAt: null,
+        },
+      },
+      select: {
+        role: { select: ROLE_PUBLIC_SELECT },
+        workspace: { select: WORKSPACE_PUBLIC_SELECT },
+      },
+      orderBy: [{ workspace: { isDefault: "desc" } }, { createdAt: "asc" }],
+    });
+
+    return memberships.map((m) => ({
+      ...m.workspace,
+      memberRole: m.role,
+    }));
+  }
+
+  async findActiveByIdInOrg(
+    organizationId: string,
+    workspaceId: string,
+  ): Promise<WorkspaceRecord | null> {
+    return this.prisma.workspace.findFirst({
+      where: {
+        id: workspaceId,
+        organizationId,
+        deletedAt: null,
+      },
+      select: WORKSPACE_PUBLIC_SELECT,
+    });
+  }
+
+  async findAnyBySlugInOrg(organizationId: string, slug: string): Promise<{ id: string } | null> {
+    return this.prisma.workspace.findUnique({
+      where: {
+        organizationId_slug: { organizationId, slug },
+      },
+      select: { id: true },
+    });
+  }
+
+  async findDefaultInOrg(organizationId: string): Promise<WorkspaceRecord | null> {
+    const defaultWs = await this.prisma.workspace.findFirst({
+      where: {
+        organizationId,
+        isDefault: true,
+        deletedAt: null,
+      },
+      select: WORKSPACE_PUBLIC_SELECT,
+    });
+
+    if (defaultWs) {
+      return defaultWs;
+    }
+
+    return this.prisma.workspace.findFirst({
+      where: {
+        organizationId,
+        deletedAt: null,
+      },
+      select: WORKSPACE_PUBLIC_SELECT,
+      orderBy: { createdAt: "asc" },
+    });
+  }
+
+  async countActiveInOrg(organizationId: string): Promise<number> {
+    return this.prisma.workspace.count({
+      where: { organizationId, deletedAt: null },
+    });
+  }
+
+  async create(input: {
+    organizationId: string;
+    name: string;
+    slug: string;
+    isDefault?: boolean;
+  }): Promise<WorkspaceRecord> {
+    return this.prisma.workspace.create({
+      data: {
+        organizationId: input.organizationId,
+        name: input.name,
+        slug: input.slug,
+        isDefault: input.isDefault ?? false,
+      },
+      select: WORKSPACE_PUBLIC_SELECT,
+    });
+  }
+
+  async update(
+    organizationId: string,
+    workspaceId: string,
+    data: { name?: string; slug?: string },
+  ): Promise<WorkspaceRecord> {
+    return this.prisma.workspace.update({
+      where: { id: workspaceId },
+      data,
+      select: WORKSPACE_PUBLIC_SELECT,
+    });
+  }
+
+  async softDeleteAndPromoteDefaultIfNeeded(
+    organizationId: string,
+    workspaceId: string,
+    wasDefault: boolean,
+  ): Promise<void> {
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.workspace.update({
+        where: { id: workspaceId },
+        data: { deletedAt: now, isDefault: false },
+        select: { id: true },
+      });
+
+      if (wasDefault) {
+        const replacement = await tx.workspace.findFirst({
+          where: {
+            organizationId,
+            deletedAt: null,
+            id: { not: workspaceId },
+          },
+          select: { id: true },
+          orderBy: { createdAt: "asc" },
+        });
+
+        if (replacement) {
+          await tx.workspace.update({
+            where: { id: replacement.id },
+            data: { isDefault: true },
+            select: { id: true },
+          });
+        }
+      }
+    });
+  }
+}

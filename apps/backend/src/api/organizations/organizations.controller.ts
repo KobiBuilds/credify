@@ -1,0 +1,160 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  UseGuards,
+} from "@nestjs/common";
+import {
+  CreateOrgInviteDto,
+  CreateOrganizationDto,
+  InviteTokenDto,
+  OrgInvitesService,
+  OrganizationsService,
+  UpdateOrgMemberRoleDto,
+  UpdateOrganizationDto,
+  type OrganizationContext,
+  type PublicUser,
+} from "@credify/server";
+import {
+  AuthRateLimit,
+  CurrentUser,
+  GetOrgId,
+  OrgContext,
+  RequireOrgPermissions,
+  RequireOrgRoles,
+} from "../../common/decorators/auth.decorators.js";
+import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
+import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
+import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
+import { OrgRolesGuard } from "../../common/guards/org-roles.guard.js";
+
+@Controller("orgs")
+export class OrganizationsController {
+  constructor(
+    private readonly organizationsService: OrganizationsService,
+    private readonly orgInvitesService: OrgInvitesService,
+  ) {}
+
+  @Get()
+  @UseGuards(JwtAuthGuard)
+  async listMyOrganizations(@CurrentUser() user: PublicUser) {
+    return this.organizationsService.listUserOrganizations(user.id);
+  }
+
+  @Post()
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(JwtAuthGuard)
+  async createOrganization(
+    @CurrentUser() user: PublicUser,
+    @Body() dto: CreateOrganizationDto,
+  ) {
+    return this.organizationsService.createOrganization(user.id, dto);
+  }
+
+  @Get("current")
+  @UseGuards(JwtAuthGuard, OrgContextGuard)
+  getCurrentOrganization(@OrgContext() ctx: OrganizationContext) {
+    return ctx;
+  }
+
+  @Patch("current")
+  @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
+  @RequireOrgRoles("OWNER", "ADMIN")
+  async updateCurrentOrganization(
+    @GetOrgId() organizationId: string,
+    @Body() dto: UpdateOrganizationDto,
+  ) {
+    return this.organizationsService.updateOrganization(organizationId, dto);
+  }
+
+  @Delete("current")
+  @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
+  @RequireOrgRoles("OWNER")
+  async deleteCurrentOrganization(@GetOrgId() organizationId: string) {
+    return this.organizationsService.softDeleteOrganization(organizationId);
+  }
+
+  @Get("current/members")
+  @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
+  @RequireOrgPermissions("org:members:read")
+  async listCurrentOrgMembers(@GetOrgId() organizationId: string) {
+    return this.organizationsService.listMembers(organizationId);
+  }
+
+  @Patch("current/members/:userId")
+  @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
+  @RequireOrgRoles("OWNER", "ADMIN")
+  async updateCurrentOrgMemberRole(
+    @OrgContext() ctx: OrganizationContext,
+    @Param("userId", ParseUUIDPipe) userId: string,
+    @Body() dto: UpdateOrgMemberRoleDto,
+  ) {
+    return this.organizationsService.updateMemberRole(
+      ctx.organization.id,
+      ctx.role.key,
+      userId,
+      dto.roleKey,
+    );
+  }
+
+  @Delete("current/members/:userId")
+  @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
+  @RequireOrgRoles("OWNER", "ADMIN")
+  async removeCurrentOrgMember(
+    @OrgContext() ctx: OrganizationContext,
+    @Param("userId", ParseUUIDPipe) userId: string,
+  ) {
+    return this.organizationsService.removeMember(ctx.organization.id, ctx.role.key, userId);
+  }
+
+  @Get("current/invites")
+  @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
+  @RequireOrgRoles("OWNER", "ADMIN")
+  async listCurrentOrgInvites(@GetOrgId() organizationId: string) {
+    return this.orgInvitesService.listPendingInvites(organizationId);
+  }
+
+  @Post("current/invites")
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
+  @RequireOrgRoles("OWNER", "ADMIN")
+  async createCurrentOrgInvite(
+    @CurrentUser() user: PublicUser,
+    @OrgContext() ctx: OrganizationContext,
+    @Body() dto: CreateOrgInviteDto,
+  ) {
+    return this.orgInvitesService.createInvite(ctx.organization.id, user.id, ctx.role.key, dto);
+  }
+
+  @Delete("current/invites/:inviteId")
+  @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
+  @RequireOrgRoles("OWNER", "ADMIN")
+  async revokeCurrentOrgInvite(
+    @GetOrgId() organizationId: string,
+    @Param("inviteId", ParseUUIDPipe) inviteId: string,
+  ) {
+    return this.orgInvitesService.revokeInvite(organizationId, inviteId);
+  }
+
+  @Post("invites/inspect")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "org:invite-inspect", limit: 30, windowSeconds: 60 })
+  async inspectInvite(@Body() dto: InviteTokenDto) {
+    return this.orgInvitesService.inspectInvite(dto.token);
+  }
+
+  @Post("invites/accept")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  async acceptInvite(@CurrentUser() user: PublicUser, @Body() dto: InviteTokenDto) {
+    return this.orgInvitesService.acceptInvite(dto.token, user);
+  }
+}

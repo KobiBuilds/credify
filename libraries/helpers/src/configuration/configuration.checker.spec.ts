@@ -74,4 +74,50 @@ describe("ConfigurationChecker", () => {
     expect(keys).toContain("S3_ACCESS_KEY_ID");
     expect(keys).toContain("S3_SECRET_ACCESS_KEY");
   });
+
+  it("requires GENERIC_OIDC_* settings and validates role when GENERIC_OIDC_ENABLED=true", () => {
+    const checker = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      GENERIC_OIDC_ENABLED: "true",
+      GENERIC_OIDC_ISSUER_URL: "ftp://bad.example.com",
+      GENERIC_OIDC_DEFAULT_ROLE: "OWNER",
+    });
+    checker.check();
+
+    expect(checker.hasErrors()).toBe(true);
+    const keys = checker.getIssues().map((i) => i.key);
+    expect(keys).toContain("GENERIC_OIDC_ISSUER_URL");
+    expect(keys).toContain("GENERIC_OIDC_CLIENT_ID");
+    expect(keys).toContain("GENERIC_OIDC_CLIENT_SECRET");
+    expect(keys).toContain("GENERIC_OIDC_DEFAULT_ROLE");
+  });
+
+  it("accepts a valid GENERIC_OIDC_ENABLED=true configuration", () => {
+    const checker = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      GENERIC_OIDC_ENABLED: "true",
+      GENERIC_OIDC_ISSUER_URL: "https://auth.example.com/application/o/credify/",
+      GENERIC_OIDC_CLIENT_ID: "credify-client",
+      GENERIC_OIDC_CLIENT_SECRET: "credify-client-secret",
+      GENERIC_OIDC_DEFAULT_ROLE: "VIEWER",
+    });
+    const issues = checker.check();
+
+    expect(issues).toEqual([]);
+    expect(checker.hasErrors()).toBe(false);
+  });
+
+  it("flags mismatched Google and GitHub OAuth client ID/secret pairs", () => {
+    const checker = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      GOOGLE_CLIENT_ID: "google-id-only",
+      GITHUB_CLIENT_SECRET: "github-secret-only",
+    });
+    checker.check();
+
+    expect(checker.hasErrors()).toBe(true);
+    const keys = checker.getIssues().map((i) => i.key);
+    expect(keys).toContain("GOOGLE_CLIENT_SECRET");
+    expect(keys).toContain("GITHUB_CLIENT_ID");
+  });
 });

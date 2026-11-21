@@ -1,0 +1,165 @@
+import { Injectable } from "@nestjs/common";
+import { PrismaService } from "../prisma.service.js";
+import { ROLE_PUBLIC_SELECT, type RoleRecord } from "./role.repository.js";
+import { USER_PUBLIC_SELECT, type PublicUser } from "./user.repository.js";
+import { ORGANIZATION_PUBLIC_SELECT, type OrganizationRecord } from "./organization.repository.js";
+
+export interface OrgMemberWithRole {
+  id: string;
+  organizationId: string;
+  userId: string;
+  role: RoleRecord;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface OrgMemberWithUserAndRole extends OrgMemberWithRole {
+  user: PublicUser;
+}
+
+export interface OrgMembershipContextRecord {
+  organization: OrganizationRecord;
+  role: RoleRecord;
+}
+
+@Injectable()
+export class OrgMemberRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async findMembership(organizationId: string, userId: string): Promise<OrgMemberWithRole | null> {
+    return this.prisma.orgMember.findUnique({
+      where: {
+        organizationId_userId: { organizationId, userId },
+      },
+      select: {
+        id: true,
+        organizationId: true,
+        userId: true,
+        role: { select: ROLE_PUBLIC_SELECT },
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+  }
+
+  async findActiveContext(
+    organizationId: string,
+    userId: string,
+  ): Promise<OrgMembershipContextRecord | null> {
+    const row = await this.prisma.orgMember.findFirst({
+      where: {
+        organizationId,
+        userId,
+        organization: { deletedAt: null },
+      },
+      select: {
+        organization: { select: ORGANIZATION_PUBLIC_SELECT },
+        role: { select: ROLE_PUBLIC_SELECT },
+      },
+    });
+
+    return row ?? null;
+  }
+
+  async listByOrganization(organizationId: string): Promise<OrgMemberWithUserAndRole[]> {
+    return this.prisma.orgMember.findMany({
+      where: {
+        organizationId,
+        user: { deletedAt: null },
+      },
+      select: {
+        id: true,
+        organizationId: true,
+        userId: true,
+        role: { select: ROLE_PUBLIC_SELECT },
+        user: { select: USER_PUBLIC_SELECT },
+        createdAt: true,
+        updatedAt: true,
+      },
+      orderBy: { createdAt: "asc" },
+    });
+  }
+
+  async hasAnyOwnerRole(userId: string): Promise<boolean> {
+    const count = await this.prisma.orgMember.count({
+      where: {
+        userId,
+        role: { key: "OWNER" },
+        organization: { deletedAt: null },
+      },
+    });
+    return count > 0;
+  }
+
+  async countOwners(organizationId: string): Promise<number> {
+    return this.prisma.orgMember.count({
+      where: {
+        organizationId,
+        role: { key: "OWNER" },
+        user: { deletedAt: null },
+      },
+    });
+  }
+
+  async create(input: {
+    organizationId: string;
+    userId: string;
+    roleId: string;
+  }): Promise<OrgMemberWithRole> {
+    return this.prisma.orgMember.create({
+      data: {
+        organizationId: input.organizationId,
+        userId: input.userId,
+        roleId: input.roleId,
+      },
+      select: {
+        id: true,
+        organizationId: true,
+        userId: true,
+        role: { select: ROLE_PUBLIC_SELECT },
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+  }
+
+  async updateRole(
+    organizationId: string,
+    userId: string,
+    roleId: string,
+  ): Promise<OrgMemberWithUserAndRole> {
+    return this.prisma.orgMember.update({
+      where: {
+        organizationId_userId: { organizationId, userId },
+      },
+      data: { roleId },
+      select: {
+        id: true,
+        organizationId: true,
+        userId: true,
+        role: { select: ROLE_PUBLIC_SELECT },
+        user: { select: USER_PUBLIC_SELECT },
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+  }
+
+  async removeMemberAndWorkspaceMembers(organizationId: string, userId: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.workspaceMember.deleteMany({
+        where: {
+          userId,
+          workspace: { organizationId },
+        },
+      });
+
+      await tx.orgMember.delete({
+        where: {
+          organizationId_userId: { organizationId, userId },
+        },
+        select: { id: true },
+      });
+    });
+  }
+}

@@ -1,6 +1,7 @@
 import "reflect-metadata";
 import { Logger, ValidationPipe } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
+import cookieParser from "cookie-parser";
 import { ConfigurationChecker } from "@credify/helpers";
 import { AppModule } from "./app.module.js";
 
@@ -24,6 +25,21 @@ async function bootstrap(): Promise<void> {
 
   const app = await NestFactory.create(AppModule, {
     rawBody: true,
+  });
+
+  app.use(cookieParser());
+
+  const frontendUrl = process.env.FRONTEND_URL?.trim() || "http://localhost:3000";
+  app.enableCors({
+    origin: [frontendUrl],
+    credentials: true,
+    allowedHeaders: [
+      "Authorization",
+      "Content-Type",
+      "x-credify-org",
+      "x-credify-workspace",
+      "Credify-Version",
+    ],
   });
 
   app.setGlobalPrefix("api");

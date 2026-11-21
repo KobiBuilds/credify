@@ -4,7 +4,7 @@ title: Multi-Tenant Organizations, Workspaces, RBAC & Pure-ESM Auth (Local, Goog
 milestone: M0
 wedge: Core
 license_zone: AGPL-3.0
-status: approved
+status: verified
 depends_on: [F001]
 ---
 

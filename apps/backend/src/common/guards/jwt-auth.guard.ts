@@ -1,0 +1,43 @@
+import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from "@nestjs/common";
+import { JwtTokenService, UserRepository } from "@credify/server";
+import type { AuthenticatedRequest } from "../types/request-context.js";
+import { ACCESS_TOKEN_COOKIE } from "../utils/auth-cookies.util.js";
+
+@Injectable()
+export class JwtAuthGuard implements CanActivate {
+  constructor(
+    private readonly jwtTokenService: JwtTokenService,
+    private readonly userRepository: UserRepository,
+  ) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const req = context.switchToHttp().getRequest<AuthenticatedRequest>();
+    const token = this.extractToken(req);
+
+    if (!token) {
+      throw new UnauthorizedException("Authentication token is required.");
+    }
+
+    const payload = await this.jwtTokenService.verifyAccessToken(token);
+    const user = await this.userRepository.findPublicById(payload.sub);
+    if (!user) {
+      throw new UnauthorizedException("User account is invalid or deactivated.");
+    }
+
+    req.user = user;
+    return true;
+  }
+
+  private extractToken(req: AuthenticatedRequest): string | undefined {
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader === "string" && authHeader.toLowerCase().startsWith("bearer ")) {
+      const bearerToken = authHeader.slice(7).trim();
+      if (bearerToken) {
+        return bearerToken;
+      }
+    }
+
+    const cookieToken = req.cookies?.[ACCESS_TOKEN_COOKIE];
+    return typeof cookieToken === "string" && cookieToken.trim() ? cookieToken.trim() : undefined;
+  }
+}
