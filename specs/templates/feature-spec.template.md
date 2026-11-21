@@ -34,7 +34,9 @@ List everything intentionally deferred out of this spec to keep execution tight 
 - `AC-2`: ...
 
 ## 7. Verification Plan
-Exact commands and assertions that must pass before marking this spec `verified`:
+Exact commands and assertions that must pass before marking this spec `verified` (include `pnpm run test:e2e` whenever touching Prisma schema/migrations, Redis, HTTP endpoints, or workers per `ADR-007`):
 ```bash
 pnpm --filter ... test
+pnpm run verify
+pnpm run test:e2e
 ```

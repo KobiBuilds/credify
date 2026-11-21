@@ -27,8 +27,10 @@ Before we merge contributions into `KobiBuilds/credify`, contributors agree to o
    pnpm install
    pnpm run db:generate
    pnpm run verify
+   # When touching DB, Redis, HTTP endpoints, or workers, also run live E2E against a *_test DB:
+   pnpm run test:e2e
    ```
-5. **Open a Pull Request**: Fill out every section of [`.github/PULL_REQUEST_TEMPLATE.md`](./.github/PULL_REQUEST_TEMPLATE.md), including concrete numbered steps under `# QA`.
+5. **Open a Pull Request**: Fill out every section of [`.github/PULL_REQUEST_TEMPLATE.md`](./.github/PULL_REQUEST_TEMPLATE.md), including concrete numbered steps under `# QA`. Keep feature specs at `status: in-progress` until independent `spec-review` (Mode B) and QA verification pass.
 
 ## License Boundary Rule
 
