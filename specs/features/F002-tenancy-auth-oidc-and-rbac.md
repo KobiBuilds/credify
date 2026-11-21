@@ -11,7 +11,7 @@ depends_on: [F001]
 # F002 — Tenancy, Pure-ESM Auth, OIDC SSO & RBAC
 
 ## 1. Objective & Market Link
-Provide multi-tenant organization/workspace isolation and enterprise-ready authentication **without** Credify/Certifier's \$249/mo–\$10k/yr SSO cliff (`Wedge #2`) and with Postiz-grade self-hosted lockdown (`DISABLE_REGISTRATION=true`). Uses Pure-ESM primitives (`crypto.scrypt`, `jose`, `openid-client`) to eliminate legacy CJS Passport/bcrypt build issues on Node 24/26 and NestJS 12.
+Provide multi-tenant organization/workspace isolation and enterprise-ready authentication **without** Credly/Certifier's \$249/mo–\$10k/yr SSO cliff (`Wedge #2`) and with strict self-hosted lockdown (`DISABLE_REGISTRATION=true`). Uses Pure-ESM primitives (`crypto.scrypt`, `jose`, `openid-client`) to eliminate legacy CJS Passport/bcrypt build issues on Node 24/26 and NestJS 12.
 
 ## 2. Explicit Non-Goals
 - Per-tenant SAML 2.0 XML metadata UI (planned extension inside `AuthProviderManager` after Generic OIDC).
@@ -31,7 +31,7 @@ Provide multi-tenant organization/workspace isolation and enterprise-ready authe
 - Cookie (`access_token`, `httpOnly`, `sameSite: "lax"`) + `Authorization: Bearer` validation via `jose`.
 
 ## 5. Security, Multi-Tenancy & Edge Cases
-- When `DISABLE_REGISTRATION=true`, new local signups are rejected once at least 1 organization exists, unless accepting a valid `OrgInvite` or authenticating via configured `GENERIC_OIDC` (`Postiz` behavior).
+- When `DISABLE_REGISTRATION=true`, new local signups are rejected once at least 1 organization exists, unless accepting a valid `OrgInvite` or authenticating via configured `GENERIC_OIDC`.
 - Password hashing uses Node `crypto.scrypt` with random 16-byte salt and `crypto.timingSafeEqual`.
 - Every org/workspace query filters explicitly on authenticated membership and `deletedAt: null`.
 

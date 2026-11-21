@@ -1,6 +1,6 @@
 # Credify System Architecture
 
-> Living architectural map for Credify v2. Keep synchronized with `specs/adrs/` and `specs/features/`.
+> Living architectural map for Credify. Keep synchronized with `specs/adrs/` and `specs/features/`.
 
 ## 1. High-Level System Topology
 

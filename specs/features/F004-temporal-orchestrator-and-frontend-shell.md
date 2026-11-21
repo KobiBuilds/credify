@@ -11,7 +11,7 @@ depends_on: [F003]
 # F004 — Dedicated `apps/orchestrator` & `apps/frontend` App Shell
 
 ## 1. Objective & Market Link
-Wire the two runtime pillars of Postiz's production architecture into Credify v2:
+Wire Credify's two core runtime pillars together:
 1. Extract Temporal execution from the HTTP API into `apps/orchestrator` with full NestJS 12 DI, rate-limited task queues (`main`, `render`, `email`, `webhooks`), and PostgreSQL-backed Temporal visibility (no Elasticsearch).
 2. Build the `apps/frontend` authenticated dashboard shell on Next.js 16 + Tailwind CSS v4 + SWR + owned native UI components (`libraries/react-shared`), driven by SSR `VariableContext`.
 

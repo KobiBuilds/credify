@@ -11,11 +11,11 @@ depends_on: [F002]
 # F003 — Pluggable Infra Providers & Zero-Fork Self-Host Billing
 
 ## 1. Objective & Market Link
-Adopt Postiz's pluggable infrastructure spine (`EncryptionService`, `StorageService`, `EmailService`, and zero-gate self-hosted billing bypass) while fixing Credify PoC gaps:
+Provide Credify's pluggable infrastructure spine (`EncryptionService`, `StorageService`, `EmailService`, and zero-gate self-hosted billing bypass) with hardened defaults:
 - Encrypt per-org Ed25519 keys, SMTP credentials, and webhook secrets at rest (`local` AES-256-GCM or `aws-kms`).
 - Prevent path traversal in `local` storage and support S3/Cloudflare R2/MinIO seamlessly.
 - Allow self-hosters to use SMTP (`nodemailer`), AWS SES, or Resend instead of hardcoding Resend.
-- Enforce **Zero-Fork Self-Hosted Parity** (`CONSTITUTION.md` Law #3) and fix the PoC's batch quota bypass bug.
+- Enforce **Zero-Fork Self-Hosted Parity** (`CONSTITUTION.md` Law #3) and evaluate full batch sizes against plan quotas before creating rows.
 
 ## 2. Explicit Non-Goals
 - Per-tenant custom DKIM DNS wizard (`F009`).
@@ -35,7 +35,7 @@ Adopt Postiz's pluggable infrastructure spine (`EncryptionService`, `StorageServ
 - `POST /api/webhooks/stripe` strictly follows the no-throw rule (`CONSTITUTION.md` Law #8).
 
 ## 5. Security, Multi-Tenancy & Edge Cases
-- Reject keys starting with `enc:v1:` on `encrypt()` (prevents ciphertext oracle injection, borrowed from Postiz).
+- Reject keys starting with `enc:v1:` on `encrypt()` (prevents ciphertext oracle injection).
 - Strip `..` and null bytes in `StorageService.local`, and reject SVG uploads containing `<script>` or event handlers.
 - Stripe webhook signature verification uses `rawBody` and never throws uncaught exceptions.
 

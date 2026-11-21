@@ -8,7 +8,7 @@ date: 2026-11-19
 # ADR-005 — Dedicated Temporal Orchestrator Backed by Same PostgreSQL 18
 
 ## Context
-Postiz separates HTTP serving (`apps/backend`) from durable background execution (`apps/orchestrator`) with NestJS DI and rate-limited queues. In contrast, the Credify PoC ran Temporal workers inside the API process, instantiated raw `new PrismaClient()` outside DI, and passed Base64 PDF/PNG binaries between activities. Meanwhile, Postiz's default Compose pulls Elasticsearch 7 solely for Temporal visibility, inflating RAM requirements for self-hosters.
+Credify separates HTTP serving (`apps/backend`) from durable background execution (`apps/orchestrator`) with NestJS DI and rate-limited queues, avoiding running Temporal workers inside the API process, instantiating raw `new PrismaClient()` outside DI, or passing Base64 PDF/PNG binaries between activities. Standard Temporal Docker setups also pull Elasticsearch 7 solely for Temporal visibility, inflating RAM requirements for self-hosters.
 
 ## Decision
 - Run Temporal workers in a dedicated **`apps/orchestrator`** NestJS 12 app sharing `@credify/server` services via DI, with separate queues (`main`, `render`, `email`, `webhooks`).
