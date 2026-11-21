@@ -14,6 +14,28 @@
     "test": {
       "dependsOn": ["^db:generate", "^build"]
     },
+    "test:e2e": {
+      "cache": false,
+      "dependsOn": ["^db:generate", "^build"],
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "REDIS_URL",
+        "JWT_SECRET",
+        "MAIN_URL",
+        "FRONTEND_URL",
+        "API_BASE_URL",
+        "DISABLE_REGISTRATION",
+        "STORAGE_PROVIDER",
+        "ENCRYPTION_PROVIDER",
+        "ENCRYPTION_LOCAL_KEY",
+        "EMAIL_PROVIDER",
+        "BILLING_ENABLED",
+        "CREDIFY_E2E_ALLOW_RESET",
+        "FORCE_REDIS_IN_TESTS",
+        "TEMPORAL_ADDRESS",
+        "TEMPORAL_NAMESPACE"
+      ]
+    },
     "dev": {
       "cache": false,
       "persistent": true

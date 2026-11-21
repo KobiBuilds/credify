@@ -96,10 +96,13 @@ jobs:
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run db:generate
-      - name: Run database schema check / migrations
+      - name: Run database schema check / migrations & seed
         run: |
           if [ -d "libraries/server/src/database/prisma/migrations" ] && [ "$(ls -A libraries/server/src/database/prisma/migrations 2>/dev/null)" ]; then
             pnpm run db:migrate:deploy
+            if [ -f "libraries/server/src/database/prisma/seed.ts" ]; then
+              pnpm run db:seed
+            fi
           else
             echo "No migrations yet (F001 baseline); verifying schema syntax only."
             pnpm --filter @credify/server exec prisma validate
@@ -108,3 +111,5 @@ jobs:
         run: pnpm turbo run build --filter=@credify/commands
       - name: Validate runtime configuration
         run: pnpm run config:check
+      - name: Run live-stack integration & E2E tests
+        run: pnpm run test:e2e
