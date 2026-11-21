@@ -1,7 +1,7 @@
 ---
 name: new-domain-module
 description: >-
-  Scaffolds a new backend domain module following Credify's Postiz-inspired
+  Scaffolds a new backend domain module following Credify's
   three-layer pattern across libraries/server and apps/backend. Use when adding
   a new database-backed entity or API resource.
 ---

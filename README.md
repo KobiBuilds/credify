@@ -15,7 +15,7 @@
 
 Legacy digital credential vendors lock institutions into steep annual minimums, charge branding removal taxes for custom domains, trap learners behind forced registration walls, and fail on messy rosters or non-Latin typography.
 
-Credify combines **Postiz-style commercial open-source (COSS)** parity with **W3C Verifiable Credentials & Open Badges 3.0**:
+Credify combines **zero-fork commercial open-source (COSS)** parity with **W3C Verifiable Credentials & Open Badges 3.0**:
 
 - **Self-Sovereign Cryptography (`did:web` + Ed25519):** Every credential is signed with `eddsa-rdfc-2022` and anchored to your domain (`/.well-known/did.json`) with W3C Bitstring revocation and baked PNG/SVG/PDF assertions.
 - **Deterministic Zero-Chromium Rendering:** Figma/SVG import + lightweight field overlay + `@credify/react-certificate` rendered via `satori` + `@resvg/resvg-js` + `pdf-lib` with full RTL/CJK/Unicode font shaping.

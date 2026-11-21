@@ -11,10 +11,10 @@ depends_on: []
 # F001 — Monorepo Skeleton, Dual License, CI/CD & `ConfigurationChecker`
 
 ## 1. Objective & Market Link
-Establish Credify v2's greenfield COSS engineering spine modeled on `postiz-app` while fixing the Credify PoC's pre-OSS hygiene issues:
+Establish Credify's greenfield COSS engineering spine with clean OSS hygiene:
 - Enforces the `AGPL-3.0` (`apps/`, `libraries/`) vs. `MIT` (`sdks/`) boundary from commit #1 (`ADR-001`).
 - Boots on Pure ESM (`pnpm 12`, `NestJS 12`, `Prisma 7`, `Vitest 5`, `Next.js 16`, `Tailwind CSS v4`, `PostgreSQL 18.7`, `Redis 8`) (`ADR-002`).
-- Ships Postiz's startup `ConfigurationChecker` so self-hosters get immediate plain-English diagnostics for invalid URLs, DB/Redis strings, weak `JWT_SECRET`, or missing Cloud billing keys.
+- Ships a startup `ConfigurationChecker` so self-hosters get immediate plain-English diagnostics for invalid URLs, DB/Redis strings, weak `JWT_SECRET`, or missing Cloud billing keys.
 - Sets up Antigravity hierarchical `AGENTS.md` rules, `.agents/skills/`, `.agents/hooks.json`, and GitHub CI/CD workflows (`ci.yml`, `compat-canary.yml`, `release-containers.yml`, `release-sdks.yml`, `codeql.yml`).
 
 ## 2. Explicit Non-Goals

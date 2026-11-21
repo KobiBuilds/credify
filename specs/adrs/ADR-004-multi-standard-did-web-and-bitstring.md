@@ -8,7 +8,7 @@ date: 2026-11-19
 # ADR-004 — Multi-Standard Credential Envelope, `did:web` & Decoupled Revocation
 
 ## Context
-Credify targets Open Badges 3.0 first while remaining extensible to other digital credentials (CLR v2, W3C VC-JWT/SD-JWT, EU EUDI/EBSI). In the PoC, `OpenBadgesCryptoService` derived a single `did:key` from a shared fallback secret, and `revoke()` set `deletedAt`, hiding revoked credentials behind Prisma's soft-delete filter (`404` instead of `REVOKED`).
+Credify targets Open Badges 3.0 first while remaining extensible to other digital credentials (CLR v2, W3C VC-JWT/SD-JWT, EU EUDI/EBSI). Rather than deriving a single `did:key` from a shared fallback secret or coupling revocation to soft-deletes (`deletedAt`, which hides revoked credentials as `404` instead of `"REVOKED"`), Credify requires per-organization `did:web` keys and decoupled status tracking.
 
 ## Decision
 - Store a **standard-agnostic credential envelope** (`standardType`, `signedPayloadJson`, `proofSummaryJson`, `status`, `statusListId`, `statusListIndex`) driven by a pluggable `CredentialStandardManager`, starting with `OpenBadgesV3Provider`.

@@ -11,7 +11,7 @@ depends_on: []
 # FXXX — Title
 
 ## 1. Objective & Market Link
-Why this feature exists, which market research gap or Postiz architectural pattern it implements, and what concrete user/operator outcome it unlocks.
+Why this feature exists, which market research gap or core architectural pattern it implements, and what concrete user/operator outcome it unlocks.
 
 ## 2. Explicit Non-Goals
 List everything intentionally deferred out of this spec to keep execution tight and predictable.

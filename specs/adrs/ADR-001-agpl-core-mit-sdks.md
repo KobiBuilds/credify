@@ -11,7 +11,7 @@ date: 2026-11-19
 Credify aims to build an open-source digital credentials platform with a sustainable hosted Cloud business (`KobiBuilds/credify`). Competitive intelligence on Certifier, Accredible, Credly, Sertifier, and Badgr showed that MIT/Apache-2.0 licensing for a full-featured SaaS app allows agencies and rival LMS vendors to rebrand and host the software as a closed-source competitor without contributing back. Conversely, developers embedding verifiers and SDKs into commercial apps require permissive MIT licensing.
 
 ## Decision
-- License all runtime applications and internal shared libraries (`apps/*`, `libraries/*`, `var/*`) under **GNU AGPL-3.0** (matching Postiz).
+- License all runtime applications and internal shared libraries (`apps/*`, `libraries/*`, `var/*`) under **GNU AGPL-3.0**.
 - License all public client packages under `sdks/*` (`@credify/sdk`, `@credify/cli`, `@credify/react-verify`, `@credify/react-certificate`) under **MIT**, each carrying its own `LICENSE` file.
 - Mechanically forbid `sdks/*` from importing `apps/*` or `libraries/server/*` via ESLint `no-restricted-imports` and CI checks.
 

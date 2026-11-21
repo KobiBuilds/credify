@@ -2,7 +2,7 @@
 name: pr-review-and-qa
 description: >-
   Audits completed changes against Credify's CONSTITUTION.md, runs full
-  monorepo verification, and prepares a Postiz-style PR summary with runnable
+  monorepo verification, and prepares a structured PR summary with runnable
   numbered QA steps. Use before finalizing a branch or opening a Pull Request.
 ---
 
