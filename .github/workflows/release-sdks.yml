@@ -31,8 +31,13 @@ jobs:
       - run: pnpm run lint
       - run: pnpm --filter "./sdks/*" run test
       - run: pnpm --filter "./sdks/*" run build
+      - name: Check npm publish credentials
+        id: npm-auth
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: echo "configured=$([ -n "$NPM_TOKEN" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - name: Create Release Pull Request or Publish to npm
-        if: ${{ secrets.NPM_TOKEN != '' }}
+        if: steps.npm-auth.outputs.configured == 'true'
         uses: changesets/action@v2
         with:
           publish: pnpm --filter "./sdks/*" publish --access public
