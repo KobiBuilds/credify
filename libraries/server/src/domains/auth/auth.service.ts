@@ -1,0 +1,572 @@
+import { randomUUID } from "node:crypto";
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  UnauthorizedException,
+} from "@nestjs/common";
+import { UserRepository, type PublicUser } from "../../database/repositories/user.repository.js";
+import { OAuthIdentityRepository } from "../../database/repositories/oauth-identity.repository.js";
+import { RefreshTokenRepository } from "../../database/repositories/refresh-token.repository.js";
+import { PasswordResetTokenRepository } from "../../database/repositories/password-reset-token.repository.js";
+import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
+import { OrgMemberRepository } from "../../database/repositories/org-member.repository.js";
+import { WorkspaceRepository } from "../../database/repositories/workspace.repository.js";
+import { WorkspaceMemberRepository } from "../../database/repositories/workspace-member.repository.js";
+import { AuthProviderManager } from "../../providers/auth/auth-provider.manager.js";
+import type { PublicAuthProviderInfo } from "../../providers/auth/auth-provider.interface.js";
+import { AUTH_MAILER_PORT, type AuthMailerPort } from "../../providers/mail/auth-mailer.port.js";
+import { OrgInvitesService } from "../organizations/org-invites.service.js";
+import { WorkspacesService } from "../workspaces/workspaces.service.js";
+import { RolesService } from "../rbac/roles.service.js";
+import { JwtTokenService } from "./jwt.service.js";
+import {
+  decryptOAuthTx,
+  encryptOAuthTx,
+  generateOpaqueToken,
+  generatePkceVerifier,
+  hashOpaqueToken,
+  normalizeEmail,
+  sanitizeReturnTo,
+} from "./auth.crypto.js";
+import type { RegisterDto } from "../../dtos/auth/register.dto.js";
+import type { LoginDto } from "../../dtos/auth/login.dto.js";
+import type { ForgotPasswordDto } from "../../dtos/auth/forgot-password.dto.js";
+import type { ResetPasswordDto } from "../../dtos/auth/reset-password.dto.js";
+import type { OAuthStartQueryDto } from "../../dtos/auth/oauth-start-query.dto.js";
+
+export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+
+export interface SessionClientMeta {
+  userAgent?: string;
+  ipAddress?: string;
+}
+
+export interface AuthSessionResult {
+  user: PublicUser;
+  accessToken: string;
+  refreshToken: string;
+  organizationId?: string;
+}
+
+export interface AuthMeResponse {
+  user: PublicUser;
+  organizations: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    logoUrl: string | null;
+    role: string;
+    workspaces: Array<{
+      id: string;
+      name: string;
+      slug: string;
+      isDefault: boolean;
+      role: string;
+    }>;
+  }>;
+}
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly userRepository: UserRepository,
+    private readonly oauthIdentityRepository: OAuthIdentityRepository,
+    private readonly refreshTokenRepository: RefreshTokenRepository,
+    private readonly passwordResetTokenRepository: PasswordResetTokenRepository,
+    private readonly organizationRepository: OrganizationRepository,
+    private readonly orgMemberRepository: OrgMemberRepository,
+    private readonly workspaceRepository: WorkspaceRepository,
+    private readonly workspaceMemberRepository: WorkspaceMemberRepository,
+    private readonly authProviderManager: AuthProviderManager,
+    private readonly jwtTokenService: JwtTokenService,
+    private readonly orgInvitesService: OrgInvitesService,
+    private readonly workspacesService: WorkspacesService,
+    private readonly rolesService: RolesService,
+    @Inject(AUTH_MAILER_PORT) private readonly authMailer: AuthMailerPort,
+  ) {}
+
+  getProvidersInfo(): { registrationEnabled: boolean; providers: PublicAuthProviderInfo[] } {
+    return {
+      registrationEnabled: process.env.DISABLE_REGISTRATION?.trim() !== "true",
+      providers: this.authProviderManager.listEnabledProviders(),
+    };
+  }
+
+  async register(dto: RegisterDto, meta: SessionClientMeta = {}): Promise<AuthSessionResult> {
+    const email = normalizeEmail(dto.email);
+
+    if (dto.inviteToken) {
+      await this.orgInvitesService.validatePendingInviteForEmail(dto.inviteToken, email);
+    } else if (this.isRegistrationDisabled()) {
+      const activeUserCount = await this.userRepository.countActiveUsers();
+      if (activeUserCount >= 1) {
+        throw new ForbiddenException(
+          "Registration is disabled. A valid organization invite is required.",
+        );
+      }
+    }
+
+    const existing = await this.userRepository.findAnyByEmailIncludingDeleted(email);
+    if (existing) {
+      throw new ConflictException("An account with this email address already exists.");
+    }
+
+    const passwordHash = await this.authProviderManager
+      .getLocalProvider()
+      .hashPassword(dto.password);
+
+    const user = await this.userRepository.createUser({
+      email,
+      name: dto.name.trim(),
+      passwordHash,
+    });
+
+    let organizationId: string | undefined;
+    if (dto.inviteToken) {
+      const accepted = await this.orgInvitesService.acceptInvite(dto.inviteToken, user);
+      organizationId = accepted.organizationId;
+    }
+
+    const session = await this.issueNewSession(user, meta);
+    return {
+      ...session,
+      ...(organizationId ? { organizationId } : {}),
+    };
+  }
+
+  async login(dto: LoginDto, meta: SessionClientMeta = {}): Promise<AuthSessionResult> {
+    const email = normalizeEmail(dto.email);
+    const credentials = await this.userRepository.findAuthCredentialsByEmail(email);
+
+    if (!credentials || credentials.deletedAt !== null || !credentials.passwordHash) {
+      throw new UnauthorizedException("Invalid email or password.");
+    }
+
+    const valid = await this.authProviderManager
+      .getLocalProvider()
+      .verifyPassword(dto.password, credentials.passwordHash);
+
+    if (!valid) {
+      throw new UnauthorizedException("Invalid email or password.");
+    }
+
+    const publicUser: PublicUser = {
+      id: credentials.id,
+      email: credentials.email,
+      name: credentials.name,
+      avatarUrl: credentials.avatarUrl,
+      emailVerifiedAt: credentials.emailVerifiedAt,
+      createdAt: credentials.createdAt,
+      updatedAt: credentials.updatedAt,
+    };
+
+    return this.issueNewSession(publicUser, meta);
+  }
+
+  async refresh(
+    rawRefreshToken: string | undefined,
+    meta: SessionClientMeta = {},
+  ): Promise<AuthSessionResult> {
+    if (!rawRefreshToken) {
+      throw new UnauthorizedException("Missing refresh token.");
+    }
+
+    const tokenHash = hashOpaqueToken(rawRefreshToken);
+    const stored = await this.refreshTokenRepository.findByTokenHash(tokenHash);
+    if (!stored) {
+      throw new UnauthorizedException("Invalid refresh token.");
+    }
+
+    // Token reuse / replay detection: revoke entire family immediately
+    if (stored.revokedAt !== null || stored.replacedByTokenId !== null) {
+      await this.refreshTokenRepository.revokeFamily(stored.familyId);
+      throw new UnauthorizedException("Refresh token reuse detected. Session family revoked.");
+    }
+
+    if (stored.expiresAt.getTime() <= Date.now()) {
+      await this.refreshTokenRepository.revokeFamily(stored.familyId);
+      throw new UnauthorizedException("Refresh token has expired.");
+    }
+
+    const user = await this.userRepository.findPublicById(stored.userId);
+    if (!user) {
+      await this.refreshTokenRepository.revokeFamily(stored.familyId);
+      throw new UnauthorizedException("User account is no longer active.");
+    }
+
+    const newRawRefreshToken = generateOpaqueToken(32);
+    const newTokenHash = hashOpaqueToken(newRawRefreshToken);
+    const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
+
+    await this.refreshTokenRepository.rotateToken({
+      previousTokenId: stored.id,
+      userId: user.id,
+      familyId: stored.familyId,
+      newTokenHash,
+      expiresAt,
+      userAgent: meta.userAgent ?? null,
+      ipAddress: meta.ipAddress ?? null,
+    });
+
+    const accessToken = await this.jwtTokenService.signAccessToken({
+      id: user.id,
+      email: user.email,
+    });
+
+    return {
+      user,
+      accessToken,
+      refreshToken: newRawRefreshToken,
+    };
+  }
+
+  async logout(rawRefreshToken: string | undefined): Promise<{ loggedOut: true }> {
+    if (rawRefreshToken) {
+      const tokenHash = hashOpaqueToken(rawRefreshToken);
+      const stored = await this.refreshTokenRepository.findByTokenHash(tokenHash);
+      if (stored) {
+        await this.refreshTokenRepository.revokeFamily(stored.familyId);
+      }
+    }
+    return { loggedOut: true };
+  }
+
+  async getMe(userId: string): Promise<AuthMeResponse> {
+    const user = await this.userRepository.findPublicById(userId);
+    if (!user) {
+      throw new UnauthorizedException("Authenticated user not found.");
+    }
+
+    const orgSummaries = await this.organizationRepository.listActiveForUser(userId);
+    const organizations = await Promise.all(
+      orgSummaries.map(async ({ organization, role }) => {
+        const workspaces = await this.workspacesService.listWorkspaces(
+          organization.id,
+          userId,
+          role.key,
+        );
+        return {
+          id: organization.id,
+          name: organization.name,
+          slug: organization.slug,
+          logoUrl: organization.logoUrl,
+          role: role.key,
+          workspaces: workspaces.map((ws) => ({
+            id: ws.id,
+            name: ws.name,
+            slug: ws.slug,
+            isDefault: ws.isDefault,
+            role: ws.role,
+          })),
+        };
+      }),
+    );
+
+    return { user, organizations };
+  }
+
+  async startOAuth(
+    providerId: string,
+    query: OAuthStartQueryDto,
+  ): Promise<{ authorizationUrl: string; encryptedTx: string }> {
+    const provider = this.authProviderManager.getOAuthProvider(providerId);
+    const state = generateOpaqueToken(24);
+    const codeVerifier = generatePkceVerifier();
+    const nonce = generateOpaqueToken(24);
+    const redirectUri = this.buildOAuthCallbackUri(provider.id);
+
+    const authorizationUrl = await provider.createAuthorizationUrl({
+      state,
+      codeVerifier,
+      nonce,
+      redirectUri,
+    });
+
+    const jwtSecret = this.getRequiredJwtSecret();
+    const encryptedTx = encryptOAuthTx(
+      {
+        provider: provider.id,
+        state,
+        codeVerifier,
+        nonce,
+        ...(query.inviteToken ? { inviteToken: query.inviteToken } : {}),
+        returnTo: sanitizeReturnTo(query.returnTo),
+      },
+      jwtSecret,
+    );
+
+    return { authorizationUrl, encryptedTx };
+  }
+
+  async completeOAuthCallback(
+    providerId: string,
+    callbackUrl: URL,
+    encryptedTx: string | undefined,
+    meta: SessionClientMeta = {},
+  ): Promise<AuthSessionResult & { redirectUrl: string }> {
+    const provider = this.authProviderManager.getOAuthProvider(providerId);
+
+    if (!encryptedTx) {
+      throw new UnauthorizedException("Missing OAuth transaction cookie.");
+    }
+
+    let tx;
+    try {
+      tx = decryptOAuthTx(encryptedTx, this.getRequiredJwtSecret());
+    } catch {
+      throw new UnauthorizedException("Invalid or expired OAuth transaction state.");
+    }
+
+    if (tx.provider !== provider.id) {
+      throw new UnauthorizedException("OAuth provider mismatch.");
+    }
+
+    const redirectUri = this.buildOAuthCallbackUri(provider.id);
+    const profile = await provider.exchangeCallback({
+      callbackUrl,
+      expectedState: tx.state,
+      codeVerifier: tx.codeVerifier,
+      expectedNonce: tx.nonce,
+      redirectUri,
+    });
+
+    const normalizedEmail = normalizeEmail(profile.email);
+    let user: PublicUser;
+
+    // 1. Existing OAuthIdentity
+    const existingIdentity = await this.oauthIdentityRepository.findByProviderAccount(
+      profile.provider,
+      profile.providerAccountId,
+    );
+
+    if (existingIdentity) {
+      if (existingIdentity.user.deletedAt !== null) {
+        throw new UnauthorizedException("This user account has been deactivated.");
+      }
+      const { deletedAt: _deletedAt, ...publicUser } = existingIdentity.user;
+      user = publicUser;
+    } else {
+      // 2. Existing User by normalized email
+      const existingUser = await this.userRepository.findAnyByEmailIncludingDeleted(normalizedEmail);
+      if (existingUser) {
+        if (existingUser.deletedAt !== null) {
+          throw new UnauthorizedException("This user account has been deactivated.");
+        }
+        if (profile.emailVerified !== true) {
+          throw new ConflictException(
+            "Cannot automatically link an unverified external email to an existing account.",
+          );
+        }
+
+        await this.oauthIdentityRepository.create({
+          userId: existingUser.id,
+          provider: profile.provider,
+          providerAccountId: profile.providerAccountId,
+          email: normalizedEmail,
+          displayName: profile.name,
+          avatarUrl: profile.avatarUrl ?? null,
+        });
+
+        if (!existingUser.emailVerifiedAt) {
+          user = await this.userRepository.markEmailVerified(existingUser.id, new Date());
+        } else {
+          const { deletedAt: _deletedAt, ...publicUser } = existingUser;
+          user = publicUser;
+        }
+      } else {
+        // 3. New User creation — enforce DISABLE_REGISTRATION matrix without provider-name branches
+        if (tx.inviteToken) {
+          await this.orgInvitesService.validatePendingInviteForEmail(tx.inviteToken, normalizedEmail);
+        } else if (this.isRegistrationDisabled() && !provider.supportsJitProvisioning) {
+          const activeUserCount = await this.userRepository.countActiveUsers();
+          if (activeUserCount >= 1) {
+            throw new ForbiddenException(
+              "Registration is disabled. A valid organization invite is required.",
+            );
+          }
+        }
+
+        user = await this.userRepository.createUser({
+          email: normalizedEmail,
+          name: profile.name.trim() || normalizedEmail.split("@")[0],
+          passwordHash: null,
+          avatarUrl: profile.avatarUrl ?? null,
+          emailVerifiedAt: profile.emailVerified ? new Date() : null,
+        });
+
+        await this.oauthIdentityRepository.create({
+          userId: user.id,
+          provider: profile.provider,
+          providerAccountId: profile.providerAccountId,
+          email: normalizedEmail,
+          displayName: profile.name,
+          avatarUrl: profile.avatarUrl ?? null,
+        });
+      }
+    }
+
+    if (tx.inviteToken) {
+      await this.orgInvitesService.acceptInvite(tx.inviteToken, user);
+    } else if (provider.supportsJitProvisioning) {
+      await this.applyJitOrganizationJoin(user.id);
+    }
+
+    const session = await this.issueNewSession(user, meta);
+    const frontendUrl = (process.env.FRONTEND_URL ?? "http://localhost:3000").replace(/\/+$/, "");
+    const redirectUrl = `${frontendUrl}${sanitizeReturnTo(tx.returnTo)}`;
+
+    return {
+      ...session,
+      redirectUrl,
+    };
+  }
+
+  async forgotPassword(dto: ForgotPasswordDto): Promise<{ accepted: true }> {
+    const email = normalizeEmail(dto.email);
+    const user = await this.userRepository.findPublicByEmail(email);
+
+    if (user) {
+      const rawToken = generateOpaqueToken(32);
+      const tokenHash = hashOpaqueToken(rawToken);
+      const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS);
+
+      await this.passwordResetTokenRepository.create({
+        userId: user.id,
+        tokenHash,
+        expiresAt,
+      });
+
+      const frontendUrl = (process.env.FRONTEND_URL ?? "http://localhost:3000").replace(/\/+$/, "");
+      const resetUrl = `${frontendUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
+
+      await this.authMailer.sendPasswordResetEmail({
+        to: user.email,
+        recipientName: user.name,
+        resetUrl,
+        expiresAt,
+      });
+    }
+
+    return { accepted: true };
+  }
+
+  async resetPassword(dto: ResetPasswordDto): Promise<{ reset: true }> {
+    const tokenHash = hashOpaqueToken(dto.token);
+    const tokenRecord = await this.passwordResetTokenRepository.findByTokenHash(tokenHash);
+
+    if (
+      !tokenRecord ||
+      tokenRecord.usedAt !== null ||
+      tokenRecord.expiresAt.getTime() <= Date.now()
+    ) {
+      throw new BadRequestException("Password reset token is invalid, expired, or already used.");
+    }
+
+    const activeUser = await this.userRepository.findPublicById(tokenRecord.userId);
+    if (!activeUser) {
+      throw new BadRequestException("Password reset token is invalid.");
+    }
+
+    const newPasswordHash = await this.authProviderManager
+      .getLocalProvider()
+      .hashPassword(dto.newPassword);
+
+    await this.passwordResetTokenRepository.consumeAndResetPassword({
+      tokenId: tokenRecord.id,
+      userId: activeUser.id,
+      newPasswordHash,
+    });
+
+    return { reset: true };
+  }
+
+  private async applyJitOrganizationJoin(userId: string): Promise<void> {
+    const configuredSlug = process.env.GENERIC_OIDC_DEFAULT_ORG_SLUG?.trim();
+    if (configuredSlug === "none") {
+      return;
+    }
+
+    const targetOrg = configuredSlug
+      ? await this.organizationRepository.findActiveBySlug(configuredSlug)
+      : await this.organizationRepository.findSoleActive();
+
+    if (!targetOrg) {
+      return;
+    }
+
+    const existingMembership = await this.orgMemberRepository.findMembership(targetOrg.id, userId);
+    if (existingMembership) {
+      return;
+    }
+
+    const configuredRole = process.env.GENERIC_OIDC_DEFAULT_ROLE?.trim();
+    const roleKey = configuredRole === "VIEWER" ? "VIEWER" : "MEMBER";
+    const role = await this.rolesService.getRequiredRoleByKey(roleKey);
+
+    await this.orgMemberRepository.create({
+      organizationId: targetOrg.id,
+      userId,
+      roleId: role.id,
+    });
+
+    const defaultWorkspace = await this.workspaceRepository.findDefaultInOrg(targetOrg.id);
+    if (defaultWorkspace) {
+      await this.workspaceMemberRepository.upsertMember({
+        workspaceId: defaultWorkspace.id,
+        userId,
+        roleId: null,
+      });
+    }
+  }
+
+  private async issueNewSession(
+    user: PublicUser,
+    meta: SessionClientMeta,
+  ): Promise<AuthSessionResult> {
+    const rawRefreshToken = generateOpaqueToken(32);
+    const tokenHash = hashOpaqueToken(rawRefreshToken);
+    const familyId = randomUUID();
+    const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
+
+    await this.refreshTokenRepository.create({
+      userId: user.id,
+      familyId,
+      tokenHash,
+      expiresAt,
+      userAgent: meta.userAgent ?? null,
+      ipAddress: meta.ipAddress ?? null,
+    });
+
+    const accessToken = await this.jwtTokenService.signAccessToken({
+      id: user.id,
+      email: user.email,
+    });
+
+    return {
+      user,
+      accessToken,
+      refreshToken: rawRefreshToken,
+    };
+  }
+
+  private isRegistrationDisabled(): boolean {
+    return process.env.DISABLE_REGISTRATION?.trim() === "true";
+  }
+
+  private buildOAuthCallbackUri(providerId: string): string {
+    const apiBase = (process.env.API_BASE_URL ?? "http://localhost:4000/api").replace(/\/+$/, "");
+    return `${apiBase}/auth/oauth/${providerId}/callback`;
+  }
+
+  private getRequiredJwtSecret(): string {
+    const secret = process.env.JWT_SECRET?.trim();
+    if (!secret) {
+      throw new Error("JWT_SECRET must be configured.");
+    }
+    return secret;
+  }
+}

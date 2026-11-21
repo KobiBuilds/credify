@@ -1,0 +1,161 @@
+import { Injectable } from "@nestjs/common";
+import { PrismaService } from "../prisma.service.js";
+import { ROLE_PUBLIC_SELECT, type RoleRecord } from "./role.repository.js";
+
+export const ORGANIZATION_PUBLIC_SELECT = {
+  id: true,
+  name: true,
+  slug: true,
+  logoUrl: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+export interface OrganizationRecord {
+  id: string;
+  name: string;
+  slug: string;
+  logoUrl: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface UserOrganizationSummary {
+  organization: OrganizationRecord;
+  role: RoleRecord;
+}
+
+@Injectable()
+export class OrganizationRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async countActive(): Promise<number> {
+    return this.prisma.organization.count({
+      where: { deletedAt: null },
+    });
+  }
+
+  async findActiveById(id: string): Promise<OrganizationRecord | null> {
+    return this.prisma.organization.findFirst({
+      where: { id, deletedAt: null },
+      select: ORGANIZATION_PUBLIC_SELECT,
+    });
+  }
+
+  async findActiveBySlug(slug: string): Promise<OrganizationRecord | null> {
+    return this.prisma.organization.findFirst({
+      where: { slug, deletedAt: null },
+      select: ORGANIZATION_PUBLIC_SELECT,
+    });
+  }
+
+  async findAnyBySlug(slug: string): Promise<{ id: string } | null> {
+    return this.prisma.organization.findUnique({
+      where: { slug },
+      select: { id: true },
+    });
+  }
+
+  async findSoleActive(): Promise<OrganizationRecord | null> {
+    const orgs = await this.prisma.organization.findMany({
+      where: { deletedAt: null },
+      select: ORGANIZATION_PUBLIC_SELECT,
+      take: 2,
+    });
+    return orgs.length === 1 ? orgs[0] : null;
+  }
+
+  async listActiveForUser(userId: string): Promise<UserOrganizationSummary[]> {
+    const memberships = await this.prisma.orgMember.findMany({
+      where: {
+        userId,
+        organization: { deletedAt: null },
+      },
+      select: {
+        organization: { select: ORGANIZATION_PUBLIC_SELECT },
+        role: { select: ROLE_PUBLIC_SELECT },
+      },
+      orderBy: { createdAt: "asc" },
+    });
+
+    return memberships.map((m) => ({
+      organization: m.organization,
+      role: m.role,
+    }));
+  }
+
+  async createWithDefaultWorkspaceAndOwner(input: {
+    name: string;
+    slug: string;
+    logoUrl?: string | null;
+    ownerUserId: string;
+    ownerRoleId: string;
+  }): Promise<{
+    organization: OrganizationRecord;
+    defaultWorkspace: { id: string; name: string; slug: string; isDefault: boolean };
+  }> {
+    return this.prisma.$transaction(async (tx) => {
+      const organization = await tx.organization.create({
+        data: {
+          name: input.name,
+          slug: input.slug,
+          logoUrl: input.logoUrl ?? null,
+        },
+        select: ORGANIZATION_PUBLIC_SELECT,
+      });
+
+      const defaultWorkspace = await tx.workspace.create({
+        data: {
+          organizationId: organization.id,
+          name: "Default",
+          slug: "default",
+          isDefault: true,
+        },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          isDefault: true,
+        },
+      });
+
+      await tx.orgMember.create({
+        data: {
+          organizationId: organization.id,
+          userId: input.ownerUserId,
+          roleId: input.ownerRoleId,
+        },
+        select: { id: true },
+      });
+
+      return { organization, defaultWorkspace };
+    });
+  }
+
+  async updateActive(
+    organizationId: string,
+    data: { name?: string; slug?: string; logoUrl?: string | null },
+  ): Promise<OrganizationRecord> {
+    return this.prisma.organization.update({
+      where: { id: organizationId },
+      data,
+      select: ORGANIZATION_PUBLIC_SELECT,
+    });
+  }
+
+  async softDeleteWithWorkspaces(organizationId: string): Promise<void> {
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.workspace.updateMany({
+        where: { organizationId, deletedAt: null },
+        data: { deletedAt: now },
+      });
+
+      await tx.organization.update({
+        where: { id: organizationId },
+        data: { deletedAt: now },
+        select: { id: true },
+      });
+    });
+  }
+}
