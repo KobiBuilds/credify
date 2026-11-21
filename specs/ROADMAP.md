@@ -7,7 +7,7 @@
 | Spec | Title | Wedge | License Zone | Depends On | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [F001](./features/F001-monorepo-ci-and-config-checker.md) | Monorepo (`pnpm 12`, Turbo, Pure ESM, Vitest), Dual License, CI/CD & `ConfigurationChecker` | Core | `AGPL-3.0` + `MIT` | — | `verified` |
-| [F002](./features/F002-tenancy-auth-oidc-and-rbac.md) | Tenancy (`Organization`, `Workspace`, `Role`), Pure-ESM Auth (`scrypt`/`jose`/`openid-client`) & `DISABLE_REGISTRATION` | Core / W2 | `AGPL-3.0` | `F001` | `draft` |
+| [F002](./features/F002-tenancy-auth-oidc-and-rbac.md) | Tenancy (`Organization`, `Workspace`, `Role`), Pure-ESM Auth (`scrypt`/`jose`/`openid-client`) & `DISABLE_REGISTRATION` | Core / W2 | `AGPL-3.0` | `F001` | `approved` |
 | [F003](./features/F003-pluggable-infra-and-selfhost-mode.md) | Pluggable `EncryptionService`, `StorageService`, `EmailService`, & Zero-Gate Self-Host `BillingService` | Core / W1 | `AGPL-3.0` | `F002` | `draft` |
 | [F004](./features/F004-temporal-orchestrator-and-frontend-shell.md) | Dedicated `apps/orchestrator` (Temporal DI Workers, PG 18, No ES) & `apps/frontend` Shell (`Tailwind v4`, `SWR`, `VariableContext`) | Core | `AGPL-3.0` | `F003` | `draft` |
 

@@ -22,13 +22,13 @@ Provide Credify's pluggable infrastructure spine (`EncryptionService`, `StorageS
 - Active Hosted Credential metering rollup jobs (`F018`).
 
 ## 3. Data Model & Migrations
-- `Organization`: `stripeCustomerId`, `stripeSubscriptionId`, `planTier` (`FREE` | `STARTER` | `GROWTH` | `SCALE`), `extraCredits`, `billingPeriodStart`, `billingPeriodEnd`.
+- `Organization` (extends `F002` model with billing fields): `stripeCustomerId`, `stripeSubscriptionId`, `planTier` (`FREE` | `STARTER` | `GROWTH` | `SCALE`, default `FREE`), `extraCredits` (default `0`), `billingPeriodStart`, `billingPeriodEnd`.
 - `BillingWebhookEvent`: idempotency log (`stripeEventId @unique`, `type`, `status`, `errorMessage`).
 
 ## 4. Interfaces, Contracts & Endpoints
 - `EncryptionService`: `enc:v1:<keyId>:<base64>` envelope format (`local` 32-byte key | `aws-kms`), `ENCRYPTION_READ_ONLY` migration mode, fail-fast `onModuleInit()` check.
 - `StorageService`: `upload()`, `get()`, `exists()`, `delete()`, `getUrl()`; local driver resolves `path.resolve(root, key)` and verifies `resolved.startsWith(root + path.sep)`.
-- `EmailService`: `console | nodemailer | resend | ses`.
+- `EmailService`: `console | nodemailer | resend | ses` — wires into `F002`'s `AUTH_MAILER_PORT` DI token to replace `ConsoleAuthMailer` for password reset and organization invite emails.
 - `BillingService` + `PlanGateGuard` + `@RequiresPlanLimit(key, countSelector?)`:
   - Returns unlimited pass-through whenever `BILLING_ENABLED !== "true"`.
   - Evaluates `currentUsage + requestedDelta <= effectiveLimit` (fixing batch bypass).
