@@ -11,8 +11,10 @@ import {
 import cookieParser from "cookie-parser";
 import request from "supertest";
 import {
+  BillingService,
   JwtTokenService,
   OrganizationsService,
+  PlanLimitExceededException,
   SYSTEM_ROLES,
   UserRepository,
   WorkspacesService,
@@ -21,6 +23,7 @@ import { WorkspacesController } from "./workspaces.controller.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { OrgRolesGuard } from "../../common/guards/org-roles.guard.js";
+import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
 
@@ -55,6 +58,10 @@ describe("WorkspacesController (Workspace Headers, Isolation & RBAC)", () => {
     removeWorkspaceMember: ReturnType<typeof vi.fn>;
   };
   let userRepoMock: { findPublicById: ReturnType<typeof vi.fn> };
+  let billingServiceMock: {
+    isBillingEnabled: ReturnType<typeof vi.fn>;
+    assertPlanLimit: ReturnType<typeof vi.fn>;
+  };
 
   const makeOrgCtx = (roleKey: keyof typeof SYSTEM_ROLES) => ({
     organization: { id: orgId, name: "Acme", slug: "acme", logoUrl: null, createdAt: now, updatedAt: now },
@@ -86,6 +93,10 @@ describe("WorkspacesController (Workspace Headers, Isolation & RBAC)", () => {
       removeWorkspaceMember: vi.fn(),
     };
     userRepoMock = { findPublicById: vi.fn().mockResolvedValue(user) };
+    billingServiceMock = {
+      isBillingEnabled: vi.fn().mockReturnValue(false),
+      assertPlanLimit: vi.fn().mockResolvedValue(undefined),
+    };
 
     const moduleRef = await Test.createTestingModule({
       controllers: [WorkspacesController],
@@ -93,10 +104,12 @@ describe("WorkspacesController (Workspace Headers, Isolation & RBAC)", () => {
         JwtAuthGuard,
         OrgContextGuard,
         OrgRolesGuard,
+        PlanGateGuard,
         WorkspaceContextGuard,
         WorkspaceRolesGuard,
         { provide: OrganizationsService, useValue: orgsServiceMock },
         { provide: WorkspacesService, useValue: workspacesServiceMock },
+        { provide: BillingService, useValue: billingServiceMock },
         { provide: JwtTokenService, useValue: jwtService },
         { provide: UserRepository, useValue: userRepoMock },
       ],
@@ -184,5 +197,26 @@ describe("WorkspacesController (Workspace Headers, Isolation & RBAC)", () => {
       .set("x-credify-org", orgId)
       .set("x-credify-workspace", wsId)
       .expect(400);
+  });
+
+  it("enforces PlanGateGuard on POST /api/workspaces and returns 402 when workspace limit is exceeded", async () => {
+    orgsServiceMock.getOrganizationContext.mockResolvedValueOnce(makeOrgCtx("OWNER"));
+    billingServiceMock.isBillingEnabled.mockReturnValueOnce(true);
+    billingServiceMock.assertPlanLimit.mockRejectedValueOnce(
+      new PlanLimitExceededException({
+        metric: "workspaces",
+        planTier: "FREE",
+        currentUsage: 2,
+        requestedDelta: 1,
+        effectiveLimit: 2,
+      }),
+    );
+
+    await request(app.getHttpServer())
+      .post("/api/workspaces")
+      .set("Authorization", `Bearer ${authToken}`)
+      .set("x-credify-org", orgId)
+      .send({ name: "Third", slug: "third" })
+      .expect(402);
   });
 });

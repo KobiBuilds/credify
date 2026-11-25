@@ -81,6 +81,12 @@ describe("AuthService", () => {
   let rolesService: {
     getRequiredRoleByKey: ReturnType<typeof vi.fn>;
   };
+  let billingService: {
+    assertMemberQuotaTx: ReturnType<typeof vi.fn>;
+  };
+  let prismaMock: {
+    $transaction: ReturnType<typeof vi.fn>;
+  };
   let mailer: AuthMailerPort;
   let localProvider: LocalScryptProvider;
   let jwtService: JwtTokenService;
@@ -160,6 +166,12 @@ describe("AuthService", () => {
       sendPasswordResetEmail: vi.fn().mockResolvedValue(undefined),
       sendOrgInviteEmail: vi.fn().mockResolvedValue(undefined),
     };
+    prismaMock = {
+      $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})),
+    };
+    billingService = {
+      assertMemberQuotaTx: vi.fn().mockResolvedValue(undefined),
+    };
 
     localProvider = new LocalScryptProvider();
     jwtService = new JwtTokenService();
@@ -200,6 +212,7 @@ describe("AuthService", () => {
     );
 
     service = new AuthService(
+      prismaMock as never,
       userRepo as never,
       oauthIdentityRepo as never,
       refreshTokenRepo as never,
@@ -213,6 +226,7 @@ describe("AuthService", () => {
       orgInvitesService as never,
       workspacesService as never,
       rolesService as never,
+      billingService as never,
       mailer,
     );
   });
@@ -391,16 +405,26 @@ describe("AuthService", () => {
     );
 
     expect(oidcResult.redirectUrl).toBe("http://localhost:3000/dashboard");
-    expect(orgMemberRepo.create).toHaveBeenCalledWith({
-      organizationId: "org-sole",
-      userId: "user-jit",
-      roleId: "role-VIEWER",
-    });
-    expect(workspaceMemberRepo.upsertMember).toHaveBeenCalledWith({
-      workspaceId: "ws-default",
-      userId: "user-jit",
-      roleId: null,
-    });
+    expect(orgMemberRepo.create).toHaveBeenCalledWith(
+      {
+        organizationId: "org-sole",
+        userId: "user-jit",
+        roleId: "role-VIEWER",
+      },
+      expect.any(Object),
+    );
+    expect(workspaceMemberRepo.upsertMember).toHaveBeenCalledWith(
+      {
+        workspaceId: "ws-default",
+        userId: "user-jit",
+        roleId: null,
+      },
+      expect.any(Object),
+    );
+    expect(billingService.assertMemberQuotaTx).toHaveBeenCalledWith(
+      expect.any(Object),
+      "org-sole",
+    );
   });
 
   it("refuses to auto-link unverified external email collisions with 409 Conflict (AC-3)", async () => {

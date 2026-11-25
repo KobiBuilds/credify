@@ -108,21 +108,66 @@ model PasswordResetToken {
   @@map("password_reset_tokens")
 }
 
-model Organization {
-  id        String    @id @default(uuid())
-  name      String
-  slug      String    @unique
-  logoUrl   String?   @map("logo_url")
-  deletedAt DateTime? @map("deleted_at")
-  createdAt DateTime  @default(now()) @map("created_at")
-  updatedAt DateTime  @updatedAt @map("updated_at")
+enum PlanTier {
+  FREE
+  STARTER
+  GROWTH
+  SCALE
 
-  members    OrgMember[]
-  workspaces Workspace[]
-  invites    OrgInvite[]
+  @@map("plan_tier")
+}
+
+enum BillingWebhookStatus {
+  PROCESSING
+  PROCESSED
+  IGNORED
+  FAILED
+
+  @@map("billing_webhook_status")
+}
+
+model Organization {
+  id                      String    @id @default(uuid())
+  name                    String
+  slug                    String    @unique
+  logoUrl                 String?   @map("logo_url")
+  planTier                PlanTier  @default(FREE) @map("plan_tier")
+  stripeCustomerId        String?   @unique @map("stripe_customer_id")
+  stripeSubscriptionId    String?   @unique @map("stripe_subscription_id")
+  extraCredits            Int       @default(0) @map("extra_credits")
+  periodCredentialsIssued Int       @default(0) @map("period_credentials_issued")
+  activeTemplatesCount    Int       @default(0) @map("active_templates_count")
+  billingPeriodStart      DateTime? @map("billing_period_start")
+  billingPeriodEnd        DateTime? @map("billing_period_end")
+  deletedAt               DateTime? @map("deleted_at")
+  createdAt               DateTime  @default(now()) @map("created_at")
+  updatedAt               DateTime  @updatedAt @map("updated_at")
+
+  members              OrgMember[]
+  workspaces           Workspace[]
+  invites              OrgInvite[]
+  billingWebhookEvents BillingWebhookEvent[]
 
   @@index([deletedAt])
   @@map("organizations")
+}
+
+model BillingWebhookEvent {
+  id             String               @id @default(uuid())
+  stripeEventId  String               @unique @map("stripe_event_id")
+  type           String
+  organizationId String?              @map("organization_id")
+  status         BillingWebhookStatus
+  errorMessage   String?              @map("error_message")
+  processedAt    DateTime?            @map("processed_at")
+  createdAt      DateTime             @default(now()) @map("created_at")
+  updatedAt      DateTime             @updatedAt @map("updated_at")
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([status, createdAt])
+  @@map("billing_webhook_events")
 }
 
 model OrgMember {

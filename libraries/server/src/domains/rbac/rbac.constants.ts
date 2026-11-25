@@ -7,6 +7,8 @@ export type Permission =
   | "org:members:read"
   | "org:members:manage"
   | "org:invites:manage"
+  | "org:billing:read"
+  | "org:billing:manage"
   | "workspace:create"
   | "workspace:read"
   | "workspace:update"
@@ -40,6 +42,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "org:members:read",
       "org:members:manage",
       "org:invites:manage",
+      "org:billing:read",
+      "org:billing:manage",
       "workspace:create",
       "workspace:read",
       "workspace:update",
@@ -59,6 +63,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "org:members:read",
       "org:members:manage",
       "org:invites:manage",
+      "org:billing:read",
+      "org:billing:manage",
       "workspace:create",
       "workspace:read",
       "workspace:update",

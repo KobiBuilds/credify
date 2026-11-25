@@ -1,0 +1,152 @@
+import { randomUUID } from "node:crypto";
+import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
+import { Injectable } from "@nestjs/common";
+import type {
+  EmailDeliveryResult,
+  EmailProvider,
+  ResolvedEmailMessage,
+} from "./email-provider.interface.js";
+
+export interface SesV2ClientLike {
+  send(command: SendEmailCommand): Promise<{ MessageId?: string }>;
+}
+
+@Injectable()
+export class AwsSesV2DkimProvider implements EmailProvider {
+  readonly id = "ses" as const;
+  private customClient: SesV2ClientLike | null = null;
+  private cachedRegion: string | null = null;
+  private cachedClient: SESv2Client | null = null;
+
+  setClientForTesting(client: SesV2ClientLike | null): void {
+    this.customClient = client;
+  }
+
+  async send(message: ResolvedEmailMessage): Promise<EmailDeliveryResult> {
+    const client = this.resolveClient();
+    const hasAttachments = Boolean(message.attachments && message.attachments.length > 0);
+    const hasHeaders = Boolean(message.headers && Object.keys(message.headers).length > 0);
+    const fromHeader = `${message.fromName} <${message.fromAddress}>`;
+
+    let command: SendEmailCommand;
+    if (!hasAttachments && !hasHeaders) {
+      command = new SendEmailCommand({
+        FromEmailAddress: fromHeader,
+        Destination: {
+          ToAddresses: message.to,
+        },
+        ...(message.replyTo ? { ReplyToAddresses: [message.replyTo] } : {}),
+        Content: {
+          Simple: {
+            Subject: { Data: message.subject, Charset: "UTF-8" },
+            Body: {
+              Html: { Data: message.html, Charset: "UTF-8" },
+              Text: { Data: message.text, Charset: "UTF-8" },
+            },
+          },
+        },
+      });
+    } else {
+      const rawMime = this.buildRawMimeMessage(message, fromHeader);
+      command = new SendEmailCommand({
+        FromEmailAddress: message.fromAddress,
+        Destination: {
+          ToAddresses: message.to,
+        },
+        Content: {
+          Raw: {
+            Data: rawMime,
+          },
+        },
+      });
+    }
+
+    const result = await client.send(command);
+    return {
+      provider: this.id,
+      messageId: result.MessageId || `ses-${Date.now()}`,
+    };
+  }
+
+  private buildRawMimeMessage(message: ResolvedEmailMessage, fromHeader: string): Buffer {
+    const mixedBoundary = `----credify_mixed_${randomUUID().replace(/-/g, "")}`;
+    const altBoundary = `----credify_alt_${randomUUID().replace(/-/g, "")}`;
+
+    const lines: string[] = [
+      `From: ${fromHeader}`,
+      `To: ${message.to.join(", ")}`,
+      `Subject: ${message.subject}`,
+      ...(message.replyTo ? [`Reply-To: ${message.replyTo}`] : []),
+      "MIME-Version: 1.0",
+    ];
+
+    if (message.headers) {
+      for (const [headerName, headerVal] of Object.entries(message.headers)) {
+        lines.push(`${headerName}: ${headerVal}`);
+      }
+    }
+
+    const hasAttachments = Boolean(message.attachments && message.attachments.length > 0);
+    if (hasAttachments) {
+      lines.push(`Content-Type: multipart/mixed; boundary="${mixedBoundary}"`, "");
+      lines.push(`--${mixedBoundary}`);
+      lines.push(`Content-Type: multipart/alternative; boundary="${altBoundary}"`, "");
+    } else {
+      lines.push(`Content-Type: multipart/alternative; boundary="${altBoundary}"`, "");
+    }
+
+    lines.push(
+      `--${altBoundary}`,
+      'Content-Type: text/plain; charset="UTF-8"',
+      "Content-Transfer-Encoding: base64",
+      "",
+      this.wrapBase64(Buffer.from(message.text, "utf8").toString("base64")),
+      `--${altBoundary}`,
+      'Content-Type: text/html; charset="UTF-8"',
+      "Content-Transfer-Encoding: base64",
+      "",
+      this.wrapBase64(Buffer.from(message.html, "utf8").toString("base64")),
+      `--${altBoundary}--`,
+    );
+
+    if (hasAttachments && message.attachments) {
+      for (const att of message.attachments) {
+        const safeFilename = att.filename.replace(/[\r\n"]/g, "");
+        const buf = Buffer.isBuffer(att.content) ? att.content : Buffer.from(att.content);
+        lines.push(
+          `--${mixedBoundary}`,
+          `Content-Type: ${att.contentType}; name="${safeFilename}"`,
+          "Content-Transfer-Encoding: base64",
+          `Content-Disposition: attachment; filename="${safeFilename}"`,
+          "",
+          this.wrapBase64(buf.toString("base64")),
+        );
+      }
+      lines.push(`--${mixedBoundary}--`);
+    }
+
+    return Buffer.from(lines.join("\r\n"), "utf8");
+  }
+
+  private wrapBase64(b64: string): string {
+    return b64.replace(/(.{76})/g, "$1\r\n");
+  }
+
+  private resolveClient(): SesV2ClientLike {
+    const region = process.env.AWS_SES_REGION?.trim() || process.env.AWS_REGION?.trim();
+    if (!region) {
+      throw new Error("AWS_SES_REGION or AWS_REGION is required when EMAIL_PROVIDER=ses.");
+    }
+
+    if (this.customClient) {
+      return this.customClient;
+    }
+
+    if (!this.cachedClient || this.cachedRegion !== region) {
+      this.cachedClient = new SESv2Client({ region });
+      this.cachedRegion = region;
+    }
+
+    return this.cachedClient;
+  }
+}

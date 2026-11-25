@@ -54,11 +54,23 @@ describe("OrganizationsService & OrgInvitesService", () => {
   };
   let mailer: AuthMailerPort;
   let rolesService: RolesService;
+  let billingService: {
+    assertMemberQuotaTx: ReturnType<typeof vi.fn>;
+  };
+  let prismaMock: {
+    $transaction: ReturnType<typeof vi.fn>;
+  };
   let orgsService: OrganizationsService;
   let invitesService: OrgInvitesService;
 
   beforeEach(() => {
     process.env = { ...originalEnv, DISABLE_REGISTRATION: "false", FRONTEND_URL: "http://localhost:3000" };
+    prismaMock = {
+      $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})),
+    };
+    billingService = {
+      assertMemberQuotaTx: vi.fn().mockResolvedValue(undefined),
+    };
 
     roleRepo = {
       upsertSystemRole: vi.fn(),
@@ -112,11 +124,13 @@ describe("OrganizationsService & OrgInvitesService", () => {
     rolesService = new RolesService(roleRepo as never);
     orgsService = new OrganizationsService(orgRepo as never, orgMemberRepo as never, rolesService);
     invitesService = new OrgInvitesService(
+      prismaMock as never,
       orgInviteRepo as never,
       orgRepo as never,
       workspaceRepo as never,
       userRepo as never,
       rolesService,
+      billingService as never,
       mailer,
     );
   });

@@ -36,9 +36,21 @@ describe("WorkspacesService", () => {
     listByOrganization: ReturnType<typeof vi.fn>;
   };
   let rolesService: RolesService;
+  let billingService: {
+    assertWorkspaceCreationQuotaTx: ReturnType<typeof vi.fn>;
+  };
+  let prismaMock: {
+    $transaction: ReturnType<typeof vi.fn>;
+  };
   let service: WorkspacesService;
 
   beforeEach(() => {
+    prismaMock = {
+      $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})),
+    };
+    billingService = {
+      assertWorkspaceCreationQuotaTx: vi.fn().mockResolvedValue(undefined),
+    };
     workspaceRepo = {
       listVisibleForUser: vi.fn(),
       findActiveByIdInOrg: vi.fn(),
@@ -72,10 +84,12 @@ describe("WorkspacesService", () => {
 
     rolesService = new RolesService(roleRepo as never);
     service = new WorkspacesService(
+      prismaMock as never,
       workspaceRepo as never,
       workspaceMemberRepo as never,
       orgMemberRepo as never,
       rolesService,
+      billingService as never,
     );
   });
 

@@ -6,9 +6,11 @@ import { ForbiddenException, INestApplication, ValidationPipe } from "@nestjs/co
 import cookieParser from "cookie-parser";
 import request from "supertest";
 import {
+  BillingService,
   JwtTokenService,
-  OrgInvitesService,
   OrganizationsService,
+  OrgInvitesService,
+  PlanLimitExceededException,
   RateLimiterService,
   SYSTEM_ROLES,
   UserRepository,
@@ -18,6 +20,7 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { OrgRolesGuard } from "../../common/guards/org-roles.guard.js";
 import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
+import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 
 describe("OrganizationsController (Tenant Headers & RBAC)", () => {
   const jwtSecret = randomBytes(32).toString("hex");
@@ -56,12 +59,20 @@ describe("OrganizationsController (Tenant Headers & RBAC)", () => {
     acceptInvite: ReturnType<typeof vi.fn>;
   };
   let userRepoMock: { findPublicById: ReturnType<typeof vi.fn> };
+  let billingServiceMock: {
+    isBillingEnabled: ReturnType<typeof vi.fn>;
+    assertPlanLimit: ReturnType<typeof vi.fn>;
+  };
 
   beforeAll(async () => {
     process.env.JWT_SECRET = jwtSecret;
     jwtService = new JwtTokenService();
     rateLimiter = new RateLimiterService();
     authToken = await jwtService.signAccessToken({ id: user.id, email: user.email });
+    billingServiceMock = {
+      isBillingEnabled: vi.fn().mockReturnValue(false),
+      assertPlanLimit: vi.fn().mockResolvedValue(undefined),
+    };
 
     orgsServiceMock = {
       listUserOrganizations: vi.fn(),
@@ -89,8 +100,10 @@ describe("OrganizationsController (Tenant Headers & RBAC)", () => {
         OrgContextGuard,
         OrgRolesGuard,
         AuthRateLimitGuard,
+        PlanGateGuard,
         { provide: OrganizationsService, useValue: orgsServiceMock },
         { provide: OrgInvitesService, useValue: invitesServiceMock },
+        { provide: BillingService, useValue: billingServiceMock },
         { provide: JwtTokenService, useValue: jwtService },
         { provide: UserRepository, useValue: userRepoMock },
         { provide: RateLimiterService, useValue: rateLimiter },
@@ -217,5 +230,40 @@ describe("OrganizationsController (Tenant Headers & RBAC)", () => {
       .expect(200);
 
     expect(acceptRes.body).toEqual({ organizationId: orgId, roleKey: "MEMBER" });
+  });
+
+  it("enforces PlanGateGuard on POST /api/orgs/current/invites and returns 402 when member limit is reached", async () => {
+    orgsServiceMock.getOrganizationContext.mockResolvedValueOnce({
+      organization: { id: orgId, name: "Acme", slug: "acme", logoUrl: null, createdAt: now, updatedAt: now },
+      role: {
+        id: "role-OWNER",
+        key: "OWNER",
+        displayName: SYSTEM_ROLES.OWNER.displayName,
+        description: null,
+        permissions: [...SYSTEM_ROLES.OWNER.permissions],
+        isSystem: true,
+      },
+      permissions: [...SYSTEM_ROLES.OWNER.permissions],
+    });
+    billingServiceMock.isBillingEnabled.mockReturnValueOnce(true);
+    billingServiceMock.assertPlanLimit.mockRejectedValueOnce(
+      new PlanLimitExceededException({
+        metric: "members",
+        planTier: "FREE",
+        currentUsage: 5,
+        requestedDelta: 1,
+        effectiveLimit: 5,
+      }),
+    );
+
+    const res = await request(app.getHttpServer())
+      .post("/api/orgs/current/invites")
+      .set("Authorization", `Bearer ${authToken}`)
+      .set("x-credify-org", orgId)
+      .send({ email: "sixth@example.com", roleKey: "MEMBER" })
+      .expect(402);
+
+    expect(res.body.code).toBe("PLAN_LIMIT_EXCEEDED");
+    expect(res.body.metric).toBe("members");
   });
 });

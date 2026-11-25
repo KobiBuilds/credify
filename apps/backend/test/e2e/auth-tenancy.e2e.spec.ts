@@ -120,6 +120,9 @@ describe("F002 Tenancy, Auth & RBAC Live E2E (AppModule + PostgreSQL 18.7 + Redi
     if (!process.env.JWT_SECRET || process.env.JWT_SECRET.trim().length < 32) {
       process.env.JWT_SECRET = randomBytes(32).toString("hex");
     }
+    if (!process.env.ENCRYPTION_LOCAL_KEY || process.env.ENCRYPTION_LOCAL_KEY.trim().length !== 64) {
+      process.env.ENCRYPTION_LOCAL_KEY = randomBytes(32).toString("hex");
+    }
     process.env.FRONTEND_URL ??= "http://localhost:3000";
     process.env.API_BASE_URL ??= "http://localhost:4000/api";
     process.env.DISABLE_REGISTRATION = "false";

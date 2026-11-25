@@ -96,6 +96,8 @@ jobs:
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run db:generate
+      - name: Generate ephemeral CI encryption key
+        run: echo "ENCRYPTION_LOCAL_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - name: Run database schema check / migrations & seed
         run: |
           if [ -d "libraries/server/src/database/prisma/migrations" ] && [ "$(ls -A libraries/server/src/database/prisma/migrations 2>/dev/null)" ]; then

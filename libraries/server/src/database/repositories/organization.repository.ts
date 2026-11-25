@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma.service.js";
+import type { PlanTierKey } from "../../providers/billing/billing-provider.interface.js";
 import { ROLE_PUBLIC_SELECT, type RoleRecord } from "./role.repository.js";
 
 export const ORGANIZATION_PUBLIC_SELECT = {
@@ -11,6 +12,19 @@ export const ORGANIZATION_PUBLIC_SELECT = {
   updatedAt: true,
 } as const;
 
+export const ORGANIZATION_BILLING_SELECT = {
+  id: true,
+  name: true,
+  planTier: true,
+  extraCredits: true,
+  periodCredentialsIssued: true,
+  activeTemplatesCount: true,
+  billingPeriodStart: true,
+  billingPeriodEnd: true,
+  stripeCustomerId: true,
+  stripeSubscriptionId: true,
+} as const;
+
 export interface OrganizationRecord {
   id: string;
   name: string;
@@ -18,6 +32,19 @@ export interface OrganizationRecord {
   logoUrl: string | null;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface OrganizationBillingRecord {
+  id: string;
+  name: string;
+  planTier: PlanTierKey;
+  extraCredits: number;
+  periodCredentialsIssued: number;
+  activeTemplatesCount: number;
+  billingPeriodStart: Date | null;
+  billingPeriodEnd: Date | null;
+  stripeCustomerId: string | null;
+  stripeSubscriptionId: string | null;
 }
 
 export interface UserOrganizationSummary {
@@ -39,6 +66,31 @@ export class OrganizationRepository {
     return this.prisma.organization.findFirst({
       where: { id, deletedAt: null },
       select: ORGANIZATION_PUBLIC_SELECT,
+    });
+  }
+
+  async findBillingById(id: string): Promise<OrganizationBillingRecord | null> {
+    return this.prisma.organization.findFirst({
+      where: { id, deletedAt: null },
+      select: ORGANIZATION_BILLING_SELECT,
+    });
+  }
+
+  async findBillingByStripeCustomerId(
+    stripeCustomerId: string,
+  ): Promise<OrganizationBillingRecord | null> {
+    return this.prisma.organization.findFirst({
+      where: { stripeCustomerId, deletedAt: null },
+      select: ORGANIZATION_BILLING_SELECT,
+    });
+  }
+
+  async findBillingByStripeSubscriptionId(
+    stripeSubscriptionId: string,
+  ): Promise<OrganizationBillingRecord | null> {
+    return this.prisma.organization.findFirst({
+      where: { stripeSubscriptionId, deletedAt: null },
+      select: ORGANIZATION_BILLING_SELECT,
     });
   }
 

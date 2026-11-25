@@ -6,6 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { PrismaService } from "../../database/prisma.service.js";
 import {
   OrgInviteRepository,
   type OrgInviteWithOrganization,
@@ -15,6 +16,7 @@ import { OrganizationRepository } from "../../database/repositories/organization
 import { WorkspaceRepository } from "../../database/repositories/workspace.repository.js";
 import { UserRepository, type PublicUser } from "../../database/repositories/user.repository.js";
 import { AUTH_MAILER_PORT, type AuthMailerPort } from "../../providers/mail/auth-mailer.port.js";
+import { BillingService } from "../billing/billing.service.js";
 import { RolesService } from "../rbac/roles.service.js";
 import { isOrgAdminRole } from "../rbac/rbac.constants.js";
 import { generateOpaqueToken, hashOpaqueToken, normalizeEmail } from "../auth/auth.crypto.js";
@@ -39,11 +41,13 @@ export interface AcceptOrgInviteResult {
 @Injectable()
 export class OrgInvitesService {
   constructor(
+    private readonly prisma: PrismaService,
     private readonly orgInviteRepository: OrgInviteRepository,
     private readonly organizationRepository: OrganizationRepository,
     private readonly workspaceRepository: WorkspaceRepository,
     private readonly userRepository: UserRepository,
     private readonly rolesService: RolesService,
+    private readonly billingService: BillingService,
     @Inject(AUTH_MAILER_PORT) private readonly authMailer: AuthMailerPort,
   ) {}
 
@@ -82,14 +86,21 @@ export class OrgInvitesService {
     const tokenHash = hashOpaqueToken(rawToken);
     const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
 
-    const invite = await this.orgInviteRepository.create({
-      organizationId,
-      workspaceId: dto.workspaceId ?? null,
-      email: normalizedEmail,
-      roleId: role.id,
-      tokenHash,
-      invitedByUserId: actorUserId,
-      expiresAt,
+    const invite = await this.prisma.$transaction(async (tx) => {
+      await this.billingService.assertMemberQuotaTx(tx, organizationId);
+
+      return this.orgInviteRepository.create(
+        {
+          organizationId,
+          workspaceId: dto.workspaceId ?? null,
+          email: normalizedEmail,
+          roleId: role.id,
+          tokenHash,
+          invitedByUserId: actorUserId,
+          expiresAt,
+        },
+        tx,
+      );
     });
 
     const frontendUrl = (process.env.FRONTEND_URL ?? "http://localhost:3000").replace(/\/+$/, "");
