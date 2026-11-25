@@ -4,7 +4,7 @@ title: Dedicated Temporal Orchestrator (DI Workers, Postgres 18) & Frontend App 
 milestone: M0
 wedge: Core
 license_zone: AGPL-3.0
-status: approved
+status: verified
 depends_on: [F003]
 ---
 

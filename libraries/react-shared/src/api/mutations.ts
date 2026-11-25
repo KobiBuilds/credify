@@ -1,0 +1,278 @@
+import { apiFetch } from "./api-client.js";
+import type {
+  AcceptOrgInviteResultDto,
+  AuthSessionResponse,
+  BillingCheckoutResponseDto,
+  BillingPortalResponseDto,
+  CreateOrgInviteResponseDto,
+  CreateOrgResponseDto,
+  InspectOrgInviteResultDto,
+  OrgMemberDto,
+  OrganizationDto,
+  PaidPlanTierKey,
+  SystemRoleKey,
+  WorkspaceDto,
+  WorkspaceMemberDto,
+} from "./types.js";
+
+export function login(
+  input: { email: string; password: string },
+  baseUrl?: string,
+): Promise<AuthSessionResponse> {
+  return apiFetch<AuthSessionResponse>("/auth/login", {
+    method: "POST",
+    body: input,
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function register(
+  input: { email: string; password: string; name: string; inviteToken?: string },
+  baseUrl?: string,
+): Promise<AuthSessionResponse> {
+  return apiFetch<AuthSessionResponse>("/auth/register", {
+    method: "POST",
+    body: input,
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function logout(baseUrl?: string): Promise<{ loggedOut: true }> {
+  return apiFetch<{ loggedOut: true }>("/auth/logout", {
+    method: "POST",
+    body: {},
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function forgotPassword(
+  input: { email: string },
+  baseUrl?: string,
+): Promise<{ accepted: true }> {
+  return apiFetch<{ accepted: true }>("/auth/forgot-password", {
+    method: "POST",
+    body: input,
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function resetPassword(
+  input: { token: string; newPassword: string },
+  baseUrl?: string,
+): Promise<{ reset: true }> {
+  return apiFetch<{ reset: true }>("/auth/reset-password", {
+    method: "POST",
+    body: input,
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function inspectInvite(
+  input: { token: string },
+  baseUrl?: string,
+): Promise<InspectOrgInviteResultDto> {
+  return apiFetch<InspectOrgInviteResultDto>("/orgs/invites/inspect", {
+    method: "POST",
+    body: input,
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function acceptInvite(
+  input: { token: string },
+  baseUrl?: string,
+): Promise<AcceptOrgInviteResultDto> {
+  return apiFetch<AcceptOrgInviteResultDto>("/orgs/invites/accept", {
+    method: "POST",
+    body: input,
+    baseUrl,
+  });
+}
+
+export function createOrganization(
+  input: { name: string; slug: string; logoUrl?: string },
+  baseUrl?: string,
+): Promise<CreateOrgResponseDto> {
+  return apiFetch<CreateOrgResponseDto>("/orgs", {
+    method: "POST",
+    body: input,
+    baseUrl,
+  });
+}
+
+export function updateOrganization(
+  orgId: string,
+  input: { name?: string; slug?: string; logoUrl?: string },
+  baseUrl?: string,
+): Promise<OrganizationDto> {
+  return apiFetch<OrganizationDto>("/orgs/current", {
+    method: "PATCH",
+    orgId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function deleteOrganization(orgId: string, baseUrl?: string): Promise<{ deleted: true }> {
+  return apiFetch<{ deleted: true }>("/orgs/current", {
+    method: "DELETE",
+    orgId,
+    baseUrl,
+  });
+}
+
+export function updateOrgMemberRole(
+  orgId: string,
+  userId: string,
+  roleKey: SystemRoleKey,
+  baseUrl?: string,
+): Promise<OrgMemberDto> {
+  return apiFetch<OrgMemberDto>(`/orgs/current/members/${encodeURIComponent(userId)}`, {
+    method: "PATCH",
+    orgId,
+    body: { roleKey },
+    baseUrl,
+  });
+}
+
+export function removeOrgMember(
+  orgId: string,
+  userId: string,
+  baseUrl?: string,
+): Promise<{ removed: true }> {
+  return apiFetch<{ removed: true }>(`/orgs/current/members/${encodeURIComponent(userId)}`, {
+    method: "DELETE",
+    orgId,
+    baseUrl,
+  });
+}
+
+export function createOrgInvite(
+  orgId: string,
+  input: { email: string; roleKey: SystemRoleKey; workspaceId?: string },
+  baseUrl?: string,
+): Promise<CreateOrgInviteResponseDto> {
+  return apiFetch<CreateOrgInviteResponseDto>("/orgs/current/invites", {
+    method: "POST",
+    orgId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function revokeOrgInvite(
+  orgId: string,
+  inviteId: string,
+  baseUrl?: string,
+): Promise<{ revoked: true }> {
+  return apiFetch<{ revoked: true }>(`/orgs/current/invites/${encodeURIComponent(inviteId)}`, {
+    method: "DELETE",
+    orgId,
+    baseUrl,
+  });
+}
+
+export function createWorkspace(
+  orgId: string,
+  input: { name: string; slug: string },
+  baseUrl?: string,
+): Promise<WorkspaceDto> {
+  return apiFetch<WorkspaceDto>("/workspaces", {
+    method: "POST",
+    orgId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function updateWorkspace(
+  orgId: string,
+  workspaceId: string,
+  input: { name?: string; slug?: string },
+  baseUrl?: string,
+): Promise<WorkspaceDto> {
+  return apiFetch<WorkspaceDto>("/workspaces/current", {
+    method: "PATCH",
+    orgId,
+    workspaceId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function deleteWorkspace(
+  orgId: string,
+  workspaceId: string,
+  baseUrl?: string,
+): Promise<{ deleted: true }> {
+  return apiFetch<{ deleted: true }>("/workspaces/current", {
+    method: "DELETE",
+    orgId,
+    workspaceId,
+    baseUrl,
+  });
+}
+
+export function addWorkspaceMember(
+  orgId: string,
+  workspaceId: string,
+  input: { userId: string; roleKey?: SystemRoleKey },
+  baseUrl?: string,
+): Promise<WorkspaceMemberDto> {
+  return apiFetch<WorkspaceMemberDto>("/workspaces/current/members", {
+    method: "POST",
+    orgId,
+    workspaceId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function removeWorkspaceMember(
+  orgId: string,
+  workspaceId: string,
+  userId: string,
+  baseUrl?: string,
+): Promise<{ removed: true }> {
+  return apiFetch<{ removed: true }>(
+    `/workspaces/current/members/${encodeURIComponent(userId)}`,
+    {
+      method: "DELETE",
+      orgId,
+      workspaceId,
+      baseUrl,
+    },
+  );
+}
+
+export function createBillingCheckout(
+  orgId: string,
+  input: { planTier: PaidPlanTierKey; successPath?: string; cancelPath?: string },
+  baseUrl?: string,
+): Promise<BillingCheckoutResponseDto> {
+  return apiFetch<BillingCheckoutResponseDto>("/orgs/current/billing/checkout", {
+    method: "POST",
+    orgId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function createBillingPortal(
+  orgId: string,
+  input: { returnPath?: string } = {},
+  baseUrl?: string,
+): Promise<BillingPortalResponseDto> {
+  return apiFetch<BillingPortalResponseDto>("/orgs/current/billing/portal", {
+    method: "POST",
+    orgId,
+    body: input,
+    baseUrl,
+  });
+}

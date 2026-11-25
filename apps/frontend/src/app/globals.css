@@ -2,11 +2,45 @@
 @source "../../../../libraries/react-shared/src/**/*.{ts,tsx}";
 
 :root {
+  --credify-bg: #f8fafc;
+  --credify-surface: #ffffff;
+  --credify-surface-elevated: #f1f5f9;
+  --credify-border: #e2e8f0;
+  --credify-fg: #0f172a;
+  --credify-muted: #475569;
+  --credify-brand: #4f46e5;
+  --credify-brand-hover: #4338ca;
+  --credify-danger: #dc2626;
+  --credify-success: #059669;
+  --credify-warning: #d97706;
+}
+
+[data-theme="dark"] {
   --credify-bg: #070911;
   --credify-surface: #0f1320;
-  --credify-border: #1e293b;
+  --credify-surface-elevated: #171d2f;
+  --credify-border: #253048;
   --credify-fg: #f8fafc;
   --credify-muted: #94a3b8;
+  --credify-brand: #6366f1;
+  --credify-brand-hover: #818cf8;
+  --credify-danger: #f43f5e;
+  --credify-success: #10b981;
+  --credify-warning: #f59e0b;
+}
+
+@theme inline {
+  --color-bg: var(--credify-bg);
+  --color-surface: var(--credify-surface);
+  --color-surface-elevated: var(--credify-surface-elevated);
+  --color-border: var(--credify-border);
+  --color-fg: var(--credify-fg);
+  --color-muted: var(--credify-muted);
+  --color-brand: var(--credify-brand);
+  --color-brand-hover: var(--credify-brand-hover);
+  --color-danger: var(--credify-danger);
+  --color-success: var(--credify-success);
+  --color-warning: var(--credify-warning);
 }
 
 body {

@@ -1,0 +1,30 @@
+"use client";
+
+import useSWR, { type SWRResponse } from "swr";
+import { useVariables } from "../context/variable-context.js";
+import { apiFetch, type ApiError } from "../api/api-client.js";
+import type { AuthMeResponseDto, AuthProvidersResponse } from "../api/types.js";
+
+export function useAuthProviders(): SWRResponse<AuthProvidersResponse, ApiError> {
+  const { apiBaseUrl } = useVariables();
+  return useSWR<AuthProvidersResponse, ApiError>(
+    ["/auth/providers", apiBaseUrl],
+    ([path, baseUrl]: [string, string]) =>
+      apiFetch<AuthProvidersResponse>(path, { baseUrl, skipAuthRefresh: true }),
+    {
+      revalidateOnFocus: false,
+    },
+  );
+}
+
+export function useAuthMe(enabled = true): SWRResponse<AuthMeResponseDto, ApiError> {
+  const { apiBaseUrl } = useVariables();
+  return useSWR<AuthMeResponseDto, ApiError>(
+    enabled ? ["/auth/me", apiBaseUrl] : null,
+    ([path, baseUrl]: [string, string]) => apiFetch<AuthMeResponseDto>(path, { baseUrl }),
+    {
+      shouldRetryOnError: false,
+      revalidateOnFocus: false,
+    },
+  );
+}

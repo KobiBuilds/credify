@@ -1,0 +1,128 @@
+import net from "node:net";
+import pg from "pg";
+
+export function assertSafeE2eDatabaseUrl(databaseUrl = process.env.DATABASE_URL): string {
+  if (!databaseUrl || databaseUrl.trim().length === 0) {
+    throw new Error(
+      "DATABASE_URL must be set to a *_test PostgreSQL database before running @credify/frontend Playwright E2E tests.",
+    );
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(databaseUrl);
+  } catch {
+    throw new Error("DATABASE_URL is not a valid PostgreSQL connection URI.");
+  }
+
+  const dbName = parsed.pathname.replace(/^\/+/, "");
+  const allowReset = process.env.CREDIFY_E2E_ALLOW_RESET === "true";
+
+  if (!dbName.endsWith("_test") && !allowReset) {
+    throw new Error(
+      `Refusing destructive browser E2E reset against database "${dbName || "(empty)"}". ` +
+        `Use a *_test database (e.g. credify_test) or set CREDIFY_E2E_ALLOW_RESET="true".`,
+    );
+  }
+
+  return databaseUrl;
+}
+
+function encodeResp(args: string[]): string {
+  return [`*${args.length}\r\n`, ...args.map((a) => `$${Buffer.byteLength(a)}\r\n${a}\r\n`)].join(
+    "",
+  );
+}
+
+async function flushRedisIfConfigured(redisUrl = process.env.REDIS_URL): Promise<void> {
+  if (!redisUrl) {
+    return;
+  }
+
+  const parsed = new URL(redisUrl);
+  const host = parsed.hostname || "127.0.0.1";
+  const port = parsed.port ? Number(parsed.port) : 6379;
+  const password = parsed.password ? decodeURIComponent(parsed.password) : "";
+
+  const commands: string[][] = [];
+  if (password) {
+    commands.push(
+      parsed.username ? ["AUTH", decodeURIComponent(parsed.username), password] : ["AUTH", password],
+    );
+  }
+  commands.push(["FLUSHDB"]);
+
+  await new Promise<void>((resolve, reject) => {
+    const socket = net.createConnection({ host, port });
+    let responses = 0;
+    let buffer = "";
+
+    socket.setTimeout(5_000, () => {
+      socket.destroy();
+      reject(new Error(`Timed out flushing Redis at ${host}:${port}`));
+    });
+
+    socket.on("error", (err) => {
+      socket.destroy();
+      reject(err);
+    });
+
+    socket.on("connect", () => {
+      for (const cmd of commands) {
+        socket.write(encodeResp(cmd));
+      }
+    });
+
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString("utf8");
+      while (buffer.includes("\r\n")) {
+        const idx = buffer.indexOf("\r\n");
+        const line = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        if (line.startsWith("-")) {
+          socket.destroy();
+          reject(new Error(`Redis error during FLUSHDB: ${line}`));
+          return;
+        }
+        responses += 1;
+        if (responses >= commands.length) {
+          socket.destroy();
+          resolve();
+          return;
+        }
+      }
+    });
+  });
+}
+
+export async function resetFrontendE2eState(
+  databaseUrl = process.env.DATABASE_URL,
+  redisUrl = process.env.REDIS_URL,
+): Promise<void> {
+  const safeUrl = assertSafeE2eDatabaseUrl(databaseUrl);
+  const client = new pg.Client({ connectionString: safeUrl });
+  await client.connect();
+
+  try {
+    // Preserve _prisma_migrations and seeded system roles so the running backend keeps OWNER/ADMIN/MEMBER/VIEWER.
+    const result = await client.query<{ tablename: string }>(
+      `SELECT tablename
+         FROM pg_tables
+        WHERE schemaname = 'public'
+          AND tablename NOT IN ('_prisma_migrations', 'roles')`,
+    );
+
+    if (result.rows.length > 0) {
+      const quoted = result.rows
+        .map((row) => `"public"."${row.tablename.replace(/"/g, '""')}"`)
+        .join(", ");
+      await client.query(`TRUNCATE TABLE ${quoted} RESTART IDENTITY CASCADE`);
+    }
+
+    await client.query(`DELETE FROM "public"."roles" WHERE "is_system" = false`);
+  } finally {
+    await client.end();
+  }
+
+  await flushRedisIfConfigured(redisUrl);
+}

@@ -1,0 +1,145 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ApiError,
+  CREDIFY_API_VERSION,
+  apiFetch,
+  setTenantForbiddenObserver,
+} from "./api-client.js";
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("apiFetch", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    setTenantForbiddenObserver(null);
+    delete window.__CREDIFY_VARS__;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    setTenantForbiddenObserver(null);
+  });
+
+  it("sets credentials include, Credify-Version, tenant headers, and resolves loadVars().apiBaseUrl", async () => {
+    window.__CREDIFY_VARS__ = {
+      mainUrl: "https://certs.example.org",
+      frontendUrl: "https://certs.example.org",
+      apiBaseUrl: "https://certs.example.org/api",
+      billingEnabled: false,
+      selfHosted: true,
+      genericOauthEnabled: false,
+      oauthDisplayName: "SSO",
+      storageProvider: "local",
+      disableRegistration: false,
+      version: "0.1.0",
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, { ok: true }));
+    globalThis.fetch = fetchMock;
+
+    const result = await apiFetch<{ ok: boolean }>("/workspaces", {
+      method: "POST",
+      orgId: "org-1",
+      workspaceId: "ws-1",
+      body: { name: "Engineering", slug: "engineering" },
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://certs.example.org/api/workspaces");
+    expect(init.credentials).toBe("include");
+    const headers = new Headers(init.headers);
+    expect(headers.get("Credify-Version")).toBe(CREDIFY_API_VERSION);
+    expect(headers.get("x-credify-org")).toBe("org-1");
+    expect(headers.get("x-credify-workspace")).toBe("ws-1");
+    expect(headers.get("Content-Type")).toBe("application/json");
+  });
+
+  it("coalesces concurrent 401 responses onto a single /auth/refresh request preserving custom baseUrl", async () => {
+    const customBase = "https://issuer.custom.org/api";
+    let refreshCount = 0;
+    const callCounts = new Map<string, number>();
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === `${customBase}/auth/refresh`) {
+        refreshCount += 1;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        return jsonResponse(200, { accessToken: "new-token" });
+      }
+
+      const prev = callCounts.get(url) ?? 0;
+      callCounts.set(url, prev + 1);
+      if (prev === 0) {
+        return jsonResponse(401, { message: "Token expired" });
+      }
+      return jsonResponse(200, { path: url });
+    });
+    globalThis.fetch = fetchMock;
+
+    const results = await Promise.all([
+      apiFetch<{ path: string }>("/auth/me", { baseUrl: customBase }),
+      apiFetch<{ path: string }>("/orgs", { baseUrl: customBase }),
+      apiFetch<{ path: string }>("/orgs/current/members", { baseUrl: customBase, orgId: "org-1" }),
+      apiFetch<{ path: string }>("/workspaces", { baseUrl: customBase, orgId: "org-1" }),
+      apiFetch<{ path: string }>("/orgs/current/billing", { baseUrl: customBase, orgId: "org-1" }),
+    ]);
+
+    expect(refreshCount).toBe(1);
+    expect(results.map((r) => r.path)).toEqual([
+      `${customBase}/auth/me`,
+      `${customBase}/orgs`,
+      `${customBase}/orgs/current/members`,
+      `${customBase}/workspaces`,
+      `${customBase}/orgs/current/billing`,
+    ]);
+  });
+
+  it("never triggers /auth/refresh on auth endpoint 401s and rejects with ApiError when refresh fails", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/auth/login")) {
+        return jsonResponse(401, { message: "Invalid credentials" });
+      }
+      if (url.endsWith("/auth/refresh")) {
+        return jsonResponse(401, { message: "Refresh expired" });
+      }
+      return jsonResponse(401, { message: "Unauthorized" });
+    });
+    globalThis.fetch = fetchMock;
+
+    await expect(
+      apiFetch("/auth/login", { method: "POST", body: { email: "a@b.com", password: "bad" } }),
+    ).rejects.toMatchObject({ statusCode: 401, message: "Invalid credentials" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await expect(apiFetch("/auth/me")).rejects.toBeInstanceOf(ApiError);
+    expect(fetchMock).toHaveBeenCalledTimes(3); // /auth/me -> /auth/refresh (failed)
+  });
+
+  it("notifies tenantForbiddenObserver when a tenant-scoped request returns 403", async () => {
+    const observer = vi.fn();
+    setTenantForbiddenObserver(observer);
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      jsonResponse(403, { message: "Forbidden" }),
+    );
+
+    await expect(
+      apiFetch("/orgs/current", { orgId: "org-removed" }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+
+    expect(observer).toHaveBeenCalledWith({
+      path: "/orgs/current",
+      orgId: "org-removed",
+      workspaceId: undefined,
+    });
+  });
+});

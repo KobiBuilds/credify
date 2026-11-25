@@ -235,3 +235,21 @@ export { UpdateWorkspaceDto } from "./dtos/workspaces/update-workspace.dto.js";
 export { AddWorkspaceMemberDto } from "./dtos/workspaces/add-workspace-member.dto.js";
 export { CreateBillingCheckoutDto } from "./dtos/billing/create-billing-checkout.dto.js";
 export { CreateBillingPortalDto } from "./dtos/billing/create-billing-portal.dto.js";
+
+// Temporal Client (client-only, zero worker threads)
+export {
+  MAX_TEMPORAL_PAYLOAD_BYTES,
+  SYSTEM_PING_WORKFLOW_V1,
+  TEMPORAL_TASK_QUEUES,
+  type QueueProbeReport,
+  type SystemPingInput,
+  type SystemPingResult,
+  type TemporalTaskQueue,
+} from "./temporal/temporal.contracts.js";
+export {
+  TemporalClientService,
+  assertValidTemporalPayload,
+  type StartTemporalWorkflowOptions,
+  type TemporalHealthStatus,
+} from "./temporal/temporal-client.service.js";
+export { TemporalClientModule } from "./temporal/temporal-client.module.js";

@@ -42,6 +42,7 @@ import { OrgInvitesService } from "./domains/organizations/org-invites.service.j
 import { OrganizationsService } from "./domains/organizations/organizations.service.js";
 import { WorkspacesService } from "./domains/workspaces/workspaces.service.js";
 import { AuthService } from "./domains/auth/auth.service.js";
+import { TemporalClientModule } from "./temporal/temporal-client.module.js";
 
 const REPOSITORIES = [
   RoleRepository,
@@ -99,8 +100,8 @@ const SERVICES = [
 
 @Global()
 @Module({
-  imports: [DatabaseModule],
+  imports: [DatabaseModule, TemporalClientModule],
   providers: [...REPOSITORIES, ...PROVIDERS, ...SERVICES],
-  exports: [DatabaseModule, ...REPOSITORIES, ...PROVIDERS, ...SERVICES],
+  exports: [DatabaseModule, TemporalClientModule, ...REPOSITORIES, ...PROVIDERS, ...SERVICES],
 })
 export class ServerModule {}

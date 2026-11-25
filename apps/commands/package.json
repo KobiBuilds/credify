@@ -9,12 +9,17 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests",
-    "config:check": "pnpm run build && node dist/cli.js config:check"
+    "config:check": "pnpm run build && node dist/cli.js config:check",
+    "temporal:ping": "pnpm run build && node dist/cli.js temporal:ping"
   },
   "dependencies": {
     "@credify/helpers": "workspace:*",
     "@credify/server": "workspace:*",
-    "dotenv": "^18.0.10"
+    "@nestjs/common": "^12.5.1",
+    "@nestjs/core": "^12.5.1",
+    "dotenv": "^18.0.10",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

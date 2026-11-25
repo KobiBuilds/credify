@@ -57,4 +57,12 @@ export class RoleRepository {
       orderBy: { key: "asc" },
     });
   }
+
+  async listSystemRoles(): Promise<RoleRecord[]> {
+    return this.prisma.role.findMany({
+      where: { isSystem: true },
+      select: ROLE_PUBLIC_SELECT,
+      orderBy: { key: "asc" },
+    });
+  }
 }
