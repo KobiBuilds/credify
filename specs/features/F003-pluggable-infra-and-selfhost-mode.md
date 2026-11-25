@@ -4,7 +4,7 @@ title: Pluggable Infrastructure Providers (Encryption, Storage, Email) & Zero-Fo
 milestone: M0
 wedge: Core / W1
 license_zone: AGPL-3.0
-status: in-progress
+status: verified
 depends_on: [F002]
 ---
 
