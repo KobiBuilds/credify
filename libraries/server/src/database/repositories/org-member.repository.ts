@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 import { ROLE_PUBLIC_SELECT, type RoleRecord } from "./role.repository.js";
 import { USER_PUBLIC_SELECT, type PublicUser } from "./user.repository.js";
@@ -26,8 +27,12 @@ export interface OrgMembershipContextRecord {
 export class OrgMemberRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findMembership(organizationId: string, userId: string): Promise<OrgMemberWithRole | null> {
-    return this.prisma.orgMember.findUnique({
+  async findMembership(
+    organizationId: string,
+    userId: string,
+    tx: Prisma.TransactionClient | PrismaService = this.prisma,
+  ): Promise<OrgMemberWithRole | null> {
+    return tx.orgMember.findUnique({
       where: {
         organizationId_userId: { organizationId, userId },
       },
@@ -101,12 +106,24 @@ export class OrgMemberRepository {
     });
   }
 
-  async create(input: {
-    organizationId: string;
-    userId: string;
-    roleId: string;
-  }): Promise<OrgMemberWithRole> {
-    return this.prisma.orgMember.create({
+  async countActiveByOrganization(organizationId: string): Promise<number> {
+    return this.prisma.orgMember.count({
+      where: {
+        organizationId,
+        user: { deletedAt: null },
+      },
+    });
+  }
+
+  async create(
+    input: {
+      organizationId: string;
+      userId: string;
+      roleId: string;
+    },
+    tx: Prisma.TransactionClient | PrismaService = this.prisma,
+  ): Promise<OrgMemberWithRole> {
+    return tx.orgMember.create({
       data: {
         organizationId: input.organizationId,
         userId: input.userId,

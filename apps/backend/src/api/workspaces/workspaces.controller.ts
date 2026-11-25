@@ -29,9 +29,11 @@ import {
   RequireOrgRoles,
   RequireWorkspaceRoles,
 } from "../../common/decorators/auth.decorators.js";
+import { RequiresPlanLimit } from "../../common/decorators/plan-limit.decorator.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { OrgRolesGuard } from "../../common/guards/org-roles.guard.js";
+import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
 
@@ -50,8 +52,9 @@ export class WorkspacesController {
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  @UseGuards(OrgRolesGuard)
+  @UseGuards(OrgRolesGuard, PlanGateGuard)
   @RequireOrgRoles("OWNER", "ADMIN")
+  @RequiresPlanLimit("workspaces")
   async createWorkspace(@GetOrgId() organizationId: string, @Body() dto: CreateWorkspaceDto) {
     return this.workspacesService.createWorkspace(organizationId, dto);
   }

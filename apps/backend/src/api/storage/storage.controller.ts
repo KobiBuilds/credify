@@ -1,0 +1,46 @@
+import { Controller, Get, HttpStatus, Param, Query, Req, Res } from "@nestjs/common";
+import type { Request, Response } from "express";
+import { StorageService } from "@credify/server";
+
+const STORAGE_CSP =
+  "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox";
+
+@Controller("storage")
+export class StorageController {
+  constructor(private readonly storageService: StorageService) {}
+
+  @Get("*key")
+  async readObject(
+    @Param("key") keyParam: string | string[],
+    @Query("expires") expires: string | undefined,
+    @Query("sig") sig: string | undefined,
+    @Req() req: Request,
+    @Res() res: Response,
+  ): Promise<void> {
+    const rawKey = this.extractRawStorageKey(req, keyParam);
+    const data = await this.storageService.readForHttpDelivery(rawKey, { expires, sig });
+
+    const isPublic = rawKey.startsWith("public/");
+    const cacheControl = isPublic
+      ? (data.cacheControl ?? "public, max-age=31536000, immutable")
+      : "private, no-store";
+
+    res.setHeader("Content-Security-Policy", STORAGE_CSP);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    res.setHeader("Cache-Control", cacheControl);
+    res.setHeader("Content-Type", data.contentType);
+    res.status(HttpStatus.OK).send(data.body);
+  }
+
+  private extractRawStorageKey(req: Request, keyParam: string | string[]): string {
+    const rawPath = (req.originalUrl || req.url || "").split("?")[0] ?? "";
+    const marker = "/storage/";
+    const markerIndex = rawPath.indexOf(marker);
+    if (markerIndex !== -1) {
+      return rawPath.slice(markerIndex + marker.length);
+    }
+
+    return Array.isArray(keyParam) ? keyParam.join("/") : keyParam;
+  }
+}

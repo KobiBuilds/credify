@@ -1,0 +1,146 @@
+import { BadRequestException, Injectable } from "@nestjs/common";
+import Stripe from "stripe";
+import {
+  CLOUD_PLAN_LIMITS,
+  type BillingCheckoutInput,
+  type BillingPortalInput,
+  type BillingProvider,
+  type PaidPlanTierKey,
+  type PlanLimitsMap,
+  type PlanTierKey,
+  type VerifiedBillingWebhookEvent,
+} from "./billing-provider.interface.js";
+
+@Injectable()
+export class StripeMeteredProvider implements BillingProvider {
+  readonly id = "stripe" as const;
+  private customClient: Stripe | null = null;
+  private cachedSecretKey: string | null = null;
+  private cachedClient: Stripe | null = null;
+
+  setClientForTesting(client: Stripe | null): void {
+    this.customClient = client;
+  }
+
+  isBillingEnabled(): boolean {
+    return true;
+  }
+
+  getBaseLimits(planTier: PlanTierKey): PlanLimitsMap {
+    return { ...CLOUD_PLAN_LIMITS[planTier] };
+  }
+
+  resolvePlanTierFromPriceId(priceId: string): PaidPlanTierKey | null {
+    const trimmed = priceId.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    if (trimmed === process.env.STRIPE_PRICE_STARTER?.trim()) {
+      return "STARTER";
+    }
+    if (trimmed === process.env.STRIPE_PRICE_GROWTH?.trim()) {
+      return "GROWTH";
+    }
+    if (trimmed === process.env.STRIPE_PRICE_SCALE?.trim()) {
+      return "SCALE";
+    }
+    return null;
+  }
+
+  async createCheckoutSession(
+    input: BillingCheckoutInput,
+  ): Promise<{ sessionId: string; checkoutUrl: string }> {
+    const stripe = this.resolveStripeClient();
+    const priceId = this.getRequiredPriceId(input.planTier);
+
+    const session = await stripe.checkout.sessions.create({
+      mode: "subscription",
+      line_items: [{ price: priceId, quantity: 1 }],
+      success_url: input.successUrl,
+      cancel_url: input.cancelUrl,
+      client_reference_id: input.organizationId,
+      ...(input.stripeCustomerId ? { customer: input.stripeCustomerId } : {}),
+      metadata: {
+        organizationId: input.organizationId,
+        organizationName: input.organizationName,
+        planTier: input.planTier,
+      },
+      subscription_data: {
+        metadata: {
+          organizationId: input.organizationId,
+          planTier: input.planTier,
+        },
+      },
+    });
+
+    if (!session.url) {
+      throw new Error("Stripe Checkout Session did not return a redirect URL.");
+    }
+
+    return {
+      sessionId: session.id,
+      checkoutUrl: session.url,
+    };
+  }
+
+  async createPortalSession(input: BillingPortalInput): Promise<{ portalUrl: string }> {
+    const stripe = this.resolveStripeClient();
+    const session = await stripe.billingPortal.sessions.create({
+      customer: input.stripeCustomerId,
+      return_url: input.returnUrl,
+    });
+
+    return {
+      portalUrl: session.url,
+    };
+  }
+
+  constructWebhookEvent(rawBody: Buffer, signature: string): VerifiedBillingWebhookEvent {
+    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+    if (!webhookSecret) {
+      throw new Error("STRIPE_WEBHOOK_SECRET is required when BILLING_ENABLED=true.");
+    }
+
+    const stripe = this.resolveStripeClient();
+    const event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
+    return {
+      id: event.id,
+      type: event.type,
+      dataObject: event.data.object as unknown as Record<string, unknown>,
+    };
+  }
+
+  private getRequiredPriceId(planTier: PaidPlanTierKey): string {
+    const envVarName =
+      planTier === "STARTER"
+        ? "STRIPE_PRICE_STARTER"
+        : planTier === "GROWTH"
+          ? "STRIPE_PRICE_GROWTH"
+          : "STRIPE_PRICE_SCALE";
+
+    const priceId = process.env[envVarName]?.trim();
+    if (!priceId) {
+      throw new BadRequestException(`${envVarName} is not configured.`);
+    }
+    return priceId;
+  }
+
+  private resolveStripeClient(): Stripe {
+    if (this.customClient) {
+      return this.customClient;
+    }
+
+    const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
+    if (!secretKey) {
+      throw new Error("STRIPE_SECRET_KEY is required when BILLING_ENABLED=true.");
+    }
+
+    if (!this.cachedClient || this.cachedSecretKey !== secretKey) {
+      this.cachedClient = new Stripe(secretKey);
+      this.cachedSecretKey = secretKey;
+    }
+
+    return this.cachedClient;
+  }
+}

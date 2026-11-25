@@ -1,0 +1,233 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SendEmailCommand } from "@aws-sdk/client-sesv2";
+import { ConsoleEmailProvider } from "./console-email.provider.js";
+import { NodemailerSmtpProvider } from "./nodemailer-smtp.provider.js";
+import { ResendEmailProvider } from "./resend-email.provider.js";
+import { AwsSesV2DkimProvider } from "./aws-sesv2-dkim.provider.js";
+import { EmailProviderManager } from "./email-provider.manager.js";
+import { EmailService } from "./email.service.js";
+
+describe("EmailService", () => {
+  const originalEnv = { ...process.env };
+  const originalFetch = globalThis.fetch;
+
+  let consoleProvider: ConsoleEmailProvider;
+  let nodemailerProvider: NodemailerSmtpProvider;
+  let resendProvider: ResendEmailProvider;
+  let sesProvider: AwsSesV2DkimProvider;
+  let service: EmailService;
+
+  beforeEach(() => {
+    process.env = { ...originalEnv };
+    process.env.EMAIL_PROVIDER = "console";
+    process.env.EMAIL_FROM_NAME = "Credify";
+    process.env.EMAIL_FROM_ADDRESS = "credentials@example.com";
+
+    consoleProvider = new ConsoleEmailProvider();
+    nodemailerProvider = new NodemailerSmtpProvider();
+    resendProvider = new ResendEmailProvider();
+    sesProvider = new AwsSesV2DkimProvider();
+    service = new EmailService(
+      new EmailProviderManager(consoleProvider, nodemailerProvider, resendProvider, sesProvider),
+    );
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    globalThis.fetch = originalFetch;
+    nodemailerProvider.setTransportFactoryForTesting(null);
+    sesProvider.setClientForTesting(null);
+    vi.restoreAllMocks();
+  });
+
+  it("dispatches through ConsoleEmailProvider and strips CR/LF header injection (AC-4)", async () => {
+    const logSpy = vi.spyOn((consoleProvider as unknown as { logger: { log: (m: string) => void } }).logger, "log");
+
+    const result = await service.send({
+      to: "alice@example.com\r\nBcc: evil@attacker.com",
+      subject: "Welcome\r\nX-Injected: bad",
+      html: "<p>Hello</p>",
+      text: "Hello",
+      attachments: [
+        {
+          filename: "badge.png",
+          content: Buffer.from("binary-bytes"),
+          contentType: "image/png",
+        },
+      ],
+    });
+
+    expect(result.provider).toBe("console");
+    expect(logSpy).toHaveBeenCalledTimes(1);
+    const logged = logSpy.mock.calls[0]?.[0] ?? "";
+    expect(logged).not.toContain("\r");
+    expect(logged).not.toContain("\n");
+    expect(logged).not.toContain("binary-bytes");
+
+    // Empty env values must fall back to defaults instead of blank sender headers
+    process.env.EMAIL_FROM_NAME = "";
+    process.env.EMAIL_FROM_ADDRESS = "   ";
+    await service.send({
+      to: "alice@example.com",
+      subject: "Fallback Sender",
+      html: "<p>Hi</p>",
+      text: "Hi",
+    });
+    const fallbackLogged = logSpy.mock.calls[1]?.[0] ?? "";
+    expect(fallbackLogged).toContain('"from":"Credify <credentials@example.com>"');
+  });
+
+  it("dispatches through NodemailerSmtpProvider (AC-4)", async () => {
+    process.env.EMAIL_PROVIDER = "nodemailer";
+    process.env.SMTP_HOST = "smtp.example.com";
+    process.env.SMTP_PORT = "587";
+    process.env.SMTP_SECURE = "false";
+    process.env.SMTP_USER = "smtp-user";
+    process.env.SMTP_PASS = "smtp-pass";
+
+    const sendMail = vi.fn().mockResolvedValue({ messageId: "<smtp-msg-1@example.com>" });
+    const factory = vi.fn().mockReturnValue({ sendMail });
+    nodemailerProvider.setTransportFactoryForTesting(factory);
+
+    const res = await service.send({
+      to: "bob@example.com",
+      subject: "SMTP Test",
+      html: "<b>Hi</b>",
+      text: "Hi",
+    });
+
+    expect(res).toEqual({ provider: "nodemailer", messageId: "<smtp-msg-1@example.com>" });
+    expect(factory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        host: "smtp.example.com",
+        port: 587,
+        secure: false,
+        auth: { user: "smtp-user", pass: "smtp-pass" },
+      }),
+    );
+    expect(sendMail).toHaveBeenCalledTimes(1);
+  });
+
+  it("dispatches through ResendEmailProvider using native fetch without leaking API key (AC-4)", async () => {
+    process.env.EMAIL_PROVIDER = "resend";
+    process.env.RESEND_API_KEY = "resend-unit-api-key";
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "email_resend_123" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const res = await service.send({
+      to: ["carol@example.com"],
+      subject: "Credential Issued",
+      html: "<p>Congrats</p>",
+      text: "Congrats",
+      attachments: [
+        {
+          filename: "cert.pdf",
+          content: Buffer.from("pdf-data"),
+          contentType: "application/pdf",
+        },
+      ],
+    });
+
+    expect(res).toEqual({ provider: "resend", messageId: "email_resend_123" });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.resend.com/emails",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          Authorization: "Bearer resend-unit-api-key",
+        }),
+      }),
+    );
+
+    // Non-2xx error never leaks RESEND_API_KEY
+    fetchMock.mockResolvedValueOnce(
+      new Response("Unauthorized resend-unit-api-key", { status: 401 }),
+    );
+    await expect(
+      service.send({ to: "carol@example.com", subject: "Fail", html: "x", text: "x" }),
+    ).rejects.toThrow(/status 401.*\[REDACTED\]/);
+  });
+
+  it("dispatches Simple and Raw MIME messages through AwsSesV2DkimProvider (AC-4)", async () => {
+    process.env.EMAIL_PROVIDER = "ses";
+    process.env.AWS_SES_REGION = "us-east-1";
+
+    const sentCommands: SendEmailCommand[] = [];
+    sesProvider.setClientForTesting({
+      send: vi.fn(async (cmd) => {
+        sentCommands.push(cmd);
+        return { MessageId: `ses-${sentCommands.length}` };
+      }),
+    });
+
+    const simpleRes = await service.send({
+      to: "dave@example.com",
+      subject: "Simple Email",
+      html: "<p>Simple</p>",
+      text: "Simple",
+    });
+    expect(simpleRes).toEqual({ provider: "ses", messageId: "ses-1" });
+    expect(sentCommands[0]?.input.Content?.Simple).toBeDefined();
+
+    const rawRes = await service.send({
+      to: "dave@example.com",
+      subject: "Raw Email",
+      html: "<p>Raw</p>",
+      text: "Raw",
+      headers: { "X-Credify-Org": "org-1" },
+      attachments: [
+        {
+          filename: "badge.png",
+          content: Buffer.from("png-bytes"),
+          contentType: "image/png",
+        },
+      ],
+    });
+    expect(rawRes).toEqual({ provider: "ses", messageId: "ses-2" });
+    const rawData = sentCommands[1]?.input.Content?.Raw?.Data;
+    expect(rawData).toBeDefined();
+    const mimeStr = Buffer.from(rawData!).toString("utf8");
+    expect(mimeStr).toContain("X-Credify-Org: org-1");
+    expect(mimeStr).toContain('filename="badge.png"');
+  });
+
+  it("implements AuthMailerPort with HTML escaping on password reset and org invite emails (AC-4)", async () => {
+    const sendSpy = vi.spyOn(service, "send");
+
+    await service.sendPasswordResetEmail({
+      to: "alice@example.com",
+      recipientName: '<script>alert("xss")</script>',
+      resetUrl: "https://app.example.com/reset?token=abc&x=1",
+      expiresAt: new Date("2026-12-01T00:00:00.000Z"),
+    });
+
+    expect(sendSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: "alice@example.com",
+        html: expect.stringContaining("&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;"),
+      }),
+    );
+
+    await service.sendOrgInviteEmail({
+      to: "bob@example.com",
+      organizationName: "Acme <Corp>",
+      invitedByName: "Alice & Bob",
+      roleName: "Member",
+      inviteUrl: "https://app.example.com/invites/accept?token=tok",
+      expiresAt: new Date("2026-12-01T00:00:00.000Z"),
+    });
+
+    expect(sendSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        to: "bob@example.com",
+        html: expect.stringContaining("Acme &lt;Corp&gt;"),
+      }),
+    );
+  });
+});

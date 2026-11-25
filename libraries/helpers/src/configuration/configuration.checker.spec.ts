@@ -49,7 +49,7 @@ describe("ConfigurationChecker", () => {
     ).toBe(true);
   });
 
-  it("requires Stripe keys only when BILLING_ENABLED=true", () => {
+  it("requires Stripe keys and distinct price IDs only when BILLING_ENABLED=true", () => {
     const checker = new ConfigurationChecker({
       ...VALID_SELFHOST_ENV,
       BILLING_ENABLED: "true",
@@ -60,19 +60,137 @@ describe("ConfigurationChecker", () => {
     const keys = checker.getIssues().map((i) => i.key);
     expect(keys).toContain("STRIPE_SECRET_KEY");
     expect(keys).toContain("STRIPE_WEBHOOK_SECRET");
+    expect(keys).toContain("STRIPE_PRICE_STARTER");
+    expect(keys).toContain("STRIPE_PRICE_GROWTH");
+    expect(keys).toContain("STRIPE_PRICE_SCALE");
+
+    const dupChecker = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      BILLING_ENABLED: "true",
+      STRIPE_SECRET_KEY: "stripe-unit-secret-key",
+      STRIPE_WEBHOOK_SECRET: "stripe-unit-webhook-secret",
+      STRIPE_PRICE_STARTER: "price_same",
+      STRIPE_PRICE_GROWTH: "price_same",
+      STRIPE_PRICE_SCALE: "price_scale",
+    });
+    dupChecker.check();
+    expect(dupChecker.hasErrors()).toBe(true);
   });
 
-  it("validates S3 credentials when STORAGE_PROVIDER=s3", () => {
-    const checker = new ConfigurationChecker({
+  it("validates S3 bucket, region, endpoint static keys, and ambient IAM warning when STORAGE_PROVIDER=s3", () => {
+    const iamChecker = new ConfigurationChecker({
       ...VALID_SELFHOST_ENV,
       STORAGE_PROVIDER: "s3",
+      S3_BUCKET: "credify-bucket",
+      S3_REGION: "us-east-1",
     });
-    checker.check();
+    iamChecker.check();
+    expect(iamChecker.hasErrors()).toBe(false);
+    expect(iamChecker.hasWarnings()).toBe(true);
 
-    const keys = checker.getIssues().map((i) => i.key);
-    expect(keys).toContain("S3_BUCKET");
+    const endpointChecker = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      STORAGE_PROVIDER: "s3",
+      S3_BUCKET: "credify-bucket",
+      S3_REGION: "auto",
+      S3_ENDPOINT: "https://r2.example.com",
+    });
+    endpointChecker.check();
+    expect(endpointChecker.hasErrors()).toBe(true);
+    const keys = endpointChecker.getIssues().map((i) => i.key);
     expect(keys).toContain("S3_ACCESS_KEY_ID");
     expect(keys).toContain("S3_SECRET_ACCESS_KEY");
+
+    const badUrlChecker = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      STORAGE_PROVIDER: "s3",
+      S3_BUCKET: "credify-bucket",
+      S3_REGION: "us-east-1",
+      S3_ACCESS_KEY_ID: "minio-key",
+      S3_SECRET_ACCESS_KEY: "minio-secret",
+      S3_ENDPOINT: "https://minio.example.com/",
+      S3_PUBLIC_URL: "https://cdn.example.com/",
+    });
+    badUrlChecker.check();
+    expect(badUrlChecker.hasErrors()).toBe(true);
+    expect(badUrlChecker.getIssues().map((i) => i.key)).toContain("S3_ENDPOINT");
+    expect(badUrlChecker.getIssues().map((i) => i.key)).toContain("S3_PUBLIC_URL");
+  });
+
+  it("validates encryption keyring, all-zero local key rejection, and aws-kms requirements", () => {
+    const missingLocal = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      ENCRYPTION_LOCAL_KEY: "",
+    });
+    missingLocal.check();
+    expect(missingLocal.hasErrors()).toBe(true);
+
+    const allZeros = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      ENCRYPTION_LOCAL_KEY: "0".repeat(64),
+    });
+    allZeros.check();
+    expect(allZeros.hasErrors()).toBe(true);
+
+    const validRotation = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      ENCRYPTION_LOCAL_KEY_ID: "k2",
+      ENCRYPTION_LOCAL_KEYS: `k1:${"a".repeat(64)}`,
+      ENCRYPTION_READ_ONLY: "true",
+    });
+    expect(validRotation.check()).toEqual([]);
+
+    const dupKeyId = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      ENCRYPTION_LOCAL_KEY_ID: "k1",
+      ENCRYPTION_LOCAL_KEYS: `k1:${"a".repeat(64)}`,
+    });
+    dupKeyId.check();
+    expect(dupKeyId.hasErrors()).toBe(true);
+
+    const kmsMissing = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      ENCRYPTION_PROVIDER: "aws-kms",
+    });
+    kmsMissing.check();
+    expect(kmsMissing.hasErrors()).toBe(true);
+    expect(kmsMissing.getIssues().map((i) => i.key)).toContain("AWS_KMS_KEY_ID");
+    expect(kmsMissing.getIssues().map((i) => i.key)).toContain("AWS_REGION");
+  });
+
+  it("validates email provider requirements for nodemailer, resend, and ses", () => {
+    const smtpBad = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      EMAIL_PROVIDER: "nodemailer",
+      EMAIL_FROM_ADDRESS: "invalid",
+      SMTP_PORT: "99999",
+      SMTP_USER: "smtp-user",
+    });
+    smtpBad.check();
+    expect(smtpBad.hasErrors()).toBe(true);
+    const smtpKeys = smtpBad.getIssues().map((i) => i.key);
+    expect(smtpKeys).toContain("EMAIL_FROM_ADDRESS");
+    expect(smtpKeys).toContain("SMTP_HOST");
+    expect(smtpKeys).toContain("SMTP_PORT");
+    expect(smtpKeys).toContain("SMTP_PASS");
+
+    const resendBad = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      EMAIL_PROVIDER: "resend",
+      EMAIL_FROM_ADDRESS: "noreply@example.com",
+    });
+    resendBad.check();
+    expect(resendBad.hasErrors()).toBe(true);
+    expect(resendBad.getIssues().map((i) => i.key)).toContain("RESEND_API_KEY");
+
+    const sesBad = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      EMAIL_PROVIDER: "ses",
+      EMAIL_FROM_ADDRESS: "noreply@example.com",
+    });
+    sesBad.check();
+    expect(sesBad.hasErrors()).toBe(true);
+    expect(sesBad.getIssues().map((i) => i.key)).toContain("AWS_SES_REGION");
   });
 
   it("requires GENERIC_OIDC_* settings and validates role when GENERIC_OIDC_ENABLED=true", () => {

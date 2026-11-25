@@ -18,6 +18,11 @@ const VALID_ENCRYPTION_PROVIDERS = new Set(["local", "aws-kms"]);
 const VALID_EMAIL_PROVIDERS = new Set(["console", "nodemailer", "resend", "ses"]);
 const VALID_DOMAIN_PROVIDERS = new Set(["caddy", "cloudflare"]);
 const VALID_GENERIC_OIDC_DEFAULT_ROLES = new Set(["MEMBER", "VIEWER"]);
+const VALID_BOOLEAN_STRINGS = new Set(["true", "false"]);
+const HEX_64_REGEX = /^[0-9a-fA-F]{64}$/;
+const ALL_ZEROS_64_REGEX = /^0{64}$/;
+const ENCRYPTION_KEY_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
+const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export class ConfigurationChecker {
   private readonly env: Record<string, string | undefined>;
@@ -185,26 +190,67 @@ export class ConfigurationChecker {
   }
 
   private checkProviderRequirements(): void {
+    this.checkStorageProvider();
+    this.checkEncryptionProvider();
+    this.checkEmailProvider();
+  }
+
+  private checkStorageProvider(): void {
     const storage = this.get("STORAGE_PROVIDER") ?? "local";
-    if (storage === "s3") {
-      if (!this.get("S3_BUCKET")) {
-        this.addIssue("S3_BUCKET", "error", "S3_BUCKET is required when STORAGE_PROVIDER=s3.");
-      }
-      if (!this.get("S3_ACCESS_KEY_ID")) {
+    if (storage !== "s3") {
+      return;
+    }
+
+    if (!this.get("S3_BUCKET")) {
+      this.addIssue("S3_BUCKET", "error", "S3_BUCKET is required when STORAGE_PROVIDER=s3.");
+    }
+    if (!this.get("S3_REGION")) {
+      this.addIssue("S3_REGION", "error", "S3_REGION is required when STORAGE_PROVIDER=s3.");
+    }
+
+    this.checkUrl("S3_ENDPOINT", false);
+    this.checkUrl("S3_PUBLIC_URL", false);
+
+    const hasEndpoint = Boolean(this.get("S3_ENDPOINT"));
+    const accessKey = this.get("S3_ACCESS_KEY_ID");
+    const secretKey = this.get("S3_SECRET_ACCESS_KEY");
+
+    if (accessKey && !secretKey) {
+      this.addIssue(
+        "S3_SECRET_ACCESS_KEY",
+        "error",
+        "S3_SECRET_ACCESS_KEY is required when S3_ACCESS_KEY_ID is configured.",
+      );
+    } else if (!accessKey && secretKey) {
+      this.addIssue(
+        "S3_ACCESS_KEY_ID",
+        "error",
+        "S3_ACCESS_KEY_ID is required when S3_SECRET_ACCESS_KEY is configured.",
+      );
+    } else if (!accessKey && !secretKey) {
+      if (hasEndpoint) {
         this.addIssue(
           "S3_ACCESS_KEY_ID",
           "error",
-          "S3_ACCESS_KEY_ID is required when STORAGE_PROVIDER=s3.",
+          "S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY are required when S3_ENDPOINT is configured.",
         );
-      }
-      if (!this.get("S3_SECRET_ACCESS_KEY")) {
         this.addIssue(
           "S3_SECRET_ACCESS_KEY",
           "error",
-          "S3_SECRET_ACCESS_KEY is required when STORAGE_PROVIDER=s3.",
+          "S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY are required when S3_ENDPOINT is configured.",
+        );
+      } else {
+        this.addIssue(
+          "S3_ACCESS_KEY_ID",
+          "warning",
+          "S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY are omitted; ambient AWS IAM role credentials will be used.",
         );
       }
     }
+  }
+
+  private checkEncryptionProvider(): void {
+    this.checkEnum("ENCRYPTION_READ_ONLY", VALID_BOOLEAN_STRINGS, false);
 
     const encryption = this.get("ENCRYPTION_PROVIDER") ?? "local";
     if (encryption === "local") {
@@ -212,29 +258,145 @@ export class ConfigurationChecker {
       if (!localKey) {
         this.addIssue(
           "ENCRYPTION_LOCAL_KEY",
-          "warning",
-          "ENCRYPTION_LOCAL_KEY is empty; sensitive org keys cannot be encrypted until configured.",
+          "error",
+          "ENCRYPTION_LOCAL_KEY is required when ENCRYPTION_PROVIDER=local.",
         );
-      } else if (!/^[0-9a-fA-F]{64}$/.test(localKey)) {
+      } else if (!HEX_64_REGEX.test(localKey)) {
         this.addIssue(
           "ENCRYPTION_LOCAL_KEY",
           "error",
           "ENCRYPTION_LOCAL_KEY must be 64 hex characters (32 bytes).",
         );
+      } else if (ALL_ZEROS_64_REGEX.test(localKey) || KNOWN_PLACEHOLDER_SECRETS.has(localKey)) {
+        this.addIssue(
+          "ENCRYPTION_LOCAL_KEY",
+          "error",
+          "ENCRYPTION_LOCAL_KEY must not be all-zeros or a placeholder value.",
+        );
       }
-    } else if (encryption === "aws-kms" && !this.get("AWS_KMS_KEY_ID")) {
-      this.addIssue(
-        "AWS_KMS_KEY_ID",
-        "error",
-        "AWS_KMS_KEY_ID is required when ENCRYPTION_PROVIDER=aws-kms.",
-      );
+
+      const keyId = this.get("ENCRYPTION_LOCAL_KEY_ID");
+      if (keyId && !ENCRYPTION_KEY_ID_REGEX.test(keyId)) {
+        this.addIssue(
+          "ENCRYPTION_LOCAL_KEY_ID",
+          "error",
+          "ENCRYPTION_LOCAL_KEY_ID must match /^[a-zA-Z0-9_-]{1,64}$/.",
+        );
+      }
+
+      const localKeys = this.get("ENCRYPTION_LOCAL_KEYS");
+      if (localKeys) {
+        const seenIds = new Set<string>();
+        const activeId = keyId || "default";
+        for (const rawEntry of localKeys.split(",")) {
+          const entry = rawEntry.trim();
+          if (!entry) {
+            this.addIssue(
+              "ENCRYPTION_LOCAL_KEYS",
+              "error",
+              "ENCRYPTION_LOCAL_KEYS must not contain empty comma-separated entries.",
+            );
+            break;
+          }
+          const colonIdx = entry.indexOf(":");
+          if (colonIdx <= 0) {
+            this.addIssue(
+              "ENCRYPTION_LOCAL_KEYS",
+              "error",
+              "Each ENCRYPTION_LOCAL_KEYS entry must use <keyId>:<64hex> format.",
+            );
+            break;
+          }
+          const entryKeyId = entry.slice(0, colonIdx).trim();
+          const entryHex = entry.slice(colonIdx + 1).trim();
+          if (!ENCRYPTION_KEY_ID_REGEX.test(entryKeyId)) {
+            this.addIssue(
+              "ENCRYPTION_LOCAL_KEYS",
+              "error",
+              `Invalid keyId "${entryKeyId}" in ENCRYPTION_LOCAL_KEYS.`,
+            );
+            break;
+          }
+          if (seenIds.has(entryKeyId) || entryKeyId === activeId) {
+            this.addIssue(
+              "ENCRYPTION_LOCAL_KEYS",
+              "error",
+              `Duplicate keyId "${entryKeyId}" in ENCRYPTION_LOCAL_KEYS.`,
+            );
+            break;
+          }
+          seenIds.add(entryKeyId);
+          if (!HEX_64_REGEX.test(entryHex) || ALL_ZEROS_64_REGEX.test(entryHex)) {
+            this.addIssue(
+              "ENCRYPTION_LOCAL_KEYS",
+              "error",
+              `Key "${entryKeyId}" in ENCRYPTION_LOCAL_KEYS must be a non-zero 64-hex string.`,
+            );
+            break;
+          }
+        }
+      }
+    } else if (encryption === "aws-kms") {
+      if (!this.get("AWS_KMS_KEY_ID")) {
+        this.addIssue(
+          "AWS_KMS_KEY_ID",
+          "error",
+          "AWS_KMS_KEY_ID is required when ENCRYPTION_PROVIDER=aws-kms.",
+        );
+      }
+      if (!this.get("AWS_REGION")) {
+        this.addIssue(
+          "AWS_REGION",
+          "error",
+          "AWS_REGION is required when ENCRYPTION_PROVIDER=aws-kms.",
+        );
+      }
+    }
+  }
+
+  private checkEmailProvider(): void {
+    const email = this.get("EMAIL_PROVIDER") ?? "console";
+    if (email !== "console") {
+      const fromAddress = this.get("EMAIL_FROM_ADDRESS");
+      if (!fromAddress || !SIMPLE_EMAIL_REGEX.test(fromAddress)) {
+        this.addIssue(
+          "EMAIL_FROM_ADDRESS",
+          "error",
+          `A valid EMAIL_FROM_ADDRESS is required for EMAIL_PROVIDER=${email}.`,
+        );
+      }
     }
 
-    const email = this.get("EMAIL_PROVIDER") ?? "console";
-    if (email === "resend" && !this.get("RESEND_API_KEY")) {
-      this.addIssue("RESEND_API_KEY", "error", "RESEND_API_KEY is required for EMAIL_PROVIDER=resend.");
-    } else if (email === "nodemailer" && !this.get("SMTP_HOST")) {
-      this.addIssue("SMTP_HOST", "error", "SMTP_HOST is required for EMAIL_PROVIDER=nodemailer.");
+    if (email === "resend") {
+      if (!this.get("RESEND_API_KEY")) {
+        this.addIssue(
+          "RESEND_API_KEY",
+          "error",
+          "RESEND_API_KEY is required for EMAIL_PROVIDER=resend.",
+        );
+      }
+    } else if (email === "nodemailer") {
+      if (!this.get("SMTP_HOST")) {
+        this.addIssue("SMTP_HOST", "error", "SMTP_HOST is required for EMAIL_PROVIDER=nodemailer.");
+      }
+      const smtpPortRaw = this.get("SMTP_PORT") ?? "587";
+      const smtpPort = Number(smtpPortRaw);
+      if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535) {
+        this.addIssue(
+          "SMTP_PORT",
+          "error",
+          "SMTP_PORT must be a valid integer between 1 and 65535.",
+        );
+      }
+      this.checkCredentialPair("SMTP_USER", "SMTP_PASS");
+    } else if (email === "ses") {
+      if (!this.get("AWS_SES_REGION") && !this.get("AWS_REGION")) {
+        this.addIssue(
+          "AWS_SES_REGION",
+          "error",
+          "AWS_SES_REGION or AWS_REGION is required for EMAIL_PROVIDER=ses.",
+        );
+      }
     }
   }
 
@@ -316,6 +478,40 @@ export class ConfigurationChecker {
         "STRIPE_WEBHOOK_SECRET",
         "error",
         "STRIPE_WEBHOOK_SECRET is required when BILLING_ENABLED=true.",
+      );
+    }
+
+    const starter = this.get("STRIPE_PRICE_STARTER");
+    const growth = this.get("STRIPE_PRICE_GROWTH");
+    const scale = this.get("STRIPE_PRICE_SCALE");
+
+    if (!starter) {
+      this.addIssue(
+        "STRIPE_PRICE_STARTER",
+        "error",
+        "STRIPE_PRICE_STARTER is required when BILLING_ENABLED=true.",
+      );
+    }
+    if (!growth) {
+      this.addIssue(
+        "STRIPE_PRICE_GROWTH",
+        "error",
+        "STRIPE_PRICE_GROWTH is required when BILLING_ENABLED=true.",
+      );
+    }
+    if (!scale) {
+      this.addIssue(
+        "STRIPE_PRICE_SCALE",
+        "error",
+        "STRIPE_PRICE_SCALE is required when BILLING_ENABLED=true.",
+      );
+    }
+
+    if (starter && growth && scale && new Set([starter, growth, scale]).size < 3) {
+      this.addIssue(
+        "STRIPE_PRICE_STARTER",
+        "error",
+        "STRIPE_PRICE_STARTER, STRIPE_PRICE_GROWTH, and STRIPE_PRICE_SCALE must be distinct.",
       );
     }
   }

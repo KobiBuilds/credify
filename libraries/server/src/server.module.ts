@@ -10,16 +10,34 @@ import { OrgMemberRepository } from "./database/repositories/org-member.reposito
 import { OrgInviteRepository } from "./database/repositories/org-invite.repository.js";
 import { WorkspaceRepository } from "./database/repositories/workspace.repository.js";
 import { WorkspaceMemberRepository } from "./database/repositories/workspace-member.repository.js";
+import { BillingWebhookEventRepository } from "./database/repositories/billing-webhook-event.repository.js";
 import { LocalScryptProvider } from "./providers/auth/local-scrypt.provider.js";
 import { GoogleOidcProvider } from "./providers/auth/google-oidc.provider.js";
 import { GitHubOAuthProvider } from "./providers/auth/github-oauth.provider.js";
 import { GenericOidcProvider } from "./providers/auth/generic-oidc.provider.js";
 import { AuthProviderManager } from "./providers/auth/auth-provider.manager.js";
+import { LocalAesGcmProvider } from "./providers/encryption/local-aes-gcm.provider.js";
+import { AwsKmsProvider } from "./providers/encryption/aws-kms.provider.js";
+import { EncryptionProviderManager } from "./providers/encryption/encryption-provider.manager.js";
+import { EncryptionService } from "./providers/encryption/encryption.service.js";
+import { LocalStorageProvider } from "./providers/storage/local-storage.provider.js";
+import { S3StorageProvider } from "./providers/storage/s3-storage.provider.js";
+import { StorageProviderManager } from "./providers/storage/storage-provider.manager.js";
+import { StorageService } from "./providers/storage/storage.service.js";
 import { AUTH_MAILER_PORT } from "./providers/mail/auth-mailer.port.js";
-import { ConsoleAuthMailer } from "./providers/mail/console-auth.mailer.js";
+import { ConsoleEmailProvider } from "./providers/mail/console-email.provider.js";
+import { NodemailerSmtpProvider } from "./providers/mail/nodemailer-smtp.provider.js";
+import { ResendEmailProvider } from "./providers/mail/resend-email.provider.js";
+import { AwsSesV2DkimProvider } from "./providers/mail/aws-sesv2-dkim.provider.js";
+import { EmailProviderManager } from "./providers/mail/email-provider.manager.js";
+import { EmailService } from "./providers/mail/email.service.js";
+import { UnlimitedSelfHostProvider } from "./providers/billing/unlimited-selfhost.provider.js";
+import { StripeMeteredProvider } from "./providers/billing/stripe-metered.provider.js";
+import { BillingProviderManager } from "./providers/billing/billing-provider.manager.js";
 import { RolesService } from "./domains/rbac/roles.service.js";
 import { JwtTokenService } from "./domains/auth/jwt.service.js";
 import { RateLimiterService } from "./domains/auth/rate-limiter.service.js";
+import { BillingService } from "./domains/billing/billing.service.js";
 import { OrgInvitesService } from "./domains/organizations/org-invites.service.js";
 import { OrganizationsService } from "./domains/organizations/organizations.service.js";
 import { WorkspacesService } from "./domains/workspaces/workspaces.service.js";
@@ -36,6 +54,7 @@ const REPOSITORIES = [
   OrgInviteRepository,
   WorkspaceRepository,
   WorkspaceMemberRepository,
+  BillingWebhookEventRepository,
 ];
 
 const PROVIDERS = [
@@ -44,17 +63,34 @@ const PROVIDERS = [
   GitHubOAuthProvider,
   GenericOidcProvider,
   AuthProviderManager,
-  ConsoleAuthMailer,
+  LocalAesGcmProvider,
+  AwsKmsProvider,
+  EncryptionProviderManager,
+  EncryptionService,
+  LocalStorageProvider,
+  S3StorageProvider,
+  StorageProviderManager,
+  StorageService,
+  ConsoleEmailProvider,
+  NodemailerSmtpProvider,
+  ResendEmailProvider,
+  AwsSesV2DkimProvider,
+  EmailProviderManager,
+  EmailService,
   {
     provide: AUTH_MAILER_PORT,
-    useExisting: ConsoleAuthMailer,
+    useExisting: EmailService,
   },
+  UnlimitedSelfHostProvider,
+  StripeMeteredProvider,
+  BillingProviderManager,
 ];
 
 const SERVICES = [
   RolesService,
   JwtTokenService,
   RateLimiterService,
+  BillingService,
   OrgInvitesService,
   OrganizationsService,
   WorkspacesService,

@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { type INestApplication, ValidationPipe } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
@@ -41,6 +42,10 @@ async function tryImport(specifier: string): Promise<unknown | null> {
 
 export async function createLiveBackendApp(): Promise<LiveBackendApp> {
   assertSafeE2eDatabaseUrl();
+
+  if (!process.env.ENCRYPTION_LOCAL_KEY || process.env.ENCRYPTION_LOCAL_KEY.trim().length !== 64) {
+    process.env.ENCRYPTION_LOCAL_KEY = randomBytes(32).toString("hex");
+  }
 
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule],

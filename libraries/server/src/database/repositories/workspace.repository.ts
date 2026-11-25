@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 import { ROLE_PUBLIC_SELECT, type RoleRecord } from "./role.repository.js";
 
@@ -79,8 +80,12 @@ export class WorkspaceRepository {
     });
   }
 
-  async findAnyBySlugInOrg(organizationId: string, slug: string): Promise<{ id: string } | null> {
-    return this.prisma.workspace.findUnique({
+  async findAnyBySlugInOrg(
+    organizationId: string,
+    slug: string,
+    tx: Prisma.TransactionClient | PrismaService = this.prisma,
+  ): Promise<{ id: string } | null> {
+    return tx.workspace.findUnique({
       where: {
         organizationId_slug: { organizationId, slug },
       },
@@ -88,8 +93,11 @@ export class WorkspaceRepository {
     });
   }
 
-  async findDefaultInOrg(organizationId: string): Promise<WorkspaceRecord | null> {
-    const defaultWs = await this.prisma.workspace.findFirst({
+  async findDefaultInOrg(
+    organizationId: string,
+    tx: Prisma.TransactionClient | PrismaService = this.prisma,
+  ): Promise<WorkspaceRecord | null> {
+    const defaultWs = await tx.workspace.findFirst({
       where: {
         organizationId,
         isDefault: true,
@@ -102,7 +110,7 @@ export class WorkspaceRepository {
       return defaultWs;
     }
 
-    return this.prisma.workspace.findFirst({
+    return tx.workspace.findFirst({
       where: {
         organizationId,
         deletedAt: null,
@@ -118,13 +126,16 @@ export class WorkspaceRepository {
     });
   }
 
-  async create(input: {
-    organizationId: string;
-    name: string;
-    slug: string;
-    isDefault?: boolean;
-  }): Promise<WorkspaceRecord> {
-    return this.prisma.workspace.create({
+  async create(
+    input: {
+      organizationId: string;
+      name: string;
+      slug: string;
+      isDefault?: boolean;
+    },
+    tx: Prisma.TransactionClient | PrismaService = this.prisma,
+  ): Promise<WorkspaceRecord> {
+    return tx.workspace.create({
       data: {
         organizationId: input.organizationId,
         name: input.name,

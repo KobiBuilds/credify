@@ -1,0 +1,35 @@
+export type EmailProviderId = "console" | "nodemailer" | "resend" | "ses";
+
+export interface EmailAttachment {
+  filename: string;
+  content: Buffer | Uint8Array;
+  contentType: string;
+}
+
+export interface SendEmailInput {
+  to: string | string[];
+  subject: string;
+  html: string;
+  text: string;
+  fromName?: string;
+  fromAddress?: string;
+  replyTo?: string;
+  headers?: Record<string, string>;
+  attachments?: EmailAttachment[];
+}
+
+export interface ResolvedEmailMessage extends SendEmailInput {
+  to: string[];
+  fromName: string;
+  fromAddress: string;
+}
+
+export interface EmailDeliveryResult {
+  provider: EmailProviderId;
+  messageId: string;
+}
+
+export interface EmailProvider {
+  readonly id: EmailProviderId;
+  send(message: ResolvedEmailMessage): Promise<EmailDeliveryResult>;
+}

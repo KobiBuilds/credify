@@ -45,9 +45,18 @@ export {
 export {
   OrganizationRepository,
   ORGANIZATION_PUBLIC_SELECT,
+  ORGANIZATION_BILLING_SELECT,
   type OrganizationRecord,
+  type OrganizationBillingRecord,
   type UserOrganizationSummary,
 } from "./database/repositories/organization.repository.js";
+export {
+  BillingWebhookEventRepository,
+  BILLING_WEBHOOK_EVENT_SELECT,
+  sanitizeWebhookErrorMessage,
+  type BillingWebhookEventRecord,
+  type BillingWebhookStatusKey,
+} from "./database/repositories/billing-webhook-event.repository.js";
 export {
   OrgMemberRepository,
   type OrgMemberWithRole,
@@ -93,6 +102,77 @@ export {
   type PasswordResetEmailInput,
 } from "./providers/mail/auth-mailer.port.js";
 export { ConsoleAuthMailer } from "./providers/mail/console-auth.mailer.js";
+export type {
+  EmailAttachment,
+  EmailDeliveryResult,
+  EmailProvider,
+  EmailProviderId,
+  ResolvedEmailMessage,
+  SendEmailInput,
+} from "./providers/mail/email-provider.interface.js";
+export { ConsoleEmailProvider } from "./providers/mail/console-email.provider.js";
+export { NodemailerSmtpProvider } from "./providers/mail/nodemailer-smtp.provider.js";
+export { ResendEmailProvider } from "./providers/mail/resend-email.provider.js";
+export { AwsSesV2DkimProvider } from "./providers/mail/aws-sesv2-dkim.provider.js";
+export { EmailProviderManager } from "./providers/mail/email-provider.manager.js";
+export { EmailService } from "./providers/mail/email.service.js";
+
+// Pluggable Encryption, Storage & Billing Providers
+export type {
+  EncryptionProvider,
+  EncryptionProviderId,
+  ParsedEncryptionEnvelope,
+} from "./providers/encryption/encryption-provider.interface.js";
+export { LocalAesGcmProvider } from "./providers/encryption/local-aes-gcm.provider.js";
+export { AwsKmsProvider } from "./providers/encryption/aws-kms.provider.js";
+export { EncryptionProviderManager } from "./providers/encryption/encryption-provider.manager.js";
+export { EncryptionService } from "./providers/encryption/encryption.service.js";
+
+export type {
+  StorageGetUrlOptions,
+  StorageHttpReadAccess,
+  StorageObjectData,
+  StorageObjectMetadata,
+  StorageProvider,
+  StorageProviderId,
+  StorageUploadInput,
+} from "./providers/storage/storage-provider.interface.js";
+export {
+  assertSafeSvgPayload,
+  canonicalizeStorageKey,
+  encodeStoragePathSegments,
+} from "./providers/storage/storage-validation.util.js";
+export { LocalStorageProvider } from "./providers/storage/local-storage.provider.js";
+export { S3StorageProvider } from "./providers/storage/s3-storage.provider.js";
+export { StorageProviderManager } from "./providers/storage/storage-provider.manager.js";
+export { StorageService } from "./providers/storage/storage.service.js";
+
+export {
+  CLOUD_PLAN_LIMITS,
+  UNLIMITED_PLAN_LIMITS,
+  type BillingCheckoutInput,
+  type BillingPortalInput,
+  type BillingProvider,
+  type BillingProviderId,
+  type PaidPlanTierKey,
+  type PlanLimitKey,
+  type PlanLimitsMap,
+  type PlanTierKey,
+  type PlanUsageMap,
+  type VerifiedBillingWebhookEvent,
+} from "./providers/billing/billing-provider.interface.js";
+export { UnlimitedSelfHostProvider } from "./providers/billing/unlimited-selfhost.provider.js";
+export { StripeMeteredProvider } from "./providers/billing/stripe-metered.provider.js";
+export { BillingProviderManager } from "./providers/billing/billing-provider.manager.js";
+export {
+  PlanLimitExceededException,
+  type PlanLimitExceededDetails,
+} from "./domains/billing/plan-limit-exceeded.exception.js";
+export {
+  BillingService,
+  type BillingSummaryResponse,
+  type StripeWebhookResult,
+} from "./domains/billing/billing.service.js";
 
 // Auth, Org, Workspace Services & Crypto
 export {
@@ -153,3 +233,5 @@ export { InviteTokenDto } from "./dtos/organizations/invite-token.dto.js";
 export { CreateWorkspaceDto } from "./dtos/workspaces/create-workspace.dto.js";
 export { UpdateWorkspaceDto } from "./dtos/workspaces/update-workspace.dto.js";
 export { AddWorkspaceMemberDto } from "./dtos/workspaces/add-workspace-member.dto.js";
+export { CreateBillingCheckoutDto } from "./dtos/billing/create-billing-checkout.dto.js";
+export { CreateBillingPortalDto } from "./dtos/billing/create-billing-portal.dto.js";

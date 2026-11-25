@@ -5,6 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { PrismaService } from "../../database/prisma.service.js";
 import {
   WorkspaceRepository,
   type WorkspaceRecord,
@@ -14,6 +15,7 @@ import {
   type WorkspaceMemberWithUser,
 } from "../../database/repositories/workspace-member.repository.js";
 import { OrgMemberRepository } from "../../database/repositories/org-member.repository.js";
+import { BillingService } from "../billing/billing.service.js";
 import { RolesService } from "../rbac/roles.service.js";
 import { isOrgAdminRole } from "../rbac/rbac.constants.js";
 import type { CreateWorkspaceDto } from "../../dtos/workspaces/create-workspace.dto.js";
@@ -36,10 +38,12 @@ export interface WorkspaceMemberSummary extends WorkspaceMemberWithUser {
 @Injectable()
 export class WorkspacesService {
   constructor(
+    private readonly prisma: PrismaService,
     private readonly workspaceRepository: WorkspaceRepository,
     private readonly workspaceMemberRepository: WorkspaceMemberRepository,
     private readonly orgMemberRepository: OrgMemberRepository,
     private readonly rolesService: RolesService,
+    private readonly billingService: BillingService,
   ) {}
 
   async listWorkspaces(
@@ -64,21 +68,29 @@ export class WorkspacesService {
     organizationId: string,
     dto: CreateWorkspaceDto,
   ): Promise<WorkspaceRecord> {
-    const existingSlug = await this.workspaceRepository.findAnyBySlugInOrg(
-      organizationId,
-      dto.slug,
-    );
-    if (existingSlug) {
-      throw new ConflictException(
-        `Workspace slug "${dto.slug}" already exists in this organization.`,
-      );
-    }
+    return this.prisma.$transaction(async (tx) => {
+      await this.billingService.assertWorkspaceCreationQuotaTx(tx, organizationId);
 
-    return this.workspaceRepository.create({
-      organizationId,
-      name: dto.name.trim(),
-      slug: dto.slug,
-      isDefault: false,
+      const existingSlug = await this.workspaceRepository.findAnyBySlugInOrg(
+        organizationId,
+        dto.slug,
+        tx,
+      );
+      if (existingSlug) {
+        throw new ConflictException(
+          `Workspace slug "${dto.slug}" already exists in this organization.`,
+        );
+      }
+
+      return this.workspaceRepository.create(
+        {
+          organizationId,
+          name: dto.name.trim(),
+          slug: dto.slug,
+          isDefault: false,
+        },
+        tx,
+      );
     });
   }
 

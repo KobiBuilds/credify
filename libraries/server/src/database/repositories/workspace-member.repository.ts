@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 import { ROLE_PUBLIC_SELECT, type RoleRecord } from "./role.repository.js";
 import { USER_PUBLIC_SELECT, type PublicUser } from "./user.repository.js";
@@ -58,12 +59,15 @@ export class WorkspaceMemberRepository {
     });
   }
 
-  async upsertMember(input: {
-    workspaceId: string;
-    userId: string;
-    roleId: string | null;
-  }): Promise<WorkspaceMemberWithUser> {
-    return this.prisma.workspaceMember.upsert({
+  async upsertMember(
+    input: {
+      workspaceId: string;
+      userId: string;
+      roleId: string | null;
+    },
+    tx: Prisma.TransactionClient | PrismaService = this.prisma,
+  ): Promise<WorkspaceMemberWithUser> {
+    return tx.workspaceMember.upsert({
       where: {
         workspaceId_userId: {
           workspaceId: input.workspaceId,

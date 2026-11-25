@@ -1,0 +1,37 @@
+import { randomUUID } from "node:crypto";
+import { Injectable, Logger } from "@nestjs/common";
+import type {
+  EmailDeliveryResult,
+  EmailProvider,
+  ResolvedEmailMessage,
+} from "./email-provider.interface.js";
+
+@Injectable()
+export class ConsoleEmailProvider implements EmailProvider {
+  readonly id = "console" as const;
+  private readonly logger = new Logger(ConsoleEmailProvider.name);
+
+  async send(message: ResolvedEmailMessage): Promise<EmailDeliveryResult> {
+    const messageId = `console-${randomUUID()}`;
+    const from = `${message.fromName} <${message.fromAddress}>`;
+    const textPreview = message.text.slice(0, 240);
+
+    this.logger.log(
+      JSON.stringify({
+        event: "email.sent",
+        provider: this.id,
+        messageId,
+        to: message.to,
+        from,
+        subject: message.subject,
+        textPreview,
+        attachmentCount: message.attachments?.length ?? 0,
+      }),
+    );
+
+    return {
+      provider: this.id,
+      messageId,
+    };
+  }
+}

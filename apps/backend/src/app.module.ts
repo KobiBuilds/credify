@@ -5,12 +5,16 @@ import { HealthController } from "./health.controller.js";
 import { AuthController } from "./api/auth/auth.controller.js";
 import { OrganizationsController } from "./api/organizations/organizations.controller.js";
 import { WorkspacesController } from "./api/workspaces/workspaces.controller.js";
+import { StorageController } from "./api/storage/storage.controller.js";
+import { BillingController } from "./api/billing/billing.controller.js";
+import { StripeWebhookController } from "./api/webhooks/stripe-webhook.controller.js";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "./common/guards/org-context.guard.js";
 import { OrgRolesGuard } from "./common/guards/org-roles.guard.js";
 import { WorkspaceContextGuard } from "./common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "./common/guards/workspace-roles.guard.js";
 import { AuthRateLimitGuard } from "./common/guards/auth-rate-limit.guard.js";
+import { PlanGateGuard } from "./common/guards/plan-gate.guard.js";
 
 @Module({
   imports: [
@@ -22,6 +26,9 @@ import { AuthRateLimitGuard } from "./common/guards/auth-rate-limit.guard.js";
     AuthController,
     OrganizationsController,
     WorkspacesController,
+    StorageController,
+    BillingController,
+    StripeWebhookController,
   ],
   providers: [
     JwtAuthGuard,
@@ -30,6 +37,7 @@ import { AuthRateLimitGuard } from "./common/guards/auth-rate-limit.guard.js";
     WorkspaceContextGuard,
     WorkspaceRolesGuard,
     AuthRateLimitGuard,
+    PlanGateGuard,
   ],
 })
 export class AppModule {}

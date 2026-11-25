@@ -7,6 +7,7 @@ import {
   Injectable,
   UnauthorizedException,
 } from "@nestjs/common";
+import { PrismaService } from "../../database/prisma.service.js";
 import { UserRepository, type PublicUser } from "../../database/repositories/user.repository.js";
 import { OAuthIdentityRepository } from "../../database/repositories/oauth-identity.repository.js";
 import { RefreshTokenRepository } from "../../database/repositories/refresh-token.repository.js";
@@ -20,6 +21,7 @@ import type { PublicAuthProviderInfo } from "../../providers/auth/auth-provider.
 import { AUTH_MAILER_PORT, type AuthMailerPort } from "../../providers/mail/auth-mailer.port.js";
 import { OrgInvitesService } from "../organizations/org-invites.service.js";
 import { WorkspacesService } from "../workspaces/workspaces.service.js";
+import { BillingService } from "../billing/billing.service.js";
 import { RolesService } from "../rbac/roles.service.js";
 import { JwtTokenService } from "./jwt.service.js";
 import {
@@ -73,6 +75,7 @@ export interface AuthMeResponse {
 @Injectable()
 export class AuthService {
   constructor(
+    private readonly prisma: PrismaService,
     private readonly userRepository: UserRepository,
     private readonly oauthIdentityRepository: OAuthIdentityRepository,
     private readonly refreshTokenRepository: RefreshTokenRepository,
@@ -86,6 +89,7 @@ export class AuthService {
     private readonly orgInvitesService: OrgInvitesService,
     private readonly workspacesService: WorkspacesService,
     private readonly rolesService: RolesService,
+    private readonly billingService: BillingService,
     @Inject(AUTH_MAILER_PORT) private readonly authMailer: AuthMailerPort,
   ) {}
 
@@ -507,20 +511,35 @@ export class AuthService {
     const roleKey = configuredRole === "VIEWER" ? "VIEWER" : "MEMBER";
     const role = await this.rolesService.getRequiredRoleByKey(roleKey);
 
-    await this.orgMemberRepository.create({
-      organizationId: targetOrg.id,
-      userId,
-      roleId: role.id,
-    });
+    await this.prisma.$transaction(async (tx) => {
+      const existingInTx = await this.orgMemberRepository.findMembership(targetOrg.id, userId, tx);
+      if (existingInTx) {
+        return;
+      }
 
-    const defaultWorkspace = await this.workspaceRepository.findDefaultInOrg(targetOrg.id);
-    if (defaultWorkspace) {
-      await this.workspaceMemberRepository.upsertMember({
-        workspaceId: defaultWorkspace.id,
-        userId,
-        roleId: null,
-      });
-    }
+      await this.billingService.assertMemberQuotaTx(tx, targetOrg.id);
+
+      await this.orgMemberRepository.create(
+        {
+          organizationId: targetOrg.id,
+          userId,
+          roleId: role.id,
+        },
+        tx,
+      );
+
+      const defaultWorkspace = await this.workspaceRepository.findDefaultInOrg(targetOrg.id, tx);
+      if (defaultWorkspace) {
+        await this.workspaceMemberRepository.upsertMember(
+          {
+            workspaceId: defaultWorkspace.id,
+            userId,
+            roleId: null,
+          },
+          tx,
+        );
+      }
+    });
   }
 
   private async issueNewSession(

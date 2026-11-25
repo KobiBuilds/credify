@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 import { ROLE_PUBLIC_SELECT, type RoleRecord } from "./role.repository.js";
 
@@ -51,16 +52,19 @@ export interface OrgInviteWithOrganization extends PublicOrgInvite {
 export class OrgInviteRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(input: {
-    organizationId: string;
-    workspaceId?: string | null;
-    email: string;
-    roleId: string;
-    tokenHash: string;
-    invitedByUserId: string;
-    expiresAt: Date;
-  }): Promise<PublicOrgInvite> {
-    return this.prisma.orgInvite.create({
+  async create(
+    input: {
+      organizationId: string;
+      workspaceId?: string | null;
+      email: string;
+      roleId: string;
+      tokenHash: string;
+      invitedByUserId: string;
+      expiresAt: Date;
+    },
+    tx: Prisma.TransactionClient | PrismaService = this.prisma,
+  ): Promise<PublicOrgInvite> {
+    return tx.orgInvite.create({
       data: {
         organizationId: input.organizationId,
         workspaceId: input.workspaceId ?? null,
@@ -83,6 +87,20 @@ export class OrgInviteRepository {
       },
       select: ORG_INVITE_PUBLIC_SELECT,
       orderBy: { createdAt: "desc" },
+    });
+  }
+
+  async countPendingUnexpiredByOrganization(
+    organizationId: string,
+    now = new Date(),
+  ): Promise<number> {
+    return this.prisma.orgInvite.count({
+      where: {
+        organizationId,
+        acceptedAt: null,
+        revokedAt: null,
+        expiresAt: { gt: now },
+      },
     });
   }
 
