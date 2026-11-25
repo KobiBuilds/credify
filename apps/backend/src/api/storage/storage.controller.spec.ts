@@ -114,14 +114,18 @@ describe("StorageController (Local Delivery, HMAC ACL & CSP Sandbox)", () => {
       .expect(404);
 
     await storageService.upload({
-      key: "public/only-local.txt",
+      key: "public/nested/only-local.txt",
       body: Buffer.from("hello"),
       contentType: "text/plain",
     });
 
+    await request(app.getHttpServer())
+      .get("/api/storage/public/nested")
+      .expect(404);
+
     process.env.STORAGE_PROVIDER = "s3";
     await request(app.getHttpServer())
-      .get("/api/storage/public/only-local.txt")
+      .get("/api/storage/public/nested/only-local.txt")
       .expect(404);
   });
 });

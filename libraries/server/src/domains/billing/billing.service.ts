@@ -497,12 +497,19 @@ export class BillingService {
         };
       }
 
-      await this.webhookEventRepository.upsertProcessing(event.id, event.type);
+      await this.webhookEventRepository.ensureEventExists(event.id, event.type);
 
       try {
         const outcome = await this.prisma.$transaction(async (tx) => {
           return this.applyStripeWebhookTx(tx, event.id, event.type, event.dataObject);
         });
+
+        if (outcome === "DUPLICATE") {
+          return {
+            httpStatus: 200,
+            body: { received: true, duplicate: true },
+          };
+        }
 
         return {
           httpStatus: 200,
@@ -541,7 +548,22 @@ export class BillingService {
     stripeEventId: string,
     eventType: string,
     dataObject: Record<string, unknown>,
-  ): Promise<"PROCESSED" | "IGNORED"> {
+  ): Promise<"PROCESSED" | "IGNORED" | "DUPLICATE"> {
+    const claimed = await tx.billingWebhookEvent.updateMany({
+      where: {
+        stripeEventId,
+        status: { notIn: ["PROCESSED", "IGNORED"] },
+      },
+      data: {
+        type: eventType,
+        status: "PROCESSING",
+        errorMessage: null,
+      },
+    });
+    if (claimed.count === 0) {
+      return "DUPLICATE";
+    }
+
     let resolvedOrgId: string | null = null;
     let status: "PROCESSED" | "IGNORED" = "PROCESSED";
 
@@ -660,7 +682,7 @@ export class BillingService {
         data: {
           planTier: "FREE",
           ...(customerId ? { stripeCustomerId: customerId } : {}),
-          ...(subscriptionId ? { stripeSubscriptionId: subscriptionId } : {}),
+          stripeSubscriptionId: null,
           billingPeriodStart: null,
           billingPeriodEnd: null,
         },
@@ -737,8 +759,8 @@ export class BillingService {
     const isCycleAdvancing =
       billingReason === "subscription_cycle" ||
       (periodStart !== null &&
-        (org.billingPeriodStart === null ||
-          periodStart.getTime() > org.billingPeriodStart.getTime()));
+        org.billingPeriodStart !== null &&
+        periodStart.getTime() > org.billingPeriodStart.getTime());
 
     if (!isCycleAdvancing) {
       if (periodStart || periodEnd || customerId || subscriptionId) {

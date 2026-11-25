@@ -63,6 +63,18 @@ describe("EmailService", () => {
     expect(logged).not.toContain("\r");
     expect(logged).not.toContain("\n");
     expect(logged).not.toContain("binary-bytes");
+
+    // Empty env values must fall back to defaults instead of blank sender headers
+    process.env.EMAIL_FROM_NAME = "";
+    process.env.EMAIL_FROM_ADDRESS = "   ";
+    await service.send({
+      to: "alice@example.com",
+      subject: "Fallback Sender",
+      html: "<p>Hi</p>",
+      text: "Hi",
+    });
+    const fallbackLogged = logSpy.mock.calls[1]?.[0] ?? "";
+    expect(fallbackLogged).toContain('"from":"Credify <credentials@example.com>"');
   });
 
   it("dispatches through NodemailerSmtpProvider (AC-4)", async () => {

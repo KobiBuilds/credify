@@ -31,6 +31,7 @@ describe("BillingService", () => {
     };
     billingWebhookEvent: {
       update: ReturnType<typeof vi.fn>;
+      updateMany: ReturnType<typeof vi.fn>;
     };
   };
   let orgRepo: {
@@ -47,7 +48,7 @@ describe("BillingService", () => {
   };
   let webhookEventRepo: {
     findByStripeEventId: ReturnType<typeof vi.fn>;
-    upsertProcessing: ReturnType<typeof vi.fn>;
+    ensureEventExists: ReturnType<typeof vi.fn>;
     markFailed: ReturnType<typeof vi.fn>;
   };
   let selfHostProvider: UnlimitedSelfHostProvider;
@@ -96,6 +97,7 @@ describe("BillingService", () => {
       },
       billingWebhookEvent: {
         update: vi.fn().mockResolvedValue({ id: "evt-row-1" }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
     };
     prisma = {
@@ -115,7 +117,7 @@ describe("BillingService", () => {
     };
     webhookEventRepo = {
       findByStripeEventId: vi.fn().mockResolvedValue(null),
-      upsertProcessing: vi.fn().mockResolvedValue({ id: "evt-row-1" }),
+      ensureEventExists: vi.fn().mockResolvedValue(undefined),
       markFailed: vi.fn().mockResolvedValue({ id: "evt-row-1" }),
     };
 
@@ -304,7 +306,7 @@ describe("BillingService", () => {
     // 2) Missing/invalid signature returns 400 with zero DB writes
     const missingSig = await service.handleStripeWebhook(Buffer.from("{}"), undefined);
     expect(missingSig.httpStatus).toBe(400);
-    expect(webhookEventRepo.upsertProcessing).not.toHaveBeenCalled();
+    expect(webhookEventRepo.ensureEventExists).not.toHaveBeenCalled();
 
     const signPayload = (payload: string): string => {
       const ts = Math.floor(Date.now() / 1000);
@@ -324,6 +326,24 @@ describe("BillingService", () => {
     webhookEventRepo.findByStripeEventId.mockResolvedValueOnce({ status: "PROCESSED" });
     const dupRes = await service.handleStripeWebhook(Buffer.from(dupBody), signPayload(dupBody));
     expect(dupRes).toEqual({ httpStatus: 200, body: { received: true, duplicate: true } });
+
+    // 3b) Concurrent duplicate that loses transactional row-lock claim returns duplicate: true without mutating org
+    txMock.billingWebhookEvent.updateMany.mockResolvedValueOnce({ count: 0 });
+    const raceBody = JSON.stringify({
+      id: "evt_race_1",
+      object: "event",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          mode: "payment",
+          client_reference_id: orgId,
+          metadata: { organizationId: orgId, extraCredits: "100" },
+        },
+      },
+    });
+    const raceRes = await service.handleStripeWebhook(Buffer.from(raceBody), signPayload(raceBody));
+    expect(raceRes).toEqual({ httpStatus: 200, body: { received: true, duplicate: true } });
+    expect(txMock.organization.update).not.toHaveBeenCalled();
 
     // 4) invoice.paid cycle rollover deducts only overage above baseTierLimit from extraCredits
     txMock.organization.findFirst.mockResolvedValueOnce({
@@ -358,6 +378,84 @@ describe("BillingService", () => {
         data: expect.objectContaining({
           extraCredits: 350,
           periodCredentialsIssued: 0,
+        }),
+      }),
+    );
+
+    // 4b) Initial subscription_create invoice with null billingPeriodStart populates period dates without rollover deduction
+    txMock.organization.update.mockClear();
+    txMock.organization.findFirst.mockResolvedValueOnce({
+      ...baseOrg,
+      planTier: "STARTER",
+      extraCredits: 500,
+      periodCredentialsIssued: 120,
+      stripeCustomerId: "cus_init",
+      billingPeriodStart: null,
+      billingPeriodEnd: null,
+    });
+    const initialInvoicePayload = JSON.stringify({
+      id: "evt_invoice_init_1",
+      object: "event",
+      type: "invoice.paid",
+      data: {
+        object: {
+          customer: "cus_init",
+          billing_reason: "subscription_create",
+          period_start: 1793491200,
+          period_end: 1796083200,
+        },
+      },
+    });
+    const initialInvoiceRes = await service.handleStripeWebhook(
+      Buffer.from(initialInvoicePayload),
+      signPayload(initialInvoicePayload),
+    );
+    expect(initialInvoiceRes).toEqual({ httpStatus: 200, body: { received: true } });
+    expect(txMock.organization.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: orgId },
+        data: {
+          billingPeriodStart: new Date(1793491200 * 1000),
+          billingPeriodEnd: new Date(1796083200 * 1000),
+        },
+      }),
+    );
+
+    // 4c) customer.subscription.updated with status canceled/unpaid downgrades to FREE and clears stripeSubscriptionId
+    txMock.organization.update.mockClear();
+    txMock.organization.findFirst.mockResolvedValueOnce({
+      ...baseOrg,
+      planTier: "GROWTH",
+      stripeCustomerId: "cus_cancel",
+      stripeSubscriptionId: "sub_cancel_1",
+    });
+    const canceledUpdatePayload = JSON.stringify({
+      id: "evt_sub_canceled_1",
+      object: "event",
+      type: "customer.subscription.updated",
+      data: {
+        object: {
+          id: "sub_cancel_1",
+          customer: "cus_cancel",
+          status: "canceled",
+          metadata: { organizationId: orgId },
+        },
+      },
+    });
+    const canceledUpdateRes = await service.handleStripeWebhook(
+      Buffer.from(canceledUpdatePayload),
+      signPayload(canceledUpdatePayload),
+    );
+    expect(canceledUpdateRes).toEqual({ httpStatus: 200, body: { received: true } });
+    expect(txMock.organization.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: orgId },
+        data: expect.objectContaining({
+          planTier: "FREE",
+          stripeCustomerId: "cus_cancel",
+          stripeSubscriptionId: null,
+          billingPeriodStart: null,
+          billingPeriodEnd: null,
         }),
       }),
     );

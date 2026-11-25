@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   BillingProviderManager,
@@ -121,5 +122,69 @@ describe("F003 Billing & Infra Live Integration (PostgreSQL 18.7)", () => {
         },
       }),
     ).rejects.toThrow();
+  });
+
+  it("deduplicates concurrent Stripe webhook deliveries atomically without double-crediting extraCredits (AC-7)", async () => {
+    process.env.STRIPE_SECRET_KEY = "stripe-int-secret-key";
+    process.env.STRIPE_WEBHOOK_SECRET = "stripe-int-webhook-secret";
+
+    const org = await prisma.organization.create({
+      data: {
+        name: "Webhook Concurrency Org",
+        slug: "webhook-concurrency-org",
+        planTier: "FREE",
+        extraCredits: 0,
+      },
+      select: { id: true },
+    });
+
+    const payload = JSON.stringify({
+      id: "evt_concurrent_topup_1",
+      object: "event",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          mode: "payment",
+          client_reference_id: org.id,
+          customer: "cus_concurrent_1",
+          metadata: { organizationId: org.id, extraCredits: "100" },
+        },
+      },
+    });
+
+    const timestamp = Math.floor(Date.now() / 1000);
+    const sigHex = createHmac("sha256", process.env.STRIPE_WEBHOOK_SECRET)
+      .update(`${timestamp}.${payload}`, "utf8")
+      .digest("hex");
+    const sigHeader = `t=${timestamp},v1=${sigHex}`;
+
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        billingService.handleStripeWebhook(Buffer.from(payload, "utf8"), sigHeader),
+      ),
+    );
+
+    const processedCount = results.filter(
+      (r) => r.httpStatus === 200 && r.body.received === true && r.body.duplicate !== true,
+    ).length;
+    const duplicateCount = results.filter(
+      (r) => r.httpStatus === 200 && r.body.received === true && r.body.duplicate === true,
+    ).length;
+
+    expect(processedCount).toBe(1);
+    expect(duplicateCount).toBe(4);
+
+    const updatedOrg = await prisma.organization.findUniqueOrThrow({
+      where: { id: org.id },
+      select: { extraCredits: true },
+    });
+    expect(updatedOrg.extraCredits).toBe(100);
+
+    const eventRow = await prisma.billingWebhookEvent.findUniqueOrThrow({
+      where: { stripeEventId: "evt_concurrent_topup_1" },
+      select: { status: true, organizationId: true },
+    });
+    expect(eventRow.status).toBe("PROCESSED");
+    expect(eventRow.organizationId).toBe(org.id);
   });
 });

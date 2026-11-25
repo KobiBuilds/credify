@@ -38,10 +38,12 @@ export class EmailService implements AuthMailerPort {
     }
 
     const fromName = stripHeaderLineBreaks(
-      input.fromName ?? process.env.EMAIL_FROM_NAME?.trim() ?? "Credify",
+      input.fromName?.trim() || process.env.EMAIL_FROM_NAME?.trim() || "Credify",
     );
     const fromAddress = stripHeaderLineBreaks(
-      input.fromAddress ?? process.env.EMAIL_FROM_ADDRESS?.trim() ?? "credentials@example.com",
+      input.fromAddress?.trim() ||
+        process.env.EMAIL_FROM_ADDRESS?.trim() ||
+        "credentials@example.com",
     );
     const subject = stripHeaderLineBreaks(input.subject);
 

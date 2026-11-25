@@ -1,5 +1,4 @@
 import { createHash, createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
-import { constants } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import {
@@ -68,7 +67,7 @@ export class LocalStorageProvider implements StorageProvider {
     try {
       body = await fs.readFile(target);
     } catch (err) {
-      if (this.isNotFoundError(err)) {
+      if (this.isNotFoundError(err) || this.isFsDirectoryError(err)) {
         throw new NotFoundException("Storage object not found.");
       }
       throw err;
@@ -89,8 +88,8 @@ export class LocalStorageProvider implements StorageProvider {
 
     try {
       const { target } = await this.resolveContainedPath(root, normalizedKey, false);
-      await fs.access(target, constants.F_OK);
-      return true;
+      const stat = await fs.lstat(target);
+      return stat.isFile();
     } catch (err) {
       if (this.isNotFoundError(err)) {
         return false;
@@ -338,6 +337,13 @@ export class LocalStorageProvider implements StorageProvider {
     if (typeof err === "object" && err !== null && "code" in err) {
       const code = (err as { code?: string }).code;
       return code === "ENOENT" || code === "ENOTDIR";
+    }
+    return false;
+  }
+
+  private isFsDirectoryError(err: unknown): boolean {
+    if (typeof err === "object" && err !== null && "code" in err) {
+      return (err as { code?: string }).code === "EISDIR";
     }
     return false;
   }

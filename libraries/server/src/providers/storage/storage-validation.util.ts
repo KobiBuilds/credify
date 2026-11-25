@@ -54,16 +54,20 @@ export function encodeStoragePathSegments(normalizedKey: string): string {
     .join("/");
 }
 
+function safeFromCodePoint(code: number): string {
+  return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+    ? String.fromCodePoint(code)
+    : "";
+}
+
 function decodeHtmlEntities(value: string): string {
   return value
-    .replace(/&#x([0-9a-fA-F]+);?/g, (_m, hex: string) => {
-      const code = Number.parseInt(hex, 16);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : "";
-    })
-    .replace(/&#([0-9]+);?/g, (_m, dec: string) => {
-      const code = Number.parseInt(dec, 10);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : "";
-    })
+    .replace(/&#x([0-9a-fA-F]+);?/g, (_m, hex: string) =>
+      safeFromCodePoint(Number.parseInt(hex, 16)),
+    )
+    .replace(/&#([0-9]+);?/g, (_m, dec: string) =>
+      safeFromCodePoint(Number.parseInt(dec, 10)),
+    )
     .replace(/&colon;/gi, ":");
 }
 

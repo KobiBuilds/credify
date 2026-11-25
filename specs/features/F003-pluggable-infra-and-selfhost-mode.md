@@ -406,7 +406,7 @@ Add optional `ENCRYPTION_LOCAL_KEY_ID="default"` and `ENCRYPTION_LOCAL_KEYS=""` 
 pnpm run db:generate
 pnpm --filter @credify/helpers test
 pnpm --filter @credify/server test
-pnpm --filter @credify/backend test
+pnpm turbo run test --filter=@credify/backend
 pnpm run verify
 pnpm run db:migrate:deploy
 pnpm run db:seed

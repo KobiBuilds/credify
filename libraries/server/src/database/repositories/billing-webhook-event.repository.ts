@@ -46,6 +46,19 @@ export class BillingWebhookEventRepository {
     });
   }
 
+  async ensureEventExists(stripeEventId: string, type: string): Promise<void> {
+    await this.prisma.billingWebhookEvent.createMany({
+      data: [
+        {
+          stripeEventId,
+          type,
+          status: "PROCESSING",
+        },
+      ],
+      skipDuplicates: true,
+    });
+  }
+
   async upsertProcessing(
     stripeEventId: string,
     type: string,

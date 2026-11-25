@@ -164,6 +164,12 @@ describe("StorageService", () => {
         ct: "image/png",
         body: `<!-- comment --><svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`,
       },
+      {
+        // Out-of-range numeric entity paired with javascript: URI must still reject cleanly with 400 (not RangeError)
+        key: "public/overflow-xss.svg",
+        ct: "image/svg+xml",
+        body: `<svg><a href="&#x9999999999;javascript:alert(1)">x</a></svg>`,
+      },
     ];
 
     for (const item of unsafePayloads) {
@@ -175,6 +181,23 @@ describe("StorageService", () => {
         }),
       ).rejects.toBeInstanceOf(BadRequestException);
     }
+
+    // Out-of-range numeric entities in benign SVG URIs should not throw RangeError
+    const benignOverflowEntitySvg = Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg"><a href="&#x9999999999;&#9999999999;https://example.com">ok</a></svg>`,
+      "utf8",
+    );
+    await expect(
+      service.upload({
+        key: "public/orgs/org-1/benign-entity.svg",
+        body: benignOverflowEntitySvg,
+        contentType: "image/svg+xml",
+      }),
+    ).resolves.toMatchObject({ key: "public/orgs/org-1/benign-entity.svg" });
+
+    // Directory prefixes must report exists() === false and get() -> NotFoundException (404, never EISDIR 500)
+    expect(await service.exists("public/orgs/org-1")).toBe(false);
+    await expect(service.get("public/orgs/org-1")).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it("generates direct public URLs and expiring HMAC-SHA256 URLs for private keys in local mode (AC-3)", async () => {
