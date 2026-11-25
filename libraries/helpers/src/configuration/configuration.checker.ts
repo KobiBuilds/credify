@@ -23,6 +23,7 @@ const HEX_64_REGEX = /^[0-9a-fA-F]{64}$/;
 const ALL_ZEROS_64_REGEX = /^0{64}$/;
 const ENCRYPTION_KEY_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
 const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const TEMPORAL_NAMESPACE_REGEX = /^[a-zA-Z0-9._-]{1,128}$/;
 
 export class ConfigurationChecker {
   private readonly env: Record<string, string | undefined>;
@@ -50,6 +51,7 @@ export class ConfigurationChecker {
 
     this.checkAuthProviders();
     this.checkProviderRequirements();
+    this.checkTemporal();
     this.checkBilling();
 
     return this.getIssues();
@@ -513,6 +515,145 @@ export class ConfigurationChecker {
         "error",
         "STRIPE_PRICE_STARTER, STRIPE_PRICE_GROWTH, and STRIPE_PRICE_SCALE must be distinct.",
       );
+    }
+  }
+
+  private checkTemporal(): void {
+    const address = this.get("TEMPORAL_ADDRESS");
+    if (address) {
+      this.checkTemporalAddress(address);
+    }
+
+    const namespace = this.get("TEMPORAL_NAMESPACE");
+    if (namespace && !TEMPORAL_NAMESPACE_REGEX.test(namespace)) {
+      this.addIssue(
+        "TEMPORAL_NAMESPACE",
+        "error",
+        "TEMPORAL_NAMESPACE must match /^[a-zA-Z0-9._-]{1,128}$/.",
+      );
+    }
+
+    this.checkEnum("TEMPORAL_TLS", VALID_BOOLEAN_STRINGS, false);
+
+    const apiKey = this.get("TEMPORAL_API_KEY");
+    if (apiKey) {
+      if (KNOWN_PLACEHOLDER_SECRETS.has(apiKey)) {
+        this.addIssue(
+          "TEMPORAL_API_KEY",
+          "error",
+          "TEMPORAL_API_KEY must not use a placeholder value.",
+        );
+      }
+      if (this.get("TEMPORAL_TLS") !== "true") {
+        this.addIssue(
+          "TEMPORAL_TLS",
+          "error",
+          "TEMPORAL_TLS must be \"true\" whenever TEMPORAL_API_KEY is configured.",
+        );
+      }
+    }
+
+    this.checkPositiveIntRange("TEMPORAL_MAIN_MAX_CONCURRENT", 1, 1000);
+    this.checkPositiveIntRange("TEMPORAL_RENDER_MAX_CONCURRENT", 1, 128);
+    this.checkPositiveIntRange("TEMPORAL_EMAIL_MAX_CONCURRENT", 1, 500);
+    this.checkPositiveIntRange("TEMPORAL_WEBHOOKS_MAX_CONCURRENT", 1, 1000);
+
+    const emailRpsRaw = this.get("TEMPORAL_EMAIL_RPS");
+    if (emailRpsRaw !== undefined && emailRpsRaw.length > 0) {
+      const emailRps = Number(emailRpsRaw);
+      if (!Number.isFinite(emailRps) || emailRps <= 0 || emailRps > 1000) {
+        this.addIssue(
+          "TEMPORAL_EMAIL_RPS",
+          "error",
+          "TEMPORAL_EMAIL_RPS must be a finite number greater than 0 and at most 1000.",
+        );
+      }
+    }
+  }
+
+  private checkTemporalAddress(address: string): void {
+    const lower = address.toLowerCase();
+    if (lower.startsWith("http://") || lower.startsWith("https://")) {
+      this.addIssue(
+        "TEMPORAL_ADDRESS",
+        "error",
+        "TEMPORAL_ADDRESS must be a gRPC host:port without http:// or https://",
+      );
+      return;
+    }
+
+    if (/\s/.test(address) || address.includes("/")) {
+      this.addIssue(
+        "TEMPORAL_ADDRESS",
+        "error",
+        "TEMPORAL_ADDRESS must be in <host>:<port> format without whitespace or path segments.",
+      );
+      return;
+    }
+
+    let host: string;
+    let portStr: string;
+
+    if (address.startsWith("[")) {
+      const closeBracket = address.indexOf("]:");
+      if (closeBracket <= 1) {
+        this.addIssue(
+          "TEMPORAL_ADDRESS",
+          "error",
+          "TEMPORAL_ADDRESS IPv6 address must use [<ipv6>]:<port> format.",
+        );
+        return;
+      }
+      host = address.slice(1, closeBracket);
+      portStr = address.slice(closeBracket + 2);
+    } else {
+      const firstColon = address.indexOf(":");
+      const lastColon = address.lastIndexOf(":");
+      if (firstColon <= 0 || firstColon !== lastColon) {
+        this.addIssue(
+          "TEMPORAL_ADDRESS",
+          "error",
+          "TEMPORAL_ADDRESS must be in <host>:<port> format (use [<ipv6>]:<port> for IPv6).",
+        );
+        return;
+      }
+      host = address.slice(0, lastColon);
+      portStr = address.slice(lastColon + 1);
+    }
+
+    if (!host || !/^\d+$/.test(portStr)) {
+      this.addIssue(
+        "TEMPORAL_ADDRESS",
+        "error",
+        "TEMPORAL_ADDRESS must specify a valid host and numeric port (1-65535).",
+      );
+      return;
+    }
+
+    const port = Number(portStr);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      this.addIssue(
+        "TEMPORAL_ADDRESS",
+        "error",
+        "TEMPORAL_ADDRESS port must be an integer between 1 and 65535.",
+      );
+    }
+  }
+
+  private checkPositiveIntRange(key: string, min: number, max: number): void {
+    const raw = this.get(key);
+    if (!raw) {
+      return;
+    }
+
+    if (!/^\d+$/.test(raw)) {
+      this.addIssue(key, "error", `${key} must be an integer between ${min} and ${max}.`);
+      return;
+    }
+
+    const num = Number(raw);
+    if (!Number.isInteger(num) || num < min || num > max) {
+      this.addIssue(key, "error", `${key} must be an integer between ${min} and ${max}.`);
     }
   }
 }

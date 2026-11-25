@@ -1,0 +1,195 @@
+export const SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$/;
+
+export type SystemRoleKey = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
+
+export type AuthProviderId = "local" | "google" | "github" | "generic-oidc";
+
+export type PlanTierKey = "FREE" | "STARTER" | "GROWTH" | "SCALE";
+export type PaidPlanTierKey = Exclude<PlanTierKey, "FREE">;
+export type PlanLimitKey = "credentials" | "workspaces" | "members" | "templates";
+export type PlanLimitsMap = Record<PlanLimitKey, number | null>;
+export type PlanUsageMap = Record<PlanLimitKey, number>;
+
+export interface RoleDto {
+  id: string;
+  key: SystemRoleKey | string;
+  displayName: string;
+  description: string | null;
+  permissions: string[];
+  isSystem: boolean;
+}
+
+export interface PublicUserDto {
+  id: string;
+  email: string;
+  name: string;
+  avatarUrl: string | null;
+  emailVerifiedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuthProviderInfo {
+  id: AuthProviderId;
+  kind: "credentials" | "oauth";
+  displayName: string;
+}
+
+export interface AuthProvidersResponse {
+  registrationEnabled: boolean;
+  providers: AuthProviderInfo[];
+}
+
+export interface AuthSessionResponse {
+  user: PublicUserDto;
+  accessToken: string;
+  organizationId?: string;
+}
+
+export interface AuthMeWorkspaceSummary {
+  id: string;
+  name: string;
+  slug: string;
+  isDefault: boolean;
+  role: string;
+}
+
+export interface AuthMeOrgSummary {
+  id: string;
+  name: string;
+  slug: string;
+  logoUrl: string | null;
+  role: string;
+  workspaces: AuthMeWorkspaceSummary[];
+}
+
+export interface AuthMeResponseDto {
+  user: PublicUserDto;
+  organizations: AuthMeOrgSummary[];
+}
+
+export interface OrganizationDto {
+  id: string;
+  name: string;
+  slug: string;
+  logoUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UserOrgSummaryDto {
+  organization: OrganizationDto;
+  role: RoleDto;
+}
+
+export interface OrganizationContextDto {
+  organization: OrganizationDto;
+  role: RoleDto;
+  permissions: string[];
+}
+
+export interface CreateOrgResponseDto {
+  organization: OrganizationDto;
+  defaultWorkspace: {
+    id: string;
+    name: string;
+    slug: string;
+    isDefault: boolean;
+  };
+}
+
+export interface OrgMemberDto {
+  id: string;
+  organizationId: string;
+  userId: string;
+  role: RoleDto;
+  user: PublicUserDto;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrgInviteDto {
+  id: string;
+  organizationId: string;
+  workspaceId: string | null;
+  email: string;
+  roleId: string;
+  invitedByUserId: string;
+  expiresAt: string;
+  acceptedAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  role: RoleDto;
+  workspace: { id: string; name: string; slug: string } | null;
+}
+
+export interface CreateOrgInviteResponseDto {
+  invite: OrgInviteDto;
+  inviteUrl: string;
+}
+
+export interface InspectOrgInviteResultDto {
+  organizationName: string;
+  roleKey: string;
+  invitedEmail: string;
+  workspaceName?: string;
+  expiresAt: string;
+}
+
+export interface AcceptOrgInviteResultDto {
+  organizationId: string;
+  workspaceId?: string;
+  roleKey: string;
+}
+
+export interface WorkspaceDto {
+  id: string;
+  organizationId: string;
+  name: string;
+  slug: string;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VisibleWorkspaceDto extends WorkspaceDto {
+  role: string;
+}
+
+export interface WorkspaceContextDto {
+  workspace: WorkspaceDto;
+  effectiveRoleKey: string;
+}
+
+export interface WorkspaceMemberDto {
+  id: string;
+  workspaceId: string;
+  userId: string;
+  role: RoleDto | null;
+  user: PublicUserDto;
+  effectiveRoleKey: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BillingSummaryDto {
+  billingEnabled: boolean;
+  mode: "self-hosted" | "cloud";
+  planTier: PlanTierKey;
+  extraCredits: number;
+  hasBillingCustomer: boolean;
+  hasActiveSubscription: boolean;
+  billingPeriodStart: string | null;
+  billingPeriodEnd: string | null;
+  limits: PlanLimitsMap;
+  usage: PlanUsageMap;
+}
+
+export interface BillingCheckoutResponseDto {
+  sessionId: string;
+  checkoutUrl: string;
+}
+
+export interface BillingPortalResponseDto {
+  portalUrl: string;
+}

@@ -1,0 +1,218 @@
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { SWRConfig } from "swr";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ToastProvider,
+  VariableContextComponent,
+  type BillingSummaryDto,
+} from "@credify/react-shared";
+import type { TenantContextValue } from "../../context/tenant-context";
+
+let mockTenant: TenantContextValue;
+
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(""),
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  usePathname: () => "/billing",
+}));
+
+vi.mock("../../context/tenant-context", () => ({
+  useTenant: () => mockTenant,
+}));
+
+import BillingPage from "./billing/page";
+import TeamPage from "./team/page";
+import TemplatesPage from "./templates/page";
+import CredentialsPage from "./credentials/page";
+import BatchStudioPage from "./batch/page";
+import DomainsPage from "./domains/page";
+import WebhooksPage from "./webhooks/page";
+import ApiKeysPage from "./api-keys/page";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function jsonResponse(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function makeTenant(role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER"): TenantContextValue {
+  return {
+    user: {
+      id: "user-1",
+      email: "user@acme.edu",
+      name: "Test User",
+      avatarUrl: null,
+      emailVerifiedAt: null,
+      createdAt: "2026-11-25T00:00:00.000Z",
+      updatedAt: "2026-11-25T00:00:00.000Z",
+    },
+    organizations: [],
+    activeOrg: {
+      id: "org-1",
+      name: "Acme University",
+      slug: "acme-university",
+      logoUrl: null,
+      role,
+      workspaces: [{ id: "ws-1", name: "Default", slug: "default", isDefault: true, role }],
+    },
+    activeWorkspace: {
+      id: "ws-1",
+      name: "Default",
+      slug: "default",
+      isDefault: true,
+      role,
+    },
+    setActiveOrgId: vi.fn(),
+    setActiveWorkspaceId: vi.fn(),
+    refreshSession: vi.fn().mockResolvedValue(undefined),
+  };
+}
+
+describe("Dashboard role gating, billing parity, and milestone empty states", () => {
+  const originalFetch = globalThis.fetch;
+  let container: HTMLDivElement | null = null;
+  let root: Root | null = null;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    if (root) {
+      await act(async () => {
+        root?.unmount();
+      });
+      root = null;
+    }
+    container?.remove();
+    container = null;
+    globalThis.fetch = originalFetch;
+  });
+
+  function renderUI(ui: ReactNode, billingEnabled = false) {
+    return act(async () => {
+      root!.render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+          <VariableContextComponent
+            mainUrl="http://localhost:3000"
+            frontendUrl="http://localhost:3000"
+            apiBaseUrl="http://localhost:4000/api"
+            billingEnabled={billingEnabled}
+            selfHosted={!billingEnabled}
+            genericOauthEnabled={false}
+            oauthDisplayName="SSO"
+            storageProvider="local"
+            disableRegistration={false}
+            version="0.1.0"
+          >
+            <ToastProvider>{ui}</ToastProvider>
+          </VariableContextComponent>
+        </SWRConfig>,
+      );
+    });
+  }
+
+  it("renders Self-Hosted · Unlimited with live usage and zero paywall CTAs when billingEnabled=false", async () => {
+    mockTenant = makeTenant("OWNER");
+    const summary: BillingSummaryDto = {
+      billingEnabled: false,
+      mode: "self-hosted",
+      planTier: "FREE",
+      extraCredits: 0,
+      hasBillingCustomer: false,
+      hasActiveSubscription: false,
+      billingPeriodStart: null,
+      billingPeriodEnd: null,
+      limits: { credentials: null, workspaces: null, members: null, templates: null },
+      usage: { credentials: 12, workspaces: 3, members: 4, templates: 2 },
+    };
+    globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse(summary));
+
+    await renderUI(<BillingPage />, false);
+    await vi.waitFor(() => {
+      expect(container!.textContent).toContain("Self-Hosted · Unlimited");
+    });
+
+    expect(container!.textContent).toContain("Unlimited");
+    expect(container!.textContent).not.toContain("Upgrade to Starter");
+    expect(container!.textContent).not.toContain("Manage Subscription");
+  });
+
+  it("renders Cloud upgrade cards and Manage Subscription when billingEnabled=true", async () => {
+    mockTenant = makeTenant("OWNER");
+    const summary: BillingSummaryDto = {
+      billingEnabled: true,
+      mode: "cloud",
+      planTier: "FREE",
+      extraCredits: 50,
+      hasBillingCustomer: true,
+      hasActiveSubscription: false,
+      billingPeriodStart: "2026-11-01T00:00:00.000Z",
+      billingPeriodEnd: "2026-12-01T00:00:00.000Z",
+      limits: { credentials: 300, workspaces: 2, members: 5, templates: 5 },
+      usage: { credentials: 42, workspaces: 1, members: 2, templates: 1 },
+    };
+    globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse(summary));
+
+    await renderUI(<BillingPage />, true);
+    await vi.waitFor(() => {
+      expect(container!.textContent).toContain("Upgrade to Starter");
+    });
+
+    expect(container!.textContent).toContain("Upgrade to Growth");
+    expect(container!.textContent).toContain("Upgrade to Scale");
+    expect(container!.textContent).toContain("Manage Subscription");
+  });
+
+  it("blocks MEMBER/VIEWER from fetching /orgs/current/billing on /billing", async () => {
+    mockTenant = makeTenant("MEMBER");
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock;
+
+    await renderUI(<BillingPage />, false);
+    expect(container!.textContent).toContain("Administrator access required");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("gates useOrgMembers for VIEWER on /team while still loading Workspace Members", async () => {
+    mockTenant = makeTenant("VIEWER");
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse([]));
+    globalThis.fetch = fetchMock;
+
+    await renderUI(<TeamPage />, false);
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/workspaces/current/members");
+    expect(container!.textContent).toContain("Organization directory restricted");
+  });
+
+  it("renders honest milestone-badged EmptyStates with zero fake mock rows", async () => {
+    mockTenant = makeTenant("OWNER");
+    await renderUI(
+      <div>
+        <TemplatesPage />
+        <CredentialsPage />
+        <BatchStudioPage />
+        <DomainsPage />
+        <WebhooksPage />
+        <ApiKeysPage />
+      </div>,
+    );
+
+    expect(container!.textContent).toContain("Milestone 1 · F007");
+    expect(container!.textContent).toContain("Milestone 1 · F005–F008");
+    expect(container!.textContent).toContain("Milestone 2 · F010");
+    expect(container!.textContent).toContain("Milestone 2 · F009");
+    expect(container!.textContent).toContain("Milestone 1 · F008");
+    expect(container!.querySelectorAll("table")).toHaveLength(0);
+  });
+});

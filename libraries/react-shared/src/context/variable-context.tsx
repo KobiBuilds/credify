@@ -40,6 +40,12 @@ export function VariableContextComponent({
   children,
   ...vars
 }: CredifyRuntimeVars & { children: ReactNode }) {
+  // Populate synchronously during client render so child mount effects reading loadVars()
+  // immediately receive SSR-injected runtime variables instead of DEFAULT_VARS.
+  if (typeof window !== "undefined") {
+    window.__CREDIFY_VARS__ = vars;
+  }
+
   useEffect(() => {
     if (typeof window !== "undefined") {
       window.__CREDIFY_VARS__ = vars;

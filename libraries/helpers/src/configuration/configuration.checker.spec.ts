@@ -238,4 +238,69 @@ describe("ConfigurationChecker", () => {
     expect(keys).toContain("GOOGLE_CLIENT_SECRET");
     expect(keys).toContain("GITHUB_CLIENT_ID");
   });
+
+  it("validates Temporal gRPC address, namespace, TLS+API key coupling, and worker queue tuning bounds", () => {
+    const validLocal = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      TEMPORAL_ADDRESS: "[::1]:7233",
+      TEMPORAL_NAMESPACE: "default",
+      TEMPORAL_TLS: "false",
+      TEMPORAL_MAIN_MAX_CONCURRENT: "20",
+      TEMPORAL_RENDER_MAX_CONCURRENT: "4",
+      TEMPORAL_EMAIL_MAX_CONCURRENT: "10",
+      TEMPORAL_EMAIL_RPS: "10.5",
+      TEMPORAL_WEBHOOKS_MAX_CONCURRENT: "20",
+    });
+    expect(validLocal.check()).toEqual([]);
+
+    const validCloud = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      TEMPORAL_ADDRESS: "us-east-1.aws.api.temporal.io:7233",
+      TEMPORAL_NAMESPACE: "credify-prod.a1b2c",
+      TEMPORAL_TLS: "true",
+      TEMPORAL_API_KEY: "temporal-cloud-unit-key",
+    });
+    expect(validCloud.check()).toEqual([]);
+
+    const httpPrefix = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      TEMPORAL_ADDRESS: "https://temporal.example.com:7233",
+    });
+    httpPrefix.check();
+    expect(httpPrefix.hasErrors()).toBe(true);
+    expect(
+      httpPrefix
+        .getIssues()
+        .some(
+          (i) =>
+            i.key === "TEMPORAL_ADDRESS" &&
+            i.message.includes("TEMPORAL_ADDRESS must be a gRPC host:port without http:// or https://"),
+        ),
+    ).toBe(true);
+
+    const invalidApiKeyTls = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      TEMPORAL_ADDRESS: "localhost:0",
+      TEMPORAL_NAMESPACE: "bad/namespace",
+      TEMPORAL_TLS: "false",
+      TEMPORAL_API_KEY: "changeme",
+      TEMPORAL_MAIN_MAX_CONCURRENT: "0",
+      TEMPORAL_RENDER_MAX_CONCURRENT: "129",
+      TEMPORAL_EMAIL_MAX_CONCURRENT: "1.5",
+      TEMPORAL_EMAIL_RPS: "0",
+      TEMPORAL_WEBHOOKS_MAX_CONCURRENT: "1001",
+    });
+    invalidApiKeyTls.check();
+    expect(invalidApiKeyTls.hasErrors()).toBe(true);
+    const keys = invalidApiKeyTls.getIssues().map((i) => i.key);
+    expect(keys).toContain("TEMPORAL_ADDRESS");
+    expect(keys).toContain("TEMPORAL_NAMESPACE");
+    expect(keys).toContain("TEMPORAL_TLS");
+    expect(keys).toContain("TEMPORAL_API_KEY");
+    expect(keys).toContain("TEMPORAL_MAIN_MAX_CONCURRENT");
+    expect(keys).toContain("TEMPORAL_RENDER_MAX_CONCURRENT");
+    expect(keys).toContain("TEMPORAL_EMAIL_MAX_CONCURRENT");
+    expect(keys).toContain("TEMPORAL_EMAIL_RPS");
+    expect(keys).toContain("TEMPORAL_WEBHOOKS_MAX_CONCURRENT");
+  });
 });

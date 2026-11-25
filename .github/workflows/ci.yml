@@ -50,7 +50,7 @@ jobs:
         run: pnpm run build
 
   integration-and-obv3:
-    name: Integration & OBv3 Conformance (PG 18.7 + Redis 8)
+    name: Integration, Temporal & OBv3 Conformance (PG 18.7 + Redis 8 + Temporal)
     needs: verify
     runs-on: ubuntu-latest
     services:
@@ -79,6 +79,9 @@ jobs:
     env:
       DATABASE_URL: postgresql://credify:credify_ci_password@localhost:5432/credify_test?schema=public
       REDIS_URL: redis://localhost:6379
+      TEMPORAL_ADDRESS: 127.0.0.1:7233
+      TEMPORAL_NAMESPACE: default
+      TEMPORAL_TLS: "false"
       JWT_SECRET: ci-integration-test-jwt-secret-minimum-32-chars
       MAIN_URL: http://localhost:3000
       FRONTEND_URL: http://localhost:3000
@@ -98,20 +101,127 @@ jobs:
       - run: pnpm run db:generate
       - name: Generate ephemeral CI encryption key
         run: echo "ENCRYPTION_LOCAL_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - name: Initialize Temporal PostgreSQL 18 schemas (no Elasticsearch)
+        run: |
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 \
+            -e PGPORT=5432 \
+            -e PGUSER=credify \
+            -e PGPASSWORD=credify_ci_password \
+            -v "$PWD/var/docker/init-temporal-db.sh:/init-temporal-db.sh:ro" \
+            --entrypoint /bin/sh \
+            temporalio/admin-tools:1.28.1-tctl-1.18.4-cli-1.4.1 \
+            /init-temporal-db.sh
+      - name: Start Temporal server backed by PostgreSQL 18.7
+        run: |
+          docker run -d --name credify_ci_temporal --network host \
+            -e DB=postgres12 \
+            -e DB_PORT=5432 \
+            -e POSTGRES_USER=credify \
+            -e POSTGRES_PWD=credify_ci_password \
+            -e POSTGRES_SEEDS=127.0.0.1 \
+            -e SKIP_SCHEMA_SETUP=true \
+            -e SKIP_DEFAULT_NAMESPACE_CREATION=false \
+            -e BIND_ON_IP=127.0.0.1 \
+            temporalio/auto-setup:1.28.1
+          for i in $(seq 1 60); do
+            if docker exec credify_ci_temporal \
+              temporal operator namespace describe --namespace default --address 127.0.0.1:7233 >/dev/null 2>&1; then
+              echo "Temporal default namespace ready."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Temporal server failed to become ready in time."
+          docker logs credify_ci_temporal
+          exit 1
       - name: Run database schema check / migrations & seed
         run: |
-          if [ -d "libraries/server/src/database/prisma/migrations" ] && [ "$(ls -A libraries/server/src/database/prisma/migrations 2>/dev/null)" ]; then
-            pnpm run db:migrate:deploy
-            if [ -f "libraries/server/src/database/prisma/seed.ts" ]; then
-              pnpm run db:seed
-            fi
-          else
-            echo "No migrations yet (F001 baseline); verifying schema syntax only."
-            pnpm --filter @credify/server exec prisma validate
-          fi
-      - name: Build CLI and workspace dependencies
-        run: pnpm turbo run build --filter=@credify/commands
+          pnpm run db:migrate:deploy
+          pnpm run db:seed
+      - name: Build CLI, orchestrator, and workspace dependencies
+        run: pnpm turbo run build --filter=@credify/commands --filter=@credify/orchestrator
       - name: Validate runtime configuration
         run: pnpm run config:check
+      - name: Smoke-test orchestrator and temporal:ping CLI
+        run: |
+          node apps/orchestrator/dist/main.js &
+          ORCH_PID=$!
+          trap 'kill $ORCH_PID 2>/dev/null || true; wait $ORCH_PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:4100/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:4100/health
+          pnpm run temporal:ping
       - name: Run live-stack integration & E2E tests
         run: pnpm run test:e2e
+      - name: Dump Temporal logs on failure
+        if: failure()
+        run: docker logs credify_ci_temporal || true
+      - name: Stop Temporal container
+        if: always()
+        run: docker rm -f credify_ci_temporal || true
+
+  frontend-e2e:
+    name: Frontend Browser E2E (Playwright Chromium + PG 18.7 + Redis 8)
+    needs: verify
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.7-alpine
+        env:
+          POSTGRES_USER: credify
+          POSTGRES_PASSWORD: credify_ci_password
+          POSTGRES_DB: credify_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U credify -d credify_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      DATABASE_URL: postgresql://credify:credify_ci_password@localhost:5432/credify_test?schema=public
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: ci-browser-e2e-jwt-secret-minimum-32-chars
+      MAIN_URL: http://localhost:3000
+      FRONTEND_URL: http://localhost:3000
+      API_BASE_URL: http://localhost:4000/api
+      STORAGE_PROVIDER: local
+      ENCRYPTION_PROVIDER: local
+      EMAIL_PROVIDER: console
+      BILLING_ENABLED: "false"
+      DISABLE_REGISTRATION: "false"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run db:generate
+      - name: Generate ephemeral CI encryption key
+        run: echo "ENCRYPTION_LOCAL_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - name: Apply migrations & seed system roles
+        run: |
+          pnpm run db:migrate:deploy
+          pnpm run db:seed
+      - name: Build backend and frontend
+        run: pnpm turbo run build --filter=@credify/backend --filter=@credify/frontend
+      - name: Install Playwright Chromium
+        run: pnpm --filter @credify/frontend exec playwright install --with-deps chromium
+      - name: Run Playwright browser E2E suite
+        run: pnpm run test:e2e:browser

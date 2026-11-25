@@ -1,0 +1,231 @@
+import { randomUUID } from "node:crypto";
+import { BadRequestException, Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
+import { Client, Connection, type WorkflowHandleWithFirstExecutionRunId } from "@temporalio/client";
+import {
+  MAX_TEMPORAL_PAYLOAD_BYTES,
+  SYSTEM_PING_WORKFLOW_V1,
+  TEMPORAL_TASK_QUEUES,
+  type SystemPingInput,
+  type SystemPingResult,
+  type TemporalTaskQueue,
+} from "./temporal.contracts.js";
+
+type TemporalWorkflowTimeout = Parameters<Client["workflow"]["start"]>[1]["workflowExecutionTimeout"];
+
+export interface StartTemporalWorkflowOptions<TArgs extends unknown[] = unknown[]> {
+  workflowType: string;
+  taskQueue: TemporalTaskQueue;
+  workflowId: string;
+  args: TArgs;
+  workflowExecutionTimeout?: TemporalWorkflowTimeout;
+}
+
+export interface TemporalHealthStatus {
+  connected: boolean;
+  address: string;
+  namespace: string;
+}
+
+const HEALTH_CHECK_TIMEOUT_MS = 3_000;
+
+function assertNoBinaryValues(value: unknown, path: string, seen: WeakSet<object>): void {
+  if (value === null || value === undefined || typeof value !== "object") {
+    return;
+  }
+
+  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+    throw new BadRequestException(
+      `Temporal workflow payload rejected at "${path}": binary buffers (ArrayBuffer/Buffer/TypedArray) must never be passed through Temporal payloads. Persist binaries via StorageService and pass storage keys instead.`,
+    );
+  }
+
+  if (seen.has(value)) {
+    throw new BadRequestException(
+      `Temporal workflow payload rejected at "${path}": circular reference detected.`,
+    );
+  }
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      assertNoBinaryValues(value[i], `${path}[${i}]`, seen);
+    }
+    return;
+  }
+
+  for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+    assertNoBinaryValues(nested, `${path}.${key}`, seen);
+  }
+}
+
+export function assertValidTemporalPayload(args: unknown[]): void {
+  const seen = new WeakSet<object>();
+  assertNoBinaryValues(args, "args", seen);
+
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(args);
+  } catch (err) {
+    throw new BadRequestException(
+      `Temporal workflow payload is not JSON-serializable: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  const byteLength = Buffer.byteLength(serialized ?? "", "utf8");
+  if (byteLength > MAX_TEMPORAL_PAYLOAD_BYTES) {
+    throw new BadRequestException(
+      `Temporal workflow payload size (${byteLength} bytes) exceeds the ${MAX_TEMPORAL_PAYLOAD_BYTES}-byte limit. Store large payloads in StorageService and pass storage keys instead.`,
+    );
+  }
+}
+
+@Injectable()
+export class TemporalClientService implements OnModuleDestroy {
+  private readonly logger = new Logger(TemporalClientService.name);
+  private connection: Connection | null = null;
+  private clientPromise: Promise<Client> | null = null;
+
+  getAddress(): string {
+    return process.env.TEMPORAL_ADDRESS?.trim() || "localhost:7233";
+  }
+
+  getNamespace(): string {
+    return process.env.TEMPORAL_NAMESPACE?.trim() || "default";
+  }
+
+  async getClient(): Promise<Client> {
+    if (this.clientPromise) {
+      return this.clientPromise;
+    }
+
+    const address = this.getAddress();
+    const namespace = this.getNamespace();
+    const tlsEnabled = process.env.TEMPORAL_TLS?.trim() === "true";
+    const apiKey = process.env.TEMPORAL_API_KEY?.trim() || undefined;
+
+    const pending = (async (): Promise<Client> => {
+      const connection = await Connection.connect({
+        address,
+        ...(tlsEnabled ? { tls: true } : {}),
+        ...(apiKey
+          ? {
+              apiKey,
+              metadata: {
+                "temporal-namespace": namespace,
+              },
+            }
+          : {}),
+      });
+      this.connection = connection;
+      return new Client({
+        connection,
+        namespace,
+      });
+    })();
+
+    this.clientPromise = pending;
+
+    try {
+      return await pending;
+    } catch (err) {
+      if (this.clientPromise === pending) {
+        this.clientPromise = null;
+      }
+      if (this.connection) {
+        await this.connection.close().catch(() => undefined);
+        this.connection = null;
+      }
+      throw err;
+    }
+  }
+
+  async startWorkflow<TArgs extends unknown[]>(
+    options: StartTemporalWorkflowOptions<TArgs>,
+  ): Promise<WorkflowHandleWithFirstExecutionRunId> {
+    assertValidTemporalPayload(options.args);
+    const client = await this.getClient();
+    return client.workflow.start(options.workflowType, {
+      taskQueue: options.taskQueue,
+      workflowId: options.workflowId,
+      args: options.args,
+      ...(options.workflowExecutionTimeout !== undefined
+        ? { workflowExecutionTimeout: options.workflowExecutionTimeout }
+        : {}),
+    });
+  }
+
+  async executeWorkflow<TResult, TArgs extends unknown[]>(
+    options: StartTemporalWorkflowOptions<TArgs>,
+  ): Promise<TResult> {
+    assertValidTemporalPayload(options.args);
+    const client = await this.getClient();
+    return client.workflow.execute(options.workflowType, {
+      taskQueue: options.taskQueue,
+      workflowId: options.workflowId,
+      args: options.args,
+      ...(options.workflowExecutionTimeout !== undefined
+        ? { workflowExecutionTimeout: options.workflowExecutionTimeout }
+        : {}),
+    }) as Promise<TResult>;
+  }
+
+  async executeSystemPing(input?: SystemPingInput): Promise<SystemPingResult> {
+    const correlationId = input?.correlationId?.trim() || randomUUID();
+    return this.executeWorkflow<SystemPingResult, [SystemPingInput]>({
+      workflowType: SYSTEM_PING_WORKFLOW_V1,
+      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
+      workflowId: `system-ping:${correlationId}`,
+      args: [{ correlationId }],
+      workflowExecutionTimeout: "30s",
+    });
+  }
+
+  async checkHealth(): Promise<TemporalHealthStatus> {
+    const address = this.getAddress();
+    const namespace = this.getNamespace();
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const checkPromise = (async () => {
+        const client = await this.getClient();
+        await client.connection.workflowService.getSystemInfo({});
+        return true;
+      })();
+
+      const timeoutPromise = new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), HEALTH_CHECK_TIMEOUT_MS);
+      });
+
+      const connected = await Promise.race([checkPromise, timeoutPromise]);
+      return { connected, address, namespace };
+    } catch (err) {
+      this.logger.warn(
+        `Temporal health check failed (${address}, namespace=${namespace}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { connected: false, address, namespace };
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    const pending = this.clientPromise;
+    this.clientPromise = null;
+
+    if (pending) {
+      try {
+        await pending;
+      } catch {
+        // Ignore failed connection initialization during shutdown
+      }
+    }
+
+    if (this.connection) {
+      const conn = this.connection;
+      this.connection = null;
+      await conn.close().catch(() => undefined);
+    }
+  }
+}

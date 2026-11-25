@@ -6,21 +6,28 @@
   "license": "AGPL-3.0",
   "scripts": {
     "dev": "tsc -p tsconfig.build.json --watch",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/bundle-workflows.mjs",
     "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "test:e2e": "pnpm run build && vitest run --config vitest.e2e.config.ts"
   },
   "dependencies": {
     "@credify/helpers": "workspace:*",
     "@credify/server": "workspace:*",
     "@nestjs/common": "^12.5.1",
+    "@nestjs/config": "^4.0.2",
     "@nestjs/core": "^12.5.1",
     "@nestjs/platform-express": "^12.5.1",
+    "@temporalio/activity": "^1.11.7",
+    "@temporalio/common": "^1.11.7",
+    "@temporalio/worker": "^1.11.7",
+    "@temporalio/workflow": "^1.11.7",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2"
   },
   "devDependencies": {
+    "@nestjs/testing": "^12.5.1",
     "@types/node": "^24.0.0",
     "typescript": "^5.9.3",
     "vitest": "^5.1.1"

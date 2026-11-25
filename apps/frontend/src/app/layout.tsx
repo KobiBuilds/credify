@@ -1,6 +1,11 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { VariableContextComponent } from "@credify/react-shared";
+import {
+  THEME_INIT_SCRIPT,
+  ThemeProvider,
+  ToastProvider,
+  VariableContextComponent,
+} from "@credify/react-shared";
 import "./globals.css";
 
 export const dynamic = "force-dynamic";
@@ -16,8 +21,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   const storageProvider = process.env.STORAGE_PROVIDER === "s3" ? "s3" : "local";
 
   return (
-    <html lang="en">
-      <body className="min-h-screen antialiased">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
+      <body className="min-h-screen bg-bg text-fg antialiased">
         <VariableContextComponent
           mainUrl={process.env.MAIN_URL ?? "http://localhost:3000"}
           frontendUrl={process.env.FRONTEND_URL ?? "http://localhost:3000"}
@@ -30,7 +38,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           disableRegistration={process.env.DISABLE_REGISTRATION === "true"}
           version="0.1.0"
         >
-          {children}
+          <ThemeProvider>
+            <ToastProvider>{children}</ToastProvider>
+          </ThemeProvider>
         </VariableContextComponent>
       </body>
     </html>

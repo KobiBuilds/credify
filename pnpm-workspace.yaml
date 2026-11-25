@@ -4,7 +4,9 @@ packages:
   - "sdks/*"
 allowBuilds:
   "@prisma/engines": true
+  "@swc/core": false
   esbuild: true
   prisma: true
+  protobufjs: false
 minimumReleaseAgeExclude:
   - lucide-react@1.76.0
