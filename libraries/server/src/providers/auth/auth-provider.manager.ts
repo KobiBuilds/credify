@@ -49,10 +49,9 @@ export class AuthProviderManager {
     return provider;
   }
 
-  getOAuthProvider(id: string): Required<
-    Pick<AuthProvider, "createAuthorizationUrl" | "exchangeCallback">
-  > &
-    AuthProvider {
+  getOAuthProvider(
+    id: string,
+  ): Required<Pick<AuthProvider, "createAuthorizationUrl" | "exchangeCallback">> & AuthProvider {
     const provider = this.getProvider(id);
     if (
       provider.kind !== "oauth" ||
@@ -61,9 +60,7 @@ export class AuthProviderManager {
     ) {
       throw new NotFoundException(`OAuth provider "${id}" is not available.`);
     }
-    return provider as Required<
-      Pick<AuthProvider, "createAuthorizationUrl" | "exchangeCallback">
-    > &
+    return provider as Required<Pick<AuthProvider, "createAuthorizationUrl" | "exchangeCallback">> &
       AuthProvider;
   }
 

@@ -1,7 +1,4 @@
-export function sanitizeClientReturnTo(
-  raw: string | null | undefined,
-  fallback = "/",
-): string {
+export function sanitizeClientReturnTo(raw: string | null | undefined, fallback = "/"): string {
   if (!raw) {
     return fallback;
   }

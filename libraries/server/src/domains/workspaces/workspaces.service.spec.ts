@@ -114,11 +114,23 @@ describe("WorkspacesService", () => {
       id: "wm-1",
       workspaceId: "ws-1",
       userId: "u-viewer",
-      role: { id: "role-ADMIN", key: "ADMIN", displayName: "Admin", description: null, permissions: [], isSystem: true },
+      role: {
+        id: "role-ADMIN",
+        key: "ADMIN",
+        displayName: "Admin",
+        description: null,
+        permissions: [],
+        isSystem: true,
+      },
       createdAt: now,
       updatedAt: now,
     });
-    const elevatedCtx = await service.resolveWorkspaceContext("org-1", "ws-1", "u-viewer", "VIEWER");
+    const elevatedCtx = await service.resolveWorkspaceContext(
+      "org-1",
+      "ws-1",
+      "u-viewer",
+      "VIEWER",
+    );
     expect(elevatedCtx.effectiveRoleKey).toBe("ADMIN");
 
     // Cross-org workspace probe -> 403

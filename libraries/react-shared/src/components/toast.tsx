@@ -130,7 +130,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               key={item.id}
               className={`pointer-events-auto flex items-start gap-3 rounded-xl border p-4 shadow-lg ${style.container}`}
             >
-              <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${ICON_COLORS[item.variant]}`} aria-hidden="true" />
+              <Icon
+                className={`mt-0.5 h-4 w-4 shrink-0 ${ICON_COLORS[item.variant]}`}
+                aria-hidden="true"
+              />
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-fg">{item.title}</p>
                 {item.description && (

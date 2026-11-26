@@ -64,10 +64,7 @@ export class WorkspacesService {
     }));
   }
 
-  async createWorkspace(
-    organizationId: string,
-    dto: CreateWorkspaceDto,
-  ): Promise<WorkspaceRecord> {
+  async createWorkspace(organizationId: string, dto: CreateWorkspaceDto): Promise<WorkspaceRecord> {
     return this.prisma.$transaction(async (tx) => {
       await this.billingService.assertWorkspaceCreationQuotaTx(tx, organizationId);
 
@@ -140,10 +137,7 @@ export class WorkspacesService {
     }
 
     if (dto.slug && dto.slug !== existing.slug) {
-      const conflict = await this.workspaceRepository.findAnyBySlugInOrg(
-        organizationId,
-        dto.slug,
-      );
+      const conflict = await this.workspaceRepository.findAnyBySlugInOrg(organizationId, dto.slug);
       if (conflict && conflict.id !== workspaceId) {
         throw new ConflictException(
           `Workspace slug "${dto.slug}" already exists in this organization.`,

@@ -355,7 +355,8 @@ export class AuthService {
       user = publicUser;
     } else {
       // 2. Existing User by normalized email
-      const existingUser = await this.userRepository.findAnyByEmailIncludingDeleted(normalizedEmail);
+      const existingUser =
+        await this.userRepository.findAnyByEmailIncludingDeleted(normalizedEmail);
       if (existingUser) {
         if (existingUser.deletedAt !== null) {
           throw new UnauthorizedException("This user account has been deactivated.");
@@ -384,7 +385,10 @@ export class AuthService {
       } else {
         // 3. New User creation — enforce DISABLE_REGISTRATION matrix without provider-name branches
         if (tx.inviteToken) {
-          await this.orgInvitesService.validatePendingInviteForEmail(tx.inviteToken, normalizedEmail);
+          await this.orgInvitesService.validatePendingInviteForEmail(
+            tx.inviteToken,
+            normalizedEmail,
+          );
         } else if (this.isRegistrationDisabled() && !provider.supportsJitProvisioning) {
           const activeUserCount = await this.userRepository.countActiveUsers();
           if (activeUserCount >= 1) {

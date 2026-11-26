@@ -42,7 +42,14 @@ describe("BillingController (Tenant Isolation & RBAC)", () => {
   };
 
   const makeOrgCtx = (roleKey: keyof typeof SYSTEM_ROLES) => ({
-    organization: { id: orgId, name: "Acme", slug: "acme", logoUrl: null, createdAt: now, updatedAt: now },
+    organization: {
+      id: orgId,
+      name: "Acme",
+      slug: "acme",
+      logoUrl: null,
+      createdAt: now,
+      updatedAt: now,
+    },
     role: {
       id: `role-${roleKey}`,
       key: roleKey,
@@ -104,7 +111,9 @@ describe("BillingController (Tenant Isolation & RBAC)", () => {
       .expect(400);
 
     // Non-member -> 403
-    orgsServiceMock.getOrganizationContext.mockRejectedValueOnce(new ForbiddenException("Not a member"));
+    orgsServiceMock.getOrganizationContext.mockRejectedValueOnce(
+      new ForbiddenException("Not a member"),
+    );
     await request(app.getHttpServer())
       .get("/api/orgs/current/billing")
       .set("Authorization", `Bearer ${authToken}`)

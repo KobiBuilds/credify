@@ -18,12 +18,7 @@ const VARIANT_CLASSES: Record<BadgeVariant, string> = {
   milestone: "border-brand/35 bg-brand/10 text-brand font-mono uppercase tracking-wide",
 };
 
-export function Badge({
-  variant = "neutral",
-  className = "",
-  children,
-  ...rest
-}: BadgeProps) {
+export function Badge({ variant = "neutral", className = "", children, ...rest }: BadgeProps) {
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium ${VARIANT_CLASSES[variant]} ${className}`.trim()}

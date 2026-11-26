@@ -4,10 +4,7 @@ import {
   OnModuleInit,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import {
-  ENVELOPE_PREFIX,
-  isValidEncryptionEnvelope,
-} from "./encryption-provider.interface.js";
+import { ENVELOPE_PREFIX, isValidEncryptionEnvelope } from "./encryption-provider.interface.js";
 import { EncryptionProviderManager } from "./encryption-provider.manager.js";
 
 @Injectable()

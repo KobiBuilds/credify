@@ -6,7 +6,9 @@ export function runCli(argv: string[] = process.argv.slice(2)): number {
     return 0;
   }
 
-  console.log(`Credify CLI v${CLI_VERSION} — Template DX & Badgr/Certifier/Credly migrations (F015).`);
+  console.log(
+    `Credify CLI v${CLI_VERSION} — Template DX & Badgr/Certifier/Credly migrations (F015).`,
+  );
   return 0;
 }
 

@@ -5,12 +5,12 @@
   "type": "module",
   "license": "AGPL-3.0",
   "scripts": {
-    "dev": "tsc -p tsconfig.build.json --watch",
+    "dev": "node ../../scripts/dev-watch.mjs dist/main.js --clean-file dist/workflows-bundle.js",
     "build": "tsc -p tsconfig.build.json && node scripts/bundle-workflows.mjs",
     "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests",
-    "test:e2e": "pnpm run build && vitest run --config vitest.e2e.config.ts"
+    "test:e2e": "pnpm run build && node ../../scripts/e2e-prepare-schema.mjs e2e_orchestrator 3 -- vitest run --config vitest.e2e.config.ts"
   },
   "dependencies": {
     "@credify/helpers": "workspace:*",

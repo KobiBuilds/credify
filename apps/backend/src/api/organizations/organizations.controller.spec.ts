@@ -156,7 +156,14 @@ describe("OrganizationsController (Tenant Headers & RBAC)", () => {
 
   it("enforces RBAC on org mutations and org:members:read permission (AC-5)", async () => {
     const makeCtx = (roleKey: keyof typeof SYSTEM_ROLES) => ({
-      organization: { id: orgId, name: "Acme", slug: "acme", logoUrl: null, createdAt: now, updatedAt: now },
+      organization: {
+        id: orgId,
+        name: "Acme",
+        slug: "acme",
+        logoUrl: null,
+        createdAt: now,
+        updatedAt: now,
+      },
       role: {
         id: `role-${roleKey}`,
         key: roleKey,
@@ -234,7 +241,14 @@ describe("OrganizationsController (Tenant Headers & RBAC)", () => {
 
   it("enforces PlanGateGuard on POST /api/orgs/current/invites and returns 402 when member limit is reached", async () => {
     orgsServiceMock.getOrganizationContext.mockResolvedValueOnce({
-      organization: { id: orgId, name: "Acme", slug: "acme", logoUrl: null, createdAt: now, updatedAt: now },
+      organization: {
+        id: orgId,
+        name: "Acme",
+        slug: "acme",
+        logoUrl: null,
+        createdAt: now,
+        updatedAt: now,
+      },
       role: {
         id: "role-OWNER",
         key: "OWNER",

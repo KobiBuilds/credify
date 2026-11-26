@@ -107,9 +107,9 @@ describe("TemporalWorkerService", () => {
     const webhooksWorker = byQueue.get("webhooks")!;
 
     expect(mainWorker.options.maxConcurrentActivityTaskExecutions).toBe(25);
-    expect(
-      Boolean(mainWorker.options.workflowBundle || mainWorker.options.workflowsPath),
-    ).toBe(true);
+    expect(Boolean(mainWorker.options.workflowBundle || mainWorker.options.workflowsPath)).toBe(
+      true,
+    );
 
     expect(renderWorker.options.workflowBundle).toBeUndefined();
     expect(renderWorker.options.workflowsPath).toBeUndefined();

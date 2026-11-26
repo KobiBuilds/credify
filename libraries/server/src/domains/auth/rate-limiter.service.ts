@@ -21,7 +21,8 @@ export class RateLimiterService implements OnModuleDestroy {
 
   constructor() {
     const redisUrl = process.env.REDIS_URL?.trim();
-    const disableRedisInTests = process.env.NODE_ENV === "test" && !process.env.FORCE_REDIS_IN_TESTS;
+    const disableRedisInTests =
+      process.env.NODE_ENV === "test" && !process.env.FORCE_REDIS_IN_TESTS;
 
     if (redisUrl && !disableRedisInTests) {
       try {
@@ -41,7 +42,9 @@ export class RateLimiterService implements OnModuleDestroy {
         });
         client.on("error", (err: Error) => {
           this.redisReady = false;
-          this.logger.debug(`Redis rate limiter unavailable, using memory fallback: ${err.message}`);
+          this.logger.debug(
+            `Redis rate limiter unavailable, using memory fallback: ${err.message}`,
+          );
         });
 
         this.redis = client;

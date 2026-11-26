@@ -7,27 +7,11 @@ import cookieParser from "cookie-parser";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaService, RolesService } from "@credify/server";
 import { AppModule } from "../../src/app.module.js";
-
-function assertSafeE2eDatabaseUrl(databaseUrl = process.env.DATABASE_URL): string {
-  if (!databaseUrl || databaseUrl.trim().length === 0) {
-    throw new Error(
-      "DATABASE_URL must be set to a *_test PostgreSQL database before running F002 live E2E tests.",
-    );
-  }
-
-  const parsed = new URL(databaseUrl);
-  const dbName = parsed.pathname.replace(/^\/+/, "");
-  const allowReset = process.env.CREDIFY_E2E_ALLOW_RESET === "true";
-
-  if (!dbName.endsWith("_test") && !allowReset) {
-    throw new Error(
-      `Refusing destructive E2E reset against database "${dbName || "(empty)"}". ` +
-        `Use a *_test database (e.g. credify_test) or set CREDIFY_E2E_ALLOW_RESET="true".`,
-    );
-  }
-
-  return databaseUrl;
-}
+import {
+  assertSafeE2eDatabaseUrl,
+  flushE2eRedis,
+  resolveE2eDatabaseSchema,
+} from "./helpers/e2e-app.js";
 
 interface ParsedCookie {
   value: string;
@@ -96,21 +80,24 @@ describe("F002 Tenancy, Auth & RBAC Live E2E (AppModule + PostgreSQL 18.7 + Redi
   }
 
   async function resetDatabaseAndSeedRoles(): Promise<void> {
-    assertSafeE2eDatabaseUrl();
+    const schema = resolveE2eDatabaseSchema();
+    const quotedSchema = `"${schema.replace(/"/g, '""')}"`;
     const tables = await prisma.$queryRawUnsafe<Array<{ tablename: string }>>(
       `SELECT tablename
          FROM pg_tables
-        WHERE schemaname = 'public'
+        WHERE schemaname = $1
           AND tablename <> '_prisma_migrations'`,
+      schema,
     );
 
     if (tables.length > 0) {
       const quoted = tables
-        .map((row) => `"public"."${row.tablename.replace(/"/g, '""')}"`)
+        .map((row) => `${quotedSchema}."${row.tablename.replace(/"/g, '""')}"`)
         .join(", ");
       await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${quoted} RESTART IDENTITY CASCADE`);
     }
 
+    await flushE2eRedis();
     await rolesService.ensureSystemRoles();
   }
 
@@ -120,7 +107,10 @@ describe("F002 Tenancy, Auth & RBAC Live E2E (AppModule + PostgreSQL 18.7 + Redi
     if (!process.env.JWT_SECRET || process.env.JWT_SECRET.trim().length < 32) {
       process.env.JWT_SECRET = randomBytes(32).toString("hex");
     }
-    if (!process.env.ENCRYPTION_LOCAL_KEY || process.env.ENCRYPTION_LOCAL_KEY.trim().length !== 64) {
+    if (
+      !process.env.ENCRYPTION_LOCAL_KEY ||
+      process.env.ENCRYPTION_LOCAL_KEY.trim().length !== 64
+    ) {
       process.env.ENCRYPTION_LOCAL_KEY = randomBytes(32).toString("hex");
     }
     process.env.FRONTEND_URL ??= "http://localhost:3000";

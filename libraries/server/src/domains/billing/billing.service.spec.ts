@@ -142,8 +142,12 @@ describe("BillingService", () => {
 
   it("bypasses all plan limits with zero DB queries in self-host mode (AC-5)", async () => {
     await expect(service.assertPlanLimit(orgId, "credentials", 50_000)).resolves.toBeUndefined();
-    await expect(service.reserveCredentialsQuota(txMock as never, orgId, 50_000)).resolves.toBeUndefined();
-    await expect(service.assertWorkspaceCreationQuotaTx(txMock as never, orgId)).resolves.toBeUndefined();
+    await expect(
+      service.reserveCredentialsQuota(txMock as never, orgId, 50_000),
+    ).resolves.toBeUndefined();
+    await expect(
+      service.assertWorkspaceCreationQuotaTx(txMock as never, orgId),
+    ).resolves.toBeUndefined();
     await expect(service.assertMemberQuotaTx(txMock as never, orgId)).resolves.toBeUndefined();
 
     expect(orgRepo.findBillingById).not.toHaveBeenCalled();
@@ -165,7 +169,9 @@ describe("BillingService", () => {
     await expect(
       service.createCheckoutSession(orgId, { planTier: "STARTER" }),
     ).rejects.toBeInstanceOf(BadRequestException);
-    await expect(service.createPortalSession(orgId, {})).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.createPortalSession(orgId, {})).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
   });
 
   it("enforces FREE batch quotas atomically and honors STARTER/GROWTH/SCALE + extraCredits in Cloud mode (AC-6)", async () => {
@@ -193,9 +199,9 @@ describe("BillingService", () => {
 
     // Concurrent race inside reserveCredentialsQuota when updateMany matches 0 rows -> 402
     txMock.organization.updateMany.mockResolvedValueOnce({ count: 0 });
-    await expect(service.reserveCredentialsQuota(txMock as never, orgId, 10)).rejects.toBeInstanceOf(
-      PlanLimitExceededException,
-    );
+    await expect(
+      service.reserveCredentialsQuota(txMock as never, orgId, 10),
+    ).rejects.toBeInstanceOf(PlanLimitExceededException);
 
     //extraCredits extend effective cap on STARTER (2500 + 500 = 3000)
     const starterWithCredits = {
@@ -282,7 +288,9 @@ describe("BillingService", () => {
     );
 
     // Portal requires stripeCustomerId
-    await expect(service.createPortalSession(orgId, {})).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.createPortalSession(orgId, {})).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
 
     orgRepo.findBillingById.mockResolvedValueOnce({ ...baseOrg, stripeCustomerId: "cus_abc" });
     const portal = await service.createPortalSession(orgId, { returnPath: "/org/billing" });

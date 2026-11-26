@@ -72,7 +72,10 @@ export class OrganizationsService {
     });
   }
 
-  async getOrganizationContext(organizationId: string, userId: string): Promise<OrganizationContext> {
+  async getOrganizationContext(
+    organizationId: string,
+    userId: string,
+  ): Promise<OrganizationContext> {
     const context = await this.orgMemberRepository.findActiveContext(organizationId, userId);
     if (!context) {
       throw new ForbiddenException("You do not have access to this organization.");

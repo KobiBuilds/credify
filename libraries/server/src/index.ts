@@ -191,10 +191,7 @@ export {
   ACCESS_TOKEN_TTL_SECONDS,
   type AccessTokenPayload,
 } from "./domains/auth/jwt.service.js";
-export {
-  RateLimiterService,
-  type RateLimitResult,
-} from "./domains/auth/rate-limiter.service.js";
+export { RateLimiterService, type RateLimitResult } from "./domains/auth/rate-limiter.service.js";
 export {
   AuthService,
   REFRESH_TOKEN_TTL_MS,

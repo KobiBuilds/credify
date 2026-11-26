@@ -29,12 +29,7 @@ describe("StorageController (Local Delivery, HMAC ACL & CSP Sandbox)", () => {
 
     const moduleRef = await Test.createTestingModule({
       controllers: [StorageController],
-      providers: [
-        LocalStorageProvider,
-        S3StorageProvider,
-        StorageProviderManager,
-        StorageService,
-      ],
+      providers: [LocalStorageProvider, S3StorageProvider, StorageProviderManager, StorageService],
     }).compile();
 
     app = moduleRef.createNestApplication();
@@ -90,9 +85,7 @@ describe("StorageController (Local Delivery, HMAC ACL & CSP Sandbox)", () => {
       contentType: "text/csv",
     });
 
-    await request(app.getHttpServer())
-      .get("/api/storage/private/rosters/roster.csv")
-      .expect(403);
+    await request(app.getHttpServer()).get("/api/storage/private/rosters/roster.csv").expect(403);
 
     const signedUrl = await storageService.getUrl("private/rosters/roster.csv");
     const parsed = new URL(signedUrl);
@@ -105,13 +98,9 @@ describe("StorageController (Local Delivery, HMAC ACL & CSP Sandbox)", () => {
   });
 
   it("rejects encoded traversal with 400 and returns 404 when missing or STORAGE_PROVIDER=s3", async () => {
-    await request(app.getHttpServer())
-      .get("/api/storage/public/%2e%2e/secret.txt")
-      .expect(400);
+    await request(app.getHttpServer()).get("/api/storage/public/%2e%2e/secret.txt").expect(400);
 
-    await request(app.getHttpServer())
-      .get("/api/storage/public/does-not-exist.png")
-      .expect(404);
+    await request(app.getHttpServer()).get("/api/storage/public/does-not-exist.png").expect(404);
 
     await storageService.upload({
       key: "public/nested/only-local.txt",
@@ -119,13 +108,9 @@ describe("StorageController (Local Delivery, HMAC ACL & CSP Sandbox)", () => {
       contentType: "text/plain",
     });
 
-    await request(app.getHttpServer())
-      .get("/api/storage/public/nested")
-      .expect(404);
+    await request(app.getHttpServer()).get("/api/storage/public/nested").expect(404);
 
     process.env.STORAGE_PROVIDER = "s3";
-    await request(app.getHttpServer())
-      .get("/api/storage/public/nested/only-local.txt")
-      .expect(404);
+    await request(app.getHttpServer()).get("/api/storage/public/nested/only-local.txt").expect(404);
   });
 });

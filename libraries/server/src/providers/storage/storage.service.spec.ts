@@ -3,7 +3,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BadRequestException, ForbiddenException, NotFoundException } from "@nestjs/common";
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+} from "@aws-sdk/client-s3";
 import { LocalStorageProvider } from "./local-storage.provider.js";
 import { S3StorageProvider } from "./s3-storage.provider.js";
 import { StorageProviderManager } from "./storage-provider.manager.js";
@@ -146,8 +151,16 @@ describe("StorageService", () => {
     const unsafePayloads = [
       { key: "public/a.svg", ct: "image/svg+xml", body: `<svg><script>alert(1)</script></svg>` },
       { key: "public/b.svg", ct: "image/svg+xml", body: `<svg onload="alert(1)"></svg>` },
-      { key: "public/c.svg", ct: "image/svg+xml", body: `<svg><foreignObject><div>hi</div></foreignObject></svg>` },
-      { key: "public/d.svg", ct: "image/svg+xml", body: `<svg><a href="javascript:alert(1)">x</a></svg>` },
+      {
+        key: "public/c.svg",
+        ct: "image/svg+xml",
+        body: `<svg><foreignObject><div>hi</div></foreignObject></svg>`,
+      },
+      {
+        key: "public/d.svg",
+        ct: "image/svg+xml",
+        body: `<svg><a href="javascript:alert(1)">x</a></svg>`,
+      },
       {
         key: "public/e.svg",
         ct: "image/svg+xml",
@@ -312,9 +325,9 @@ describe("StorageService", () => {
     });
     expect(signedPublicUrl).toContain("X-Amz-Expires=120");
 
-    await expect(
-      service.readForHttpDelivery("public/certs/c1.png", {}),
-    ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.readForHttpDelivery("public/certs/c1.png", {})).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
 
     await service.delete("public/certs/c1.png");
     expect(await service.exists("public/certs/c1.png")).toBe(false);

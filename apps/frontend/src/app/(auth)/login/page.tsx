@@ -123,7 +123,9 @@ function LoginForm() {
         <div className="space-y-3">
           <div className="relative flex items-center py-1">
             <div className="flex-1 border-t border-border" />
-            <span className="px-3 text-xs uppercase tracking-wider text-muted">Or continue with</span>
+            <span className="px-3 text-xs uppercase tracking-wider text-muted">
+              Or continue with
+            </span>
             <div className="flex-1 border-t border-border" />
           </div>
 

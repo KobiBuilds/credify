@@ -21,10 +21,7 @@ export interface WorkspaceMemberWithUser extends WorkspaceMemberRecord {
 export class WorkspaceMemberRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findMembership(
-    workspaceId: string,
-    userId: string,
-  ): Promise<WorkspaceMemberRecord | null> {
+  async findMembership(workspaceId: string, userId: string): Promise<WorkspaceMemberRecord | null> {
     return this.prisma.workspaceMember.findUnique({
       where: {
         workspaceId_userId: { workspaceId, userId },

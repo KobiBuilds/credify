@@ -59,10 +59,7 @@ export class BillingWebhookEventRepository {
     });
   }
 
-  async upsertProcessing(
-    stripeEventId: string,
-    type: string,
-  ): Promise<BillingWebhookEventRecord> {
+  async upsertProcessing(stripeEventId: string, type: string): Promise<BillingWebhookEventRecord> {
     return this.prisma.billingWebhookEvent.upsert({
       where: { stripeEventId },
       update: {

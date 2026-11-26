@@ -33,9 +33,7 @@ export function ThemeToggle() {
             aria-label={`Use ${label} theme`}
             title={`${label} theme`}
             className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer ${
-              active
-                ? "bg-surface text-fg shadow-xs"
-                : "text-muted hover:text-fg"
+              active ? "bg-surface text-fg shadow-xs" : "text-muted hover:text-fg"
             }`}
           >
             <Icon className="h-3.5 w-3.5" aria-hidden="true" />

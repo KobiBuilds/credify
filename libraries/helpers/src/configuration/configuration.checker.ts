@@ -548,7 +548,7 @@ export class ConfigurationChecker {
         this.addIssue(
           "TEMPORAL_TLS",
           "error",
-          "TEMPORAL_TLS must be \"true\" whenever TEMPORAL_API_KEY is configured.",
+          'TEMPORAL_TLS must be "true" whenever TEMPORAL_API_KEY is configured.',
         );
       }
     }

@@ -8,10 +8,7 @@ import {
 import { Reflector } from "@nestjs/core";
 import type { Response } from "express";
 import { RateLimiterService } from "@credify/server";
-import {
-  AUTH_RATE_LIMIT_KEY,
-  type AuthRateLimitOptions,
-} from "../decorators/auth.decorators.js";
+import { AUTH_RATE_LIMIT_KEY, type AuthRateLimitOptions } from "../decorators/auth.decorators.js";
 import type { AuthenticatedRequest } from "../types/request-context.js";
 
 const DEFAULT_RATE_LIMIT: AuthRateLimitOptions = {

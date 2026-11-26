@@ -1,8 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type {
-  EncryptionProvider,
-  EncryptionProviderId,
-} from "./encryption-provider.interface.js";
+import type { EncryptionProvider, EncryptionProviderId } from "./encryption-provider.interface.js";
 import { LocalAesGcmProvider } from "./local-aes-gcm.provider.js";
 import { AwsKmsProvider } from "./aws-kms.provider.js";
 
@@ -10,10 +7,7 @@ import { AwsKmsProvider } from "./aws-kms.provider.js";
 export class EncryptionProviderManager {
   private readonly providers: Map<EncryptionProviderId, EncryptionProvider>;
 
-  constructor(
-    localProvider: LocalAesGcmProvider,
-    awsKmsProvider: AwsKmsProvider,
-  ) {
+  constructor(localProvider: LocalAesGcmProvider, awsKmsProvider: AwsKmsProvider) {
     this.providers = new Map<EncryptionProviderId, EncryptionProvider>([
       [localProvider.id, localProvider],
       [awsKmsProvider.id, awsKmsProvider],

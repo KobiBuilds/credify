@@ -10,7 +10,9 @@ import {
   type TemporalTaskQueue,
 } from "./temporal.contracts.js";
 
-type TemporalWorkflowTimeout = Parameters<Client["workflow"]["start"]>[1]["workflowExecutionTimeout"];
+type TemporalWorkflowTimeout = Parameters<
+  Client["workflow"]["start"]
+>[1]["workflowExecutionTimeout"];
 
 export interface StartTemporalWorkflowOptions<TArgs extends unknown[] = unknown[]> {
   workflowType: string;

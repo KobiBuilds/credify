@@ -35,7 +35,8 @@ const CLOUD_TIERS: ReadonlyArray<{
     tier: "STARTER",
     title: "Starter",
     quota: "2,500 credentials / period",
-    summary: "All features unlocked (CNAME white-labeling, custom SMTP/DKIM, OIDC SSO, unlimited workspaces).",
+    summary:
+      "All features unlocked (CNAME white-labeling, custom SMTP/DKIM, OIDC SSO, unlimited workspaces).",
   },
   {
     tier: "GROWTH",
@@ -47,7 +48,8 @@ const CLOUD_TIERS: ReadonlyArray<{
     tier: "SCALE",
     title: "Scale",
     quota: "100,000 credentials / period",
-    summary: "All features unlocked for large institutions, cohorts, and enterprise API throughput.",
+    summary:
+      "All features unlocked for large institutions, cohorts, and enterprise API throughput.",
   },
 ];
 
@@ -68,7 +70,9 @@ function BillingPageContent() {
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-fg">Billing & Usage</h1>
-          <p className="mt-1 text-sm text-muted">Organization quota usage and subscription management.</p>
+          <p className="mt-1 text-sm text-muted">
+            Organization quota usage and subscription management.
+          </p>
         </div>
         <EmptyState
           icon={<Lock className="h-6 w-6" aria-hidden="true" />}
@@ -148,7 +152,8 @@ function BillingPageContent() {
           role="status"
           className="rounded-xl border border-success/40 bg-success/10 px-4 py-3 text-sm text-fg"
         >
-          Checkout completed! Your organization plan limits will refresh automatically via Stripe webhooks.
+          Checkout completed! Your organization plan limits will refresh automatically via Stripe
+          webhooks.
         </div>
       )}
 
@@ -225,7 +230,9 @@ function BillingPageContent() {
               const used = summary.usage[key];
               const limit = isCloudBilling ? summary.limits[key] : null;
               const pct =
-                limit !== null && limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : null;
+                limit !== null && limit > 0
+                  ? Math.min(100, Math.round((used / limit) * 100))
+                  : null;
 
               return (
                 <div

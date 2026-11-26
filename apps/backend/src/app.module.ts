@@ -17,10 +17,7 @@ import { AuthRateLimitGuard } from "./common/guards/auth-rate-limit.guard.js";
 import { PlanGateGuard } from "./common/guards/plan-gate.guard.js";
 
 @Module({
-  imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
-    ServerModule,
-  ],
+  imports: [ConfigModule.forRoot({ isGlobal: true }), ServerModule],
   controllers: [
     HealthController,
     AuthController,

@@ -13,9 +13,11 @@ const encryptionLocalKey =
     : randomBytes(32).toString("hex");
 
 const sharedServerEnv: Record<string, string> = {
-  ...(Object.fromEntries(
-    Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
-  )),
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string",
+    ),
+  ),
   NODE_ENV: "production",
   JWT_SECRET: jwtSecret,
   ENCRYPTION_PROVIDER: process.env.ENCRYPTION_PROVIDER ?? "local",

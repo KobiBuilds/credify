@@ -71,9 +71,7 @@ export default function OnboardingPage() {
       router.replace("/");
     } catch (err) {
       setErrorMessage(
-        err instanceof ApiError
-          ? err.message
-          : "Unable to create organization right now.",
+        err instanceof ApiError ? err.message : "Unable to create organization right now.",
       );
     } finally {
       setSubmitting(false);

@@ -65,7 +65,14 @@ export class LocalScryptProvider implements AuthProvider {
     const N = Number(parts[2]);
     const r = Number(parts[3]);
     const p = Number(parts[4]);
-    if (!Number.isInteger(N) || !Number.isInteger(r) || !Number.isInteger(p) || N <= 0 || r <= 0 || p <= 0) {
+    if (
+      !Number.isInteger(N) ||
+      !Number.isInteger(r) ||
+      !Number.isInteger(p) ||
+      N <= 0 ||
+      r <= 0 ||
+      p <= 0
+    ) {
       return false;
     }
 

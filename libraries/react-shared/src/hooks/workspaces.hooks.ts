@@ -3,11 +3,7 @@
 import useSWR, { type SWRResponse } from "swr";
 import { useVariables } from "../context/variable-context.js";
 import { apiFetch, type ApiError } from "../api/api-client.js";
-import type {
-  VisibleWorkspaceDto,
-  WorkspaceContextDto,
-  WorkspaceMemberDto,
-} from "../api/types.js";
+import type { VisibleWorkspaceDto, WorkspaceContextDto, WorkspaceMemberDto } from "../api/types.js";
 
 export function useWorkspaces(
   orgId: string | null | undefined,

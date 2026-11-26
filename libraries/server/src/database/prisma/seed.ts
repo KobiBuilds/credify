@@ -9,7 +9,17 @@ async function seed(): Promise<void> {
     throw new Error("DATABASE_URL must be set to run database seed.");
   }
 
-  const adapter = new PrismaPg({ connectionString });
+  let schema: string | undefined;
+  try {
+    const parsedSchema = new URL(connectionString).searchParams.get("schema")?.trim();
+    if (parsedSchema && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedSchema)) {
+      schema = parsedSchema;
+    }
+  } catch {
+    schema = undefined;
+  }
+
+  const adapter = new PrismaPg({ connectionString }, schema ? { schema } : undefined);
   const prisma = new PrismaClient({ adapter });
 
   try {

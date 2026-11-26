@@ -163,7 +163,11 @@ export class BillingService {
       throw new NotFoundException("Organization not found.");
     }
 
-    const effectiveLimit = this.getEffectiveLimit(provider.getBaseLimits(org.planTier), org, metric);
+    const effectiveLimit = this.getEffectiveLimit(
+      provider.getBaseLimits(org.planTier),
+      org,
+      metric,
+    );
     if (effectiveLimit === null) {
       return;
     }
@@ -350,10 +354,7 @@ export class BillingService {
     }
   }
 
-  async assertMemberQuotaTx(
-    tx: Prisma.TransactionClient,
-    organizationId: string,
-  ): Promise<void> {
+  async assertMemberQuotaTx(tx: Prisma.TransactionClient, organizationId: string): Promise<void> {
     const provider = this.providerManager.getActiveProvider();
     if (!provider.isBillingEnabled()) {
       return;
@@ -526,7 +527,9 @@ export class BillingService {
         }
 
         const sanitized = sanitizeWebhookErrorMessage(err);
-        this.logger.error(`Stripe webhook processing failed for ${event.id} (${event.type}): ${sanitized}`);
+        this.logger.error(
+          `Stripe webhook processing failed for ${event.id} (${event.type}): ${sanitized}`,
+        );
         await this.bestEffortMarkFailed(event.id, event.type, sanitized);
         return {
           httpStatus: 500,
@@ -634,7 +637,12 @@ export class BillingService {
     const subscriptionId = asString(dataObject.subscription);
     const mode = asString(dataObject.mode);
 
-    const org = await this.resolveActiveOrganizationTx(tx, orgIdFromPayload, customerId, subscriptionId);
+    const org = await this.resolveActiveOrganizationTx(
+      tx,
+      orgIdFromPayload,
+      customerId,
+      subscriptionId,
+    );
     const rawTier = asString(metadata?.planTier);
     const planTier = isPaidPlanTier(rawTier) ? rawTier : null;
 
@@ -673,7 +681,12 @@ export class BillingService {
     const customerId = asString(dataObject.customer);
     const subscriptionId = asString(dataObject.id);
 
-    const org = await this.resolveActiveOrganizationTx(tx, orgIdFromMeta, customerId, subscriptionId);
+    const org = await this.resolveActiveOrganizationTx(
+      tx,
+      orgIdFromMeta,
+      customerId,
+      subscriptionId,
+    );
     const subStatus = asString(dataObject.status);
 
     if (subStatus === "canceled" || subStatus === "unpaid") {
@@ -724,7 +737,12 @@ export class BillingService {
     const customerId = asString(dataObject.customer);
     const subscriptionId = asString(dataObject.id);
 
-    const org = await this.resolveActiveOrganizationTx(tx, orgIdFromMeta, customerId, subscriptionId);
+    const org = await this.resolveActiveOrganizationTx(
+      tx,
+      orgIdFromMeta,
+      customerId,
+      subscriptionId,
+    );
 
     await tx.organization.update({
       where: { id: org.id },
@@ -752,7 +770,12 @@ export class BillingService {
     const metadata = asRecord(parentSubDetails?.metadata) ?? asRecord(dataObject.metadata);
     const orgIdFromMeta = asString(metadata?.organizationId);
 
-    const org = await this.resolveActiveOrganizationTx(tx, orgIdFromMeta, customerId, subscriptionId);
+    const org = await this.resolveActiveOrganizationTx(
+      tx,
+      orgIdFromMeta,
+      customerId,
+      subscriptionId,
+    );
     const billingReason = asString(dataObject.billing_reason);
     const { periodStart, periodEnd } = this.extractInvoicePeriod(dataObject);
 
@@ -873,10 +896,8 @@ export class BillingService {
     const firstLine = asRecord(lineItems[0]);
     const linePeriod = asRecord(firstLine?.period);
 
-    const periodStart =
-      asUnixDate(linePeriod?.start) ?? asUnixDate(dataObject.period_start);
-    const periodEnd =
-      asUnixDate(linePeriod?.end) ?? asUnixDate(dataObject.period_end);
+    const periodStart = asUnixDate(linePeriod?.start) ?? asUnixDate(dataObject.period_start);
+    const periodEnd = asUnixDate(linePeriod?.end) ?? asUnixDate(dataObject.period_end);
 
     return { periodStart, periodEnd };
   }

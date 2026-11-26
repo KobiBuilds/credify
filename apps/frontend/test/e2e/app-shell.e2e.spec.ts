@@ -80,7 +80,9 @@ test.describe("F004 Frontend App Shell Browser E2E", () => {
     await expect(colleaguePage.getByLabel("Email address")).toHaveValue("grace@acme.edu");
     await colleaguePage.getByLabel("Full name").fill("Grace Hopper");
     await colleaguePage.getByLabel("Password").fill("ColleaguePass123!");
-    await colleaguePage.getByRole("button", { name: /Create account & join organization/i }).click();
+    await colleaguePage
+      .getByRole("button", { name: /Create account & join organization/i })
+      .click();
 
     await expect(colleaguePage).toHaveURL(/\/$/);
     await expect(

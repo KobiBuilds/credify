@@ -232,7 +232,8 @@ export default function TeamPage() {
       cell: (row: OrgMemberDto) => (
         <div>
           <p className="font-medium text-fg">
-            {row.user.name} {row.userId === user.id ? <span className="text-xs text-muted">(You)</span> : null}
+            {row.user.name}{" "}
+            {row.userId === user.id ? <span className="text-xs text-muted">(You)</span> : null}
           </p>
           <p className="text-xs text-muted">{row.user.email}</p>
         </div>
@@ -242,8 +243,7 @@ export default function TeamPage() {
       key: "role",
       header: "Role",
       cell: (row: OrgMemberDto) => {
-        const canEditTarget =
-          isOrgOwner || (isOrgAdmin && row.role.key !== "OWNER");
+        const canEditTarget = isOrgOwner || (isOrgAdmin && row.role.key !== "OWNER");
         if (!canEditTarget) {
           return <Badge variant="neutral">{row.role.key}</Badge>;
         }
@@ -264,8 +264,7 @@ export default function TeamPage() {
       header: "Actions",
       align: "right" as const,
       cell: (row: OrgMemberDto) => {
-        const canRemoveTarget =
-          isOrgOwner || (isOrgAdmin && row.role.key !== "OWNER");
+        const canRemoveTarget = isOrgOwner || (isOrgAdmin && row.role.key !== "OWNER");
         if (!canRemoveTarget) {
           return null;
         }
@@ -291,9 +290,7 @@ export default function TeamPage() {
       cell: (row: OrgInviteDto) => (
         <div>
           <p className="font-medium text-fg">{row.email}</p>
-          {row.workspace && (
-            <p className="text-xs text-muted">Workspace: {row.workspace.name}</p>
-          )}
+          {row.workspace && <p className="text-xs text-muted">Workspace: {row.workspace.name}</p>}
         </div>
       ),
     },
@@ -306,9 +303,7 @@ export default function TeamPage() {
       key: "expires",
       header: "Expires",
       cell: (row: OrgInviteDto) => (
-        <span className="text-xs text-muted">
-          {new Date(row.expiresAt).toLocaleDateString()}
-        </span>
+        <span className="text-xs text-muted">{new Date(row.expiresAt).toLocaleDateString()}</span>
       ),
     },
     {
@@ -337,9 +332,7 @@ export default function TeamPage() {
     {
       key: "role",
       header: "Effective Workspace Role",
-      cell: (row: WorkspaceMemberDto) => (
-        <Badge variant="neutral">{row.effectiveRoleKey}</Badge>
-      ),
+      cell: (row: WorkspaceMemberDto) => <Badge variant="neutral">{row.effectiveRoleKey}</Badge>,
     },
     {
       key: "actions",
@@ -581,10 +574,7 @@ export default function TeamPage() {
             label="Workspace role override (optional)"
             value={wsMemberRole}
             onChange={(e) => setWsMemberRole(e.target.value)}
-            options={[
-              { value: "", label: "Inherit organization role" },
-              ...assignableRoles,
-            ]}
+            options={[{ value: "", label: "Inherit organization role" }, ...assignableRoles]}
           />
 
           <div className="flex justify-end gap-2 pt-2">

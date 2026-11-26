@@ -33,10 +33,7 @@ import {
   useToast,
   useVariables,
 } from "@credify/react-shared";
-import {
-  persistActiveTenantSelection,
-  useTenant,
-} from "../context/tenant-context";
+import { persistActiveTenantSelection, useTenant } from "../context/tenant-context";
 import { slugifyName } from "../lib/navigation";
 import { ThemeToggle } from "./theme-toggle";
 
@@ -154,7 +151,9 @@ export function DashboardShell({ children }: { children: ReactNode }) {
       toast({ title: `Created workspace "${created.name}"`, variant: "success" });
     } catch (err) {
       if (err instanceof ApiError && err.statusCode === 402) {
-        setWsError(`${err.message} Upgrade your Cloud plan on the Billing page to add more workspaces.`);
+        setWsError(
+          `${err.message} Upgrade your Cloud plan on the Billing page to add more workspaces.`,
+        );
       } else {
         setWsError(err instanceof ApiError ? err.message : "Failed to create workspace.");
       }

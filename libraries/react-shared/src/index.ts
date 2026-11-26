@@ -116,9 +116,5 @@ export {
   type ToastVariant,
 } from "./components/toast.js";
 export { Badge, type BadgeProps, type BadgeVariant } from "./components/badge.js";
-export {
-  DataTable,
-  type DataTableColumn,
-  type DataTableProps,
-} from "./components/data-table.js";
+export { DataTable, type DataTableColumn, type DataTableProps } from "./components/data-table.js";
 export { EmptyState, type EmptyStateProps } from "./components/empty-state.js";

@@ -45,7 +45,9 @@ describe("ConfigurationChecker", () => {
 
     expect(checker.hasErrors()).toBe(true);
     expect(
-      checker.getIssues().some((i) => i.key === "FRONTEND_URL" && i.message.includes("trailing slash")),
+      checker
+        .getIssues()
+        .some((i) => i.key === "FRONTEND_URL" && i.message.includes("trailing slash")),
     ).toBe(true);
   });
 
@@ -274,7 +276,9 @@ describe("ConfigurationChecker", () => {
         .some(
           (i) =>
             i.key === "TEMPORAL_ADDRESS" &&
-            i.message.includes("TEMPORAL_ADDRESS must be a gRPC host:port without http:// or https://"),
+            i.message.includes(
+              "TEMPORAL_ADDRESS must be a gRPC host:port without http:// or https://",
+            ),
         ),
     ).toBe(true);
 

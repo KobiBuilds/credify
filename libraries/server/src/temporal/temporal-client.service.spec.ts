@@ -33,11 +33,12 @@ vi.mock("@temporalio/client", () => {
   };
 });
 
+import { TemporalClientService, assertValidTemporalPayload } from "./temporal-client.service.js";
 import {
-  TemporalClientService,
-  assertValidTemporalPayload,
-} from "./temporal-client.service.js";
-import { MAX_TEMPORAL_PAYLOAD_BYTES, SYSTEM_PING_WORKFLOW_V1, TEMPORAL_TASK_QUEUES } from "./temporal.contracts.js";
+  MAX_TEMPORAL_PAYLOAD_BYTES,
+  SYSTEM_PING_WORKFLOW_V1,
+  TEMPORAL_TASK_QUEUES,
+} from "./temporal.contracts.js";
 
 describe("TemporalClientService", () => {
   const originalEnv = { ...process.env };
@@ -125,9 +126,9 @@ describe("TemporalClientService", () => {
     expect(() => assertValidTemporalPayload([{ pdf: Buffer.from("PDF-BYTES") }])).toThrow(
       BadRequestException,
     );
-    expect(() => assertValidTemporalPayload([{ nested: { bytes: new Uint8Array([1, 2, 3]) } }])).toThrow(
-      BadRequestException,
-    );
+    expect(() =>
+      assertValidTemporalPayload([{ nested: { bytes: new Uint8Array([1, 2, 3]) } }]),
+    ).toThrow(BadRequestException);
     expect(() => assertValidTemporalPayload([[new ArrayBuffer(8)]])).toThrow(BadRequestException);
 
     await expect(
@@ -166,10 +167,30 @@ describe("TemporalClientService", () => {
       workflowVersion: "v1" as const,
       correlationId: "ping-123",
       queues: {
-        main: { queue: "main" as const, ok: true as const, workerPid: 1, checkedAtIso: "2026-11-25T00:00:00.000Z" },
-        render: { queue: "render" as const, ok: true as const, workerPid: 1, checkedAtIso: "2026-11-25T00:00:00.000Z" },
-        email: { queue: "email" as const, ok: true as const, workerPid: 1, checkedAtIso: "2026-11-25T00:00:00.000Z" },
-        webhooks: { queue: "webhooks" as const, ok: true as const, workerPid: 1, checkedAtIso: "2026-11-25T00:00:00.000Z" },
+        main: {
+          queue: "main" as const,
+          ok: true as const,
+          workerPid: 1,
+          checkedAtIso: "2026-11-25T00:00:00.000Z",
+        },
+        render: {
+          queue: "render" as const,
+          ok: true as const,
+          workerPid: 1,
+          checkedAtIso: "2026-11-25T00:00:00.000Z",
+        },
+        email: {
+          queue: "email" as const,
+          ok: true as const,
+          workerPid: 1,
+          checkedAtIso: "2026-11-25T00:00:00.000Z",
+        },
+        webhooks: {
+          queue: "webhooks" as const,
+          ok: true as const,
+          workerPid: 1,
+          checkedAtIso: "2026-11-25T00:00:00.000Z",
+        },
       },
     };
     workflowExecuteMock.mockResolvedValueOnce(fakeResult);

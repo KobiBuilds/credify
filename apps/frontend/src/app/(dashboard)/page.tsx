@@ -15,9 +15,7 @@ export default function DashboardOverviewPage() {
         <p className="text-xs font-medium uppercase tracking-wider text-brand">
           Issuer Control Plane
         </p>
-        <h1 className="text-3xl font-bold tracking-tight text-fg">
-          Welcome back, {user.name}
-        </h1>
+        <h1 className="text-3xl font-bold tracking-tight text-fg">Welcome back, {user.name}</h1>
         <p className="text-sm text-muted">
           Manage your active organization, workspaces, team access, and self-hosted runtime.
         </p>
@@ -73,7 +71,10 @@ export default function DashboardOverviewPage() {
         >
           <div className="flex items-center justify-between">
             <Users className="h-5 w-5 text-brand" aria-hidden="true" />
-            <ArrowRight className="h-4 w-4 text-muted transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+            <ArrowRight
+              className="h-4 w-4 text-muted transition-transform group-hover:translate-x-0.5"
+              aria-hidden="true"
+            />
           </div>
           <h3 className="mt-3 text-sm font-semibold text-fg">Invite Team</h3>
           <p className="mt-1 text-xs text-muted">
@@ -87,7 +88,10 @@ export default function DashboardOverviewPage() {
         >
           <div className="flex items-center justify-between">
             <FolderKanban className="h-5 w-5 text-brand" aria-hidden="true" />
-            <ArrowRight className="h-4 w-4 text-muted transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+            <ArrowRight
+              className="h-4 w-4 text-muted transition-transform group-hover:translate-x-0.5"
+              aria-hidden="true"
+            />
           </div>
           <h3 className="mt-3 text-sm font-semibold text-fg">Manage Workspaces</h3>
           <p className="mt-1 text-xs text-muted">
@@ -101,7 +105,10 @@ export default function DashboardOverviewPage() {
         >
           <div className="flex items-center justify-between">
             <Sparkles className="h-5 w-5 text-brand" aria-hidden="true" />
-            <ArrowRight className="h-4 w-4 text-muted transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+            <ArrowRight
+              className="h-4 w-4 text-muted transition-transform group-hover:translate-x-0.5"
+              aria-hidden="true"
+            />
           </div>
           <h3 className="mt-3 text-sm font-semibold text-fg">Explore M1 Roadmap</h3>
           <p className="mt-1 text-xs text-muted">

@@ -15,10 +15,38 @@ import { WebhookQueueActivities } from "./webhook-queue.activities.js";
 describe("Orchestrator DI Activity Classes", () => {
   it("resolves all four activity providers via NestJS DI and preserves context when bound", async () => {
     const listSystemRoles = vi.fn().mockResolvedValue([
-      { id: "1", key: "OWNER", displayName: "Owner", description: null, permissions: [], isSystem: true },
-      { id: "2", key: "ADMIN", displayName: "Admin", description: null, permissions: [], isSystem: true },
-      { id: "3", key: "MEMBER", displayName: "Member", description: null, permissions: [], isSystem: true },
-      { id: "4", key: "VIEWER", displayName: "Viewer", description: null, permissions: [], isSystem: true },
+      {
+        id: "1",
+        key: "OWNER",
+        displayName: "Owner",
+        description: null,
+        permissions: [],
+        isSystem: true,
+      },
+      {
+        id: "2",
+        key: "ADMIN",
+        displayName: "Admin",
+        description: null,
+        permissions: [],
+        isSystem: true,
+      },
+      {
+        id: "3",
+        key: "MEMBER",
+        displayName: "Member",
+        description: null,
+        permissions: [],
+        isSystem: true,
+      },
+      {
+        id: "4",
+        key: "VIEWER",
+        displayName: "Viewer",
+        description: null,
+        permissions: [],
+        isSystem: true,
+      },
     ]);
 
     const moduleRef = await Test.createTestingModule({
@@ -28,8 +56,14 @@ describe("Orchestrator DI Activity Classes", () => {
         EmailQueueActivities,
         WebhookQueueActivities,
         { provide: RoleRepository, useValue: { listSystemRoles } },
-        { provide: StorageProviderManager, useValue: { getActiveProvider: () => ({ id: "local" }) } },
-        { provide: EmailProviderManager, useValue: { getActiveProvider: () => ({ id: "console" }) } },
+        {
+          provide: StorageProviderManager,
+          useValue: { getActiveProvider: () => ({ id: "local" }) },
+        },
+        {
+          provide: EmailProviderManager,
+          useValue: { getActiveProvider: () => ({ id: "console" }) },
+        },
         { provide: BillingService, useValue: { isBillingEnabled: () => false } },
       ],
     }).compile();

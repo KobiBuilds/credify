@@ -128,13 +128,11 @@ describe("apiFetch", () => {
   it("notifies tenantForbiddenObserver when a tenant-scoped request returns 403", async () => {
     const observer = vi.fn();
     setTenantForbiddenObserver(observer);
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      jsonResponse(403, { message: "Forbidden" }),
-    );
+    globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse(403, { message: "Forbidden" }));
 
-    await expect(
-      apiFetch("/orgs/current", { orgId: "org-removed" }),
-    ).rejects.toMatchObject({ statusCode: 403 });
+    await expect(apiFetch("/orgs/current", { orgId: "org-removed" })).rejects.toMatchObject({
+      statusCode: 403,
+    });
 
     expect(observer).toHaveBeenCalledWith({
       path: "/orgs/current",
