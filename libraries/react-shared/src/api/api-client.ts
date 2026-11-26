@@ -156,11 +156,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     body: serializedBody,
   });
 
-  if (
-    response.status === 401 &&
-    !skipAuthRefresh &&
-    !SKIP_REFRESH_PATHS.has(normalizePath(path))
-  ) {
+  if (response.status === 401 && !skipAuthRefresh && !SKIP_REFRESH_PATHS.has(normalizePath(path))) {
     const refreshed = await performSingleFlightRefresh(resolvedBaseUrl);
     if (refreshed) {
       return apiFetch<T>(path, {

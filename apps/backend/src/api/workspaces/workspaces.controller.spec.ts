@@ -64,7 +64,14 @@ describe("WorkspacesController (Workspace Headers, Isolation & RBAC)", () => {
   };
 
   const makeOrgCtx = (roleKey: keyof typeof SYSTEM_ROLES) => ({
-    organization: { id: orgId, name: "Acme", slug: "acme", logoUrl: null, createdAt: now, updatedAt: now },
+    organization: {
+      id: orgId,
+      name: "Acme",
+      slug: "acme",
+      logoUrl: null,
+      createdAt: now,
+      updatedAt: now,
+    },
     role: {
       id: `role-${roleKey}`,
       key: roleKey,
@@ -169,7 +176,15 @@ describe("WorkspacesController (Workspace Headers, Isolation & RBAC)", () => {
     // MEMBER cannot PATCH workspace -> 403
     orgsServiceMock.getOrganizationContext.mockResolvedValueOnce(makeOrgCtx("MEMBER"));
     workspacesServiceMock.resolveWorkspaceContext.mockResolvedValueOnce({
-      workspace: { id: wsId, organizationId: orgId, name: "Default", slug: "default", isDefault: true, createdAt: now, updatedAt: now },
+      workspace: {
+        id: wsId,
+        organizationId: orgId,
+        name: "Default",
+        slug: "default",
+        isDefault: true,
+        createdAt: now,
+        updatedAt: now,
+      },
       effectiveRoleKey: "MEMBER",
     });
 
@@ -184,7 +199,15 @@ describe("WorkspacesController (Workspace Headers, Isolation & RBAC)", () => {
     // OWNER deleting last active workspace -> 400
     orgsServiceMock.getOrganizationContext.mockResolvedValueOnce(makeOrgCtx("OWNER"));
     workspacesServiceMock.resolveWorkspaceContext.mockResolvedValueOnce({
-      workspace: { id: wsId, organizationId: orgId, name: "Default", slug: "default", isDefault: true, createdAt: now, updatedAt: now },
+      workspace: {
+        id: wsId,
+        organizationId: orgId,
+        name: "Default",
+        slug: "default",
+        isDefault: true,
+        createdAt: now,
+        updatedAt: now,
+      },
       effectiveRoleKey: "OWNER",
     });
     workspacesServiceMock.softDeleteWorkspace.mockRejectedValueOnce(

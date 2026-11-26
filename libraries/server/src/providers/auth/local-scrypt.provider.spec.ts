@@ -29,8 +29,8 @@ describe("LocalScryptProvider", () => {
     await expect(provider.verifyPassword("ValidPassword123", "bcrypt:$2b$10$abc")).resolves.toBe(
       false,
     );
-    await expect(provider.verifyPassword("ValidPassword123", "scrypt:v1:bad:8:1:a:b")).resolves.toBe(
-      false,
-    );
+    await expect(
+      provider.verifyPassword("ValidPassword123", "scrypt:v1:bad:8:1:a:b"),
+    ).resolves.toBe(false);
   });
 });

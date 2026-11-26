@@ -206,7 +206,8 @@ export function TenantProvider({ children }: { children: ReactNode }) {
           }
 
           if (currentWsId && !stillOrg.workspaces.some((w) => w.id === currentWsId)) {
-            const fallbackWs = stillOrg.workspaces.find((w) => w.isDefault) ?? stillOrg.workspaces[0];
+            const fallbackWs =
+              stillOrg.workspaces.find((w) => w.isDefault) ?? stillOrg.workspaces[0];
             if (fallbackWs) {
               setSelectedWorkspaceByOrg((prev) => ({
                 ...prev,

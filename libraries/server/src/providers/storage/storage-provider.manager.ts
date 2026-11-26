@@ -7,10 +7,7 @@ import { S3StorageProvider } from "./s3-storage.provider.js";
 export class StorageProviderManager {
   private readonly providers: Map<StorageProviderId, StorageProvider>;
 
-  constructor(
-    localProvider: LocalStorageProvider,
-    s3Provider: S3StorageProvider,
-  ) {
+  constructor(localProvider: LocalStorageProvider, s3Provider: S3StorageProvider) {
     this.providers = new Map<StorageProviderId, StorageProvider>([
       [localProvider.id, localProvider],
       [s3Provider.id, s3Provider],

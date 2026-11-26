@@ -43,10 +43,7 @@ export class WorkspacesController {
   constructor(private readonly workspacesService: WorkspacesService) {}
 
   @Get()
-  async listWorkspaces(
-    @CurrentUser() user: PublicUser,
-    @OrgContext() orgCtx: OrganizationContext,
-  ) {
+  async listWorkspaces(@CurrentUser() user: PublicUser, @OrgContext() orgCtx: OrganizationContext) {
     return this.workspacesService.listWorkspaces(orgCtx.organization.id, user.id, orgCtx.role.key);
   }
 

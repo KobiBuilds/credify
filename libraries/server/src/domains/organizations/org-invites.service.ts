@@ -148,7 +148,10 @@ export class OrgInvitesService {
     return invite;
   }
 
-  async acceptInvite(rawToken: string, user: Pick<PublicUser, "id" | "email">): Promise<AcceptOrgInviteResult> {
+  async acceptInvite(
+    rawToken: string,
+    user: Pick<PublicUser, "id" | "email">,
+  ): Promise<AcceptOrgInviteResult> {
     const invite = await this.validatePendingInviteForEmail(rawToken, user.email);
 
     let targetWorkspaceId: string | null = invite.workspaceId;
@@ -163,7 +166,9 @@ export class OrgInvitesService {
     }
 
     if (!targetWorkspaceId && !isOrgAdminRole(invite.role.key)) {
-      const defaultWorkspace = await this.workspaceRepository.findDefaultInOrg(invite.organizationId);
+      const defaultWorkspace = await this.workspaceRepository.findDefaultInOrg(
+        invite.organizationId,
+      );
       targetWorkspaceId = defaultWorkspace?.id ?? null;
     }
 

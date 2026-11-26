@@ -118,7 +118,8 @@ function AcceptInviteContent() {
       <div className="space-y-4">
         <h1 className="text-xl font-bold text-fg">Missing invite token</h1>
         <p className="text-sm text-muted">
-          This invitation link is incomplete. Please request a fresh invite link from your administrator.
+          This invitation link is incomplete. Please request a fresh invite link from your
+          administrator.
         </p>
         <Link href="/login" className="inline-block text-sm font-medium text-brand hover:underline">
           Go to sign in
@@ -147,7 +148,11 @@ function AcceptInviteContent() {
 
   if (me?.user) {
     if (accepting && !acceptError) {
-      return <p className="text-sm text-muted">Accepting invitation to {inviteInfo.organizationName}...</p>;
+      return (
+        <p className="text-sm text-muted">
+          Accepting invitation to {inviteInfo.organizationName}...
+        </p>
+      );
     }
 
     if (acceptError) {
@@ -231,7 +236,9 @@ function AcceptInviteContent() {
 
       {oauthProviders.length > 0 && (
         <div className="space-y-2.5 pt-2 border-t border-border">
-          <p className="text-center text-xs uppercase tracking-wider text-muted">Or accept with SSO</p>
+          <p className="text-center text-xs uppercase tracking-wider text-muted">
+            Or accept with SSO
+          </p>
           {oauthProviders.map((provider) => (
             <a
               key={provider.id}

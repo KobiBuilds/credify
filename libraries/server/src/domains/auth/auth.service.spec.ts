@@ -347,8 +347,15 @@ describe("AuthService", () => {
 
     // Post-bootstrap with valid invite allowed and redeems invite
     orgInvitesService.validatePendingInviteForEmail.mockResolvedValueOnce({ id: "inv-1" });
-    userRepo.createUser.mockResolvedValueOnce({ ...baseUser, id: "user-2", email: "bob@example.com" });
-    orgInvitesService.acceptInvite.mockResolvedValueOnce({ organizationId: "org-1", roleKey: "MEMBER" });
+    userRepo.createUser.mockResolvedValueOnce({
+      ...baseUser,
+      id: "user-2",
+      email: "bob@example.com",
+    });
+    orgInvitesService.acceptInvite.mockResolvedValueOnce({
+      organizationId: "org-1",
+      roleKey: "MEMBER",
+    });
 
     const invitedReg = await service.register({
       email: "bob@example.com",
@@ -421,10 +428,7 @@ describe("AuthService", () => {
       },
       expect.any(Object),
     );
-    expect(billingService.assertMemberQuotaTx).toHaveBeenCalledWith(
-      expect.any(Object),
-      "org-sole",
-    );
+    expect(billingService.assertMemberQuotaTx).toHaveBeenCalledWith(expect.any(Object), "org-sole");
   });
 
   it("refuses to auto-link unverified external email collisions with 409 Conflict (AC-3)", async () => {

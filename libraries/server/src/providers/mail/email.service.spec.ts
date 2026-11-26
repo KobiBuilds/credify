@@ -41,7 +41,10 @@ describe("EmailService", () => {
   });
 
   it("dispatches through ConsoleEmailProvider and strips CR/LF header injection (AC-4)", async () => {
-    const logSpy = vi.spyOn((consoleProvider as unknown as { logger: { log: (m: string) => void } }).logger, "log");
+    const logSpy = vi.spyOn(
+      (consoleProvider as unknown as { logger: { log: (m: string) => void } }).logger,
+      "log",
+    );
 
     const result = await service.send({
       to: "alice@example.com\r\nBcc: evil@attacker.com",

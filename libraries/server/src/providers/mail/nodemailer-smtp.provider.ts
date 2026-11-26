@@ -36,8 +36,7 @@ export class NodemailerSmtpProvider implements EmailProvider {
     const pass = process.env.SMTP_PASS?.trim();
 
     const factory =
-      this.customFactory ??
-      ((opts: SMTPTransport.Options) => nodemailer.createTransport(opts));
+      this.customFactory ?? ((opts: SMTPTransport.Options) => nodemailer.createTransport(opts));
 
     const transporter = factory({
       host,

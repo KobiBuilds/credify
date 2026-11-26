@@ -1,0 +1,14 @@
+node_modules/
+.pnpm-store/
+pnpm-lock.yaml
+dist/
+build/
+.next/
+out/
+.turbo/
+coverage/
+playwright-report/
+test-results/
+libraries/server/src/database/generated/
+uploads/
+*.md

@@ -43,12 +43,19 @@ async function flushRedisIfConfigured(redisUrl = process.env.REDIS_URL): Promise
   const host = parsed.hostname || "127.0.0.1";
   const port = parsed.port ? Number(parsed.port) : 6379;
   const password = parsed.password ? decodeURIComponent(parsed.password) : "";
+  const dbPath = parsed.pathname.replace(/^\/+/, "");
+  const dbIndex = dbPath.length > 0 ? Number(dbPath) : 0;
 
   const commands: string[][] = [];
   if (password) {
     commands.push(
-      parsed.username ? ["AUTH", decodeURIComponent(parsed.username), password] : ["AUTH", password],
+      parsed.username
+        ? ["AUTH", decodeURIComponent(parsed.username), password]
+        : ["AUTH", password],
     );
+  }
+  if (Number.isInteger(dbIndex) && dbIndex > 0) {
+    commands.push(["SELECT", String(dbIndex)]);
   }
   commands.push(["FLUSHDB"]);
 
@@ -100,6 +107,12 @@ export async function resetFrontendE2eState(
   redisUrl = process.env.REDIS_URL,
 ): Promise<void> {
   const safeUrl = assertSafeE2eDatabaseUrl(databaseUrl);
+  const rawSchema = new URL(safeUrl).searchParams.get("schema")?.trim() || "public";
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawSchema)) {
+    throw new Error(`Invalid PostgreSQL schema name "${rawSchema}" in DATABASE_URL.`);
+  }
+  const quotedSchema = `"${rawSchema.replace(/"/g, '""')}"`;
+
   const client = new pg.Client({ connectionString: safeUrl });
   await client.connect();
 
@@ -108,18 +121,19 @@ export async function resetFrontendE2eState(
     const result = await client.query<{ tablename: string }>(
       `SELECT tablename
          FROM pg_tables
-        WHERE schemaname = 'public'
+        WHERE schemaname = $1
           AND tablename NOT IN ('_prisma_migrations', 'roles')`,
+      [rawSchema],
     );
 
     if (result.rows.length > 0) {
       const quoted = result.rows
-        .map((row) => `"public"."${row.tablename.replace(/"/g, '""')}"`)
+        .map((row) => `${quotedSchema}."${row.tablename.replace(/"/g, '""')}"`)
         .join(", ");
       await client.query(`TRUNCATE TABLE ${quoted} RESTART IDENTITY CASCADE`);
     }
 
-    await client.query(`DELETE FROM "public"."roles" WHERE "is_system" = false`);
+    await client.query(`DELETE FROM ${quotedSchema}."roles" WHERE "is_system" = false`);
   } finally {
     await client.end();
   }

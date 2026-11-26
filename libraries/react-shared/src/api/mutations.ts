@@ -240,15 +240,12 @@ export function removeWorkspaceMember(
   userId: string,
   baseUrl?: string,
 ): Promise<{ removed: true }> {
-  return apiFetch<{ removed: true }>(
-    `/workspaces/current/members/${encodeURIComponent(userId)}`,
-    {
-      method: "DELETE",
-      orgId,
-      workspaceId,
-      baseUrl,
-    },
-  );
+  return apiFetch<{ removed: true }>(`/workspaces/current/members/${encodeURIComponent(userId)}`, {
+    method: "DELETE",
+    orgId,
+    workspaceId,
+    baseUrl,
+  });
 }
 
 export function createBillingCheckout(

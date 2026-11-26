@@ -130,8 +130,9 @@ function RegisterForm() {
       <div className="space-y-4">
         <h1 className="text-xl font-bold text-fg">Registration disabled</h1>
         <p className="text-sm text-muted">
-          Public registration is disabled on this Credify instance (<code>DISABLE_REGISTRATION=true</code>).
-          Ask an organization administrator for an invitation link, or sign in with an existing account.
+          Public registration is disabled on this Credify instance (
+          <code>DISABLE_REGISTRATION=true</code>). Ask an organization administrator for an
+          invitation link, or sign in with an existing account.
         </p>
         <Link href="/login" className="inline-block text-sm font-medium text-brand hover:underline">
           Go to sign in
@@ -222,11 +223,7 @@ function RegisterForm() {
       <div className="border-t border-border pt-4 text-center text-sm text-muted">
         Already have an account?{" "}
         <Link
-          href={
-            inviteToken
-              ? `/login?inviteToken=${encodeURIComponent(inviteToken)}`
-              : "/login"
-          }
+          href={inviteToken ? `/login?inviteToken=${encodeURIComponent(inviteToken)}` : "/login"}
           className="font-medium text-brand hover:underline"
         >
           Sign in

@@ -53,10 +53,7 @@ export class OrganizationsController {
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @UseGuards(JwtAuthGuard)
-  async createOrganization(
-    @CurrentUser() user: PublicUser,
-    @Body() dto: CreateOrganizationDto,
-  ) {
+  async createOrganization(@CurrentUser() user: PublicUser, @Body() dto: CreateOrganizationDto) {
     return this.organizationsService.createOrganization(user.id, dto);
   }
 

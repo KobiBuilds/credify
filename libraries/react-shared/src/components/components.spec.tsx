@@ -93,7 +93,12 @@ describe("@credify/react-shared owned UI primitives", () => {
     function Trigger() {
       const { toast } = useToast();
       fireToast = () => {
-        toast({ title: "Invite created", description: "Link ready to copy", variant: "success", durationMs: 0 });
+        toast({
+          title: "Invite created",
+          description: "Link ready to copy",
+          variant: "success",
+          durationMs: 0,
+        });
       };
       return null;
     }
@@ -111,7 +116,9 @@ describe("@credify/react-shared owned UI primitives", () => {
     });
     expect(container!.textContent).toContain("Invite created");
 
-    const dismissBtn = container!.querySelector('button[aria-label="Dismiss notification"]') as HTMLButtonElement;
+    const dismissBtn = container!.querySelector(
+      'button[aria-label="Dismiss notification"]',
+    ) as HTMLButtonElement;
     await act(async () => {
       dismissBtn.click();
     });

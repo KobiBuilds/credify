@@ -1,5 +1,8 @@
 import { HttpException, HttpStatus } from "@nestjs/common";
-import type { PlanLimitKey, PlanTierKey } from "../../providers/billing/billing-provider.interface.js";
+import type {
+  PlanLimitKey,
+  PlanTierKey,
+} from "../../providers/billing/billing-provider.interface.js";
 
 export interface PlanLimitExceededDetails {
   metric: PlanLimitKey;

@@ -27,8 +27,10 @@ uploads/
 *.pem
 *.key
 
-# OS & Editor
+# OS, Python & Editor
 .DS_Store
+__pycache__/
+*.pyc
 *.log
 npm-debug.log*
 pnpm-debug.log*

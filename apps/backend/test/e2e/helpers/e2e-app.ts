@@ -1,6 +1,6 @@
 import "reflect-metadata";
 import { randomBytes } from "node:crypto";
-import type { AddressInfo } from "node:net";
+import net, { type AddressInfo } from "node:net";
 import { type INestApplication, ValidationPipe } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { AppModule } from "../../../src/app.module.js";
@@ -30,6 +30,90 @@ export function assertSafeE2eDatabaseUrl(databaseUrl = process.env.DATABASE_URL)
   }
 
   return databaseUrl;
+}
+
+export function resolveE2eDatabaseSchema(databaseUrl = process.env.DATABASE_URL): string {
+  const safeUrl = assertSafeE2eDatabaseUrl(databaseUrl);
+  const rawSchema = new URL(safeUrl).searchParams.get("schema")?.trim() || "public";
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawSchema)) {
+    throw new Error(`Invalid PostgreSQL schema name "${rawSchema}" in DATABASE_URL.`);
+  }
+  return rawSchema;
+}
+
+export async function flushE2eRedis(
+  redisUrl = process.env.REDIS_URL,
+  databaseUrl = process.env.DATABASE_URL,
+): Promise<void> {
+  assertSafeE2eDatabaseUrl(databaseUrl);
+  if (!redisUrl || redisUrl.trim().length === 0) {
+    return;
+  }
+
+  const parsed = new URL(redisUrl);
+  const host = parsed.hostname || "127.0.0.1";
+  const port = parsed.port ? Number(parsed.port) : 6379;
+  const password = parsed.password ? decodeURIComponent(parsed.password) : "";
+  const dbPath = parsed.pathname.replace(/^\/+/, "");
+  const dbIndex = dbPath.length > 0 ? Number(dbPath) : 0;
+
+  const commands: string[][] = [];
+  if (password) {
+    commands.push(
+      parsed.username
+        ? ["AUTH", decodeURIComponent(parsed.username), password]
+        : ["AUTH", password],
+    );
+  }
+  if (Number.isInteger(dbIndex) && dbIndex > 0) {
+    commands.push(["SELECT", String(dbIndex)]);
+  }
+  commands.push(["FLUSHDB"]);
+
+  const encodeResp = (args: string[]): string =>
+    [`*${args.length}\r\n`, ...args.map((a) => `$${Buffer.byteLength(a)}\r\n${a}\r\n`)].join("");
+
+  await new Promise<void>((resolve, reject) => {
+    const socket = net.createConnection({ host, port });
+    let responses = 0;
+    let buffer = "";
+
+    socket.setTimeout(5_000, () => {
+      socket.destroy();
+      reject(new Error(`Timed out flushing Redis at ${host}:${port}`));
+    });
+
+    socket.on("error", (err) => {
+      socket.destroy();
+      reject(err);
+    });
+
+    socket.on("connect", () => {
+      for (const cmd of commands) {
+        socket.write(encodeResp(cmd));
+      }
+    });
+
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString("utf8");
+      while (buffer.includes("\r\n")) {
+        const idx = buffer.indexOf("\r\n");
+        const line = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        if (line.startsWith("-")) {
+          socket.destroy();
+          reject(new Error(`Redis error during FLUSHDB: ${line}`));
+          return;
+        }
+        responses += 1;
+        if (responses >= commands.length) {
+          socket.destroy();
+          resolve();
+          return;
+        }
+      }
+    });
+  });
 }
 
 async function tryImport(specifier: string): Promise<unknown | null> {

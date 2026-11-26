@@ -11,6 +11,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect Changed Scope
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.detect.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Classify changed files
+        id: detect
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_REF="origin/${{ github.base_ref }}"
+            CHANGED="$(git diff --name-only "$BASE_REF...HEAD" || true)"
+          elif [ -n "${{ github.event.before }}" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            CHANGED="$(git diff --name-only "${{ github.event.before }}..${{ github.sha }}" 2>/dev/null || true)"
+          else
+            CHANGED="$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)"
+          fi
+
+          if [ -z "$CHANGED" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          DOCS_ONLY="true"
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              specs/*|*.md|.github/PULL_REQUEST_TEMPLATE.md) ;;
+              *)
+                DOCS_ONLY="false"
+                break
+                ;;
+            esac
+          done <<< "$CHANGED"
+
+          echo "docs_only=$DOCS_ONLY" >> "$GITHUB_OUTPUT"
+          echo "Detected docs_only=$DOCS_ONLY"
+
   secret-scan:
     name: Secret Scan (Gitleaks)
     runs-on: ubuntu-latest
@@ -27,7 +68,8 @@ jobs:
           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
 
   verify:
-    name: Lint, Typecheck, Unit Tests & Build (Node 24)
+    name: Repo Check, Lint, Format, Typecheck, Unit Tests & Build (Node 24)
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -38,20 +80,23 @@ jobs:
           cache: "pnpm"
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Generate Prisma 7 client
-        run: pnpm run db:generate
-      - name: Lint (including MIT license boundary)
+      - name: Constitutional & roadmap hygiene check
+        run: pnpm run repo:check
+      - name: Lint (including MIT license boundary & thin controllers)
         run: pnpm run lint
-      - name: Typecheck
-        run: pnpm run typecheck
-      - name: Unit tests
-        run: pnpm run test
-      - name: Build all apps, libraries & MIT SDKs
-        run: pnpm run build
+      - name: Formatting check (Prettier)
+        run: pnpm run format:check
+      - name: Generate Prisma 7 client
+        if: needs.changes.outputs.docs_only != 'true'
+        run: pnpm run db:generate
+      - name: Typecheck, Unit Tests & Build (unified Turborepo graph)
+        if: needs.changes.outputs.docs_only != 'true'
+        run: pnpm exec turbo run typecheck test build
 
   integration-and-obv3:
     name: Integration, Temporal & OBv3 Conformance (PG 18.7 + Redis 8 + Temporal)
-    needs: verify
+    needs: [changes, verify]
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -79,6 +124,7 @@ jobs:
     env:
       DATABASE_URL: postgresql://credify:credify_ci_password@localhost:5432/credify_test?schema=public
       REDIS_URL: redis://localhost:6379
+      FORCE_REDIS_IN_TESTS: "true"
       TEMPORAL_ADDRESS: 127.0.0.1:7233
       TEMPORAL_NAMESPACE: default
       TEMPORAL_TLS: "false"
@@ -156,7 +202,7 @@ jobs:
           done
           curl -sf http://127.0.0.1:4100/health
           pnpm run temporal:ping
-      - name: Run live-stack integration & E2E tests
+      - name: Run parallel workspace-isolated live integration & E2E tests
         run: pnpm run test:e2e
       - name: Dump Temporal logs on failure
         if: failure()
@@ -167,7 +213,8 @@ jobs:
 
   frontend-e2e:
     name: Frontend Browser E2E (Playwright Chromium + PG 18.7 + Redis 8)
-    needs: verify
+    needs: [changes, verify]
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -195,6 +242,7 @@ jobs:
     env:
       DATABASE_URL: postgresql://credify:credify_ci_password@localhost:5432/credify_test?schema=public
       REDIS_URL: redis://localhost:6379
+      FORCE_REDIS_IN_TESTS: "true"
       JWT_SECRET: ci-browser-e2e-jwt-secret-minimum-32-chars
       MAIN_URL: http://localhost:3000
       FRONTEND_URL: http://localhost:3000

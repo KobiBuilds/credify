@@ -38,11 +38,7 @@ export class GoogleOidcProvider implements AuthProvider {
       return this.cachedConfig;
     }
 
-    const config = await openidClient.discovery(
-      new URL(GOOGLE_ISSUER_URL),
-      clientId,
-      clientSecret,
-    );
+    const config = await openidClient.discovery(new URL(GOOGLE_ISSUER_URL), clientId, clientSecret);
     this.cachedConfig = config;
     this.cachedClientKey = cacheKey;
     return config;

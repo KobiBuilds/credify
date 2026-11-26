@@ -14,14 +14,12 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary:
-    "bg-brand text-white hover:bg-brand-hover focus-visible:outline-brand shadow-sm",
+  primary: "bg-brand text-white hover:bg-brand-hover focus-visible:outline-brand shadow-sm",
   secondary:
     "bg-surface-elevated text-fg border border-border hover:bg-surface focus-visible:outline-brand",
   ghost:
     "bg-transparent text-muted hover:text-fg hover:bg-surface-elevated focus-visible:outline-brand",
-  danger:
-    "bg-danger text-white hover:opacity-90 focus-visible:outline-danger shadow-sm",
+  danger: "bg-danger text-white hover:opacity-90 focus-visible:outline-danger shadow-sm",
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {

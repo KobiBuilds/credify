@@ -2,11 +2,11 @@ import { BadRequestException } from "@nestjs/common";
 
 const VALID_KEY_REGEX = /^[a-zA-Z0-9!_.*'()-]+(?:\/[a-zA-Z0-9!_.*'()-]+)*$/;
 const ENCODED_TRAVERSAL_REGEX = /%(?:2e|2f|5c)/i;
-const DANGEROUS_SVG_ELEMENTS_REGEX =
-  /<(?:script|foreignObject|iframe|object|embed|applet)\b/i;
+const DANGEROUS_SVG_ELEMENTS_REGEX = /<(?:script|foreignObject|iframe|object|embed|applet)\b/i;
 const INLINE_EVENT_HANDLER_REGEX = /\bon[a-z0-9_-]+\s*=/i;
 const DTD_OR_ENTITY_REGEX = /<!(?:DOCTYPE|ENTITY)\b/i;
-const URI_ATTR_REGEX = /\b(?:href|xlink:href|src|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+const URI_ATTR_REGEX =
+  /\b(?:href|xlink:href|src|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
 const CSS_URL_REGEX = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]+))\s*\)/gi;
 
 export function canonicalizeStorageKey(rawKey: string): string {
@@ -55,9 +55,7 @@ export function encodeStoragePathSegments(normalizedKey: string): string {
 }
 
 function safeFromCodePoint(code: number): string {
-  return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
-    ? String.fromCodePoint(code)
-    : "";
+  return Number.isInteger(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
 }
 
 function decodeHtmlEntities(value: string): string {
@@ -65,9 +63,7 @@ function decodeHtmlEntities(value: string): string {
     .replace(/&#x([0-9a-fA-F]+);?/g, (_m, hex: string) =>
       safeFromCodePoint(Number.parseInt(hex, 16)),
     )
-    .replace(/&#([0-9]+);?/g, (_m, dec: string) =>
-      safeFromCodePoint(Number.parseInt(dec, 10)),
-    )
+    .replace(/&#([0-9]+);?/g, (_m, dec: string) => safeFromCodePoint(Number.parseInt(dec, 10)))
     .replace(/&colon;/gi, ":");
 }
 

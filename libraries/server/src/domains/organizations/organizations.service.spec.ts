@@ -64,7 +64,11 @@ describe("OrganizationsService & OrgInvitesService", () => {
   let invitesService: OrgInvitesService;
 
   beforeEach(() => {
-    process.env = { ...originalEnv, DISABLE_REGISTRATION: "false", FRONTEND_URL: "http://localhost:3000" };
+    process.env = {
+      ...originalEnv,
+      DISABLE_REGISTRATION: "false",
+      FRONTEND_URL: "http://localhost:3000",
+    };
     prismaMock = {
       $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})),
     };
@@ -147,7 +151,14 @@ describe("OrganizationsService & OrgInvitesService", () => {
     orgRepo.countActive.mockResolvedValueOnce(0);
     orgRepo.findAnyBySlug.mockResolvedValueOnce(null);
     orgRepo.createWithDefaultWorkspaceAndOwner.mockResolvedValueOnce({
-      organization: { id: "org-1", name: "Acme", slug: "acme", logoUrl: null, createdAt: now, updatedAt: now },
+      organization: {
+        id: "org-1",
+        name: "Acme",
+        slug: "acme",
+        logoUrl: null,
+        createdAt: now,
+        updatedAt: now,
+      },
       defaultWorkspace: { id: "ws-1", name: "Default", slug: "default", isDefault: true },
     });
 
@@ -176,7 +187,14 @@ describe("OrganizationsService & OrgInvitesService", () => {
       id: "m-1",
       organizationId: "org-1",
       userId: "owner-1",
-      role: { id: "role-OWNER", key: "OWNER", displayName: "Owner", description: null, permissions: [], isSystem: true },
+      role: {
+        id: "role-OWNER",
+        key: "OWNER",
+        displayName: "Owner",
+        description: null,
+        permissions: [],
+        isSystem: true,
+      },
       createdAt: now,
       updatedAt: now,
     });
@@ -220,7 +238,14 @@ describe("OrganizationsService & OrgInvitesService", () => {
       acceptedAt: null,
       revokedAt: null,
       createdAt: now,
-      role: { id: "role-MEMBER", key: "MEMBER", displayName: "Member", description: null, permissions: [], isSystem: true },
+      role: {
+        id: "role-MEMBER",
+        key: "MEMBER",
+        displayName: "Member",
+        description: null,
+        permissions: [],
+        isSystem: true,
+      },
       workspace: null,
     });
 

@@ -15,9 +15,15 @@ function logConfigurationDiagnostics(): void {
   }
 
   for (const issue of issues) {
-    Logger.warn(`[${issue.severity.toUpperCase()}] ${issue.key}: ${issue.message}`, "ConfigurationChecker");
+    Logger.warn(
+      `[${issue.severity.toUpperCase()}] ${issue.key}: ${issue.message}`,
+      "ConfigurationChecker",
+    );
   }
-  Logger.warn(`Configuration diagnostics reported ${issues.length} item(s).`, "ConfigurationChecker");
+  Logger.warn(
+    `Configuration diagnostics reported ${issues.length} item(s).`,
+    "ConfigurationChecker",
+  );
 }
 
 async function bootstrap(): Promise<void> {

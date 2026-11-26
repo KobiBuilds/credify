@@ -2,11 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  VariableContextComponent,
-  apiFetch,
-  type AuthMeResponseDto,
-} from "@credify/react-shared";
+import { VariableContextComponent, apiFetch, type AuthMeResponseDto } from "@credify/react-shared";
 
 const { replaceMock } = vi.hoisted(() => ({
   replaceMock: vi.fn(),
@@ -62,9 +58,7 @@ const SAMPLE_ME: AuthMeResponseDto = {
       slug: "acme-two",
       logoUrl: null,
       role: "VIEWER",
-      workspaces: [
-        { id: "ws-2a", name: "Main", slug: "main", isDefault: true, role: "VIEWER" },
-      ],
+      workspaces: [{ id: "ws-2a", name: "Main", slug: "main", isDefault: true, role: "VIEWER" }],
     },
   ],
 };
@@ -132,9 +126,9 @@ describe("TenantProvider", () => {
   });
 
   it("redirects authenticated 0-org users to /onboarding", async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      jsonResponse(200, { ...SAMPLE_ME, organizations: [] }),
-    );
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue(jsonResponse(200, { ...SAMPLE_ME, organizations: [] }));
 
     await renderWithProviders(
       <TenantProvider>

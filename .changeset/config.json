@@ -1,0 +1,19 @@
+{
+  "$schema": "https://unpkg.com/@changesets/config@3.0.3/schema.json",
+  "changelog": "@changesets/cli/changelog",
+  "commit": false,
+  "fixed": [],
+  "linked": [],
+  "access": "public",
+  "baseBranch": "main",
+  "updateInternalDependencies": "patch",
+  "ignore": [
+    "@credify/backend",
+    "@credify/orchestrator",
+    "@credify/frontend",
+    "@credify/commands",
+    "@credify/server",
+    "@credify/helpers",
+    "@credify/react-shared"
+  ]
+}

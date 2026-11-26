@@ -2,19 +2,10 @@ import "reflect-metadata";
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Test } from "@nestjs/testing";
-import {
-  INestApplication,
-  UnauthorizedException,
-  ValidationPipe,
-} from "@nestjs/common";
+import { INestApplication, UnauthorizedException, ValidationPipe } from "@nestjs/common";
 import cookieParser from "cookie-parser";
 import request from "supertest";
-import {
-  AuthService,
-  JwtTokenService,
-  RateLimiterService,
-  UserRepository,
-} from "@credify/server";
+import { AuthService, JwtTokenService, RateLimiterService, UserRepository } from "@credify/server";
 import { AuthController } from "./auth.controller.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
@@ -150,9 +141,16 @@ describe("AuthController (HTTP + Guards + Cookies)", () => {
     expect(res.body).not.toHaveProperty("refreshToken");
 
     const cookies = res.headers["set-cookie"] as unknown as string[];
-    expect(cookies.some((c) => c.startsWith("access_token=") && c.includes("HttpOnly") && c.includes("Path=/"))).toBe(true);
     expect(
-      cookies.some((c) => c.startsWith("refresh_token=") && c.includes("HttpOnly") && c.includes("Path=/api/auth")),
+      cookies.some(
+        (c) => c.startsWith("access_token=") && c.includes("HttpOnly") && c.includes("Path=/"),
+      ),
+    ).toBe(true);
+    expect(
+      cookies.some(
+        (c) =>
+          c.startsWith("refresh_token=") && c.includes("HttpOnly") && c.includes("Path=/api/auth"),
+      ),
     ).toBe(true);
   });
 
@@ -207,7 +205,10 @@ describe("AuthController (HTTP + Guards + Cookies)", () => {
     const startCookies = startRes.headers["set-cookie"] as unknown as string[];
     expect(
       startCookies.some(
-        (c) => c.startsWith("oauth_tx=encrypted-tx-cookie-value") && c.includes("HttpOnly") && c.includes("Path=/api/auth"),
+        (c) =>
+          c.startsWith("oauth_tx=encrypted-tx-cookie-value") &&
+          c.includes("HttpOnly") &&
+          c.includes("Path=/api/auth"),
       ),
     ).toBe(true);
 

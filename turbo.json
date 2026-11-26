@@ -2,21 +2,22 @@
   "$schema": "https://turbo.build/schema.json",
   "tasks": {
     "db:generate": {
-      "cache": false
+      "inputs": ["src/database/prisma/schema.prisma", "prisma.config.ts"],
+      "outputs": ["src/database/generated/**"]
     },
     "build": {
-      "dependsOn": ["^db:generate", "^build"],
+      "dependsOn": ["db:generate", "^db:generate", "^build"],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
     },
     "typecheck": {
-      "dependsOn": ["^db:generate", "^build"]
+      "dependsOn": ["db:generate", "^db:generate", "^build"]
     },
     "test": {
-      "dependsOn": ["^db:generate", "^build"]
+      "dependsOn": ["db:generate", "^db:generate", "^build"]
     },
     "test:e2e": {
       "cache": false,
-      "dependsOn": ["^db:generate", "^build"],
+      "dependsOn": ["db:generate", "^db:generate", "^build"],
       "passThroughEnv": [
         "DATABASE_URL",
         "REDIS_URL",
@@ -25,11 +26,27 @@
         "FRONTEND_URL",
         "API_BASE_URL",
         "DISABLE_REGISTRATION",
+        "GENERIC_OIDC_ENABLED",
+        "GENERIC_OIDC_DISPLAY_NAME",
+        "GENERIC_OIDC_ISSUER_URL",
+        "GENERIC_OIDC_CLIENT_ID",
+        "GENERIC_OIDC_CLIENT_SECRET",
+        "GENERIC_OIDC_DEFAULT_ORG_SLUG",
+        "GENERIC_OIDC_DEFAULT_ROLE",
         "STORAGE_PROVIDER",
+        "UPLOAD_DIRECTORY",
         "ENCRYPTION_PROVIDER",
         "ENCRYPTION_LOCAL_KEY",
+        "ENCRYPTION_LOCAL_KEY_ID",
+        "ENCRYPTION_LOCAL_KEYS",
+        "ENCRYPTION_READ_ONLY",
         "EMAIL_PROVIDER",
         "BILLING_ENABLED",
+        "STRIPE_SECRET_KEY",
+        "STRIPE_WEBHOOK_SECRET",
+        "STRIPE_PRICE_STARTER",
+        "STRIPE_PRICE_GROWTH",
+        "STRIPE_PRICE_SCALE",
         "CREDIFY_E2E_ALLOW_RESET",
         "FORCE_REDIS_IN_TESTS",
         "TEMPORAL_ADDRESS",

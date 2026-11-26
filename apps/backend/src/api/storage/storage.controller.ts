@@ -2,8 +2,7 @@ import { Controller, Get, HttpStatus, Param, Query, Req, Res } from "@nestjs/com
 import type { Request, Response } from "express";
 import { StorageService } from "@credify/server";
 
-const STORAGE_CSP =
-  "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox";
+const STORAGE_CSP = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox";
 
 @Controller("storage")
 export class StorageController {

@@ -27,11 +27,13 @@ Before we merge contributions into `KobiBuilds/credify`, contributors agree to o
    pnpm install
    pnpm run db:generate
    pnpm run verify
-   # When touching DB, Redis, HTTP endpoints, or workers, also run live E2E against a *_test DB:
+   # When touching DB, Redis, HTTP endpoints, or Temporal workers, run isolated live E2E against *_test:
    pnpm run test:e2e
+   # When touching apps/frontend or libraries/react-shared, run Playwright browser E2E:
+   pnpm run test:e2e:browser
    ```
-5. **Open a Pull Request**: Fill out every section of [`.github/PULL_REQUEST_TEMPLATE.md`](./.github/PULL_REQUEST_TEMPLATE.md), including concrete numbered steps under `# QA`. Keep feature specs at `status: in-progress` until independent `spec-review` (Mode B) and QA verification pass.
+5. **Open a Pull Request**: Fill out every section of [`.github/PULL_REQUEST_TEMPLATE.md`](./.github/PULL_REQUEST_TEMPLATE.md), including concrete numbered steps under `# QA`. Per [`ADR-008`](./specs/adrs/ADR-008-dev-process-and-mechanical-guardrails.md), complete an independent `spec-review` (Mode B) pass before promoting feature specs and `specs/ROADMAP.md` to `status: verified`.
 
 ## License Boundary Rule
 
-Code inside `sdks/*` (`MIT`) must **never** import from `apps/*` or `libraries/server/*` (`AGPL-3.0`). ESLint and CI enforce this boundary automatically.
+Code inside `sdks/*` (`MIT`) must **never** import from `apps/*` or `libraries/*` (`AGPL-3.0`). ESLint (`eslint.config.mjs`), `pnpm run repo:check`, and CI enforce this boundary automatically.

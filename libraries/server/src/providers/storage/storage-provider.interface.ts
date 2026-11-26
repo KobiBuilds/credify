@@ -38,8 +38,5 @@ export interface StorageProvider {
   exists(key: string): Promise<boolean>;
   delete(key: string): Promise<void>;
   getUrl(key: string, options?: StorageGetUrlOptions): Promise<string>;
-  readForHttpDelivery(
-    key: string,
-    access: StorageHttpReadAccess,
-  ): Promise<StorageObjectData>;
+  readForHttpDelivery(key: string, access: StorageHttpReadAccess): Promise<StorageObjectData>;
 }

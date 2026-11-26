@@ -13,15 +13,19 @@ Credify is an open-source digital credentials platform (`AGPL-3.0` core + `MIT` 
 ## Essential Commands
 
 ```bash
-pnpm install              # Install all workspace packages
+bash .agents/setup-env.sh # Bootstrap Node 24, native pnpm, Docker PG 18.7/Redis 8/Temporal & .env
+pnpm install              # Install all workspace packages (syncs lefthook git hooks locally)
 pnpm run db:generate      # Generate Prisma 7 client (no live DB required)
 pnpm run db:migrate       # Create/apply Prisma migration in dev
-pnpm run lint             # ESLint across monorepo (includes MIT boundary rule)
+pnpm run repo:check       # AST Prisma select check, dual-license metadata, ROADMAP↔spec sync
+pnpm run lint             # ESLint across monorepo (MIT boundary, thin controllers, zero raw SQL, sandbox)
+pnpm run format:check     # Prettier formatting verification across code & config files
 pnpm run typecheck        # Strict TypeScript check across all workspaces
 pnpm run test             # Vitest unit suite across all workspaces (no live DB required)
-pnpm run test:e2e         # Live-stack integration & E2E tests (requires *_test PG 18.7 + Redis 8)
-pnpm run build            # Build libraries, apps (incl. Next.js), and MIT SDKs
-pnpm run verify           # Full gate: lint + typecheck + test + build
+pnpm run test:e2e         # Parallel workspace-isolated live E2E tests (PG 18.7 + Redis 8 + Temporal)
+pnpm run test:e2e:browser # Playwright Chromium E2E suite against live backend + Next.js frontend
+pnpm run build            # Build libraries, apps (incl. Next.js & workflow bundle), and MIT SDKs
+pnpm run verify           # Full gate: repo:check + lint + format:check + turbo(typecheck, test, build)
 pnpm run config:check     # Validate runtime environment via ConfigurationChecker
 ```
 

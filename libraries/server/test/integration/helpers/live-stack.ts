@@ -29,8 +29,18 @@ export function assertSafeTestDatabaseUrl(databaseUrl: string | undefined): stri
   return databaseUrl;
 }
 
+export function resolveTestDatabaseSchema(databaseUrl = process.env.DATABASE_URL): string {
+  const safeUrl = assertSafeTestDatabaseUrl(databaseUrl);
+  const rawSchema = new URL(safeUrl).searchParams.get("schema")?.trim() || "public";
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawSchema)) {
+    throw new Error(`Invalid PostgreSQL schema name "${rawSchema}" in DATABASE_URL.`);
+  }
+  return rawSchema;
+}
+
 export async function resetTestDatabase(databaseUrl = process.env.DATABASE_URL): Promise<number> {
   const safeUrl = assertSafeTestDatabaseUrl(databaseUrl);
+  const schema = resolveTestDatabaseSchema(safeUrl);
   const client = new pg.Client({ connectionString: safeUrl });
   await client.connect();
 
@@ -38,16 +48,18 @@ export async function resetTestDatabase(databaseUrl = process.env.DATABASE_URL):
     const result = await client.query<{ tablename: string }>(
       `SELECT tablename
          FROM pg_tables
-        WHERE schemaname = 'public'
+        WHERE schemaname = $1
           AND tablename <> '_prisma_migrations'`,
+      [schema],
     );
 
     if (result.rows.length === 0) {
       return 0;
     }
 
+    const quotedSchema = `"${schema.replace(/"/g, '""')}"`;
     const quotedTables = result.rows
-      .map((row) => `"public"."${row.tablename.replace(/"/g, '""')}"`)
+      .map((row) => `${quotedSchema}."${row.tablename.replace(/"/g, '""')}"`)
       .join(", ");
 
     await client.query(`TRUNCATE TABLE ${quotedTables} RESTART IDENTITY CASCADE`);
@@ -82,7 +94,11 @@ export async function runRedisCommand(
 
   const commands: string[][] = [];
   if (password) {
-    commands.push(parsed.username ? ["AUTH", decodeURIComponent(parsed.username), password] : ["AUTH", password]);
+    commands.push(
+      parsed.username
+        ? ["AUTH", decodeURIComponent(parsed.username), password]
+        : ["AUTH", password],
+    );
   }
   if (Number.isInteger(dbIndex) && dbIndex > 0) {
     commands.push(["SELECT", String(dbIndex)]);

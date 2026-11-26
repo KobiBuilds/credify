@@ -11,7 +11,11 @@ import cookieParser from "cookie-parser";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaService, RolesService, StorageService } from "@credify/server";
 import { AppModule } from "../../src/app.module.js";
-import { assertSafeE2eDatabaseUrl } from "./helpers/e2e-app.js";
+import {
+  assertSafeE2eDatabaseUrl,
+  flushE2eRedis,
+  resolveE2eDatabaseSchema,
+} from "./helpers/e2e-app.js";
 
 describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7 + Redis 8)", () => {
   const originalEnv = { ...process.env };
@@ -71,25 +75,31 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
   }
 
   async function resetDatabaseAndSeedRoles(): Promise<void> {
-    assertSafeE2eDatabaseUrl();
+    const schema = resolveE2eDatabaseSchema();
+    const quotedSchema = `"${schema.replace(/"/g, '""')}"`;
     const tables = await prisma.$queryRawUnsafe<Array<{ tablename: string }>>(
       `SELECT tablename
          FROM pg_tables
-        WHERE schemaname = 'public'
+        WHERE schemaname = $1
           AND tablename <> '_prisma_migrations'`,
+      schema,
     );
 
     if (tables.length > 0) {
       const quoted = tables
-        .map((row) => `"public"."${row.tablename.replace(/"/g, '""')}"`)
+        .map((row) => `${quotedSchema}."${row.tablename.replace(/"/g, '""')}"`)
         .join(", ");
       await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${quoted} RESTART IDENTITY CASCADE`);
     }
 
+    await flushE2eRedis();
     await rolesService.ensureSystemRoles();
   }
 
-  async function registerAndCreateOrg(email: string, slug: string): Promise<{
+  async function registerAndCreateOrg(
+    email: string,
+    slug: string,
+  ): Promise<{
     accessToken: string;
     orgId: string;
   }> {
@@ -115,7 +125,10 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
     if (!process.env.JWT_SECRET || process.env.JWT_SECRET.trim().length < 32) {
       process.env.JWT_SECRET = randomBytes(32).toString("hex");
     }
-    if (!process.env.ENCRYPTION_LOCAL_KEY || process.env.ENCRYPTION_LOCAL_KEY.trim().length !== 64) {
+    if (
+      !process.env.ENCRYPTION_LOCAL_KEY ||
+      process.env.ENCRYPTION_LOCAL_KEY.trim().length !== 64
+    ) {
       process.env.ENCRYPTION_LOCAL_KEY = randomBytes(32).toString("hex");
     }
 
@@ -181,7 +194,9 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
   });
 
   it("serves public/* with CSP sandbox and enforces HMAC ACL on private/* via GET /api/storage/* (AC-3)", async () => {
-    const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>`);
+    const svg = Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>`,
+    );
     await storageService.upload({
       key: "public/badges/logo.svg",
       body: svg,
@@ -231,7 +246,10 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
   });
 
   it("permits unlimited workspaces in self-host mode and disables Checkout/Portal (AC-5)", async () => {
-    const { accessToken, orgId } = await registerAndCreateOrg("selfhost@example.com", "selfhost-org");
+    const { accessToken, orgId } = await registerAndCreateOrg(
+      "selfhost@example.com",
+      "selfhost-org",
+    );
 
     // Default + 2nd + 3rd workspace succeed with BILLING_ENABLED=false
     for (const slug of ["ws-2", "ws-3"]) {
@@ -332,7 +350,11 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
 
     // Invalid Stripe webhook signature -> 400 with zero DB writes
     const badSigHook = await api("POST", "/webhooks/stripe", {
-      rawBody: JSON.stringify({ id: "evt_bad_sig", type: "checkout.session.completed", data: { object: {} } }),
+      rawBody: JSON.stringify({
+        id: "evt_bad_sig",
+        type: "checkout.session.completed",
+        data: { object: {} },
+      }),
       headers: { "stripe-signature": "t=1,v1=deadbeef" },
     });
     expect(badSigHook.status).toBe(400);

@@ -28,7 +28,9 @@ jobs:
           cache: "pnpm"
           registry-url: "https://registry.npmjs.org"
       - run: pnpm install --frozen-lockfile
+      - run: pnpm run repo:check
       - run: pnpm run lint
+      - run: pnpm --filter "./sdks/*" run typecheck
       - run: pnpm --filter "./sdks/*" run test
       - run: pnpm --filter "./sdks/*" run build
       - name: Check npm publish credentials

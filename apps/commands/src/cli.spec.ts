@@ -13,10 +13,34 @@ describe("apps/commands CLI", () => {
       workflowVersion: "v1" as const,
       correlationId: "cli-test-1",
       queues: {
-        main: { queue: "main" as const, ok: true as const, workerPid: 100, checkedAtIso: "2026-11-25T00:00:00.000Z", systemRoleCount: 4 },
-        render: { queue: "render" as const, ok: true as const, workerPid: 100, checkedAtIso: "2026-11-25T00:00:00.000Z", storageProvider: "local" },
-        email: { queue: "email" as const, ok: true as const, workerPid: 100, checkedAtIso: "2026-11-25T00:00:00.000Z", emailProvider: "console" },
-        webhooks: { queue: "webhooks" as const, ok: true as const, workerPid: 100, checkedAtIso: "2026-11-25T00:00:00.000Z", billingEnabled: false },
+        main: {
+          queue: "main" as const,
+          ok: true as const,
+          workerPid: 100,
+          checkedAtIso: "2026-11-25T00:00:00.000Z",
+          systemRoleCount: 4,
+        },
+        render: {
+          queue: "render" as const,
+          ok: true as const,
+          workerPid: 100,
+          checkedAtIso: "2026-11-25T00:00:00.000Z",
+          storageProvider: "local",
+        },
+        email: {
+          queue: "email" as const,
+          ok: true as const,
+          workerPid: 100,
+          checkedAtIso: "2026-11-25T00:00:00.000Z",
+          emailProvider: "console",
+        },
+        webhooks: {
+          queue: "webhooks" as const,
+          ok: true as const,
+          workerPid: 100,
+          checkedAtIso: "2026-11-25T00:00:00.000Z",
+          billingEnabled: false,
+        },
       },
     };
     const executeSystemPing = vi.fn().mockResolvedValue(mockResult);

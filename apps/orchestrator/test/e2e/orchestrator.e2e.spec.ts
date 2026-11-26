@@ -39,7 +39,10 @@ describe("F004 Temporal Orchestrator Live E2E (PG 18.7 + Temporal + 4 DI Queues)
     if (!process.env.JWT_SECRET || process.env.JWT_SECRET.trim().length < 32) {
       process.env.JWT_SECRET = randomBytes(32).toString("hex");
     }
-    if (!process.env.ENCRYPTION_LOCAL_KEY || process.env.ENCRYPTION_LOCAL_KEY.trim().length !== 64) {
+    if (
+      !process.env.ENCRYPTION_LOCAL_KEY ||
+      process.env.ENCRYPTION_LOCAL_KEY.trim().length !== 64
+    ) {
       process.env.ENCRYPTION_LOCAL_KEY = randomBytes(32).toString("hex");
     }
     process.env.TEMPORAL_ADDRESS ??= "localhost:7233";

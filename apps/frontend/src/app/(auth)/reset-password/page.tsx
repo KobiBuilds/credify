@@ -52,9 +52,7 @@ function ResetPasswordForm() {
     <div className="space-y-6">
       <div className="space-y-1.5">
         <h1 className="text-2xl font-bold tracking-tight text-fg">Choose a new password</h1>
-        <p className="text-sm text-muted">
-          Enter a strong password between 8 and 128 characters.
-        </p>
+        <p className="text-sm text-muted">Enter a strong password between 8 and 128 characters.</p>
       </div>
 
       {completed ? (
