@@ -163,6 +163,16 @@ describe("F007 Zero-Chromium Renderer, Templates CRUD, Baked File Verifier & Dow
       tpl.elements.some((el) => el.type === "text" && el.binding === "{{recipient_name}}"),
     ).toBe(true);
 
+    // 2b. Verify PATCH /api/templates/:id persists valid TemplateTextElement (minFontSize + maxFontSize)
+    const patchTplRes = await fetch(`${live.baseUrl}/api/templates/${tpl.id}`, {
+      method: "PATCH",
+      headers: authHeaders,
+      body: JSON.stringify({
+        elements: tpl.elements,
+      }),
+    });
+    expect(patchTplRes.status).toBe(200);
+
     // 3. Preview render returns PNG data URL + warnings array, and raw SVG sets sandboxed CSP
     const previewRes = await fetch(`${live.baseUrl}/api/templates/${tpl.id}/preview`, {
       method: "POST",

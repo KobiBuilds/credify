@@ -78,8 +78,11 @@ function validateElements(elements: unknown, organizationId: string): TemplateOv
     if (el.type === "text") {
       assertFiniteNumber(el.width, "width", 1, 4096);
       assertFiniteNumber(el.height, "height", 1, 4096);
-      assertFiniteNumber(el.fontSize, "fontSize", 6, 400);
-      assertFiniteNumber(el.minFontSize, "minFontSize", 4, 400);
+      const maxFontSize = assertFiniteNumber(el.maxFontSize, "maxFontSize", 6, 400);
+      const minFontSize = assertFiniteNumber(el.minFontSize, "minFontSize", 4, 400);
+      if (minFontSize > maxFontSize) {
+        throw new BadRequestException('Element "minFontSize" cannot exceed "maxFontSize".');
+      }
       if (typeof el.binding !== "string" || el.binding.trim().length === 0) {
         throw new BadRequestException("Text element requires a non-empty binding.");
       }
