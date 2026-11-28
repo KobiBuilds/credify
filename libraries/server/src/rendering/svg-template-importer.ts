@@ -47,8 +47,10 @@ function stripTags(value: string): string {
 @Injectable()
 export class SvgTemplateImporter {
   importSvg(svgBuffer: Buffer): ImportedSvgTemplateResult {
-    // 1. Strict zero-mutation XSS guard before any parsing
-    assertSafeSvgPayload("imported-template.svg", "image/svg+xml", svgBuffer);
+    // 1. Strict zero-mutation XSS & external-URI guard before any parsing (F007 §5)
+    assertSafeSvgPayload("imported-template.svg", "image/svg+xml", svgBuffer, {
+      blockExternalUris: true,
+    });
 
     const svgText = svgBuffer.toString("utf8");
     const svgTagMatch = svgText.match(/<svg\b([^>]*)>/i);

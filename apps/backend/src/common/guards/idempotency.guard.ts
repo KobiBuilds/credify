@@ -45,7 +45,13 @@ export class IdempotencyGuard implements CanActivate {
 
     const method = req.method.toUpperCase();
     const path = (req.originalUrl ?? req.url ?? "").split("?")[0] || req.path;
-    const requestHash = hashCanonicalRequestBody(req.body ?? {});
+    const rawBody =
+      req.body && typeof req.body === "object" ? (req.body as Record<string, unknown>) : {};
+    const effectiveMode = req.apiKeyMode ?? (rawBody["isTest"] === true ? "TEST" : "LIVE");
+    const requestHash = hashCanonicalRequestBody({
+      __mode: effectiveMode,
+      body: req.body ?? {},
+    });
 
     const lookup = await this.idempotencyService.lookupReadOnly({
       workspaceId,

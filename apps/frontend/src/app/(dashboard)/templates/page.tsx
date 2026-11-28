@@ -22,9 +22,9 @@ import {
 import { useTenant } from "../../../context/tenant-context";
 
 const FORMAT_OPTIONS: { value: TemplateFormatValue; label: string }[] = [
-  { value: "CERTIFICATE_A4_LANDSCAPE", label: "Certificate · A4 Landscape (1600×1131)" },
-  { value: "CERTIFICATE_LETTER_LANDSCAPE", label: "Certificate · US Letter (1600×1236)" },
-  { value: "BADGE_SQUARE", label: "Digital Badge · Square (800×800)" },
+  { value: "CERTIFICATE_A4_LANDSCAPE", label: "Certificate · A4 Landscape (1684×1191)" },
+  { value: "CERTIFICATE_LETTER_LANDSCAPE", label: "Certificate · US Letter (1584×1224)" },
+  { value: "BADGE_SQUARE", label: "Digital Badge · Square (1024×1024)" },
   { value: "CUSTOM_SVG", label: "Custom SVG Background (Figma / Illustrator)" },
   { value: "CUSTOM_PNG", label: "Custom PNG Background" },
 ];

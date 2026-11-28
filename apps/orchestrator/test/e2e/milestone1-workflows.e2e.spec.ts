@@ -140,8 +140,19 @@ describe("F008 Temporal Issuance, Re-Render, Batch & Signed Webhook Workflows Li
       expect(reloaded?.svgKey).toBeTruthy();
       expect(reloaded?.ogImageKey).toBeTruthy();
 
+      // Wait briefly for asynchronously started deliverWebhookWorkflowV1 child to deliver credential.issued
+      const waitForEvent = async (eventName: string, timeoutMs = 15_000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          const found = received.find((r) => r.event === eventName);
+          if (found) return found;
+          await new Promise((resolve) => setTimeout(resolve, 150));
+        }
+        return undefined;
+      };
+
       // Verify HMAC signature of received credential.issued webhook
-      const issuedEvent = received.find((r) => r.event === "credential.issued");
+      const issuedEvent = await waitForEvent("credential.issued");
       expect(issuedEvent).toBeDefined();
       const sigMatch = issuedEvent!.sig.match(/^t=(\d+),v1=([a-f0-9]+)$/);
       expect(sigMatch).not.toBeNull();
@@ -184,7 +195,7 @@ describe("F008 Temporal Issuance, Re-Render, Batch & Signed Webhook Workflows Li
       });
       expect(batchRow?.status).toBe("COMPLETED");
       expect(batchRow?.processedCount).toBe(2);
-      expect(received.some((r) => r.event === "batch.completed")).toBe(true);
+      expect(await waitForEvent("batch.completed")).toBeDefined();
     } finally {
       await new Promise<void>((resolve) => receiver.close(() => resolve()));
     }

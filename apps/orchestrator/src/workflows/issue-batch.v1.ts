@@ -1,4 +1,4 @@
-import { executeChild, proxyActivities } from "@temporalio/workflow";
+import { ParentClosePolicy, executeChild, proxyActivities, startChild } from "@temporalio/workflow";
 import { deliverWebhookWorkflowV1 } from "./deliver-webhook.v1.js";
 import { issueCredentialWorkflowV1 } from "./issue-credential.v1.js";
 
@@ -162,10 +162,11 @@ export async function issueBatchWorkflowV1(input: IssueBatchWorkflowInput): Prom
   });
 
   for (const deliveryId of deliveryIds) {
-    await executeChild(deliverWebhookWorkflowV1, {
+    await startChild(deliverWebhookWorkflowV1, {
       taskQueue: "main",
       workflowId: `deliver-webhook:${deliveryId}`,
       args: [{ deliveryId }],
+      parentClosePolicy: ParentClosePolicy.ABANDON,
     });
   }
 

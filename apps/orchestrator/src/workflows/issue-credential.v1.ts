@@ -1,4 +1,4 @@
-import { executeChild, proxyActivities } from "@temporalio/workflow";
+import { ParentClosePolicy, proxyActivities, startChild } from "@temporalio/workflow";
 import { deliverWebhookWorkflowV1 } from "./deliver-webhook.v1.js";
 
 export interface IssueCredentialWorkflowInput {
@@ -24,6 +24,7 @@ interface RenderActivitiesProxy {
     pngKey: string;
     svgKey: string;
     ogImageKey: string;
+    isTest: boolean;
     warnings: unknown[];
   }>;
 }
@@ -132,10 +133,11 @@ export async function issueCredentialWorkflowV1(input: IssueCredentialWorkflowIn
 
   const allDeliveryIds = [...issuedDeliveryIds, ...renderedDeliveryIds];
   for (const deliveryId of allDeliveryIds) {
-    await executeChild(deliverWebhookWorkflowV1, {
+    await startChild(deliverWebhookWorkflowV1, {
       taskQueue: "main",
       workflowId: `deliver-webhook:${deliveryId}`,
       args: [{ deliveryId }],
+      parentClosePolicy: ParentClosePolicy.ABANDON,
     });
   }
 

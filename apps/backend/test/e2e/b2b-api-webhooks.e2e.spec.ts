@@ -89,12 +89,20 @@ describe("F008 Idempotent B2B API (/api/v1/*), Scoped Keys, Batch Quota Guard, W
     expect(openapiRes.headers.get("credify-version")).toBe("2026-11-01");
     const openapiDoc = (await openapiRes.json()) as {
       openapi: string;
+      servers: Array<{ url: string }>;
       paths: Record<string, unknown>;
+      components: {
+        schemas: Record<string, { properties?: Record<string, unknown> }>;
+      };
     };
     expect(openapiDoc.openapi).toBe("3.1.0");
+    expect(openapiDoc.servers[0]?.url).toBe("/");
     expect(Object.keys(openapiDoc.paths)).toContain("/api/v1/credentials");
     expect(Object.keys(openapiDoc.paths)).toContain("/api/v1/credentials/batch");
     expect(Object.keys(openapiDoc.paths).every((p) => p.startsWith("/api/v1/"))).toBe(true);
+    expect(openapiDoc.components.schemas["IssueV1CredentialDto"]?.properties).toHaveProperty(
+      "recipientName",
+    );
 
     // Unsupported Credify-Version -> 400
     const badVerRes = await fetch(`${live.baseUrl}/api/v1/openapi.json`, {
@@ -193,7 +201,7 @@ describe("F008 Idempotent B2B API (/api/v1/*), Scoped Keys, Batch Quota Guard, W
     };
     expect(dryRunBody.dryRun).toBe(true);
     expect(dryRunBody.valid).toBe(true);
-    expect(dryRunBody.issuerDid).toContain("b2b-corp");
+    expect(dryRunBody.issuerDid).toMatch(/^did:web:/);
     expect(await prisma.issuedCredential.count()).toBe(0);
 
     // 4. Idempotency-Key: 400 validation failure cleans up in-flight lock so retry succeeds
@@ -229,6 +237,18 @@ describe("F008 Idempotent B2B API (/api/v1/*), Scoped Keys, Batch Quota Guard, W
     expect(firstIssue.status).toBe(201);
     const firstCred = (await firstIssue.json()) as { id: string; isTest: boolean };
     expect(firstCred.isTest).toBe(false);
+
+    // Cross-mode Idempotency-Key reuse (cred_test_* reusing LIVE key's Idempotency-Key) -> 409 Conflict
+    const crossModeIdem = await fetch(`${live.baseUrl}/api/v1/credentials`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${testKey.rawKey}`,
+        "Idempotency-Key": "idem-cleanup-key-1",
+      },
+      body: JSON.stringify(validPayload),
+    });
+    expect(crossModeIdem.status).toBe(409);
 
     // Reusing key with DIFFERENT payload -> 409 Conflict
     const conflictIssue = await fetch(`${live.baseUrl}/api/v1/credentials`, {

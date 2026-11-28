@@ -100,6 +100,43 @@ describe("F007 Zero-Chromium Renderer, Templates CRUD, Baked File Verifier & Dow
     });
     expect(xssRes.status).toBe(400);
 
+    // 1b. Reject external href / <animate> SVGs and cross-tenant private storageKey IDOR in image elements
+    const extHrefRes = await fetch(`${live.baseUrl}/api/templates`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        name: "External Href SVG",
+        format: "CUSTOM_SVG",
+        backgroundSvg: `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><image href="https://evil.example/pixel.png" width="10" height="10"/></svg>`,
+        defaultAchievementName: "Bad",
+        defaultAchievementDescription: "Bad",
+      }),
+    });
+    expect(extHrefRes.status).toBe(400);
+
+    const idorRes = await fetch(`${live.baseUrl}/api/templates`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        name: "IDOR Template",
+        format: "BADGE_SQUARE",
+        defaultAchievementName: "Bad",
+        defaultAchievementDescription: "Bad",
+        elements: [
+          {
+            id: "steal-1",
+            type: "image",
+            x: 10,
+            y: 10,
+            width: 100,
+            height: 100,
+            storageKey: "credentials/other-org-id/cred-1/r1/badge.png",
+          },
+        ],
+      }),
+    });
+    expect(idorRes.status).toBe(400);
+
     // 2. Create clean Figma-exported SVG template with {{recipient_name}} extraction
     const cleanSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800"><rect width="1200" height="800" fill="#ffffff"/><text x="600" y="380" font-size="48" text-anchor="middle" fill="#0f172a">{{recipient_name}}</text></svg>`;
     const createRes = await fetch(`${live.baseUrl}/api/templates`, {
@@ -126,7 +163,7 @@ describe("F007 Zero-Chromium Renderer, Templates CRUD, Baked File Verifier & Dow
       tpl.elements.some((el) => el.type === "text" && el.binding === "{{recipient_name}}"),
     ).toBe(true);
 
-    // 3. Preview render returns PNG data URL + warnings array
+    // 3. Preview render returns PNG data URL + warnings array, and raw SVG sets sandboxed CSP
     const previewRes = await fetch(`${live.baseUrl}/api/templates/${tpl.id}/preview`, {
       method: "POST",
       headers: authHeaders,
@@ -144,6 +181,17 @@ describe("F007 Zero-Chromium Renderer, Templates CRUD, Baked File Verifier & Dow
     expect(previewBody.contentType).toBe("image/png");
     expect(previewBody.dataUrlOrSvg.startsWith("data:image/png;base64,")).toBe(true);
     expect(Array.isArray(previewBody.warnings)).toBe(true);
+
+    const rawSvgPreviewRes = await fetch(
+      `${live.baseUrl}/api/templates/${tpl.id}/preview?raw=true`,
+      {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ format: "svg" }),
+      },
+    );
+    expect(rawSvgPreviewRes.status).toBe(200);
+    expect(rawSvgPreviewRes.headers.get("content-security-policy")).toContain("sandbox");
 
     // 4. Issue a credential, render & bake all 3 formats via CredentialArtifactService
     const issueRes = await fetch(`${live.baseUrl}/api/credentials`, {

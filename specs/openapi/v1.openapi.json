@@ -605,7 +605,7 @@
   "tags": [],
   "servers": [
     {
-      "url": "/api",
+      "url": "/",
       "description": "Credify API Server"
     }
   ],
@@ -621,27 +621,355 @@
     "schemas": {
       "BatchIssueCredentialsDto": {
         "type": "object",
-        "properties": {}
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "templateId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "isTest": {
+            "type": "boolean"
+          },
+          "sendRecipientEmail": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "type": "object",
+              "required": [
+                "recipientName",
+                "recipientEmail"
+              ],
+              "properties": {
+                "recipientName": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "recipientEmail": {
+                  "type": "string",
+                  "format": "email",
+                  "maxLength": 320
+                },
+                "achievementName": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "achievementDescription": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4000
+                },
+                "achievementCriteriaNarrative": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "achievementImageUrl": {
+                  "type": "string",
+                  "format": "uri",
+                  "maxLength": 2048
+                },
+                "expiresAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "customFields": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      }
+                    ]
+                  }
+                },
+                "evidence": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uri"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "narrative": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "sendRecipientEmail": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
       },
       "CreateWebhookEndpointDto": {
         "type": "object",
-        "properties": {}
+        "required": [
+          "url",
+          "events"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "minLength": 8,
+            "maxLength": 2048
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "events": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "enum": [
+                "credential.issued",
+                "credential.rendered",
+                "credential.updated",
+                "credential.revoked",
+                "batch.completed"
+              ]
+            }
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        }
       },
       "IssueV1CredentialDto": {
         "type": "object",
-        "properties": {}
+        "required": [
+          "recipientName",
+          "recipientEmail"
+        ],
+        "properties": {
+          "standardType": {
+            "type": "string",
+            "enum": [
+              "OBV3"
+            ]
+          },
+          "templateId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recipientName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "recipientEmail": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 320
+          },
+          "achievementName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "achievementDescription": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "achievementCriteriaNarrative": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "achievementImageUrl": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "customFields": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "narrative": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "isTest": {
+            "type": "boolean"
+          },
+          "sendRecipientEmail": {
+            "type": "boolean"
+          }
+        }
       },
       "PatchCredentialDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "recipientName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "recipientEmail": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 320
+          },
+          "achievementName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "achievementDescription": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "achievementCriteriaNarrative": {
+            "type": "string",
+            "maxLength": 4000,
+            "nullable": true
+          },
+          "achievementImageUrl": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "customFields": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "nullable": true
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "narrative": {
+                  "type": "string"
+                }
+              }
+            },
+            "nullable": true
+          }
+        }
       },
       "RevokeCredentialDto": {
         "type": "object",
-        "properties": {}
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        }
       },
       "UpdateWebhookEndpointDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "minLength": 8,
+            "maxLength": 2048
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500,
+            "nullable": true
+          },
+          "events": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "enum": [
+                "credential.issued",
+                "credential.rendered",
+                "credential.updated",
+                "credential.revoked",
+                "batch.completed"
+              ]
+            }
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        }
       }
     }
   }

@@ -26,6 +26,8 @@ import {
 } from "../../rendering/credential-render.service.js";
 import { SvgTemplateImporter } from "../../rendering/svg-template-importer.js";
 
+import { canonicalizeStorageKey } from "../../providers/storage/storage-validation.util.js";
+
 const MAX_BACKGROUND_BYTES = 5 * 1024 * 1024; // 5 MB
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -43,14 +45,70 @@ function parsePngDimensions(pngBuf: Buffer): { width: number; height: number } {
   return { width, height };
 }
 
-function validateElements(elements: unknown): TemplateOverlayElement[] {
+function assertFiniteNumber(value: unknown, field: string, min: number, max: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
+    throw new BadRequestException(`Element "${field}" must be a number between ${min} and ${max}.`);
+  }
+  return value;
+}
+
+function validateElements(elements: unknown, organizationId: string): TemplateOverlayElement[] {
   if (!Array.isArray(elements)) {
     throw new BadRequestException("elements must be an array.");
   }
   if (elements.length > 50) {
     throw new BadRequestException("A template cannot contain more than 50 overlay elements.");
   }
-  return elements as TemplateOverlayElement[];
+
+  const allowedOrgPrefix = `public/templates/${organizationId}/`;
+  const validated: TemplateOverlayElement[] = [];
+
+  for (const raw of elements) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new BadRequestException("Each template overlay element must be an object.");
+    }
+    const el = raw as Record<string, unknown>;
+    if (typeof el.id !== "string" || el.id.trim().length === 0 || el.id.length > 100) {
+      throw new BadRequestException("Each template element must have a valid string id.");
+    }
+
+    assertFiniteNumber(el.x, "x", 0, 4096);
+    assertFiniteNumber(el.y, "y", 0, 4096);
+
+    if (el.type === "text") {
+      assertFiniteNumber(el.width, "width", 1, 4096);
+      assertFiniteNumber(el.height, "height", 1, 4096);
+      assertFiniteNumber(el.fontSize, "fontSize", 6, 400);
+      assertFiniteNumber(el.minFontSize, "minFontSize", 4, 400);
+      if (typeof el.binding !== "string" || el.binding.trim().length === 0) {
+        throw new BadRequestException("Text element requires a non-empty binding.");
+      }
+      validated.push(el as unknown as TemplateOverlayElement);
+    } else if (el.type === "qr") {
+      assertFiniteNumber(el.size, "size", 24, 2048);
+      validated.push(el as unknown as TemplateOverlayElement);
+    } else if (el.type === "image") {
+      assertFiniteNumber(el.width, "width", 1, 4096);
+      assertFiniteNumber(el.height, "height", 1, 4096);
+      if (typeof el.storageKey !== "string" || el.storageKey.trim().length === 0) {
+        throw new BadRequestException("Image element requires a non-empty storageKey.");
+      }
+      const normalizedKey = canonicalizeStorageKey(el.storageKey.trim());
+      if (!normalizedKey.startsWith(allowedOrgPrefix)) {
+        throw new BadRequestException(
+          "Image element storageKey must reference a public template asset belonging to this organization.",
+        );
+      }
+      validated.push({
+        ...(el as unknown as TemplateOverlayElement),
+        storageKey: normalizedKey,
+      } as TemplateOverlayElement);
+    } else {
+      throw new BadRequestException(`Unsupported template element type "${String(el.type)}".`);
+    }
+  }
+
+  return validated;
 }
 
 @Injectable()
@@ -137,7 +195,7 @@ export class TemplatesService {
     let widthPx = dto.widthPx ?? preset.widthPx;
     let heightPx = dto.heightPx ?? preset.heightPx;
     let elements: TemplateOverlayElement[] = dto.elements
-      ? validateElements(dto.elements)
+      ? validateElements(dto.elements, organizationId)
       : preset.elements;
     let backgroundStorageKey: string | null = null;
     let backgroundContentType: string | null = null;
@@ -184,29 +242,37 @@ export class TemplatesService {
       backgroundContentType = "image/png";
     }
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      await this.billingService.reserveTemplatesQuota(tx, organizationId, 1);
-      return this.templateRepository.create(
-        {
-          id: templateId,
-          organizationId,
-          workspaceId,
-          name: dto.name.trim(),
-          description: dto.description?.trim() ?? null,
-          format: format as TemplateFormat,
-          widthPx,
-          heightPx,
-          backgroundStorageKey,
-          backgroundContentType,
-          elementsJson: elements as unknown as Prisma.InputJsonValue,
-          defaultAchievementName: dto.defaultAchievementName.trim(),
-          defaultAchievementDescription: dto.defaultAchievementDescription.trim(),
-          defaultCriteriaNarrative: dto.defaultCriteriaNarrative?.trim() ?? null,
-          defaultBadgeImageKey: null,
-        },
-        tx,
-      );
-    });
+    let created;
+    try {
+      created = await this.prisma.$transaction(async (tx) => {
+        await this.billingService.reserveTemplatesQuota(tx, organizationId, 1);
+        return this.templateRepository.create(
+          {
+            id: templateId,
+            organizationId,
+            workspaceId,
+            name: dto.name.trim(),
+            description: dto.description?.trim() ?? null,
+            format: format as TemplateFormat,
+            widthPx,
+            heightPx,
+            backgroundStorageKey,
+            backgroundContentType,
+            elementsJson: elements as unknown as Prisma.InputJsonValue,
+            defaultAchievementName: dto.defaultAchievementName.trim(),
+            defaultAchievementDescription: dto.defaultAchievementDescription.trim(),
+            defaultCriteriaNarrative: dto.defaultCriteriaNarrative?.trim() ?? null,
+            defaultBadgeImageKey: null,
+          },
+          tx,
+        );
+      });
+    } catch (err) {
+      if (backgroundStorageKey) {
+        await this.storageService.delete(backgroundStorageKey).catch(() => undefined);
+      }
+      throw err;
+    }
 
     return this.toDto(created);
   }
@@ -239,7 +305,7 @@ export class TemplatesService {
     let backgroundContentType = existing.backgroundContentType;
     let elements =
       dto.elements !== undefined
-        ? validateElements(dto.elements)
+        ? validateElements(dto.elements, organizationId)
         : ((existing.elementsJson as unknown as TemplateOverlayElement[]) ?? []);
 
     if (dto.backgroundSvg) {
@@ -371,6 +437,7 @@ export class TemplatesService {
         : template.defaultAchievementDescription;
 
     const rendered = await this.renderService.renderArtifacts({
+      organizationId,
       template: {
         widthPx: template.widthPx,
         heightPx: template.heightPx,

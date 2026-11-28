@@ -260,7 +260,10 @@ export default function ApiKeysPage() {
 
       <Dialog
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => {
+          setCreatedRawKey(null);
+          setCreateOpen(false);
+        }}
         title="Create Scoped API Key"
         description="Raw API keys are displayed only once at creation time."
       >

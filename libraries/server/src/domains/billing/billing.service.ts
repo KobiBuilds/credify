@@ -333,14 +333,7 @@ export class BillingService {
       throw new BadRequestException("Template release count must be a positive integer.");
     }
 
-    const org = await tx.organization.findFirst({
-      where: { id: organizationId, deletedAt: null },
-      select: { id: true, activeTemplatesCount: true },
-    });
-    if (!org) {
-      return;
-    }
-
+    const org = await this.lockActiveOrganizationTx(tx, organizationId);
     const nextCount = Math.max(0, org.activeTemplatesCount - count);
     await tx.organization.update({
       where: { id: organizationId },

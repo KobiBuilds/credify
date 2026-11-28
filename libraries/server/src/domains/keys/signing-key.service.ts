@@ -140,11 +140,8 @@ export class SigningKeyService {
           );
       return toPublicKeyDto(created, activeDidUri);
     } catch (err) {
-      if (isUniqueConstraintError(err)) {
-        const winner = await this.organizationKeyRepository.findActivePublicByOrg(
-          organizationId,
-          tx,
-        );
+      if (!tx && isUniqueConstraintError(err)) {
+        const winner = await this.organizationKeyRepository.findActivePublicByOrg(organizationId);
         if (winner) {
           return toPublicKeyDto(winner, activeDidUri);
         }

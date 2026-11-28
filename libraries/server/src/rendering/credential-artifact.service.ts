@@ -30,6 +30,7 @@ export interface RenderCredentialOutput {
   pngKey: string;
   svgKey: string;
   ogImageKey: string;
+  isTest: boolean;
   warnings: RenderWarningDto[];
 }
 
@@ -95,6 +96,7 @@ export class CredentialArtifactService {
     const verificationUrl = `${baseOrigin}/verify?id=${encodeURIComponent(credential.id)}`;
 
     const rendered = await this.renderService.renderArtifacts({
+      organizationId: input.organizationId,
       template: templateConfig,
       data: {
         credentialId: credential.id,
@@ -154,6 +156,7 @@ export class CredentialArtifactService {
       pngKey,
       svgKey,
       ogImageKey,
+      isTest: effectiveIsTest,
       warnings: rendered.warnings,
     };
   }

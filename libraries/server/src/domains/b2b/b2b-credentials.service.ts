@@ -223,7 +223,7 @@ export class B2bCredentialsService {
     const previewId = `dry-run-${randomUUID()}`;
     const issuedAt = new Date();
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
-    const issuerDid = this.didService.buildDidWebForHostAndPath(baseOrigin, ["orgs", org.slug]);
+    const issuerDid = await this.didService.resolveActiveIssuerDid(organizationId);
 
     const warnings = this.renderService.evaluateLayoutWarnings(resolved.templateConfig, {
       credentialId: previewId,
@@ -453,11 +453,15 @@ export class B2bCredentialsService {
     organizationId: string,
     workspaceId: string,
     batchId: string,
+    apiKeyMode?: ApiKeyModeValue,
   ): Promise<IssuanceBatchDto> {
+    const isTestFilter = this.resolveReadIsTestFilter(undefined, apiKeyMode);
     const batch = await this.batchRepository.findByIdInWorkspace(
       organizationId,
       workspaceId,
       batchId,
+      this.prisma,
+      isTestFilter,
     );
     if (!batch) {
       throw new NotFoundException("Issuance batch not found.");
@@ -637,12 +641,19 @@ export class B2bCredentialsService {
 
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
     const verifyUrl = `${baseOrigin}/verify?id=${encodeURIComponent(credential.id)}`;
+    const escapeHtml = (value: string): string =>
+      value
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
 
     const result = await this.emailService.send({
       to: credential.recipientEmail,
       subject: `You earned "${credential.achievementName}" from ${org.name}`,
       text: `Hello ${credential.recipientName},\n\n${org.name} has issued you the digital credential "${credential.achievementName}".\n\nVerify and view your credential: ${verifyUrl}`,
-      html: `<p>Hello ${credential.recipientName},</p><p><strong>${org.name}</strong> has issued you the digital credential <strong>${credential.achievementName}</strong>.</p><p><a href="${verifyUrl}">Verify your credential</a></p>`,
+      html: `<p>Hello ${escapeHtml(credential.recipientName)},</p><p><strong>${escapeHtml(org.name)}</strong> has issued you the digital credential <strong>${escapeHtml(credential.achievementName)}</strong>.</p><p><a href="${escapeHtml(verifyUrl)}">Verify your credential</a></p>`,
     });
 
     return { sent: true, messageId: result.messageId };

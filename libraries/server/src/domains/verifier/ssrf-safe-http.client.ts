@@ -49,6 +49,47 @@ function inIpv4Cidr(ipInt: number, base: string, prefixBits: number): boolean {
   return (ipInt & mask) === (baseInt & mask);
 }
 
+function expandIpv6Hextets(cleanIp: string): number[] | null {
+  let normalized = cleanIp;
+  const lastColon = normalized.lastIndexOf(":");
+  if (lastColon !== -1 && normalized.includes(".")) {
+    const v4Part = normalized.slice(lastColon + 1);
+    const v4Int = parseIpv4ToInt(v4Part);
+    if (v4Int === null) return null;
+    const hi = ((v4Int >>> 16) & 0xffff).toString(16);
+    const lo = (v4Int & 0xffff).toString(16);
+    normalized = `${normalized.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+
+  const doubleColonParts = normalized.split("::");
+  if (doubleColonParts.length > 2) return null;
+
+  const left = doubleColonParts[0] ? doubleColonParts[0].split(":") : [];
+  const right =
+    doubleColonParts.length === 2 && doubleColonParts[1] ? doubleColonParts[1].split(":") : [];
+
+  let segments: string[];
+  if (doubleColonParts.length === 2) {
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return null;
+    segments = [...left, ...Array<string>(missing).fill("0"), ...right];
+  } else {
+    if (left.length !== 8) return null;
+    segments = left;
+  }
+
+  const hextets: number[] = [];
+  for (const seg of segments) {
+    if (!/^[0-9a-f]{1,4}$/.test(seg)) return null;
+    hextets.push(Number.parseInt(seg, 16));
+  }
+  return hextets;
+}
+
+function hextetsToIpv4(hi: number, lo: number): string {
+  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+}
+
 export function isPrivateOrReservedIp(rawIp: string): boolean {
   const ip = rawIp.trim().toLowerCase();
   const version = net.isIP(ip);
@@ -76,38 +117,67 @@ export function isPrivateOrReservedIp(rawIp: string): boolean {
   if (version === 6) {
     // Strip zone index if present
     const clean = ip.split("%")[0];
-    if (clean === "::" || clean === "::1") {
+    const h = expandIpv6Hextets(clean);
+    if (!h) {
       return true;
     }
 
-    // IPv4-mapped IPv6 ::ffff:a.b.c.d
-    if (clean.startsWith("::ffff:")) {
-      const mapped = clean.slice("::ffff:".length);
-      if (net.isIP(mapped) === 4) {
-        return isPrivateOrReservedIp(mapped);
+    const allZeroPrefix6 =
+      h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0;
+    const allZeroPrefix5 = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0;
+
+    // Unspecified :: or loopback ::1
+    if (allZeroPrefix6 && h[6] === 0 && (h[7] === 0 || h[7] === 1)) {
+      return true;
+    }
+
+    // IPv4-compatible ::a.b.c.d / ::0:0/96
+    if (allZeroPrefix6) {
+      return isPrivateOrReservedIp(hextetsToIpv4(h[6], h[7]));
+    }
+
+    // IPv4-mapped ::ffff:a.b.c.d
+    if (allZeroPrefix5 && h[5] === 0xffff) {
+      return isPrivateOrReservedIp(hextetsToIpv4(h[6], h[7]));
+    }
+
+    // IPv4-translated ::ffff:0:a.b.c.d (RFC 2765)
+    if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0xffff && h[5] === 0) {
+      return isPrivateOrReservedIp(hextetsToIpv4(h[6], h[7]));
+    }
+
+    // NAT64 well-known 64:ff9b::/96 & local-use 64:ff9b:1::/48
+    if (h[0] === 0x0064 && h[1] === 0xff9b) {
+      if (h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0) {
+        return isPrivateOrReservedIp(hextetsToIpv4(h[6], h[7]));
       }
-      // Hex form ::ffff:7f00:1
-      const hexParts = mapped.split(":");
-      if (hexParts.length === 2) {
-        const hi = Number.parseInt(hexParts[0], 16);
-        const lo = Number.parseInt(hexParts[1], 16);
-        if (Number.isInteger(hi) && Number.isInteger(lo)) {
-          const v4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
-          return isPrivateOrReservedIp(v4);
-        }
+      if (h[2] === 1) {
+        return true;
       }
     }
 
-    // Expand first hextet to check ULA (fc00::/7), link-local (fe80::/10), multicast (ff00::/8)
-    const firstSegment = clean.split(":")[0] || "0";
-    const firstHextet = Number.parseInt(firstSegment, 16);
-    if (!Number.isInteger(firstHextet)) {
+    // 6to4 2002::/16 (embeds IPv4 in hextets 1..2)
+    if (h[0] === 0x2002) {
+      return isPrivateOrReservedIp(hextetsToIpv4(h[1], h[2]));
+    }
+
+    // Teredo 2001:0000::/32, Benchmarking 2001:0002::/48, Documentation 2001:0db8::/32
+    if (
+      h[0] === 0x2001 &&
+      (h[1] === 0x0000 || (h[1] === 0x0002 && h[2] === 0) || h[1] === 0x0db8)
+    ) {
       return true;
     }
-    if ((firstHextet & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
-    if ((firstHextet & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
-    if ((firstHextet & 0xff00) === 0xff00) return true; // ff00::/8 multicast
-    if (firstHextet === 0x0100) return true; // discard prefix
+
+    // Discard-only 0100::/64
+    if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) {
+      return true;
+    }
+
+    if ((h[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+    if ((h[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if ((h[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 deprecated site-local
+    if ((h[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
 
     return false;
   }
@@ -201,6 +271,7 @@ export class SsrfSafeHttpClient {
     const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
     const method = options.method ?? "GET";
     const clientModule = parsedUrl.protocol === "https:" ? https : http;
+    const strippedHostname = parsedUrl.hostname.replace(/^\[|\]$/g, "");
 
     return new Promise<SsrfSafeHttpResponse>((resolve, reject) => {
       let settled = false;
@@ -217,7 +288,7 @@ export class SsrfSafeHttpClient {
       const req = clientModule.request(
         {
           protocol: parsedUrl.protocol,
-          hostname: parsedUrl.hostname,
+          hostname: strippedHostname,
           port: parsedUrl.port ? Number(parsedUrl.port) : undefined,
           path: `${parsedUrl.pathname}${parsedUrl.search}`,
           method,

@@ -1,10 +1,130 @@
 import type { INestApplication } from "@nestjs/common";
 import { DocumentBuilder, SwaggerModule, type OpenAPIObject } from "@nestjs/swagger";
-import { CREDIFY_API_VERSION } from "@credify/helpers";
+import { ALL_WEBHOOK_EVENTS, CREDIFY_API_VERSION } from "@credify/helpers";
 
 export interface CredifyOpenApiDocument extends Omit<OpenAPIObject, "openapi"> {
   openapi: "3.1.0";
 }
+
+type SchemaObject = NonNullable<NonNullable<OpenAPIObject["components"]>["schemas"]>[string];
+
+const CREDENTIAL_EVIDENCE_ITEM_SCHEMA: SchemaObject = {
+  type: "object",
+  properties: {
+    id: { type: "string", format: "uri" },
+    name: { type: "string" },
+    narrative: { type: "string" },
+  },
+};
+
+const CUSTOM_FIELDS_SCHEMA: SchemaObject = {
+  type: "object",
+  additionalProperties: {
+    oneOf: [{ type: "string" }, { type: "number" }, { type: "boolean" }],
+  },
+};
+
+const BATCH_CREDENTIAL_ITEM_SCHEMA: SchemaObject = {
+  type: "object",
+  required: ["recipientName", "recipientEmail"],
+  properties: {
+    recipientName: { type: "string", minLength: 1, maxLength: 200 },
+    recipientEmail: { type: "string", format: "email", maxLength: 320 },
+    achievementName: { type: "string", minLength: 1, maxLength: 200 },
+    achievementDescription: { type: "string", minLength: 1, maxLength: 4000 },
+    achievementCriteriaNarrative: { type: "string", maxLength: 4000 },
+    achievementImageUrl: { type: "string", format: "uri", maxLength: 2048 },
+    expiresAt: { type: "string", format: "date-time" },
+    customFields: CUSTOM_FIELDS_SCHEMA,
+    evidence: { type: "array", items: CREDENTIAL_EVIDENCE_ITEM_SCHEMA },
+    sendRecipientEmail: { type: "boolean" },
+  },
+};
+
+const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
+  IssueV1CredentialDto: {
+    type: "object",
+    required: ["recipientName", "recipientEmail"],
+    properties: {
+      standardType: { type: "string", enum: ["OBV3"] },
+      templateId: { type: "string", format: "uuid" },
+      recipientName: { type: "string", minLength: 1, maxLength: 200 },
+      recipientEmail: { type: "string", format: "email", maxLength: 320 },
+      achievementName: { type: "string", minLength: 1, maxLength: 200 },
+      achievementDescription: { type: "string", minLength: 1, maxLength: 4000 },
+      achievementCriteriaNarrative: { type: "string", maxLength: 4000 },
+      achievementImageUrl: { type: "string", format: "uri", maxLength: 2048 },
+      expiresAt: { type: "string", format: "date-time" },
+      customFields: CUSTOM_FIELDS_SCHEMA,
+      evidence: { type: "array", items: CREDENTIAL_EVIDENCE_ITEM_SCHEMA },
+      isTest: { type: "boolean" },
+      sendRecipientEmail: { type: "boolean" },
+    },
+  },
+  BatchIssueCredentialsDto: {
+    type: "object",
+    required: ["items"],
+    properties: {
+      templateId: { type: "string", format: "uuid" },
+      isTest: { type: "boolean" },
+      sendRecipientEmail: { type: "boolean" },
+      items: {
+        type: "array",
+        minItems: 1,
+        maxItems: 500,
+        items: BATCH_CREDENTIAL_ITEM_SCHEMA,
+      },
+    },
+  },
+  PatchCredentialDto: {
+    type: "object",
+    properties: {
+      recipientName: { type: "string", minLength: 1, maxLength: 200 },
+      recipientEmail: { type: "string", format: "email", maxLength: 320 },
+      achievementName: { type: "string", minLength: 1, maxLength: 200 },
+      achievementDescription: { type: "string", minLength: 1, maxLength: 4000 },
+      achievementCriteriaNarrative: { type: "string", maxLength: 4000, nullable: true },
+      achievementImageUrl: { type: "string", format: "uri", nullable: true },
+      expiresAt: { type: "string", format: "date-time", nullable: true },
+      customFields: { ...CUSTOM_FIELDS_SCHEMA, nullable: true },
+      evidence: { type: "array", items: CREDENTIAL_EVIDENCE_ITEM_SCHEMA, nullable: true },
+    },
+  },
+  RevokeCredentialDto: {
+    type: "object",
+    required: ["reason"],
+    properties: {
+      reason: { type: "string", minLength: 1, maxLength: 500 },
+    },
+  },
+  CreateWebhookEndpointDto: {
+    type: "object",
+    required: ["url", "events"],
+    properties: {
+      url: { type: "string", format: "uri", minLength: 8, maxLength: 2048 },
+      description: { type: "string", maxLength: 500 },
+      events: {
+        type: "array",
+        minItems: 1,
+        items: { type: "string", enum: [...ALL_WEBHOOK_EVENTS] },
+      },
+      isActive: { type: "boolean" },
+    },
+  },
+  UpdateWebhookEndpointDto: {
+    type: "object",
+    properties: {
+      url: { type: "string", format: "uri", minLength: 8, maxLength: 2048 },
+      description: { type: "string", maxLength: 500, nullable: true },
+      events: {
+        type: "array",
+        minItems: 1,
+        items: { type: "string", enum: [...ALL_WEBHOOK_EVENTS] },
+      },
+      isActive: { type: "boolean" },
+    },
+  },
+};
 
 let cachedDocument: CredifyOpenApiDocument | null = null;
 
@@ -38,7 +158,7 @@ export function buildV1OpenApiDocument(app: INestApplication): CredifyOpenApiDoc
       bearerFormat: "cred_live_* / cred_test_* or JWT",
       description: "Workspace-scoped API key (`cred_live_*` / `cred_test_*`) or user JWT.",
     })
-    .addServer("/api", "Credify API Server")
+    .addServer("/", "Credify API Server")
     .build();
 
   const rawDoc = SwaggerModule.createDocument(app, config, {
@@ -59,7 +179,7 @@ export function buildV1OpenApiDocument(app: INestApplication): CredifyOpenApiDoc
   const queue = Array.from(needed);
   while (queue.length > 0) {
     const name = queue.shift()!;
-    const schema = allSchemas[name];
+    const schema = V1_DTO_SCHEMA_OVERRIDES[name] ?? allSchemas[name];
     if (!schema) continue;
     const nested = new Set<string>();
     collectSchemaRefs(schema, nested);
@@ -73,7 +193,7 @@ export function buildV1OpenApiDocument(app: INestApplication): CredifyOpenApiDoc
 
   const filteredSchemas: NonNullable<NonNullable<OpenAPIObject["components"]>["schemas"]> = {};
   for (const key of Array.from(needed).sort()) {
-    const schema = allSchemas[key];
+    const schema = V1_DTO_SCHEMA_OVERRIDES[key] ?? allSchemas[key];
     if (schema) {
       filteredSchemas[key] = schema;
     }

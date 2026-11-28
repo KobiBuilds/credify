@@ -16,6 +16,9 @@ export function encodeBase58Btc(input: Uint8Array): string {
   while (zeros < input.length && input[zeros] === 0) {
     zeros += 1;
   }
+  if (zeros === input.length) {
+    return "1".repeat(zeros);
+  }
 
   const digits: number[] = [0];
   for (let i = zeros; i < input.length; i += 1) {

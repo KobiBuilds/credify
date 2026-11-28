@@ -10,8 +10,16 @@ import type {
   TemplateTextElement,
 } from "@credify/helpers";
 import { StorageService } from "../providers/storage/storage.service.js";
+import { canonicalizeStorageKey } from "../providers/storage/storage-validation.util.js";
 import { CredentialBakingService } from "./credential-baking.service.js";
 import { FontRegistryService } from "./font-registry.service.js";
+
+const ALLOWED_OVERLAY_IMAGE_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/svg+xml",
+]);
 
 export interface CredentialRenderData {
   credentialId: string;
@@ -409,6 +417,7 @@ export class CredentialRenderService {
   }
 
   async renderArtifacts(input: {
+    organizationId?: string;
     template?: RenderTemplateConfig | null;
     data: CredentialRenderData;
     signedPayloadJson?: Record<string, unknown>;
@@ -417,12 +426,23 @@ export class CredentialRenderService {
     const template = input.template ?? buildDefaultTemplateConfig("CERTIFICATE_A4_LANDSCAPE");
     const fonts = this.fontRegistry.getFonts();
     const warnings: RenderWarningDto[] = [];
+    const requiredTemplatePrefix = input.organizationId
+      ? `public/templates/${input.organizationId}/`
+      : "public/templates/";
 
     let backgroundDataUri: string | null = null;
     if (template.backgroundStorageKey) {
-      const obj = await this.storageService.get(template.backgroundStorageKey);
-      const mime = template.backgroundContentType || obj.contentType || "image/png";
-      backgroundDataUri = `data:${mime};base64,${obj.body.toString("base64")}`;
+      const normalizedBgKey = canonicalizeStorageKey(template.backgroundStorageKey);
+      if (normalizedBgKey.startsWith(requiredTemplatePrefix)) {
+        const obj = await this.storageService.get(normalizedBgKey);
+        const mime = (template.backgroundContentType || obj.contentType || "image/png")
+          .split(";")[0]
+          .trim()
+          .toLowerCase();
+        if (ALLOWED_OVERLAY_IMAGE_MIMES.has(mime)) {
+          backgroundDataUri = `data:${mime};base64,${obj.body.toString("base64")}`;
+        }
+      }
     }
 
     const children: SatoriNode[] = [];
@@ -547,8 +567,16 @@ export class CredentialRenderService {
         });
       } else if (element.type === "image" && element.storageKey) {
         try {
-          const imgObj = await this.storageService.get(element.storageKey);
-          const imgDataUri = `data:${imgObj.contentType || "image/png"};base64,${imgObj.body.toString("base64")}`;
+          const normalizedKey = canonicalizeStorageKey(element.storageKey);
+          if (!normalizedKey.startsWith(requiredTemplatePrefix)) {
+            continue;
+          }
+          const imgObj = await this.storageService.get(normalizedKey);
+          const mime = (imgObj.contentType || "").split(";")[0].trim().toLowerCase();
+          if (!ALLOWED_OVERLAY_IMAGE_MIMES.has(mime)) {
+            continue;
+          }
+          const imgDataUri = `data:${mime};base64,${imgObj.body.toString("base64")}`;
           children.push({
             type: "img",
             props: {

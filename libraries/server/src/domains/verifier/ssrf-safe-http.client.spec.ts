@@ -12,9 +12,16 @@ describe("SsrfSafeHttpClient (F006)", () => {
     expect(isPrivateOrReservedIp("169.254.169.254")).toBe(true);
     expect(isPrivateOrReservedIp("100.64.0.1")).toBe(true);
     expect(isPrivateOrReservedIp("::1")).toBe(true);
+    expect(isPrivateOrReservedIp("0:0:0:0:0:0:0:1")).toBe(true);
     expect(isPrivateOrReservedIp("fc00::1")).toBe(true);
     expect(isPrivateOrReservedIp("fe80::1")).toBe(true);
+    expect(isPrivateOrReservedIp("fec0::1")).toBe(true);
     expect(isPrivateOrReservedIp("::ffff:127.0.0.1")).toBe(true);
+    expect(isPrivateOrReservedIp("::127.0.0.1")).toBe(true);
+    expect(isPrivateOrReservedIp("::ffff:0:127.0.0.1")).toBe(true);
+    expect(isPrivateOrReservedIp("64:ff9b::127.0.0.1")).toBe(true);
+    expect(isPrivateOrReservedIp("2002:7f00:0001::1")).toBe(true);
+    expect(isPrivateOrReservedIp("2001:db8::1")).toBe(true);
 
     expect(isPrivateOrReservedIp("93.184.216.34")).toBe(false);
     expect(isPrivateOrReservedIp("1.1.1.1")).toBe(false);

@@ -409,7 +409,10 @@ export default function WebhooksPage() {
 
       <Dialog
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => {
+          setRevealedSecret(null);
+          setCreateOpen(false);
+        }}
         title={revealedSecret ? "Webhook Signing Secret" : "Add Webhook Endpoint"}
         description="Verify incoming requests using HMAC-SHA256 over `${timestamp}.${rawBody}`."
       >

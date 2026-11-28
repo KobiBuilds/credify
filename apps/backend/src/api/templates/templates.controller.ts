@@ -106,8 +106,14 @@ export class TemplatesController {
       res
         .status(200)
         .setHeader("Content-Type", result.contentType)
-        .setHeader("X-Content-Type-Options", "nosniff")
-        .send(result.rawBuffer);
+        .setHeader("X-Content-Type-Options", "nosniff");
+      if (result.contentType.startsWith("image/svg+xml")) {
+        res.setHeader(
+          "Content-Security-Policy",
+          "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        );
+      }
+      res.send(result.rawBuffer);
       return;
     }
 

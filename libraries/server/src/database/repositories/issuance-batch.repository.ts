@@ -34,9 +34,15 @@ export class IssuanceBatchRepository {
     workspaceId: string,
     id: string,
     db: DbClient = this.prisma,
+    isTest?: boolean,
   ): Promise<IssuanceBatch | null> {
     return db.issuanceBatch.findFirst({
-      where: { id, organizationId, workspaceId },
+      where: {
+        id,
+        organizationId,
+        workspaceId,
+        ...(isTest !== undefined ? { isTest } : {}),
+      },
     });
   }
 

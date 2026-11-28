@@ -1,4 +1,4 @@
-import { Controller, Get, Param, UseGuards, UseInterceptors } from "@nestjs/common";
+import { Controller, Get, Param, Req, UseGuards, UseInterceptors } from "@nestjs/common";
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { IssuanceBatchDto } from "@credify/helpers";
 import { B2bCredentialsService } from "@credify/server";
@@ -7,6 +7,7 @@ import { RequireScopes } from "../../common/decorators/scopes.decorator.js";
 import { CombinedAuthGuard } from "../../common/guards/combined-auth.guard.js";
 import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
+import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 
 @ApiTags("Batches")
 @ApiBearerAuth()
@@ -24,7 +25,8 @@ export class V1BatchesController {
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
     @Param("id") id: string,
+    @Req() req: AuthenticatedRequest,
   ): Promise<IssuanceBatchDto> {
-    return this.b2bCredentialsService.getBatch(orgId, workspaceId, id);
+    return this.b2bCredentialsService.getBatch(orgId, workspaceId, id, req.apiKeyMode);
   }
 }
