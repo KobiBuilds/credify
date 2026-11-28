@@ -1,6 +1,7 @@
+import { CREDIFY_API_VERSION } from "@credify/helpers";
 import { loadVars } from "../context/variable-context.js";
 
-export const CREDIFY_API_VERSION = "2026-11-01";
+export { CREDIFY_API_VERSION };
 
 const SKIP_REFRESH_PATHS = new Set([
   "/auth/login",

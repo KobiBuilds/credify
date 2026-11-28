@@ -60,13 +60,26 @@ describe("TemporalWorkerService", () => {
   const originalEnv = { ...process.env };
   let createdWorkers: FakeWorker[];
 
-  const mainActs = { probeMainQueue: vi.fn() } as unknown as MainQueueActivities;
+  const mainActs = {
+    probeMainQueue: vi.fn(),
+    markBatchProcessingV1: vi.fn(),
+    loadBatchSliceV1: vi.fn(),
+    signSingleBatchItemV1: vi.fn(),
+    finalizeBatchV1: vi.fn(),
+  } as unknown as MainQueueActivities;
   const renderActs = {
     probeRenderQueue: vi.fn(),
     renderAndBakeCredentialV1: vi.fn(),
   } as unknown as RenderQueueActivities;
-  const emailActs = { probeEmailQueue: vi.fn() } as unknown as EmailQueueActivities;
-  const webhookActs = { probeWebhooksQueue: vi.fn() } as unknown as WebhookQueueActivities;
+  const emailActs = {
+    probeEmailQueue: vi.fn(),
+    sendCredentialEmailV1: vi.fn(),
+  } as unknown as EmailQueueActivities;
+  const webhookActs = {
+    probeWebhooksQueue: vi.fn(),
+    enqueueWebhookDeliveriesV1: vi.fn(),
+    deliverWebhookAttemptV1: vi.fn(),
+  } as unknown as WebhookQueueActivities;
 
   beforeEach(() => {
     vi.clearAllMocks();

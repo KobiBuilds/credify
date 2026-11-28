@@ -24,4 +24,8 @@ export class ListCredentialsQueryDto {
   @IsString()
   @MaxLength(200)
   q?: string;
+
+  @IsOptional()
+  @IsIn(["true", "false"])
+  isTest?: "true" | "false";
 }

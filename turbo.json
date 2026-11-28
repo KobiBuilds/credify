@@ -61,7 +61,8 @@
         "ISSUER_DID_BASE_URL",
         "DEFAULT_ISSUER_ORG_SLUG",
         "ALLOW_HTTP_DID_WEB",
-        "FONTS_DIRECTORY"
+        "FONTS_DIRECTORY",
+        "ALLOW_PRIVATE_WEBHOOK_TARGETS"
       ]
     },
     "dev": {

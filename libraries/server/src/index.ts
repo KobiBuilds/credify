@@ -235,10 +235,19 @@ export { CreateBillingPortalDto } from "./dtos/billing/create-billing-portal.dto
 
 // Temporal Client (client-only, zero worker threads)
 export {
+  DELIVER_WEBHOOK_WORKFLOW_V1,
+  ISSUE_BATCH_WORKFLOW_V1,
+  ISSUE_CREDENTIAL_WORKFLOW_V1,
   MAX_TEMPORAL_PAYLOAD_BYTES,
+  RE_RENDER_CREDENTIAL_WORKFLOW_V1,
   SYSTEM_PING_WORKFLOW_V1,
   TEMPORAL_TASK_QUEUES,
+  type DeliverWebhookWorkflowInput,
+  type EnqueueWebhookDeliveriesInput,
+  type IssueBatchWorkflowInput,
+  type IssueCredentialWorkflowInput,
   type QueueProbeReport,
+  type ReRenderCredentialWorkflowInput,
   type SystemPingInput,
   type SystemPingResult,
   type TemporalTaskQueue,
@@ -405,3 +414,52 @@ export {
 } from "./dtos/templates/create-template.dto.js";
 export { UpdateTemplateDto } from "./dtos/templates/update-template.dto.js";
 export { PreviewTemplateDto } from "./dtos/templates/preview-template.dto.js";
+
+// F008 — Idempotent B2B API, Scoped Keys, Batch Quota Guard & Replayable Webhooks
+export {
+  API_KEY_PUBLIC_SELECT,
+  ApiKeyRepository,
+  type ApiKeyPublicRecord,
+} from "./database/repositories/api-key.repository.js";
+export {
+  WEBHOOK_ENDPOINT_PUBLIC_SELECT,
+  WebhookEndpointRepository,
+  type WebhookEndpointDeliveryRecord,
+  type WebhookEndpointPublicRecord,
+} from "./database/repositories/webhook-endpoint.repository.js";
+export { WebhookDeliveryRepository } from "./database/repositories/webhook-delivery.repository.js";
+export { IssuanceBatchRepository } from "./database/repositories/issuance-batch.repository.js";
+export { IdempotencyRecordRepository } from "./database/repositories/idempotency-record.repository.js";
+export {
+  API_KEY_SCOPE_TO_PERMISSION,
+  ApiKeysService,
+  hashApiKeyToken,
+  isCredifyApiKeyToken,
+  type AuthenticatedApiKeyContext,
+} from "./domains/b2b/api-keys.service.js";
+export {
+  WebhooksService,
+  buildWebhookSecretAad,
+  signWebhookPayload,
+  type WebhookAttemptResult,
+} from "./domains/b2b/webhooks.service.js";
+export {
+  IdempotencyService,
+  canonicalizeJsonValue,
+  hashCanonicalRequestBody,
+  type IdempotencyReadOnlyLookup,
+} from "./domains/b2b/idempotency.service.js";
+export {
+  B2bCredentialsService,
+  type StoredBatchItem,
+} from "./domains/b2b/b2b-credentials.service.js";
+export { TemporalCredentialAssetLifecycleAdapter } from "./domains/b2b/temporal-credential-asset-lifecycle.adapter.js";
+export { CreateApiKeyDto } from "./dtos/b2b/create-api-key.dto.js";
+export { CreateWebhookEndpointDto } from "./dtos/b2b/create-webhook-endpoint.dto.js";
+export { UpdateWebhookEndpointDto } from "./dtos/b2b/update-webhook-endpoint.dto.js";
+export { ListWebhookDeliveriesQueryDto } from "./dtos/b2b/list-webhook-deliveries-query.dto.js";
+export { IssueV1CredentialDto } from "./dtos/b2b/issue-v1-credential.dto.js";
+export {
+  BatchCredentialItemDto,
+  BatchIssueCredentialsDto,
+} from "./dtos/b2b/batch-issue-credentials.dto.js";

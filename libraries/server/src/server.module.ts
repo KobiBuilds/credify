@@ -15,6 +15,11 @@ import { OrganizationKeyRepository } from "./database/repositories/organization-
 import { StatusListRepository } from "./database/repositories/status-list.repository.js";
 import { IssuedCredentialRepository } from "./database/repositories/issued-credential.repository.js";
 import { CredentialTemplateRepository } from "./database/repositories/credential-template.repository.js";
+import { ApiKeyRepository } from "./database/repositories/api-key.repository.js";
+import { WebhookEndpointRepository } from "./database/repositories/webhook-endpoint.repository.js";
+import { WebhookDeliveryRepository } from "./database/repositories/webhook-delivery.repository.js";
+import { IssuanceBatchRepository } from "./database/repositories/issuance-batch.repository.js";
+import { IdempotencyRecordRepository } from "./database/repositories/idempotency-record.repository.js";
 import { LocalScryptProvider } from "./providers/auth/local-scrypt.provider.js";
 import { GoogleOidcProvider } from "./providers/auth/google-oidc.provider.js";
 import { GitHubOAuthProvider } from "./providers/auth/github-oauth.provider.js";
@@ -52,6 +57,7 @@ import { AuthService } from "./domains/auth/auth.service.js";
 import { DidService } from "./domains/keys/did.service.js";
 import { KEY_LIFECYCLE_PORT } from "./domains/keys/key-lifecycle.port.js";
 import { SigningKeyService } from "./domains/keys/signing-key.service.js";
+import { CREDENTIAL_ASSET_LIFECYCLE_PORT } from "./domains/credentials/credential-asset-lifecycle.port.js";
 import { StatusListService } from "./domains/credentials/status-list.service.js";
 import { CredentialsService } from "./domains/credentials/credentials.service.js";
 import { SsrfSafeHttpClient } from "./domains/verifier/ssrf-safe-http.client.js";
@@ -62,6 +68,11 @@ import { CredentialBakingService } from "./rendering/credential-baking.service.j
 import { CredentialRenderService } from "./rendering/credential-render.service.js";
 import { CredentialArtifactService } from "./rendering/credential-artifact.service.js";
 import { TemplatesService } from "./domains/templates/templates.service.js";
+import { ApiKeysService } from "./domains/b2b/api-keys.service.js";
+import { WebhooksService } from "./domains/b2b/webhooks.service.js";
+import { IdempotencyService } from "./domains/b2b/idempotency.service.js";
+import { B2bCredentialsService } from "./domains/b2b/b2b-credentials.service.js";
+import { TemporalCredentialAssetLifecycleAdapter } from "./domains/b2b/temporal-credential-asset-lifecycle.adapter.js";
 import { TemporalClientModule } from "./temporal/temporal-client.module.js";
 
 const REPOSITORIES = [
@@ -80,6 +91,11 @@ const REPOSITORIES = [
   StatusListRepository,
   IssuedCredentialRepository,
   CredentialTemplateRepository,
+  ApiKeyRepository,
+  WebhookEndpointRepository,
+  WebhookDeliveryRepository,
+  IssuanceBatchRepository,
+  IdempotencyRecordRepository,
 ];
 
 const PROVIDERS = [
@@ -138,10 +154,19 @@ const SERVICES = [
     provide: KEY_LIFECYCLE_PORT,
     useExisting: StatusListService,
   },
+  ApiKeysService,
+  WebhooksService,
+  IdempotencyService,
+  TemporalCredentialAssetLifecycleAdapter,
+  {
+    provide: CREDENTIAL_ASSET_LIFECYCLE_PORT,
+    useExisting: TemporalCredentialAssetLifecycleAdapter,
+  },
   CredentialsService,
   VerifierService,
   CredentialArtifactService,
   TemplatesService,
+  B2bCredentialsService,
 ];
 
 @Global()

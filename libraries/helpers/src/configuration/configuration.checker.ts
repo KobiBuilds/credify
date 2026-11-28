@@ -235,6 +235,7 @@ export class ConfigurationChecker {
     }
 
     this.checkEnum("ALLOW_HTTP_DID_WEB", VALID_BOOLEAN_STRINGS, false);
+    this.checkEnum("ALLOW_PRIVATE_WEBHOOK_TARGETS", VALID_BOOLEAN_STRINGS, false);
 
     const fontsDir = this.env["FONTS_DIRECTORY"];
     if (typeof fontsDir === "string" && fontsDir.length > 0) {

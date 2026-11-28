@@ -51,6 +51,8 @@ model User {
   orgMembers          OrgMember[]
   workspaceMembers    WorkspaceMember[]
   sentOrgInvites      OrgInvite[]          @relation("OrgInvitesSentBy")
+  issuanceBatches     IssuanceBatch[]
+  createdApiKeys      ApiKey[]
 
   @@map("users")
 }
@@ -151,6 +153,10 @@ model Organization {
   statusLists          StatusList[]
   issuedCredentials    IssuedCredential[]
   templates            CredentialTemplate[]
+  issuanceBatches      IssuanceBatch[]
+  apiKeys              ApiKey[]
+  webhookEndpoints     WebhookEndpoint[]
+  webhookDeliveries    WebhookDelivery[]
 
   @@index([deletedAt])
   @@map("organizations")
@@ -205,8 +211,13 @@ model Workspace {
   organization      Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   members           WorkspaceMember[]
   invites           OrgInvite[]
-  issuedCredentials IssuedCredential[]
-  templates         CredentialTemplate[]
+  issuedCredentials  IssuedCredential[]
+  templates          CredentialTemplate[]
+  issuanceBatches    IssuanceBatch[]
+  apiKeys            ApiKey[]
+  webhookEndpoints   WebhookEndpoint[]
+  webhookDeliveries  WebhookDelivery[]
+  idempotencyRecords IdempotencyRecord[]
 
   @@unique([organizationId, slug])
   @@index([organizationId, deletedAt])
@@ -370,18 +381,27 @@ model IssuedCredential {
   pngKey                       String?            @map("png_key")
   svgKey                       String?            @map("svg_key")
   ogImageKey                   String?            @map("og_image_key")
+  templateId                   String?            @map("template_id")
+  batchId                      String?            @map("batch_id")
+  isTest                       Boolean            @default(false) @map("is_test")
+  sendRecipientEmail           Boolean            @default(true) @map("send_recipient_email")
+  temporalWorkflowId           String?            @map("temporal_workflow_id")
   deletedAt                    DateTime?          @map("deleted_at")
   createdAt                    DateTime           @default(now()) @map("created_at")
   updatedAt                    DateTime           @updatedAt @map("updated_at")
 
-  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  workspace    Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  signingKey   OrganizationKey? @relation(fields: [signingKeyId], references: [id], onDelete: SetNull)
-  statusList   StatusList       @relation(fields: [statusListId], references: [id], onDelete: Restrict)
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace    Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  signingKey   OrganizationKey?    @relation(fields: [signingKeyId], references: [id], onDelete: SetNull)
+  statusList   StatusList          @relation(fields: [statusListId], references: [id], onDelete: Restrict)
+  template     CredentialTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  batch        IssuanceBatch?      @relation(fields: [batchId], references: [id], onDelete: SetNull)
 
   @@unique([statusListId, statusListIndex])
   @@index([organizationId, workspaceId, deletedAt, createdAt])
   @@index([workspaceId, status, deletedAt])
+  @@index([workspaceId, isTest, deletedAt])
+  @@index([batchId])
   @@index([recipientEmail])
   @@map("issued_credentials")
 }
@@ -416,9 +436,158 @@ model CredentialTemplate {
   createdAt                     DateTime       @default(now()) @map("created_at")
   updatedAt                     DateTime       @updatedAt @map("updated_at")
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  workspace    Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace         Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  issuanceBatches   IssuanceBatch[]
+  issuedCredentials IssuedCredential[]
 
   @@index([organizationId, workspaceId, deletedAt, createdAt])
   @@map("credential_templates")
 }
+
+enum ApiKeyMode {
+  LIVE
+  TEST
+
+  @@map("api_key_mode")
+}
+
+enum BatchStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  PARTIAL_FAILURE
+  FAILED
+
+  @@map("batch_status")
+}
+
+enum WebhookDeliveryStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+
+  @@map("webhook_delivery_status")
+}
+
+model IssuanceBatch {
+  id                 String      @id @default(uuid())
+  organizationId     String      @map("organization_id")
+  workspaceId        String      @map("workspace_id")
+  templateId         String?     @map("template_id")
+  status             BatchStatus @default(QUEUED)
+  isTest             Boolean     @default(false) @map("is_test")
+  totalCount         Int         @map("total_count")
+  processedCount     Int         @default(0) @map("processed_count")
+  failedCount        Int         @default(0) @map("failed_count")
+  itemsStorageKey    String      @map("items_storage_key")
+  temporalWorkflowId String?     @map("temporal_workflow_id")
+  errorsJson         Json?       @map("errors_json")
+  createdByUserId    String?     @map("created_by_user_id")
+  createdAt          DateTime    @default(now()) @map("created_at")
+  updatedAt          DateTime    @updatedAt @map("updated_at")
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace    Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  template     CredentialTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  createdBy    User?               @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  credentials  IssuedCredential[]
+
+  @@index([organizationId, workspaceId, createdAt])
+  @@map("issuance_batches")
+}
+
+model ApiKey {
+  id              String     @id @default(uuid())
+  organizationId  String     @map("organization_id")
+  workspaceId     String     @map("workspace_id")
+  name            String
+  mode            ApiKeyMode @default(LIVE)
+  keyPrefix       String     @map("key_prefix")
+  keyHash         String     @unique @map("key_hash")
+  scopes          String[]
+  apiVersion      String     @default("2026-11-01") @map("api_version")
+  createdByUserId String?    @map("created_by_user_id")
+  lastUsedAt      DateTime?  @map("last_used_at")
+  expiresAt       DateTime?  @map("expires_at")
+  revokedAt       DateTime?  @map("revoked_at")
+  createdAt       DateTime   @default(now()) @map("created_at")
+  updatedAt       DateTime   @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace    Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy    User?        @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, workspaceId, revokedAt])
+  @@map("api_keys")
+}
+
+model WebhookEndpoint {
+  id              String    @id @default(uuid())
+  organizationId  String    @map("organization_id")
+  workspaceId     String    @map("workspace_id")
+  url             String
+  description     String?
+  events          String[]
+  encryptedSecret String    @map("encrypted_secret")
+  isActive        Boolean   @default(true) @map("is_active")
+  deletedAt       DateTime? @map("deleted_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace    Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  deliveries   WebhookDelivery[]
+
+  @@index([organizationId, workspaceId, isActive, deletedAt])
+  @@map("webhook_endpoints")
+}
+
+model WebhookDelivery {
+  id                     String                @id @default(uuid())
+  organizationId         String                @map("organization_id")
+  workspaceId            String                @map("workspace_id")
+  webhookEndpointId      String                @map("webhook_endpoint_id")
+  eventId                String                @map("event_id")
+  eventType              String                @map("event_type")
+  isTest                 Boolean               @default(false) @map("is_test")
+  payloadJson            Json                  @map("payload_json")
+  status                 WebhookDeliveryStatus @default(PENDING)
+  attemptCount           Int                   @default(0) @map("attempt_count")
+  httpStatus             Int?                  @map("http_status")
+  responseBodyPreview    String?               @map("response_body_preview")
+  errorMessage           String?               @map("error_message")
+  replayedFromDeliveryId String?               @map("replayed_from_delivery_id")
+  nextAttemptAt          DateTime?             @map("next_attempt_at")
+  deliveredAt            DateTime?             @map("delivered_at")
+  createdAt              DateTime              @default(now()) @map("created_at")
+  updatedAt              DateTime              @updatedAt @map("updated_at")
+
+  organization    Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace       Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  webhookEndpoint WebhookEndpoint @relation(fields: [webhookEndpointId], references: [id], onDelete: Cascade)
+
+  @@index([webhookEndpointId, createdAt])
+  @@index([workspaceId, status, createdAt])
+  @@map("webhook_deliveries")
+}
+
+model IdempotencyRecord {
+  id             String   @id @default(uuid())
+  workspaceId    String   @map("workspace_id")
+  method         String
+  path           String
+  idempotencyKey String   @map("idempotency_key")
+  requestHash    String   @map("request_hash")
+  statusCode     Int?     @map("status_code")
+  responseJson   Json?    @map("response_json")
+  expiresAt      DateTime @map("expires_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, method, path, idempotencyKey])
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}
+

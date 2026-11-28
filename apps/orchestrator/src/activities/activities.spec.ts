@@ -2,11 +2,13 @@ import "reflect-metadata";
 import { Test } from "@nestjs/testing";
 import { describe, expect, it, vi } from "vitest";
 import {
+  B2bCredentialsService,
   BillingService,
   CredentialArtifactService,
   EmailProviderManager,
   RoleRepository,
   StorageProviderManager,
+  WebhooksService,
 } from "@credify/server";
 import { MainQueueActivities } from "./main-queue.activities.js";
 import { RenderQueueActivities } from "./render-queue.activities.js";
@@ -65,6 +67,16 @@ describe("Orchestrator DI Activity Classes", () => {
         WebhookQueueActivities,
         { provide: RoleRepository, useValue: { listSystemRoles } },
         {
+          provide: B2bCredentialsService,
+          useValue: {
+            markBatchProcessing: vi.fn(),
+            loadBatchSlice: vi.fn(),
+            signSingleBatchItem: vi.fn(),
+            finalizeBatch: vi.fn(),
+            sendCredentialEmail: vi.fn(),
+          },
+        },
+        {
           provide: StorageProviderManager,
           useValue: { getActiveProvider: () => ({ id: "local" }) },
         },
@@ -77,6 +89,13 @@ describe("Orchestrator DI Activity Classes", () => {
           useValue: { getActiveProvider: () => ({ id: "console" }) },
         },
         { provide: BillingService, useValue: { isBillingEnabled: () => false } },
+        {
+          provide: WebhooksService,
+          useValue: {
+            enqueueDeliveriesForEvent: vi.fn(),
+            deliverAttempt: vi.fn(),
+          },
+        },
       ],
     }).compile();
 

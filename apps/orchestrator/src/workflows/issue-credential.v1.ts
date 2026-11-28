@@ -1,0 +1,154 @@
+import { executeChild, proxyActivities } from "@temporalio/workflow";
+import { deliverWebhookWorkflowV1 } from "./deliver-webhook.v1.js";
+
+export interface IssueCredentialWorkflowInput {
+  organizationId: string;
+  workspaceId: string;
+  credentialId: string;
+  revision: number;
+  templateId?: string | null;
+  isTest: boolean;
+  sendRecipientEmail: boolean;
+}
+
+interface RenderActivitiesProxy {
+  renderAndBakeCredentialV1(input: {
+    organizationId: string;
+    workspaceId: string;
+    credentialId: string;
+    revision: number;
+    templateId?: string | null;
+    isTest?: boolean;
+  }): Promise<{
+    pdfKey: string;
+    pngKey: string;
+    svgKey: string;
+    ogImageKey: string;
+    warnings: unknown[];
+  }>;
+}
+
+interface EmailActivitiesProxy {
+  sendCredentialEmailV1(input: {
+    organizationId: string;
+    workspaceId: string;
+    credentialId: string;
+  }): Promise<{ sent: boolean; messageId?: string }>;
+}
+
+interface WebhookEnqueueActivitiesProxy {
+  enqueueWebhookDeliveriesV1(input: {
+    organizationId: string;
+    workspaceId: string;
+    eventType: "credential.issued" | "credential.rendered";
+    isTest: boolean;
+    payload: Record<string, unknown>;
+  }): Promise<string[]>;
+}
+
+const renderActivities = proxyActivities<RenderActivitiesProxy>({
+  taskQueue: "render",
+  startToCloseTimeout: "2m",
+  retry: {
+    initialInterval: "2s",
+    maximumAttempts: 3,
+  },
+});
+
+const emailActivities = proxyActivities<EmailActivitiesProxy>({
+  taskQueue: "email",
+  startToCloseTimeout: "1m",
+  retry: {
+    initialInterval: "2s",
+    maximumAttempts: 3,
+  },
+});
+
+const webhookActivities = proxyActivities<WebhookEnqueueActivitiesProxy>({
+  taskQueue: "webhooks",
+  startToCloseTimeout: "30s",
+  retry: {
+    initialInterval: "2s",
+    maximumAttempts: 3,
+  },
+});
+
+export async function issueCredentialWorkflowV1(input: IssueCredentialWorkflowInput): Promise<{
+  credentialId: string;
+  revision: number;
+  rendered: { pdfKey: string; pngKey: string; svgKey: string; ogImageKey: string };
+  emailSent: boolean;
+  webhookDeliveryCount: number;
+}> {
+  const rendered = await renderActivities.renderAndBakeCredentialV1({
+    organizationId: input.organizationId,
+    workspaceId: input.workspaceId,
+    credentialId: input.credentialId,
+    revision: input.revision,
+    templateId: input.templateId ?? null,
+    isTest: input.isTest,
+  });
+
+  let emailSent = false;
+  if (input.sendRecipientEmail && !input.isTest) {
+    const emailRes = await emailActivities.sendCredentialEmailV1({
+      organizationId: input.organizationId,
+      workspaceId: input.workspaceId,
+      credentialId: input.credentialId,
+    });
+    emailSent = emailRes.sent;
+  }
+
+  const issuedDeliveryIds = await webhookActivities.enqueueWebhookDeliveriesV1({
+    organizationId: input.organizationId,
+    workspaceId: input.workspaceId,
+    eventType: "credential.issued",
+    isTest: input.isTest,
+    payload: {
+      credentialId: input.credentialId,
+      revision: input.revision,
+      isTest: input.isTest,
+      pdfKey: rendered.pdfKey,
+      pngKey: rendered.pngKey,
+      svgKey: rendered.svgKey,
+    },
+  });
+
+  const renderedDeliveryIds = await webhookActivities.enqueueWebhookDeliveriesV1({
+    organizationId: input.organizationId,
+    workspaceId: input.workspaceId,
+    eventType: "credential.rendered",
+    isTest: input.isTest,
+    payload: {
+      credentialId: input.credentialId,
+      revision: input.revision,
+      isTest: input.isTest,
+      pdfKey: rendered.pdfKey,
+      pngKey: rendered.pngKey,
+      svgKey: rendered.svgKey,
+      ogImageKey: rendered.ogImageKey,
+    },
+  });
+
+  const allDeliveryIds = [...issuedDeliveryIds, ...renderedDeliveryIds];
+  for (const deliveryId of allDeliveryIds) {
+    await executeChild(deliverWebhookWorkflowV1, {
+      taskQueue: "main",
+      workflowId: `deliver-webhook:${deliveryId}`,
+      args: [{ deliveryId }],
+    });
+  }
+
+  return {
+    credentialId: input.credentialId,
+    revision: input.revision,
+    rendered: {
+      pdfKey: rendered.pdfKey,
+      pngKey: rendered.pngKey,
+      svgKey: rendered.svgKey,
+      ogImageKey: rendered.ogImageKey,
+    },
+    emailSent,
+    webhookDeliveryCount: allDeliveryIds.length,
+  };
+}

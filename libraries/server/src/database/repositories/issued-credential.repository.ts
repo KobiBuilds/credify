@@ -34,6 +34,11 @@ export const ISSUED_CREDENTIAL_ISSUER_SELECT = {
   pngKey: true,
   svgKey: true,
   ogImageKey: true,
+  templateId: true,
+  batchId: true,
+  isTest: true,
+  sendRecipientEmail: true,
+  temporalWorkflowId: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -67,6 +72,7 @@ export const ISSUED_CREDENTIAL_PUBLIC_SELECT = {
   pngKey: true,
   svgKey: true,
   ogImageKey: true,
+  isTest: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -108,6 +114,11 @@ export interface IssuedCredentialIssuerRecord {
   pngKey: string | null;
   svgKey: string | null;
   ogImageKey: string | null;
+  templateId: string | null;
+  batchId: string | null;
+  isTest: boolean;
+  sendRecipientEmail: boolean;
+  temporalWorkflowId: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -137,6 +148,7 @@ export interface IssuedCredentialPublicRecord {
   pngKey: string | null;
   svgKey: string | null;
   ogImageKey: string | null;
+  isTest: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -175,6 +187,11 @@ export class IssuedCredentialRepository {
       statusListIndex: number;
       issuedAt: Date;
       expiresAt: Date | null;
+      templateId?: string | null;
+      batchId?: string | null;
+      isTest?: boolean;
+      sendRecipientEmail?: boolean;
+      temporalWorkflowId?: string | null;
     },
     db: DbClient = this.prisma,
   ): Promise<IssuedCredentialIssuerRecord> {
@@ -189,9 +206,16 @@ export class IssuedCredentialRepository {
     workspaceId: string,
     id: string,
     db: DbClient = this.prisma,
+    isTestFilter?: boolean,
   ): Promise<IssuedCredentialIssuerRecord | null> {
     return db.issuedCredential.findFirst({
-      where: { id, organizationId, workspaceId, deletedAt: null },
+      where: {
+        id,
+        organizationId,
+        workspaceId,
+        deletedAt: null,
+        ...(isTestFilter !== undefined ? { isTest: isTestFilter } : {}),
+      },
       select: ISSUED_CREDENTIAL_ISSUER_SELECT,
     });
   }
@@ -201,9 +225,16 @@ export class IssuedCredentialRepository {
     workspaceId: string,
     id: string,
     db: DbClient = this.prisma,
+    isTestFilter?: boolean,
   ): Promise<IssuedCredentialInternalSignRecord | null> {
     return db.issuedCredential.findFirst({
-      where: { id, organizationId, workspaceId, deletedAt: null },
+      where: {
+        id,
+        organizationId,
+        workspaceId,
+        deletedAt: null,
+        ...(isTestFilter !== undefined ? { isTest: isTestFilter } : {}),
+      },
       select: ISSUED_CREDENTIAL_INTERNAL_SIGN_SELECT,
     });
   }
@@ -237,6 +268,7 @@ export class IssuedCredentialRepository {
       limit: number;
       status?: CredentialStatus;
       q?: string;
+      isTest?: boolean;
     },
     db: DbClient = this.prisma,
   ): Promise<{ items: IssuedCredentialIssuerRecord[]; total: number }> {
@@ -246,6 +278,7 @@ export class IssuedCredentialRepository {
         organizationId: input.organizationId,
         workspaceId: input.workspaceId,
         deletedAt: null,
+        ...(input.isTest !== undefined ? { isTest: input.isTest } : {}),
       },
     ];
 
@@ -350,6 +383,18 @@ export class IssuedCredentialRepository {
     return db.issuedCredential.update({
       where: { id },
       data: keys,
+      select: ISSUED_CREDENTIAL_ISSUER_SELECT,
+    });
+  }
+
+  async updateTemporalWorkflowId(
+    id: string,
+    temporalWorkflowId: string,
+    db: DbClient = this.prisma,
+  ): Promise<IssuedCredentialIssuerRecord> {
+    return db.issuedCredential.update({
+      where: { id },
+      data: { temporalWorkflowId },
       select: ISSUED_CREDENTIAL_ISSUER_SELECT,
     });
   }

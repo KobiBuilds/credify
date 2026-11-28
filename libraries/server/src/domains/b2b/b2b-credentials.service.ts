@@ -1,0 +1,650 @@
+import { randomUUID } from "node:crypto";
+import { BadRequestException, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import type {
+  ApiKeyModeValue,
+  BatchStatusValue,
+  DryRunCredentialResponseDto,
+  EnqueueBatchResponseDto,
+  IssuanceBatchDto,
+  IssuanceBatchErrorItem,
+  IssuedCredentialDto,
+  PaginatedCredentialsDto,
+  TemplateFormatValue,
+  TemplateOverlayElement,
+} from "@credify/helpers";
+import { Prisma, type IssuanceBatch } from "../../database/generated/prisma/client.js";
+import { PrismaService } from "../../database/prisma.service.js";
+import { CredentialTemplateRepository } from "../../database/repositories/credential-template.repository.js";
+import { IssuanceBatchRepository } from "../../database/repositories/issuance-batch.repository.js";
+import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
+import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
+import type {
+  BatchCredentialItemDto,
+  BatchIssueCredentialsDto,
+} from "../../dtos/b2b/batch-issue-credentials.dto.js";
+import type { IssueV1CredentialDto } from "../../dtos/b2b/issue-v1-credential.dto.js";
+import type { ListCredentialsQueryDto } from "../../dtos/credentials/list-credentials-query.dto.js";
+import type { PatchCredentialDto } from "../../dtos/credentials/patch-credential.dto.js";
+import { EmailService } from "../../providers/mail/email.service.js";
+import { StorageService } from "../../providers/storage/storage.service.js";
+import {
+  CredentialRenderService,
+  buildDefaultTemplateConfig,
+  type RenderTemplateConfig,
+} from "../../rendering/credential-render.service.js";
+import { TemporalClientService } from "../../temporal/temporal-client.service.js";
+import { BillingService } from "../billing/billing.service.js";
+import { CredentialsService } from "../credentials/credentials.service.js";
+import { DidService } from "../keys/did.service.js";
+
+export interface StoredBatchItem {
+  index: number;
+  recipientName: string;
+  recipientEmail: string;
+  achievementName: string;
+  achievementDescription: string;
+  achievementCriteriaNarrative?: string;
+  achievementImageUrl?: string;
+  expiresAt?: string;
+  customFields?: Record<string, string | number | boolean>;
+  evidence?: Array<{ id?: string; name?: string; narrative?: string }>;
+  sendRecipientEmail: boolean;
+}
+
+@Injectable()
+export class B2bCredentialsService {
+  private readonly logger = new Logger(B2bCredentialsService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly organizationRepository: OrganizationRepository,
+    private readonly templateRepository: CredentialTemplateRepository,
+    private readonly issuedCredentialRepository: IssuedCredentialRepository,
+    private readonly batchRepository: IssuanceBatchRepository,
+    private readonly credentialsService: CredentialsService,
+    private readonly billingService: BillingService,
+    private readonly didService: DidService,
+    private readonly renderService: CredentialRenderService,
+    private readonly storageService: StorageService,
+    private readonly emailService: EmailService,
+    private readonly temporalClient: TemporalClientService,
+  ) {}
+
+  resolveIsTestFlag(requestedIsTest: boolean | undefined, apiKeyMode?: ApiKeyModeValue): boolean {
+    if (apiKeyMode === "TEST") {
+      if (requestedIsTest === false) {
+        throw new BadRequestException(
+          "cred_test_* API keys cannot issue LIVE credentials (isTest cannot be false).",
+        );
+      }
+      return true;
+    }
+
+    if (apiKeyMode === "LIVE") {
+      if (requestedIsTest === true) {
+        throw new BadRequestException(
+          "cred_live_* API keys cannot issue TEST sandbox credentials (isTest cannot be true).",
+        );
+      }
+      return false;
+    }
+
+    return requestedIsTest === true;
+  }
+
+  resolveReadIsTestFilter(
+    queryIsTest: string | undefined,
+    apiKeyMode?: ApiKeyModeValue,
+  ): boolean | undefined {
+    if (apiKeyMode === "TEST") {
+      return true;
+    }
+    if (apiKeyMode === "LIVE") {
+      return false;
+    }
+    if (queryIsTest === "true") {
+      return true;
+    }
+    if (queryIsTest === "false") {
+      return false;
+    }
+    return undefined;
+  }
+
+  toBatchDto(row: IssuanceBatch): IssuanceBatchDto {
+    return {
+      id: row.id,
+      organizationId: row.organizationId,
+      workspaceId: row.workspaceId,
+      templateId: row.templateId,
+      status: row.status as BatchStatusValue,
+      isTest: row.isTest,
+      totalCount: row.totalCount,
+      processedCount: row.processedCount,
+      failedCount: row.failedCount,
+      temporalWorkflowId: row.temporalWorkflowId,
+      errors: Array.isArray(row.errorsJson)
+        ? (row.errorsJson as unknown as IssuanceBatchErrorItem[])
+        : [],
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  private async resolveTemplateAndAchievement(
+    organizationId: string,
+    workspaceId: string,
+    input: {
+      templateId?: string;
+      achievementName?: string;
+      achievementDescription?: string;
+      achievementCriteriaNarrative?: string;
+    },
+  ): Promise<{
+    templateConfig: RenderTemplateConfig;
+    templateId: string | null;
+    achievementName: string;
+    achievementDescription: string;
+    achievementCriteriaNarrative?: string;
+  }> {
+    if (input.templateId) {
+      const tpl = await this.templateRepository.findActiveByIdInWorkspace(
+        organizationId,
+        workspaceId,
+        input.templateId,
+      );
+      if (!tpl) {
+        throw new NotFoundException(`Template "${input.templateId}" not found in workspace.`);
+      }
+
+      const achievementName = input.achievementName?.trim() || tpl.defaultAchievementName;
+      const achievementDescription =
+        input.achievementDescription?.trim() || tpl.defaultAchievementDescription;
+      const achievementCriteriaNarrative =
+        input.achievementCriteriaNarrative?.trim() || tpl.defaultCriteriaNarrative || undefined;
+
+      return {
+        templateId: tpl.id,
+        templateConfig: {
+          widthPx: tpl.widthPx,
+          heightPx: tpl.heightPx,
+          format: tpl.format as TemplateFormatValue,
+          backgroundStorageKey: tpl.backgroundStorageKey,
+          backgroundContentType: tpl.backgroundContentType,
+          elements: (tpl.elementsJson as unknown as TemplateOverlayElement[]) ?? [],
+        },
+        achievementName,
+        achievementDescription,
+        achievementCriteriaNarrative,
+      };
+    }
+
+    const achievementName = input.achievementName?.trim();
+    const achievementDescription = input.achievementDescription?.trim();
+    if (!achievementName || !achievementDescription) {
+      throw new BadRequestException(
+        "achievementName and achievementDescription are required when templateId is not provided.",
+      );
+    }
+
+    return {
+      templateId: null,
+      templateConfig: buildDefaultTemplateConfig("CERTIFICATE_A4_LANDSCAPE"),
+      achievementName,
+      achievementDescription,
+      achievementCriteriaNarrative: input.achievementCriteriaNarrative?.trim() || undefined,
+    };
+  }
+
+  /**
+   * Stateless ?dry_run=true preflight (F008 §4.5 / AC-3):
+   * Zero DB writes, zero StatusList allocation, zero Temporal workflows, zero Cloud quota consumed.
+   */
+  async dryRunCredential(
+    organizationId: string,
+    workspaceId: string,
+    dto: IssueV1CredentialDto,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<DryRunCredentialResponseDto> {
+    const isTest = this.resolveIsTestFlag(dto.isTest, apiKeyMode);
+    const org = await this.organizationRepository.findActiveById(organizationId);
+    if (!org) {
+      throw new NotFoundException("Organization not found.");
+    }
+
+    if (dto.expiresAt) {
+      const parsed = new Date(dto.expiresAt);
+      if (Number.isNaN(parsed.getTime())) {
+        throw new BadRequestException("expiresAt must be a valid ISO-8601 date.");
+      }
+    }
+
+    const resolved = await this.resolveTemplateAndAchievement(organizationId, workspaceId, dto);
+    const previewId = `dry-run-${randomUUID()}`;
+    const issuedAt = new Date();
+    const baseOrigin = this.didService.getConfiguredBaseOrigin();
+    const issuerDid = this.didService.buildDidWebForHostAndPath(baseOrigin, ["orgs", org.slug]);
+
+    const warnings = this.renderService.evaluateLayoutWarnings(resolved.templateConfig, {
+      credentialId: previewId,
+      recipientName: dto.recipientName.trim(),
+      achievementName: resolved.achievementName,
+      achievementDescription: resolved.achievementDescription,
+      issuerName: org.name,
+      issuedAt,
+      verificationUrl: `${baseOrigin}/verify?id=${previewId}`,
+      customFields: dto.customFields ?? null,
+    });
+
+    const previewPayloadJson: Record<string, unknown> = {
+      "@context": [
+        "https://www.w3.org/ns/credentials/v2",
+        "https://purl.imsglobal.org/spec/ob/v3p0/context-3.0.3.json",
+      ],
+      id: `${baseOrigin}/api/public/credentials/${previewId}`,
+      type: ["VerifiableCredential", "OpenBadgeCredential"],
+      name: resolved.achievementName,
+      issuer: {
+        id: issuerDid,
+        type: ["Profile"],
+        name: org.name,
+        url: baseOrigin,
+      },
+      validFrom: issuedAt.toISOString(),
+      ...(dto.expiresAt ? { validUntil: new Date(dto.expiresAt).toISOString() } : {}),
+      credentialSubject: {
+        type: ["AchievementSubject"],
+        name: dto.recipientName.trim(),
+        achievement: {
+          id: `${baseOrigin}/api/public/credentials/${previewId}#achievement`,
+          type: ["Achievement"],
+          name: resolved.achievementName,
+          description: resolved.achievementDescription,
+          ...(resolved.achievementCriteriaNarrative
+            ? { criteria: { narrative: resolved.achievementCriteriaNarrative } }
+            : {}),
+        },
+      },
+    };
+
+    return {
+      dryRun: true,
+      valid: true,
+      isTest,
+      standardType: "OBV3",
+      issuerDid,
+      templateId: resolved.templateId,
+      warnings,
+      previewPayloadJson,
+    };
+  }
+
+  /**
+   * Synchronous OBv3 issuance + async Temporal pipeline dispatch (`issueCredentialWorkflowV1`).
+   */
+  async issueCredentialV1(
+    organizationId: string,
+    workspaceId: string,
+    dto: IssueV1CredentialDto,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<IssuedCredentialDto> {
+    const isTest = this.resolveIsTestFlag(dto.isTest, apiKeyMode);
+    const resolved = await this.resolveTemplateAndAchievement(organizationId, workspaceId, dto);
+    const sendRecipientEmail = isTest ? false : (dto.sendRecipientEmail ?? true);
+
+    const issued = await this.credentialsService.issueDirectCredential(
+      organizationId,
+      workspaceId,
+      {
+        standardType: dto.standardType ?? "OBV3",
+        recipientName: dto.recipientName,
+        recipientEmail: dto.recipientEmail,
+        achievementName: resolved.achievementName,
+        achievementDescription: resolved.achievementDescription,
+        achievementCriteriaNarrative: resolved.achievementCriteriaNarrative,
+        achievementImageUrl: dto.achievementImageUrl,
+        expiresAt: dto.expiresAt,
+        customFields: dto.customFields,
+        evidence: dto.evidence,
+      },
+      {
+        templateId: resolved.templateId,
+        isTest,
+        sendRecipientEmail,
+      },
+    );
+
+    try {
+      const { workflowId } = await this.temporalClient.startIssueCredentialWorkflow({
+        organizationId,
+        workspaceId,
+        credentialId: issued.id,
+        revision: issued.revision,
+        templateId: resolved.templateId,
+        isTest,
+        sendRecipientEmail,
+      });
+      await this.issuedCredentialRepository.updateTemporalWorkflowId(issued.id, workflowId);
+      return { ...issued, temporalWorkflowId: workflowId };
+    } catch (err) {
+      this.logger.warn(
+        `Credential ${issued.id} issued synchronously, but Temporal workflow dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return issued;
+    }
+  }
+
+  /**
+   * Atomic upfront batch quota reservation + StorageService items upload (<64KB Temporal rule) + 202 dispatch.
+   */
+  async issueBatchV1(
+    organizationId: string,
+    workspaceId: string,
+    createdByUserId: string | null,
+    dto: BatchIssueCredentialsDto,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<EnqueueBatchResponseDto> {
+    const isTest = this.resolveIsTestFlag(dto.isTest, apiKeyMode);
+    if (!Array.isArray(dto.items) || dto.items.length < 1 || dto.items.length > 500) {
+      throw new BadRequestException("Batch items must contain between 1 and 500 entries.");
+    }
+
+    let tpl: Awaited<ReturnType<CredentialTemplateRepository["findActiveByIdInWorkspace"]>> = null;
+    if (dto.templateId) {
+      tpl = await this.templateRepository.findActiveByIdInWorkspace(
+        organizationId,
+        workspaceId,
+        dto.templateId,
+      );
+      if (!tpl) {
+        throw new NotFoundException(`Template "${dto.templateId}" not found in workspace.`);
+      }
+    }
+
+    const defaultSendEmail = isTest ? false : (dto.sendRecipientEmail ?? true);
+    const normalizedItems: StoredBatchItem[] = dto.items.map(
+      (item: BatchCredentialItemDto, index: number) => {
+        const achievementName = item.achievementName?.trim() || tpl?.defaultAchievementName;
+        const achievementDescription =
+          item.achievementDescription?.trim() || tpl?.defaultAchievementDescription;
+        if (!achievementName || !achievementDescription) {
+          throw new BadRequestException(
+            `Batch item at index ${index} requires achievementName and achievementDescription when no template defaults are provided.`,
+          );
+        }
+        return {
+          index,
+          recipientName: item.recipientName.trim(),
+          recipientEmail: item.recipientEmail.trim(),
+          achievementName,
+          achievementDescription,
+          achievementCriteriaNarrative:
+            item.achievementCriteriaNarrative?.trim() || tpl?.defaultCriteriaNarrative || undefined,
+          achievementImageUrl: item.achievementImageUrl,
+          expiresAt: item.expiresAt,
+          customFields: item.customFields,
+          evidence: item.evidence,
+          sendRecipientEmail: isTest ? false : (item.sendRecipientEmail ?? defaultSendEmail),
+        };
+      },
+    );
+
+    const batchId = randomUUID();
+    const itemsStorageKey = `batches/${organizationId}/${batchId}/items.json`;
+
+    // 1. Atomically reserve FULL batch quota upfront BEFORE writing storage or creating batch row (AC-6)
+    await this.prisma.$transaction(async (tx) => {
+      if (!isTest) {
+        await this.billingService.reserveCredentialsQuota(
+          tx,
+          organizationId,
+          normalizedItems.length,
+        );
+      }
+
+      await this.batchRepository.create(
+        {
+          id: batchId,
+          organizationId,
+          workspaceId,
+          templateId: tpl?.id ?? null,
+          isTest,
+          totalCount: normalizedItems.length,
+          itemsStorageKey,
+          createdByUserId,
+        },
+        tx,
+      );
+    });
+
+    // 2. Persist normalized batch payload to StorageService so Temporal payload stays < 1 KB
+    await this.storageService.upload({
+      key: itemsStorageKey,
+      body: Buffer.from(JSON.stringify(normalizedItems), "utf8"),
+      contentType: "application/json",
+    });
+
+    // 3. Dispatch durable Temporal issueBatchWorkflowV1
+    try {
+      const { workflowId } = await this.temporalClient.startIssueBatchWorkflow({
+        organizationId,
+        workspaceId,
+        batchId,
+        templateId: tpl?.id ?? null,
+        isTest,
+        itemsStorageKey,
+      });
+      await this.batchRepository.setWorkflowId(batchId, workflowId);
+    } catch (err) {
+      this.logger.warn(
+        `Batch ${batchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    return {
+      batchId,
+      status: "QUEUED",
+      totalCount: normalizedItems.length,
+      isTest,
+    };
+  }
+
+  async getBatch(
+    organizationId: string,
+    workspaceId: string,
+    batchId: string,
+  ): Promise<IssuanceBatchDto> {
+    const batch = await this.batchRepository.findByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      batchId,
+    );
+    if (!batch) {
+      throw new NotFoundException("Issuance batch not found.");
+    }
+    return this.toBatchDto(batch);
+  }
+
+  async listCredentialsV1(
+    organizationId: string,
+    workspaceId: string,
+    query: ListCredentialsQueryDto,
+    queryIsTest: string | undefined,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<PaginatedCredentialsDto> {
+    const isTestFilter = this.resolveReadIsTestFilter(queryIsTest, apiKeyMode);
+    return this.credentialsService.listCredentials(
+      organizationId,
+      workspaceId,
+      query,
+      isTestFilter,
+    );
+  }
+
+  async getCredentialV1(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<IssuedCredentialDto> {
+    const isTestFilter = this.resolveReadIsTestFilter(undefined, apiKeyMode);
+    return this.credentialsService.getCredential(
+      organizationId,
+      workspaceId,
+      credentialId,
+      isTestFilter,
+    );
+  }
+
+  async patchCredentialV1(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+    dto: PatchCredentialDto,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<IssuedCredentialDto> {
+    const isTestFilter = this.resolveReadIsTestFilter(undefined, apiKeyMode);
+    return this.credentialsService.patchCredential(
+      organizationId,
+      workspaceId,
+      credentialId,
+      dto,
+      isTestFilter,
+    );
+  }
+
+  async revokeCredentialV1(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+    reason: string,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<IssuedCredentialDto> {
+    const isTestFilter = this.resolveReadIsTestFilter(undefined, apiKeyMode);
+    return this.credentialsService.revokeCredential(
+      organizationId,
+      workspaceId,
+      credentialId,
+      reason,
+      isTestFilter,
+    );
+  }
+
+  // --- Orchestrator DI Activity Methods ---
+
+  async markBatchProcessing(batchId: string): Promise<{ totalCount: number }> {
+    const batch = await this.batchRepository.updateProgress(batchId, { status: "PROCESSING" });
+    return { totalCount: batch.totalCount };
+  }
+
+  async loadBatchSlice(
+    itemsStorageKey: string,
+    offset: number,
+    limit: number,
+  ): Promise<StoredBatchItem[]> {
+    const obj = await this.storageService.get(itemsStorageKey);
+    const items = JSON.parse(obj.body.toString("utf8")) as StoredBatchItem[];
+    return items.slice(offset, offset + limit);
+  }
+
+  async signSingleBatchItem(input: {
+    organizationId: string;
+    workspaceId: string;
+    batchId: string;
+    templateId?: string | null;
+    isTest: boolean;
+    item: StoredBatchItem;
+  }): Promise<{ credentialId: string; revision: number; sendRecipientEmail: boolean }> {
+    const issued = await this.credentialsService.issueDirectCredential(
+      input.organizationId,
+      input.workspaceId,
+      {
+        standardType: "OBV3",
+        recipientName: input.item.recipientName,
+        recipientEmail: input.item.recipientEmail,
+        achievementName: input.item.achievementName,
+        achievementDescription: input.item.achievementDescription,
+        achievementCriteriaNarrative: input.item.achievementCriteriaNarrative,
+        achievementImageUrl: input.item.achievementImageUrl,
+        expiresAt: input.item.expiresAt,
+        customFields: input.item.customFields,
+        evidence: input.item.evidence,
+      },
+      {
+        templateId: input.templateId ?? null,
+        batchId: input.batchId,
+        isTest: input.isTest,
+        sendRecipientEmail: input.isTest ? false : input.item.sendRecipientEmail,
+        // Quota was already reserved atomically upfront for the full batch!
+        skipQuotaReservation: true,
+      },
+    );
+
+    return {
+      credentialId: issued.id,
+      revision: issued.revision,
+      sendRecipientEmail: issued.sendRecipientEmail ?? false,
+    };
+  }
+
+  async finalizeBatch(input: {
+    batchId: string;
+    processedCount: number;
+    failedCount: number;
+    errors: IssuanceBatchErrorItem[];
+  }): Promise<{ status: BatchStatusValue }> {
+    const status: BatchStatusValue =
+      input.failedCount === 0
+        ? "COMPLETED"
+        : input.processedCount === 0
+          ? "FAILED"
+          : "PARTIAL_FAILURE";
+
+    await this.batchRepository.updateProgress(input.batchId, {
+      status,
+      processedCount: input.processedCount,
+      failedCount: input.failedCount,
+      errorsJson:
+        input.errors.length > 0
+          ? (input.errors.slice(0, 100) as unknown as Prisma.InputJsonValue)
+          : Prisma.JsonNull,
+    });
+
+    return { status };
+  }
+
+  async sendCredentialEmail(input: {
+    organizationId: string;
+    workspaceId: string;
+    credentialId: string;
+  }): Promise<{ sent: boolean; messageId?: string }> {
+    const [org, credential] = await Promise.all([
+      this.organizationRepository.findActiveById(input.organizationId),
+      this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+        input.organizationId,
+        input.workspaceId,
+        input.credentialId,
+      ),
+    ]);
+
+    if (!org || !credential) {
+      return { sent: false };
+    }
+
+    if (credential.isTest || !credential.sendRecipientEmail) {
+      return { sent: false };
+    }
+
+    const baseOrigin = this.didService.getConfiguredBaseOrigin();
+    const verifyUrl = `${baseOrigin}/verify?id=${encodeURIComponent(credential.id)}`;
+
+    const result = await this.emailService.send({
+      to: credential.recipientEmail,
+      subject: `You earned "${credential.achievementName}" from ${org.name}`,
+      text: `Hello ${credential.recipientName},\n\n${org.name} has issued you the digital credential "${credential.achievementName}".\n\nVerify and view your credential: ${verifyUrl}`,
+      html: `<p>Hello ${credential.recipientName},</p><p><strong>${org.name}</strong> has issued you the digital credential <strong>${credential.achievementName}</strong>.</p><p><a href="${verifyUrl}">Verify your credential</a></p>`,
+    });
+
+    return { sent: true, messageId: result.messageId };
+  }
+}

@@ -26,11 +26,20 @@ export class PlanGateGuard implements CanActivate {
       return true;
     }
 
+    const req = context.switchToHttp().getRequest<AuthenticatedRequest>();
+    // Completed idempotency replays bypass quota checks (F008 §4.3 / AC-2)
+    if (req.idempotencyReplay) {
+      return true;
+    }
+
+    if (metadata.skipWhen && metadata.skipWhen(req)) {
+      return true;
+    }
+
     if (!this.billingService.isBillingEnabled()) {
       return true;
     }
 
-    const req = context.switchToHttp().getRequest<AuthenticatedRequest>();
     const requestedDelta = metadata.countSelector ? metadata.countSelector(req) : 1;
 
     if (!Number.isInteger(requestedDelta) || requestedDelta < 1) {

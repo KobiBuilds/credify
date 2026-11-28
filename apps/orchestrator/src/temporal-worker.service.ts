@@ -204,6 +204,14 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
         ...workflowOptions,
         activities: {
           probeMainQueue: this.mainActivities.probeMainQueue.bind(this.mainActivities),
+          markBatchProcessingV1: this.mainActivities.markBatchProcessingV1.bind(
+            this.mainActivities,
+          ),
+          loadBatchSliceV1: this.mainActivities.loadBatchSliceV1.bind(this.mainActivities),
+          signSingleBatchItemV1: this.mainActivities.signSingleBatchItemV1.bind(
+            this.mainActivities,
+          ),
+          finalizeBatchV1: this.mainActivities.finalizeBatchV1.bind(this.mainActivities),
         },
         maxConcurrentWorkflowTaskExecutions: 20,
         maxConcurrentActivityTaskExecutions: mainMaxConcurrent,
@@ -226,6 +234,9 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
         taskQueue: TEMPORAL_TASK_QUEUES.EMAIL,
         activities: {
           probeEmailQueue: this.emailActivities.probeEmailQueue.bind(this.emailActivities),
+          sendCredentialEmailV1: this.emailActivities.sendCredentialEmailV1.bind(
+            this.emailActivities,
+          ),
         },
         maxConcurrentActivityTaskExecutions: emailMaxConcurrent,
         maxTaskQueueActivitiesPerSecond: emailRps,
@@ -236,6 +247,12 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
         taskQueue: TEMPORAL_TASK_QUEUES.WEBHOOKS,
         activities: {
           probeWebhooksQueue: this.webhookActivities.probeWebhooksQueue.bind(
+            this.webhookActivities,
+          ),
+          enqueueWebhookDeliveriesV1: this.webhookActivities.enqueueWebhookDeliveriesV1.bind(
+            this.webhookActivities,
+          ),
+          deliverWebhookAttemptV1: this.webhookActivities.deliverWebhookAttemptV1.bind(
             this.webhookActivities,
           ),
         },

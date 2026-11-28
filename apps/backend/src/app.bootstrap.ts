@@ -1,5 +1,6 @@
 import { type INestApplication, ValidationPipe } from "@nestjs/common";
 import cookieParser from "cookie-parser";
+import { buildV1OpenApiDocument } from "./openapi/v1-openapi.builder.js";
 
 export const BACKEND_GLOBAL_PREFIX_EXCLUDES: string[] = [
   "/.well-known/{*path}",
@@ -36,4 +37,6 @@ export function configureBackendApp(app: INestApplication): void {
       forbidNonWhitelisted: true,
     }),
   );
+
+  buildV1OpenApiDocument(app);
 }

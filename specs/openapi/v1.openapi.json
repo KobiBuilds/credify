@@ -1,0 +1,648 @@
+{
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/batches/{id}": {
+      "get": {
+        "operationId": "V1BatchesController_getById",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Inspect asynchronous batch issuance progress and failure summary",
+        "tags": [
+          "Batches"
+        ]
+      }
+    },
+    "/api/v1/credentials": {
+      "get": {
+        "operationId": "V1CredentialsController_list",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "isTest",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List issued credentials in the workspace",
+        "tags": [
+          "Credentials"
+        ]
+      },
+      "post": {
+        "operationId": "V1CredentialsController_issue",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "24-hour idempotency key (1–128 URL-safe chars).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueV1CredentialDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Issue a signed OBv3 credential (or preflight with ?dry_run=true)",
+        "tags": [
+          "Credentials"
+        ]
+      }
+    },
+    "/api/v1/credentials/batch": {
+      "post": {
+        "operationId": "V1CredentialsController_issueBatch",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "24-hour idempotency key (1–128 URL-safe chars).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchIssueCredentialsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Enqueue an asynchronous batch of 1–500 credentials with upfront atomic quota check",
+        "tags": [
+          "Credentials"
+        ]
+      }
+    },
+    "/api/v1/credentials/{id}": {
+      "get": {
+        "operationId": "V1CredentialsController_getById",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Fetch a single issued credential by ID",
+        "tags": [
+          "Credentials"
+        ]
+      },
+      "patch": {
+        "operationId": "V1CredentialsController_patch",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchCredentialDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Live-patch an active credential and trigger async re-rendering",
+        "tags": [
+          "Credentials"
+        ]
+      }
+    },
+    "/api/v1/credentials/{id}/revoke": {
+      "post": {
+        "operationId": "V1CredentialsController_revoke",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "24-hour idempotency key (1–128 URL-safe chars).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeCredentialDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Revoke a credential via W3C Bitstring Status List and emit credential.revoked webhook",
+        "tags": [
+          "Credentials"
+        ]
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "operationId": "V1OpenApiController_getSpec",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Retrieve the OpenAPI 3.1 specification for /api/v1/*",
+        "tags": [
+          "Meta"
+        ]
+      }
+    },
+    "/api/v1/templates": {
+      "get": {
+        "operationId": "V1TemplatesController_list",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List active credential templates in the workspace",
+        "tags": [
+          "Templates"
+        ]
+      }
+    },
+    "/api/v1/webhooks": {
+      "get": {
+        "operationId": "V1WebhooksController_list",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List workspace webhook endpoints",
+        "tags": [
+          "Webhooks"
+        ]
+      },
+      "post": {
+        "operationId": "V1WebhooksController_create",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWebhookEndpointDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create an SSRF-validated webhook endpoint (returns secret once)",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    },
+    "/api/v1/webhooks/deliveries/{deliveryId}/replay": {
+      "post": {
+        "operationId": "V1WebhooksController_replayDelivery",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deliveryId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Replay a historical webhook delivery preserving original eventId",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    },
+    "/api/v1/webhooks/{id}": {
+      "patch": {
+        "operationId": "V1WebhooksController_update",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWebhookEndpointDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Update webhook endpoint URL, subscribed events, or active state",
+        "tags": [
+          "Webhooks"
+        ]
+      },
+      "delete": {
+        "operationId": "V1WebhooksController_remove",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Soft-delete a webhook endpoint",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    },
+    "/api/v1/webhooks/{id}/deliveries": {
+      "get": {
+        "operationId": "V1WebhooksController_listDeliveries",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List paginated delivery attempts for a webhook endpoint",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "Credify B2B Issuance API",
+    "description": "Open-source Open Badges 3.0 & W3C Verifiable Credentials B2B Issuance, Batch, Templates, and Webhooks API.",
+    "version": "2026-11-01",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [
+    {
+      "url": "/api",
+      "description": "Credify API Server"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "scheme": "bearer",
+        "bearerFormat": "cred_live_* / cred_test_* or JWT",
+        "type": "http",
+        "description": "Workspace-scoped API key (`cred_live_*` / `cred_test_*`) or user JWT."
+      }
+    },
+    "schemas": {
+      "BatchIssueCredentialsDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CreateWebhookEndpointDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "IssueV1CredentialDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "PatchCredentialDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "RevokeCredentialDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "UpdateWebhookEndpointDto": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  }
+}

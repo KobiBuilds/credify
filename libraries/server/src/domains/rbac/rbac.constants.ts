@@ -20,7 +20,11 @@ export type Permission =
   | "workspace:credentials:write"
   | "workspace:credentials:revoke"
   | "workspace:templates:read"
-  | "workspace:templates:manage";
+  | "workspace:templates:manage"
+  | "workspace:api-keys:read"
+  | "workspace:api-keys:manage"
+  | "workspace:webhooks:read"
+  | "workspace:webhooks:manage";
 
 export interface SystemRoleDefinition {
   key: SystemRoleKey;
@@ -63,6 +67,10 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "workspace:credentials:revoke",
       "workspace:templates:read",
       "workspace:templates:manage",
+      "workspace:api-keys:read",
+      "workspace:api-keys:manage",
+      "workspace:webhooks:read",
+      "workspace:webhooks:manage",
     ],
     isSystem: true,
   },
@@ -91,6 +99,10 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "workspace:credentials:revoke",
       "workspace:templates:read",
       "workspace:templates:manage",
+      "workspace:api-keys:read",
+      "workspace:api-keys:manage",
+      "workspace:webhooks:read",
+      "workspace:webhooks:manage",
     ],
     isSystem: true,
   },
@@ -108,6 +120,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "workspace:credentials:revoke",
       "workspace:templates:read",
       "workspace:templates:manage",
+      "workspace:api-keys:read",
+      "workspace:webhooks:read",
     ],
     isSystem: true,
   },

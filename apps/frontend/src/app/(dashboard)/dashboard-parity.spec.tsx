@@ -25,8 +25,6 @@ import BillingPage from "./billing/page";
 import TeamPage from "./team/page";
 import BatchStudioPage from "./batch/page";
 import DomainsPage from "./domains/page";
-import WebhooksPage from "./webhooks/page";
-import ApiKeysPage from "./api-keys/page";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -199,14 +197,11 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
       <div>
         <BatchStudioPage />
         <DomainsPage />
-        <WebhooksPage />
-        <ApiKeysPage />
       </div>,
     );
 
     expect(container!.textContent).toContain("Milestone 2 · F010");
     expect(container!.textContent).toContain("Milestone 2 · F009");
-    expect(container!.textContent).toContain("Milestone 1 · F008");
     expect(container!.querySelectorAll("table")).toHaveLength(0);
   });
 });

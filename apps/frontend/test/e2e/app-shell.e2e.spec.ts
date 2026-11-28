@@ -50,7 +50,9 @@ test.describe("F004 Frontend App Shell Browser E2E", () => {
     // Verify live /templates surface and honest Milestone 2 EmptyState on /domains
     await page.getByRole("link", { name: "Templates" }).click();
     await expect(page).toHaveURL(/\/templates$/);
-    await expect(page.getByRole("heading", { name: "Credential Templates" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Credential Templates", exact: true }),
+    ).toBeVisible();
     await page.getByRole("link", { name: "Domains" }).click();
     await expect(page).toHaveURL(/\/domains$/);
     await expect(page.getByText("Milestone 2 · F009")).toBeVisible();

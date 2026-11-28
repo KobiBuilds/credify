@@ -15,6 +15,13 @@ import { PublicCredentialsController } from "./api/credentials/public-credential
 import { VerifyController } from "./api/verify/verify.controller.js";
 import { CredentialsController } from "./api/credentials/credentials.controller.js";
 import { TemplatesController } from "./api/templates/templates.controller.js";
+import { ApiKeysController } from "./api/api-keys/api-keys.controller.js";
+import { WebhooksController } from "./api/webhooks/webhooks.controller.js";
+import { V1CredentialsController } from "./api/v1/v1-credentials.controller.js";
+import { V1BatchesController } from "./api/v1/v1-batches.controller.js";
+import { V1TemplatesController } from "./api/v1/v1-templates.controller.js";
+import { V1WebhooksController } from "./api/v1/v1-webhooks.controller.js";
+import { V1OpenApiController } from "./api/v1/v1-openapi.controller.js";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "./common/guards/org-context.guard.js";
 import { OrgRolesGuard } from "./common/guards/org-roles.guard.js";
@@ -22,6 +29,11 @@ import { WorkspaceContextGuard } from "./common/guards/workspace-context.guard.j
 import { WorkspaceRolesGuard } from "./common/guards/workspace-roles.guard.js";
 import { AuthRateLimitGuard } from "./common/guards/auth-rate-limit.guard.js";
 import { PlanGateGuard } from "./common/guards/plan-gate.guard.js";
+import { CombinedAuthGuard } from "./common/guards/combined-auth.guard.js";
+import { ScopesGuard } from "./common/guards/scopes.guard.js";
+import { IdempotencyGuard } from "./common/guards/idempotency.guard.js";
+import { IdempotencyInterceptor } from "./common/interceptors/idempotency.interceptor.js";
+import { CredifyVersionInterceptor } from "./common/interceptors/credify-version.interceptor.js";
 
 @Module({
   imports: [ConfigModule.forRoot({ isGlobal: true }), ServerModule],
@@ -40,6 +52,13 @@ import { PlanGateGuard } from "./common/guards/plan-gate.guard.js";
     VerifyController,
     CredentialsController,
     TemplatesController,
+    ApiKeysController,
+    WebhooksController,
+    V1CredentialsController,
+    V1BatchesController,
+    V1TemplatesController,
+    V1WebhooksController,
+    V1OpenApiController,
   ],
   providers: [
     JwtAuthGuard,
@@ -49,6 +68,11 @@ import { PlanGateGuard } from "./common/guards/plan-gate.guard.js";
     WorkspaceRolesGuard,
     AuthRateLimitGuard,
     PlanGateGuard,
+    CombinedAuthGuard,
+    ScopesGuard,
+    IdempotencyGuard,
+    IdempotencyInterceptor,
+    CredifyVersionInterceptor,
   ],
 })
 export class AppModule {}

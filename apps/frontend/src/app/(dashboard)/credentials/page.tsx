@@ -12,14 +12,17 @@ import {
   EmptyState,
   Input,
   Select,
-  createCredential,
+  dryRunV1Credential,
+  issueV1Credential,
   patchCredential,
   revokeCredential,
   useCredentials,
+  useTemplates,
   useToast,
   useVariables,
   type CredentialStatusKey,
   type DataTableColumn,
+  type DryRunCredentialResponseDto,
   type IssuedCredentialDto,
 } from "@credify/react-shared";
 import { useTenant } from "../../../context/tenant-context";
@@ -45,23 +48,32 @@ export default function CredentialsPage() {
 
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<CredentialStatusKey | "">("");
+  const [modeFilter, setModeFilter] = useState<"all" | "live" | "test">("all");
   const [searchQuery, setSearchQuery] = useState("");
 
   const { data, isLoading, error, mutate } = useCredentials(activeOrg.id, activeWorkspace.id, {
     page,
     limit: 20,
     status: statusFilter,
+    isTest: modeFilter,
     q: searchQuery,
   });
 
+  const templatesQuery = useTemplates(activeOrg.id, activeWorkspace.id, canWrite);
+  const templates = templatesQuery.data?.items ?? [];
+
   // Issue dialog
   const [issueOpen, setIssueOpen] = useState(false);
+  const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [recipientName, setRecipientName] = useState("");
   const [recipientEmail, setRecipientEmail] = useState("");
   const [achievementName, setAchievementName] = useState("");
   const [achievementDescription, setAchievementDescription] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
+  const [isTestMode, setIsTestMode] = useState(false);
   const [issuing, setIssuing] = useState(false);
+  const [dryRunning, setDryRunning] = useState(false);
+  const [dryRunResult, setDryRunResult] = useState<DryRunCredentialResponseDto | null>(null);
 
   // Inspect dialog
   const [inspectTarget, setInspectTarget] = useState<IssuedCredentialDto | null>(null);
@@ -87,30 +99,92 @@ export default function CredentialsPage() {
     setEditAchievementDescription(row.achievementDescription);
   }
 
+  function handleTemplateChange(templateId: string) {
+    setSelectedTemplateId(templateId);
+    const tpl = templates.find((t) => t.id === templateId);
+    if (tpl) {
+      if (!achievementName.trim()) setAchievementName(tpl.defaultAchievementName);
+      if (!achievementDescription.trim())
+        setAchievementDescription(tpl.defaultAchievementDescription);
+    }
+  }
+
+  async function handleDryRun() {
+    setDryRunning(true);
+    setDryRunResult(null);
+    try {
+      const res = await dryRunV1Credential(
+        activeOrg.id,
+        activeWorkspace.id,
+        {
+          ...(selectedTemplateId ? { templateId: selectedTemplateId } : {}),
+          recipientName: recipientName.trim(),
+          recipientEmail: recipientEmail.trim(),
+          ...(achievementName.trim() ? { achievementName: achievementName.trim() } : {}),
+          ...(achievementDescription.trim()
+            ? { achievementDescription: achievementDescription.trim() }
+            : {}),
+          ...(expiresAt ? { expiresAt: new Date(expiresAt).toISOString() } : {}),
+          isTest: isTestMode,
+        },
+        apiBaseUrl,
+      );
+      setDryRunResult(res);
+      toast({
+        title: "Dry run passed",
+        description:
+          res.warnings.length > 0
+            ? `${res.warnings.length} layout warning(s) detected.`
+            : "Zero layout warnings.",
+        variant: "info",
+      });
+    } catch (err) {
+      toast({
+        title: "Dry run failed",
+        description: err instanceof ApiError ? err.message : "Validation failed.",
+        variant: "error",
+      });
+    } finally {
+      setDryRunning(false);
+    }
+  }
+
   async function handleIssue(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setIssuing(true);
     try {
-      await createCredential(
+      await issueV1Credential(
         activeOrg.id,
         activeWorkspace.id,
         {
+          ...(selectedTemplateId ? { templateId: selectedTemplateId } : {}),
           recipientName: recipientName.trim(),
           recipientEmail: recipientEmail.trim(),
-          achievementName: achievementName.trim(),
-          achievementDescription: achievementDescription.trim(),
+          ...(achievementName.trim() ? { achievementName: achievementName.trim() } : {}),
+          ...(achievementDescription.trim()
+            ? { achievementDescription: achievementDescription.trim() }
+            : {}),
           ...(expiresAt ? { expiresAt: new Date(expiresAt).toISOString() } : {}),
+          isTest: isTestMode,
         },
-        apiBaseUrl,
+        { baseUrl: apiBaseUrl },
       );
       setIssueOpen(false);
+      setSelectedTemplateId("");
       setRecipientName("");
       setRecipientEmail("");
       setAchievementName("");
       setAchievementDescription("");
       setExpiresAt("");
+      setIsTestMode(false);
+      setDryRunResult(null);
       await mutate();
-      toast({ title: "Credential issued and signed with OBv3", variant: "success" });
+      toast({
+        title: isTestMode
+          ? "Sandbox TEST credential issued"
+          : "Credential issued and signed with OBv3",
+        variant: "success",
+      });
     } catch (err) {
       toast({
         title: "Failed to issue credential",
@@ -208,7 +282,10 @@ export default function CredentialsPage() {
       header: "Status",
       cell: (row) => (
         <div className="space-y-1">
-          <Badge variant={statusVariant(row.effectiveStatus)}>{row.effectiveStatus}</Badge>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant={statusVariant(row.effectiveStatus)}>{row.effectiveStatus}</Badge>
+            {row.isTest && <Badge variant="warning">TEST</Badge>}
+          </div>
           {row.revocationReason && <p className="text-xs text-danger">{row.revocationReason}</p>}
         </div>
       ),
@@ -316,6 +393,19 @@ export default function CredentialsPage() {
             { value: "PENDING", label: "Pending" },
           ]}
         />
+        <Select
+          label="Mode"
+          value={modeFilter}
+          onChange={(e) => {
+            setModeFilter(e.target.value as "all" | "live" | "test");
+            setPage(1);
+          }}
+          options={[
+            { value: "all", label: "All credentials" },
+            { value: "live", label: "Live production" },
+            { value: "test", label: "Sandbox Test" },
+          ]}
+        />
       </div>
 
       {error && (
@@ -370,13 +460,31 @@ export default function CredentialsPage() {
       {/* Issue Credential Dialog */}
       <Dialog
         open={issueOpen}
-        onClose={() => setIssueOpen(false)}
+        onClose={() => {
+          setIssueOpen(false);
+          setDryRunResult(null);
+        }}
         title="Issue Open Badges 3.0 Credential"
-        description="Allocates a W3C Bitstring Status List index and signs immediately with your organization's active did:web Ed25519 key."
+        description="Allocates a W3C Bitstring Status List index, signs immediately with your organization's active did:web Ed25519 key, and dispatches async rendering & webhooks."
         footer={
           <>
-            <Button variant="secondary" onClick={() => setIssueOpen(false)}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setIssueOpen(false);
+                setDryRunResult(null);
+              }}
+            >
               Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              loading={dryRunning}
+              disabled={!recipientName.trim() || !recipientEmail.trim()}
+              onClick={handleDryRun}
+            >
+              Dry Run
             </Button>
             <Button type="submit" form="issue-credential-form" loading={issuing}>
               Issue &amp; Sign
@@ -385,6 +493,15 @@ export default function CredentialsPage() {
         }
       >
         <form id="issue-credential-form" onSubmit={handleIssue} className="space-y-3">
+          <Select
+            label="Template (optional)"
+            value={selectedTemplateId}
+            onChange={(e) => handleTemplateChange(e.target.value)}
+            options={[
+              { value: "", label: "Default certificate layout" },
+              ...templates.map((tpl) => ({ value: tpl.id, label: tpl.name })),
+            ]}
+          />
           <Input
             label="Recipient name"
             required
@@ -402,7 +519,7 @@ export default function CredentialsPage() {
           />
           <Input
             label="Achievement name"
-            required
+            required={!selectedTemplateId}
             value={achievementName}
             onChange={(e) => setAchievementName(e.target.value)}
             placeholder="Cloud Security Architect"
@@ -413,7 +530,7 @@ export default function CredentialsPage() {
             </label>
             <textarea
               id="issue-achievement-desc"
-              required
+              required={!selectedTemplateId}
               rows={3}
               value={achievementDescription}
               onChange={(e) => setAchievementDescription(e.target.value)}
@@ -427,6 +544,30 @@ export default function CredentialsPage() {
             value={expiresAt}
             onChange={(e) => setExpiresAt(e.target.value)}
           />
+          <label className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs text-fg">
+            <input
+              type="checkbox"
+              checked={isTestMode}
+              onChange={(e) => setIsTestMode(e.target.checked)}
+            />
+            <span>
+              Sandbox TEST mode (watermarked, zero Cloud quota, suppresses recipient email)
+            </span>
+          </label>
+          {dryRunResult && (
+            <div
+              role="status"
+              data-testid="dry-run-result"
+              className="rounded-xl border border-success/40 bg-success/10 p-3 text-xs text-fg space-y-1"
+            >
+              <p className="font-semibold">Dry Run Valid · Issuer {dryRunResult.issuerDid}</p>
+              <p className="text-muted">
+                {dryRunResult.warnings.length === 0
+                  ? "No AutoShrinkText layout warnings."
+                  : `${dryRunResult.warnings.length} layout warning(s): ${dryRunResult.warnings.map((w) => `${w.binding} (${w.reason})`).join(", ")}`}
+              </p>
+            </div>
+          )}
         </form>
       </Dialog>
 

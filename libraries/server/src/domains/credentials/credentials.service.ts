@@ -102,6 +102,11 @@ export class CredentialsService {
       pngKey: row.pngKey,
       svgKey: row.svgKey,
       ogImageKey: row.ogImageKey,
+      templateId: row.templateId,
+      batchId: row.batchId,
+      isTest: row.isTest,
+      sendRecipientEmail: row.sendRecipientEmail,
+      temporalWorkflowId: row.temporalWorkflowId,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
@@ -134,6 +139,7 @@ export class CredentialsService {
       pngKey: row.pngKey,
       svgKey: row.svgKey,
       ogImageKey: row.ogImageKey,
+      isTest: row.isTest,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
@@ -143,12 +149,21 @@ export class CredentialsService {
     organizationId: string,
     workspaceId: string,
     dto: CreateCredentialDto,
+    options?: {
+      templateId?: string | null;
+      batchId?: string | null;
+      isTest?: boolean;
+      sendRecipientEmail?: boolean;
+      skipQuotaReservation?: boolean;
+    },
   ): Promise<IssuedCredentialDto> {
     const org = await this.organizationRepository.findActiveById(organizationId);
     if (!org) {
       throw new NotFoundException("Organization not found.");
     }
 
+    const isTest = options?.isTest === true;
+    const sendRecipientEmail = options?.sendRecipientEmail ?? !isTest;
     const standardType: CredentialStandardKey = dto.standardType ?? "OBV3";
     const provider = this.credentialStandardManager.getProvider(standardType);
     const credentialId = randomUUID();
@@ -162,7 +177,9 @@ export class CredentialsService {
     const identitySalt = randomBytes(16).toString("hex");
 
     const created = await this.prisma.$transaction(async (tx) => {
-      await this.billingService.reserveCredentialsQuota(tx, organizationId, 1);
+      if (!isTest && !options?.skipQuotaReservation) {
+        await this.billingService.reserveCredentialsQuota(tx, organizationId, 1);
+      }
 
       const slot = await this.statusListService.allocateIndex(tx, organizationId);
       const signingKey = await this.signingKeyService.getActiveSigningMaterial(organizationId, tx);
@@ -228,6 +245,10 @@ export class CredentialsService {
           statusListIndex: slot.statusListIndex,
           issuedAt,
           expiresAt,
+          templateId: options?.templateId ?? null,
+          batchId: options?.batchId ?? null,
+          isTest,
+          sendRecipientEmail,
         },
         tx,
       );
@@ -240,6 +261,7 @@ export class CredentialsService {
     organizationId: string,
     workspaceId: string,
     query: ListCredentialsQueryDto,
+    isTestFilter?: boolean,
   ): Promise<PaginatedCredentialsDto> {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
@@ -251,6 +273,7 @@ export class CredentialsService {
       limit,
       status: query.status,
       q: query.q,
+      isTest: isTestFilter,
     });
 
     return {
@@ -265,11 +288,14 @@ export class CredentialsService {
     organizationId: string,
     workspaceId: string,
     credentialId: string,
+    isTestFilter?: boolean,
   ): Promise<IssuedCredentialDto> {
     const row = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
       organizationId,
       workspaceId,
       credentialId,
+      this.prisma,
+      isTestFilter,
     );
     if (!row) {
       throw new NotFoundException("Credential not found.");
@@ -290,6 +316,7 @@ export class CredentialsService {
     workspaceId: string,
     credentialId: string,
     dto: PatchCredentialDto,
+    isTestFilter?: boolean,
   ): Promise<IssuedCredentialDto> {
     const org = await this.organizationRepository.findActiveById(organizationId);
     if (!org) {
@@ -302,6 +329,7 @@ export class CredentialsService {
         workspaceId,
         credentialId,
         tx,
+        isTestFilter,
       );
       if (!existing) {
         throw new NotFoundException("Credential not found.");
@@ -441,6 +469,7 @@ export class CredentialsService {
     workspaceId: string,
     credentialId: string,
     reason: string,
+    isTestFilter?: boolean,
   ): Promise<IssuedCredentialDto> {
     const trimmedReason = reason.trim();
     if (!trimmedReason) {
@@ -453,6 +482,7 @@ export class CredentialsService {
         workspaceId,
         credentialId,
         tx,
+        isTestFilter,
       );
       if (!existing) {
         throw new NotFoundException("Credential not found.");

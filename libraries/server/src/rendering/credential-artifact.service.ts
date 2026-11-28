@@ -68,12 +68,16 @@ export class CredentialArtifactService {
       throw new NotFoundException(`Credential "${input.credentialId}" not found.`);
     }
 
+    const effectiveTemplateId =
+      input.templateId !== undefined ? input.templateId : credential.templateId;
+    const effectiveIsTest = input.isTest !== undefined ? input.isTest : credential.isTest;
+
     let templateConfig: RenderTemplateConfig | null = null;
-    if (input.templateId) {
+    if (effectiveTemplateId) {
       const template = await this.templateRepository.findActiveByIdInWorkspace(
         input.organizationId,
         input.workspaceId,
-        input.templateId,
+        effectiveTemplateId,
       );
       if (template) {
         templateConfig = {
@@ -104,7 +108,7 @@ export class CredentialArtifactService {
           (credential.customFieldsJson as Record<string, string | number | boolean> | null) ?? null,
       },
       signedPayloadJson: credential.signedPayloadJson as Record<string, unknown>,
-      isTest: input.isTest === true,
+      isTest: effectiveIsTest,
     });
 
     // Non-public keys for downloadable baked artifacts (prevents bypassing 409 REVOKED download gate)

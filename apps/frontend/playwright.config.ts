@@ -26,6 +26,12 @@ const sharedServerEnv: Record<string, string> = {
   EMAIL_PROVIDER: process.env.EMAIL_PROVIDER ?? "console",
   BILLING_ENABLED: process.env.BILLING_ENABLED ?? "false",
   DISABLE_REGISTRATION: process.env.DISABLE_REGISTRATION ?? "false",
+  TEMPORAL_ADDRESS: process.env.TEMPORAL_ADDRESS ?? "127.0.0.1:7233",
+  TEMPORAL_NAMESPACE: process.env.TEMPORAL_NAMESPACE ?? "default",
+  TEMPORAL_TLS: process.env.TEMPORAL_TLS ?? "false",
+  ALLOW_HTTP_DID_WEB: process.env.ALLOW_HTTP_DID_WEB ?? "true",
+  ALLOW_PRIVATE_WEBHOOK_TARGETS: process.env.ALLOW_PRIVATE_WEBHOOK_TARGETS ?? "true",
+  ISSUER_DID_BASE_URL: process.env.ISSUER_DID_BASE_URL ?? "http://localhost:4000",
   MAIN_URL: frontendUrl,
   FRONTEND_URL: frontendUrl,
   API_BASE_URL: apiBaseUrl,
@@ -37,9 +43,9 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: process.env.CI ? 1 : 0,
-  timeout: 45_000,
+  timeout: 60_000,
   expect: {
-    timeout: 10_000,
+    timeout: 15_000,
   },
   use: {
     baseURL: frontendUrl,
@@ -52,6 +58,16 @@ export default defineConfig({
     },
   ],
   webServer: [
+    {
+      command: "node ../orchestrator/dist/main.js",
+      url: "http://127.0.0.1:4100/health",
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+      env: {
+        ...sharedServerEnv,
+        PORT: "4100",
+      },
+    },
     {
       command: "node ../backend/dist/main.js",
       url: `${apiBaseUrl}/health`,

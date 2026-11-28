@@ -1,9 +1,18 @@
 import { Injectable } from "@nestjs/common";
-import { RoleRepository, type QueueProbeReport } from "@credify/server";
+import type { IssuanceBatchErrorItem } from "@credify/helpers";
+import {
+  B2bCredentialsService,
+  RoleRepository,
+  type QueueProbeReport,
+  type StoredBatchItem,
+} from "@credify/server";
 
 @Injectable()
 export class MainQueueActivities {
-  constructor(private readonly roleRepository: RoleRepository) {}
+  constructor(
+    private readonly roleRepository: RoleRepository,
+    private readonly b2bCredentialsService: B2bCredentialsService,
+  ) {}
 
   async probeMainQueue(): Promise<QueueProbeReport> {
     const roles = await this.roleRepository.listSystemRoles();
@@ -14,5 +23,41 @@ export class MainQueueActivities {
       checkedAtIso: new Date().toISOString(),
       systemRoleCount: roles.length,
     };
+  }
+
+  async markBatchProcessingV1(input: { batchId: string }): Promise<{ totalCount: number }> {
+    return this.b2bCredentialsService.markBatchProcessing(input.batchId);
+  }
+
+  async loadBatchSliceV1(input: {
+    itemsStorageKey: string;
+    offset: number;
+    limit: number;
+  }): Promise<StoredBatchItem[]> {
+    return this.b2bCredentialsService.loadBatchSlice(
+      input.itemsStorageKey,
+      input.offset,
+      input.limit,
+    );
+  }
+
+  async signSingleBatchItemV1(input: {
+    organizationId: string;
+    workspaceId: string;
+    batchId: string;
+    templateId?: string | null;
+    isTest: boolean;
+    item: StoredBatchItem;
+  }): Promise<{ credentialId: string; revision: number; sendRecipientEmail: boolean }> {
+    return this.b2bCredentialsService.signSingleBatchItem(input);
+  }
+
+  async finalizeBatchV1(input: {
+    batchId: string;
+    processedCount: number;
+    failedCount: number;
+    errors: IssuanceBatchErrorItem[];
+  }): Promise<{ status: string }> {
+    return this.b2bCredentialsService.finalizeBatch(input);
   }
 }
