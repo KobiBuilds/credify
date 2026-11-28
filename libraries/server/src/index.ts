@@ -315,3 +315,58 @@ export { SigningKeyService } from "./domains/keys/signing-key.service.js";
 export { KEY_FRAGMENT_REGEX, RotateOrgKeyDto } from "./dtos/keys/rotate-org-key.dto.js";
 export { ImportByokKeyDto } from "./dtos/keys/import-byok-key.dto.js";
 export { RevokeOrgKeyDto } from "./dtos/keys/revoke-org-key.dto.js";
+
+// F006 — Bitstring Status List Revocation, Live PATCH & Public Verifier
+export {
+  STATUS_LIST_SELECT,
+  StatusListRepository,
+  type StatusListRecord,
+} from "./database/repositories/status-list.repository.js";
+export {
+  ISSUED_CREDENTIAL_ISSUER_SELECT,
+  ISSUED_CREDENTIAL_PUBLIC_SELECT,
+  IssuedCredentialRepository,
+  type IssuedCredentialInternalSignRecord,
+  type IssuedCredentialIssuerRecord,
+  type IssuedCredentialPublicRecord,
+} from "./database/repositories/issued-credential.repository.js";
+export {
+  CREDENTIAL_ASSET_LIFECYCLE_PORT,
+  type CredentialAssetLifecyclePort,
+} from "./domains/credentials/credential-asset-lifecycle.port.js";
+export {
+  BAKED_CREDENTIAL_EXTRACTOR_PORT,
+  type BakedCredentialExtractorPort,
+} from "./providers/credentials/baked-credential-extractor.port.js";
+export {
+  DEFAULT_BITSTRING_LENGTH,
+  MAX_DECOMPRESSED_BITSTRING_BYTES,
+  createEmptyEncodedBitstring,
+  decodeBitstringToBuffer,
+  encodeBitstringBuffer,
+  getBitstringBit,
+  setBitstringBit,
+} from "./domains/credentials/bitstring.util.js";
+export {
+  StatusListService,
+  type AllocatedStatusListSlot,
+} from "./domains/credentials/status-list.service.js";
+export {
+  CredentialsService,
+  computeEffectiveCredentialStatus,
+} from "./domains/credentials/credentials.service.js";
+export {
+  SsrfSafeHttpClient,
+  isPrivateOrReservedIp,
+  type SsrfSafeFetchOptions,
+  type SsrfSafeHttpResponse,
+} from "./domains/verifier/ssrf-safe-http.client.js";
+export { VerifierService, didWebToDocumentUrl } from "./domains/verifier/verifier.service.js";
+export {
+  CreateCredentialDto,
+  CredentialEvidenceItemDto,
+} from "./dtos/credentials/create-credential.dto.js";
+export { PatchCredentialDto } from "./dtos/credentials/patch-credential.dto.js";
+export { RevokeCredentialDto } from "./dtos/credentials/revoke-credential.dto.js";
+export { ListCredentialsQueryDto } from "./dtos/credentials/list-credentials-query.dto.js";
+export { VerifyCredentialDto } from "./dtos/credentials/verify-credential.dto.js";

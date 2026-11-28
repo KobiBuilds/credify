@@ -40,3 +40,102 @@ export interface OrganizationDidSummaryDto {
   rootDidDocumentUrl: string | null;
   keys: PublicOrganizationKeyDto[];
 }
+
+export type CredentialStatusKey =
+  "PENDING" | "PROCESSING" | "ACTIVE" | "REVOKED" | "EXPIRED" | "FAILED";
+
+export interface CredentialEvidenceItem {
+  id?: string;
+  name?: string;
+  narrative?: string;
+}
+
+export interface IssuedCredentialDto {
+  id: string;
+  organizationId: string;
+  workspaceId: string;
+  standardType: CredentialStandardKey;
+  status: CredentialStatusKey;
+  effectiveStatus: CredentialStatusKey;
+  revision: number;
+  recipientName: string;
+  recipientEmail: string;
+  achievementName: string;
+  achievementDescription: string;
+  achievementCriteriaNarrative: string | null;
+  achievementImageUrl: string | null;
+  evidence: CredentialEvidenceItem[] | null;
+  customFields: Record<string, string | number | boolean> | null;
+  signedPayloadJson: Record<string, unknown>;
+  proofSummaryJson: Record<string, unknown>;
+  publicCredentialUrl: string;
+  issuedAt: string;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  revocationReason: string | null;
+  pdfKey: string | null;
+  pngKey: string | null;
+  svgKey: string | null;
+  ogImageKey: string | null;
+  templateId?: string | null;
+  batchId?: string | null;
+  isTest?: boolean;
+  sendRecipientEmail?: boolean;
+  temporalWorkflowId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaginatedCredentialsDto {
+  items: IssuedCredentialDto[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export interface PublicCredentialResponseDto {
+  id: string;
+  organizationId: string;
+  workspaceId: string;
+  standardType: CredentialStandardKey;
+  status: CredentialStatusKey;
+  effectiveStatus: CredentialStatusKey;
+  revision: number;
+  recipientName: string;
+  achievementName: string;
+  achievementDescription: string;
+  achievementCriteriaNarrative: string | null;
+  achievementImageUrl: string | null;
+  evidence: CredentialEvidenceItem[] | null;
+  signedPayloadJson: Record<string, unknown>;
+  proofSummaryJson: Record<string, unknown>;
+  publicCredentialUrl: string;
+  issuedAt: string;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  revocationReason: string | null;
+  pdfKey: string | null;
+  pngKey: string | null;
+  svgKey: string | null;
+  ogImageKey: string | null;
+  isTest?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type VerificationStatusKey =
+  "VALID" | "REVOKED" | "EXPIRED" | "INVALID_SIGNATURE" | "UNTRUSTED_ISSUER" | "MALFORMED";
+
+export interface VerificationResultDto {
+  valid: boolean;
+  status: VerificationStatusKey;
+  standardType: string | null;
+  issuerDid: string | null;
+  subjectName: string | null;
+  achievementName: string | null;
+  issuedAt: string | null;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  revocationReason: string | null;
+  checks: Array<{ name: string; passed: boolean; detail: string }>;
+}

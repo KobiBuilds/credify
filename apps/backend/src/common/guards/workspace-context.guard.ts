@@ -35,6 +35,7 @@ export class WorkspaceContextGuard implements CanActivate {
       workspaceId,
       req.user.id,
       req.orgContext.role.key,
+      req.orgContext.permissions,
     );
     return true;
   }

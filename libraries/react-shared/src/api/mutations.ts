@@ -325,3 +325,101 @@ export function revokeOrgSigningKey(
     baseUrl,
   });
 }
+
+export function createCredential(
+  orgId: string,
+  workspaceId: string,
+  input: {
+    standardType?: "OBV3";
+    recipientName: string;
+    recipientEmail: string;
+    achievementName: string;
+    achievementDescription: string;
+    achievementCriteriaNarrative?: string;
+    achievementImageUrl?: string;
+    expiresAt?: string;
+    customFields?: Record<string, string | number | boolean>;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").IssuedCredentialDto> {
+  return apiFetch<import("./types.js").IssuedCredentialDto>("/credentials", {
+    method: "POST",
+    orgId,
+    workspaceId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function patchCredential(
+  orgId: string,
+  workspaceId: string,
+  credentialId: string,
+  input: {
+    recipientName?: string;
+    recipientEmail?: string;
+    achievementName?: string;
+    achievementDescription?: string;
+    achievementCriteriaNarrative?: string | null;
+    achievementImageUrl?: string | null;
+    expiresAt?: string | null;
+    customFields?: Record<string, string | number | boolean> | null;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").IssuedCredentialDto> {
+  return apiFetch<import("./types.js").IssuedCredentialDto>(
+    `/credentials/${encodeURIComponent(credentialId)}`,
+    {
+      method: "PATCH",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function revokeCredential(
+  orgId: string,
+  workspaceId: string,
+  credentialId: string,
+  input: { reason: string },
+  baseUrl?: string,
+): Promise<import("./types.js").IssuedCredentialDto> {
+  return apiFetch<import("./types.js").IssuedCredentialDto>(
+    `/credentials/${encodeURIComponent(credentialId)}/revoke`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function fetchPublicCredential(
+  credentialId: string,
+  baseUrl?: string,
+): Promise<{ credential: import("./types.js").PublicCredentialResponseDto }> {
+  return apiFetch<{ credential: import("./types.js").PublicCredentialResponseDto }>(
+    `/public/credentials/${encodeURIComponent(credentialId)}`,
+    {
+      method: "GET",
+      skipAuthRefresh: true,
+      baseUrl,
+    },
+  );
+}
+
+export function verifyCredentialJson(
+  credential: Record<string, unknown>,
+  baseUrl?: string,
+): Promise<import("./types.js").VerificationResultDto> {
+  return apiFetch<import("./types.js").VerificationResultDto>("/verify", {
+    method: "POST",
+    body: { credential },
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}

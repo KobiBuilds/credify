@@ -4,6 +4,7 @@ import cookieParser from "cookie-parser";
 export const BACKEND_GLOBAL_PREFIX_EXCLUDES: string[] = [
   "/.well-known/{*path}",
   "/orgs/:slug/did.json",
+  "/orgs/:slug/status-lists/:listId",
 ];
 
 export function configureBackendApp(app: INestApplication): void {

@@ -12,6 +12,8 @@ import { WorkspaceRepository } from "./database/repositories/workspace.repositor
 import { WorkspaceMemberRepository } from "./database/repositories/workspace-member.repository.js";
 import { BillingWebhookEventRepository } from "./database/repositories/billing-webhook-event.repository.js";
 import { OrganizationKeyRepository } from "./database/repositories/organization-key.repository.js";
+import { StatusListRepository } from "./database/repositories/status-list.repository.js";
+import { IssuedCredentialRepository } from "./database/repositories/issued-credential.repository.js";
 import { LocalScryptProvider } from "./providers/auth/local-scrypt.provider.js";
 import { GoogleOidcProvider } from "./providers/auth/google-oidc.provider.js";
 import { GitHubOAuthProvider } from "./providers/auth/github-oauth.provider.js";
@@ -46,7 +48,12 @@ import { OrganizationsService } from "./domains/organizations/organizations.serv
 import { WorkspacesService } from "./domains/workspaces/workspaces.service.js";
 import { AuthService } from "./domains/auth/auth.service.js";
 import { DidService } from "./domains/keys/did.service.js";
+import { KEY_LIFECYCLE_PORT } from "./domains/keys/key-lifecycle.port.js";
 import { SigningKeyService } from "./domains/keys/signing-key.service.js";
+import { StatusListService } from "./domains/credentials/status-list.service.js";
+import { CredentialsService } from "./domains/credentials/credentials.service.js";
+import { SsrfSafeHttpClient } from "./domains/verifier/ssrf-safe-http.client.js";
+import { VerifierService } from "./domains/verifier/verifier.service.js";
 import { TemporalClientModule } from "./temporal/temporal-client.module.js";
 
 const REPOSITORIES = [
@@ -62,6 +69,8 @@ const REPOSITORIES = [
   WorkspaceMemberRepository,
   BillingWebhookEventRepository,
   OrganizationKeyRepository,
+  StatusListRepository,
+  IssuedCredentialRepository,
 ];
 
 const PROVIDERS = [
@@ -93,6 +102,7 @@ const PROVIDERS = [
   BillingProviderManager,
   OpenBadgesV3Provider,
   CredentialStandardManager,
+  SsrfSafeHttpClient,
 ];
 
 const SERVICES = [
@@ -106,6 +116,13 @@ const SERVICES = [
   AuthService,
   DidService,
   SigningKeyService,
+  StatusListService,
+  {
+    provide: KEY_LIFECYCLE_PORT,
+    useExisting: StatusListService,
+  },
+  CredentialsService,
+  VerifierService,
 ];
 
 @Global()
