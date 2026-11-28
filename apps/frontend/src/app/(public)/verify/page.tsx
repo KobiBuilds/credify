@@ -1,14 +1,15 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState, type ChangeEvent, type DragEvent } from "react";
 import { useSearchParams } from "next/navigation";
-import { CheckCircle2, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
+import { CheckCircle2, FileUp, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
 import {
   ApiError,
   Badge,
   Button,
   fetchPublicCredential,
   useVariables,
+  verifyCredentialFile,
   verifyCredentialJson,
   type VerificationResultDto,
 } from "@credify/react-shared";
@@ -27,6 +28,8 @@ function VerifyPageContent() {
   const prefillId = searchParams.get("id");
 
   const [jsonInput, setJsonInput] = useState("");
+  const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [result, setResult] = useState<VerificationResultDto | null>(null);
@@ -92,6 +95,37 @@ function VerifyPageContent() {
     }
   }
 
+  async function handleVerifyUploadedFile(file: File) {
+    setSelectedFileName(file.name);
+    setErrorMessage(null);
+    setResult(null);
+    setLoading(true);
+    try {
+      const verification = await verifyCredentialFile(file, apiBaseUrl);
+      setResult(verification);
+    } catch (err) {
+      setErrorMessage(err instanceof ApiError ? err.message : "Baked file verification failed.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (file) {
+      void handleVerifyUploadedFile(file);
+    }
+  }
+
+  function handleDrop(event: DragEvent<HTMLLabelElement>) {
+    event.preventDefault();
+    setIsDragging(false);
+    const file = event.dataTransfer.files?.[0];
+    if (file) {
+      void handleVerifyUploadedFile(file);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div>
@@ -99,15 +133,52 @@ function VerifyPageContent() {
           Verify Open Badges 3.0 Credential
         </h1>
         <p className="mt-1 text-sm text-muted">
-          Inspect cryptographic DataIntegrityProof signatures, did:web keys, W3C Bitstring Status
-          List revocation state, and expiration windows.
+          Upload a baked PNG, SVG, or PDF credential or paste JSON-LD to inspect cryptographic
+          DataIntegrityProof signatures, did:web keys, W3C Bitstring Status List revocation state,
+          and expiration windows.
         </p>
       </div>
 
-      <section className="rounded-2xl border border-border bg-surface p-6 space-y-4">
+      <section className="rounded-2xl border border-border bg-surface p-6 space-y-5">
         <div className="space-y-1.5">
+          <span className="block text-sm font-medium text-fg">
+            Upload Baked Credential File (PNG, SVG, or PDF)
+          </span>
+          <label
+            htmlFor="verify-baked-file-input"
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={handleDrop}
+            className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-6 text-center transition-colors ${
+              isDragging ? "border-brand bg-brand/5" : "border-border bg-bg hover:border-brand/60"
+            }`}
+          >
+            <FileUp className="h-6 w-6 text-muted" aria-hidden="true" />
+            <div className="text-sm font-medium text-fg">
+              {selectedFileName
+                ? `Selected: ${selectedFileName}`
+                : "Drag and drop a baked PNG, SVG, or PDF file, or click to browse"}
+            </div>
+            <p className="text-xs text-muted">
+              Extracts embedded Open Badges 3.0 JSON-LD automatically (max 10 MB)
+            </p>
+            <input
+              id="verify-baked-file-input"
+              data-testid="verify-file-input"
+              type="file"
+              accept=".png,.svg,.pdf,image/png,image/svg+xml,application/pdf"
+              className="sr-only"
+              onChange={handleFileChange}
+            />
+          </label>
+        </div>
+
+        <div className="border-t border-border pt-4 space-y-1.5">
           <label htmlFor="verify-json-textarea" className="block text-sm font-medium text-fg">
-            Signed Credential JSON-LD
+            Or Paste Signed Credential JSON-LD
           </label>
           <textarea
             id="verify-json-textarea"
@@ -124,6 +195,7 @@ function VerifyPageContent() {
             variant="secondary"
             onClick={() => {
               setJsonInput("");
+              setSelectedFileName(null);
               setResult(null);
               setErrorMessage(null);
             }}

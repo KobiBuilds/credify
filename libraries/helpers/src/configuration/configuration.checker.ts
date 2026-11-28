@@ -235,6 +235,17 @@ export class ConfigurationChecker {
     }
 
     this.checkEnum("ALLOW_HTTP_DID_WEB", VALID_BOOLEAN_STRINGS, false);
+
+    const fontsDir = this.env["FONTS_DIRECTORY"];
+    if (typeof fontsDir === "string" && fontsDir.length > 0) {
+      if (fontsDir.trim().length === 0 || fontsDir.includes("\0")) {
+        this.addIssue(
+          "FONTS_DIRECTORY",
+          "error",
+          "FONTS_DIRECTORY must be a non-empty path without null bytes.",
+        );
+      }
+    }
   }
 
   private checkProviderRequirements(): void {

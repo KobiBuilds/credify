@@ -60,7 +60,8 @@
         "TEMPORAL_WEBHOOKS_MAX_CONCURRENT",
         "ISSUER_DID_BASE_URL",
         "DEFAULT_ISSUER_ORG_SLUG",
-        "ALLOW_HTTP_DID_WEB"
+        "ALLOW_HTTP_DID_WEB",
+        "FONTS_DIRECTORY"
       ]
     },
     "dev": {

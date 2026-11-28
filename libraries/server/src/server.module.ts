@@ -14,6 +14,7 @@ import { BillingWebhookEventRepository } from "./database/repositories/billing-w
 import { OrganizationKeyRepository } from "./database/repositories/organization-key.repository.js";
 import { StatusListRepository } from "./database/repositories/status-list.repository.js";
 import { IssuedCredentialRepository } from "./database/repositories/issued-credential.repository.js";
+import { CredentialTemplateRepository } from "./database/repositories/credential-template.repository.js";
 import { LocalScryptProvider } from "./providers/auth/local-scrypt.provider.js";
 import { GoogleOidcProvider } from "./providers/auth/google-oidc.provider.js";
 import { GitHubOAuthProvider } from "./providers/auth/github-oauth.provider.js";
@@ -37,6 +38,7 @@ import { EmailService } from "./providers/mail/email.service.js";
 import { UnlimitedSelfHostProvider } from "./providers/billing/unlimited-selfhost.provider.js";
 import { StripeMeteredProvider } from "./providers/billing/stripe-metered.provider.js";
 import { BillingProviderManager } from "./providers/billing/billing-provider.manager.js";
+import { BAKED_CREDENTIAL_EXTRACTOR_PORT } from "./providers/credentials/baked-credential-extractor.port.js";
 import { OpenBadgesV3Provider } from "./providers/credentials/open-badges-v3.provider.js";
 import { CredentialStandardManager } from "./providers/credentials/credential-standard.manager.js";
 import { RolesService } from "./domains/rbac/roles.service.js";
@@ -54,6 +56,12 @@ import { StatusListService } from "./domains/credentials/status-list.service.js"
 import { CredentialsService } from "./domains/credentials/credentials.service.js";
 import { SsrfSafeHttpClient } from "./domains/verifier/ssrf-safe-http.client.js";
 import { VerifierService } from "./domains/verifier/verifier.service.js";
+import { FontRegistryService } from "./rendering/font-registry.service.js";
+import { SvgTemplateImporter } from "./rendering/svg-template-importer.js";
+import { CredentialBakingService } from "./rendering/credential-baking.service.js";
+import { CredentialRenderService } from "./rendering/credential-render.service.js";
+import { CredentialArtifactService } from "./rendering/credential-artifact.service.js";
+import { TemplatesService } from "./domains/templates/templates.service.js";
 import { TemporalClientModule } from "./temporal/temporal-client.module.js";
 
 const REPOSITORIES = [
@@ -71,6 +79,7 @@ const REPOSITORIES = [
   OrganizationKeyRepository,
   StatusListRepository,
   IssuedCredentialRepository,
+  CredentialTemplateRepository,
 ];
 
 const PROVIDERS = [
@@ -103,6 +112,14 @@ const PROVIDERS = [
   OpenBadgesV3Provider,
   CredentialStandardManager,
   SsrfSafeHttpClient,
+  FontRegistryService,
+  SvgTemplateImporter,
+  CredentialBakingService,
+  {
+    provide: BAKED_CREDENTIAL_EXTRACTOR_PORT,
+    useExisting: CredentialBakingService,
+  },
+  CredentialRenderService,
 ];
 
 const SERVICES = [
@@ -123,6 +140,8 @@ const SERVICES = [
   },
   CredentialsService,
   VerifierService,
+  CredentialArtifactService,
+  TemplatesService,
 ];
 
 @Global()

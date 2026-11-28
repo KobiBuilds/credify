@@ -1,0 +1,71 @@
+import {
+  IsArray,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from "class-validator";
+import type { TemplateFormatValue, TemplateOverlayElement } from "@credify/helpers";
+import { ALLOWED_TEMPLATE_FORMATS } from "./create-template.dto.js";
+
+export class UpdateTemplateDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(160)
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  description?: string | null;
+
+  @IsOptional()
+  @IsIn(ALLOWED_TEMPLATE_FORMATS)
+  format?: TemplateFormatValue;
+
+  @IsOptional()
+  @IsInt()
+  @Min(256)
+  @Max(4096)
+  widthPx?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(256)
+  @Max(4096)
+  heightPx?: number;
+
+  @IsOptional()
+  @IsString()
+  backgroundSvg?: string;
+
+  @IsOptional()
+  @IsString()
+  backgroundPngBase64?: string;
+
+  @IsOptional()
+  @IsArray()
+  elements?: TemplateOverlayElement[];
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  defaultAchievementName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(4000)
+  defaultAchievementDescription?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  defaultCriteriaNarrative?: string | null;
+}

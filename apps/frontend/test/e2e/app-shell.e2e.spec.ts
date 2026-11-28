@@ -47,10 +47,13 @@ test.describe("F004 Frontend App Shell Browser E2E", () => {
     const wsSelect = page.getByLabel("Active workspace");
     await expect(wsSelect.locator("option:checked")).toHaveText("Engineering");
 
-    // Verify honest Milestone 1 EmptyState on /templates
+    // Verify live /templates surface and honest Milestone 2 EmptyState on /domains
     await page.getByRole("link", { name: "Templates" }).click();
     await expect(page).toHaveURL(/\/templates$/);
-    await expect(page.getByText("Milestone 1 · F007")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Credential Templates" })).toBeVisible();
+    await page.getByRole("link", { name: "Domains" }).click();
+    await expect(page).toHaveURL(/\/domains$/);
+    await expect(page.getByText("Milestone 2 · F009")).toBeVisible();
 
     // 5. Navigate to /team, invite a colleague, and copy the one-time inviteUrl
     await page.getByRole("link", { name: "Team" }).click();

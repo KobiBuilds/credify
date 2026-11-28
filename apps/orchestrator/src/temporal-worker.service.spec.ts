@@ -61,7 +61,10 @@ describe("TemporalWorkerService", () => {
   let createdWorkers: FakeWorker[];
 
   const mainActs = { probeMainQueue: vi.fn() } as unknown as MainQueueActivities;
-  const renderActs = { probeRenderQueue: vi.fn() } as unknown as RenderQueueActivities;
+  const renderActs = {
+    probeRenderQueue: vi.fn(),
+    renderAndBakeCredentialV1: vi.fn(),
+  } as unknown as RenderQueueActivities;
   const emailActs = { probeEmailQueue: vi.fn() } as unknown as EmailQueueActivities;
   const webhookActs = { probeWebhooksQueue: vi.fn() } as unknown as WebhookQueueActivities;
 

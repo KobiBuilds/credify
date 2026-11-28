@@ -121,18 +121,14 @@ function hasUnsafeSvgMarkup(svgText: string): boolean {
     return true;
   }
 
-  URI_ATTR_REGEX.lastIndex = 0;
-  let attrMatch: RegExpExecArray | null;
-  while ((attrMatch = URI_ATTR_REGEX.exec(svgText)) !== null) {
+  for (const attrMatch of svgText.matchAll(URI_ATTR_REGEX)) {
     const val = attrMatch[1] ?? attrMatch[2] ?? attrMatch[3] ?? "";
     if (isDangerousUri(val)) {
       return true;
     }
   }
 
-  CSS_URL_REGEX.lastIndex = 0;
-  let cssMatch: RegExpExecArray | null;
-  while ((cssMatch = CSS_URL_REGEX.exec(svgText)) !== null) {
+  for (const cssMatch of svgText.matchAll(CSS_URL_REGEX)) {
     const val = cssMatch[1] ?? cssMatch[2] ?? cssMatch[3] ?? "";
     if (isDangerousUri(val)) {
       return true;

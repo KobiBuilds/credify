@@ -14,6 +14,7 @@ import { StatusListsController } from "./api/status-lists/status-lists.controlle
 import { PublicCredentialsController } from "./api/credentials/public-credentials.controller.js";
 import { VerifyController } from "./api/verify/verify.controller.js";
 import { CredentialsController } from "./api/credentials/credentials.controller.js";
+import { TemplatesController } from "./api/templates/templates.controller.js";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "./common/guards/org-context.guard.js";
 import { OrgRolesGuard } from "./common/guards/org-roles.guard.js";
@@ -38,6 +39,7 @@ import { PlanGateGuard } from "./common/guards/plan-gate.guard.js";
     PublicCredentialsController,
     VerifyController,
     CredentialsController,
+    TemplatesController,
   ],
   providers: [
     JwtAuthGuard,

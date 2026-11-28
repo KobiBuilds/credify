@@ -214,6 +214,9 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
         taskQueue: TEMPORAL_TASK_QUEUES.RENDER,
         activities: {
           probeRenderQueue: this.renderActivities.probeRenderQueue.bind(this.renderActivities),
+          renderAndBakeCredentialV1: this.renderActivities.renderAndBakeCredentialV1.bind(
+            this.renderActivities,
+          ),
         },
         maxConcurrentActivityTaskExecutions: renderMaxConcurrent,
       }),

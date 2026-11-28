@@ -18,7 +18,9 @@ export type Permission =
   | "workspace:members:manage"
   | "workspace:credentials:read"
   | "workspace:credentials:write"
-  | "workspace:credentials:revoke";
+  | "workspace:credentials:revoke"
+  | "workspace:templates:read"
+  | "workspace:templates:manage";
 
 export interface SystemRoleDefinition {
   key: SystemRoleKey;
@@ -59,6 +61,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "workspace:credentials:read",
       "workspace:credentials:write",
       "workspace:credentials:revoke",
+      "workspace:templates:read",
+      "workspace:templates:manage",
     ],
     isSystem: true,
   },
@@ -85,6 +89,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "workspace:credentials:read",
       "workspace:credentials:write",
       "workspace:credentials:revoke",
+      "workspace:templates:read",
+      "workspace:templates:manage",
     ],
     isSystem: true,
   },
@@ -100,6 +106,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "workspace:credentials:read",
       "workspace:credentials:write",
       "workspace:credentials:revoke",
+      "workspace:templates:read",
+      "workspace:templates:manage",
     ],
     isSystem: true,
   },
@@ -107,7 +115,12 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
     key: "VIEWER",
     displayName: "Viewer",
     description: "Read-only access to assigned workspaces.",
-    permissions: ["org:read", "workspace:read", "workspace:credentials:read"],
+    permissions: [
+      "org:read",
+      "workspace:read",
+      "workspace:credentials:read",
+      "workspace:templates:read",
+    ],
     isSystem: true,
   },
 };

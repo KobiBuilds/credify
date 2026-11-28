@@ -370,3 +370,38 @@ export { PatchCredentialDto } from "./dtos/credentials/patch-credential.dto.js";
 export { RevokeCredentialDto } from "./dtos/credentials/revoke-credential.dto.js";
 export { ListCredentialsQueryDto } from "./dtos/credentials/list-credentials-query.dto.js";
 export { VerifyCredentialDto } from "./dtos/credentials/verify-credential.dto.js";
+
+// F007 — Deterministic Zero-Chromium Rendering, Templates & Baking
+export {
+  CREDENTIAL_TEMPLATE_SELECT,
+  CredentialTemplateRepository,
+  type CredentialTemplateRecord,
+} from "./database/repositories/credential-template.repository.js";
+export { FontRegistryService, type LoadedSatoriFont } from "./rendering/font-registry.service.js";
+export {
+  SvgTemplateImporter,
+  type ImportedSvgTemplateResult,
+} from "./rendering/svg-template-importer.js";
+export { CredentialBakingService } from "./rendering/credential-baking.service.js";
+export {
+  CredentialRenderService,
+  buildDefaultTemplateConfig,
+  fitTextToBox,
+  resolveTemplateBinding,
+  type CredentialRenderData,
+  type RenderTemplateConfig,
+  type RenderedCredentialArtifacts,
+} from "./rendering/credential-render.service.js";
+export {
+  CredentialArtifactService,
+  type DownloadArtifactFormat,
+  type RenderCredentialInput,
+  type RenderCredentialOutput,
+} from "./rendering/credential-artifact.service.js";
+export { TemplatesService } from "./domains/templates/templates.service.js";
+export {
+  ALLOWED_TEMPLATE_FORMATS,
+  CreateTemplateDto,
+} from "./dtos/templates/create-template.dto.js";
+export { UpdateTemplateDto } from "./dtos/templates/update-template.dto.js";
+export { PreviewTemplateDto } from "./dtos/templates/preview-template.dto.js";

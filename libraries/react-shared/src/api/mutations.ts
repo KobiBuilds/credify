@@ -423,3 +423,112 @@ export function verifyCredentialJson(
     baseUrl,
   });
 }
+
+export function verifyCredentialFile(
+  file: File,
+  baseUrl?: string,
+): Promise<import("./types.js").VerificationResultDto> {
+  const formData = new FormData();
+  formData.append("file", file);
+  return apiFetch<import("./types.js").VerificationResultDto>("/verify/file", {
+    method: "POST",
+    body: formData,
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function createTemplate(
+  orgId: string,
+  workspaceId: string,
+  input: {
+    name: string;
+    description?: string;
+    format?: import("./types.js").TemplateFormatValue;
+    widthPx?: number;
+    heightPx?: number;
+    backgroundSvg?: string;
+    backgroundPngBase64?: string;
+    elements?: import("./types.js").TemplateOverlayElement[];
+    defaultAchievementName: string;
+    defaultAchievementDescription: string;
+    defaultCriteriaNarrative?: string;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").CredentialTemplateDto> {
+  return apiFetch<import("./types.js").CredentialTemplateDto>("/templates", {
+    method: "POST",
+    orgId,
+    workspaceId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function updateTemplate(
+  orgId: string,
+  workspaceId: string,
+  templateId: string,
+  input: {
+    name?: string;
+    description?: string | null;
+    format?: import("./types.js").TemplateFormatValue;
+    widthPx?: number;
+    heightPx?: number;
+    backgroundSvg?: string;
+    backgroundPngBase64?: string;
+    elements?: import("./types.js").TemplateOverlayElement[];
+    defaultAchievementName?: string;
+    defaultAchievementDescription?: string;
+    defaultCriteriaNarrative?: string | null;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").CredentialTemplateDto> {
+  return apiFetch<import("./types.js").CredentialTemplateDto>(
+    `/templates/${encodeURIComponent(templateId)}`,
+    {
+      method: "PATCH",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function deleteTemplate(
+  orgId: string,
+  workspaceId: string,
+  templateId: string,
+  baseUrl?: string,
+): Promise<{ deleted: true }> {
+  return apiFetch<{ deleted: true }>(`/templates/${encodeURIComponent(templateId)}`, {
+    method: "DELETE",
+    orgId,
+    workspaceId,
+    baseUrl,
+  });
+}
+
+export function previewTemplate(
+  orgId: string,
+  workspaceId: string,
+  templateId: string,
+  input: {
+    sampleData?: Record<string, unknown>;
+    format?: "png" | "svg" | "pdf";
+    isTest?: boolean;
+  } = {},
+  baseUrl?: string,
+): Promise<import("./types.js").TemplatePreviewResponseDto> {
+  return apiFetch<import("./types.js").TemplatePreviewResponseDto>(
+    `/templates/${encodeURIComponent(templateId)}/preview`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}

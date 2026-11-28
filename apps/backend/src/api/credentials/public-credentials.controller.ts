@@ -1,10 +1,41 @@
-import { Controller, Get, Headers, Param, Res } from "@nestjs/common";
+import { Controller, Get, Headers, Param, Query, Res } from "@nestjs/common";
 import type { Response } from "express";
-import { CredentialsService } from "@credify/server";
+import {
+  CredentialArtifactService,
+  CredentialsService,
+  type DownloadArtifactFormat,
+} from "@credify/server";
 
 @Controller("public/credentials")
 export class PublicCredentialsController {
-  constructor(private readonly credentialsService: CredentialsService) {}
+  constructor(
+    private readonly credentialsService: CredentialsService,
+    private readonly credentialArtifactService: CredentialArtifactService,
+  ) {}
+
+  @Get(":id/download")
+  async downloadPublicCredential(
+    @Param("id") id: string,
+    @Query("format") format: string | undefined,
+    @Res() res: Response,
+  ): Promise<void> {
+    const resolvedFormat = (format?.trim().toLowerCase() || "pdf") as DownloadArtifactFormat;
+    const artifact = await this.credentialArtifactService.loadPublicDownloadArtifact(
+      id,
+      resolvedFormat,
+    );
+
+    res
+      .status(200)
+      .setHeader("Content-Type", artifact.contentType)
+      .setHeader("Content-Disposition", `attachment; filename="${artifact.fileName}"`)
+      .setHeader("X-Content-Type-Options", "nosniff")
+      .setHeader(
+        "Content-Security-Policy",
+        "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      )
+      .send(artifact.body);
+  }
 
   @Get(":id")
   async getPublicCredential(

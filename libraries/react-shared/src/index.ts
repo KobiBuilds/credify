@@ -42,6 +42,7 @@ export {
   type CredentialEvidenceItem,
   type CredentialStandardKey,
   type CredentialStatusKey,
+  type CredentialTemplateDto,
   type Ed25519PublicJwk,
   type InspectOrgInviteResultDto,
   type IssuedCredentialDto,
@@ -61,8 +62,17 @@ export {
   type PublicCredentialResponseDto,
   type PublicOrganizationKeyDto,
   type PublicUserDto,
+  type RenderWarningDto,
   type RoleDto,
   type SystemRoleKey,
+  type TemplateElementAlign,
+  type TemplateFontFamily,
+  type TemplateFormatValue,
+  type TemplateImageElement,
+  type TemplateOverlayElement,
+  type TemplatePreviewResponseDto,
+  type TemplateQrElement,
+  type TemplateTextElement,
   type UserOrgSummaryDto,
   type VerificationResultDto,
   type VerificationStatusKey,
@@ -79,8 +89,10 @@ export {
   createCredential,
   createOrgInvite,
   createOrganization,
+  createTemplate,
   createWorkspace,
   deleteOrganization,
+  deleteTemplate,
   deleteWorkspace,
   fetchPublicCredential,
   forgotPassword,
@@ -89,6 +101,7 @@ export {
   login,
   logout,
   patchCredential,
+  previewTemplate,
   register,
   removeOrgMember,
   removeWorkspaceMember,
@@ -99,7 +112,9 @@ export {
   rotateOrgSigningKey,
   updateOrgMemberRole,
   updateOrganization,
+  updateTemplate,
   updateWorkspace,
+  verifyCredentialFile,
   verifyCredentialJson,
 } from "./api/mutations.js";
 
@@ -123,6 +138,7 @@ export {
   useCredentials,
   type UseCredentialsParams,
 } from "./hooks/credentials.hooks.js";
+export { useTemplate, useTemplates } from "./hooks/templates.hooks.js";
 
 // Owned Native UI Primitives (Zero Third-Party UI Widget Libraries)
 export {

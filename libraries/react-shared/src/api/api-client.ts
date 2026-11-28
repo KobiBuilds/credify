@@ -145,8 +145,12 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
 
   let serializedBody: BodyInit | undefined;
   if (body !== undefined) {
-    headers.set("Content-Type", "application/json");
-    serializedBody = JSON.stringify(body);
+    if (typeof FormData !== "undefined" && body instanceof FormData) {
+      serializedBody = body;
+    } else {
+      headers.set("Content-Type", "application/json");
+      serializedBody = JSON.stringify(body);
+    }
   }
 
   const response = await fetch(buildUrl(resolvedBaseUrl, path), {

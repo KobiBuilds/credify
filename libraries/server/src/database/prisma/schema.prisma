@@ -150,6 +150,7 @@ model Organization {
   keys                 OrganizationKey[]
   statusLists          StatusList[]
   issuedCredentials    IssuedCredential[]
+  templates            CredentialTemplate[]
 
   @@index([deletedAt])
   @@map("organizations")
@@ -201,10 +202,11 @@ model Workspace {
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
-  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization      Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   members           WorkspaceMember[]
   invites           OrgInvite[]
   issuedCredentials IssuedCredential[]
+  templates         CredentialTemplate[]
 
   @@unique([organizationId, slug])
   @@index([organizationId, deletedAt])
@@ -382,4 +384,41 @@ model IssuedCredential {
   @@index([workspaceId, status, deletedAt])
   @@index([recipientEmail])
   @@map("issued_credentials")
+}
+
+enum TemplateFormat {
+  CERTIFICATE_A4_LANDSCAPE
+  CERTIFICATE_LETTER_LANDSCAPE
+  BADGE_SQUARE
+  CUSTOM_SVG
+  CUSTOM_PNG
+
+  @@map("template_format")
+}
+
+model CredentialTemplate {
+  id                            String         @id @default(uuid())
+  organizationId                String         @map("organization_id")
+  workspaceId                   String         @map("workspace_id")
+  name                          String
+  description                   String?
+  format                        TemplateFormat @default(CERTIFICATE_A4_LANDSCAPE)
+  widthPx                       Int            @map("width_px")
+  heightPx                      Int            @map("height_px")
+  backgroundStorageKey          String?        @map("background_storage_key")
+  backgroundContentType         String?        @map("background_content_type")
+  elementsJson                  Json           @map("elements_json")
+  defaultAchievementName        String         @map("default_achievement_name")
+  defaultAchievementDescription String         @map("default_achievement_description")
+  defaultCriteriaNarrative      String?        @map("default_criteria_narrative")
+  defaultBadgeImageKey          String?        @map("default_badge_image_key")
+  deletedAt                     DateTime?      @map("deleted_at")
+  createdAt                     DateTime       @default(now()) @map("created_at")
+  updatedAt                     DateTime       @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace    Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, workspaceId, deletedAt, createdAt])
+  @@map("credential_templates")
 }

@@ -23,7 +23,6 @@ vi.mock("../../context/tenant-context", () => ({
 
 import BillingPage from "./billing/page";
 import TeamPage from "./team/page";
-import TemplatesPage from "./templates/page";
 import BatchStudioPage from "./batch/page";
 import DomainsPage from "./domains/page";
 import WebhooksPage from "./webhooks/page";
@@ -198,7 +197,6 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     mockTenant = makeTenant("OWNER");
     await renderUI(
       <div>
-        <TemplatesPage />
         <BatchStudioPage />
         <DomainsPage />
         <WebhooksPage />
@@ -206,7 +204,6 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
       </div>,
     );
 
-    expect(container!.textContent).toContain("Milestone 1 · F007");
     expect(container!.textContent).toContain("Milestone 2 · F010");
     expect(container!.textContent).toContain("Milestone 2 · F009");
     expect(container!.textContent).toContain("Milestone 1 · F008");
