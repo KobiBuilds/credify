@@ -1,4 +1,12 @@
-export const SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$/;
+export {
+  SLUG_REGEX,
+  type CredentialStandardKey,
+  type Ed25519PublicJwk,
+  type OrgKeyOriginKey,
+  type OrgKeyStatusKey,
+  type OrganizationDidSummaryDto,
+  type PublicOrganizationKeyDto,
+} from "@credify/helpers";
 
 export type SystemRoleKey = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
 

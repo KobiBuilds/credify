@@ -4,7 +4,7 @@ title: Idempotent B2B API (Credify-Version, Idempotency-Key, ?dry_run=true, Scop
 milestone: M1
 wedge: W2 / W3
 license_zone: AGPL-3.0
-status: approved
+status: in-progress
 depends_on: [F004, F006, F007]
 ---
 

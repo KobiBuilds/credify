@@ -250,3 +250,68 @@ export {
   type TemporalHealthStatus,
 } from "./temporal/temporal-client.service.js";
 export { TemporalClientModule } from "./temporal/temporal-client.module.js";
+
+// F005 — Multi-Standard OBv3, did:web & Signing Keys
+export {
+  OrganizationKeyRepository,
+  ORGANIZATION_KEY_PUBLIC_SELECT,
+  type OrganizationKeyPublicRecord,
+  type OrganizationKeySigningRecord,
+} from "./database/repositories/organization-key.repository.js";
+export type {
+  CredentialSignRequest,
+  CredentialStandardProvider,
+  CredentialSubjectInput,
+  CredentialVerificationCheck,
+  CredentialVerificationInput,
+  CredentialVerificationOutput,
+  ResolvedVerificationMethod,
+  SignedCredentialEnvelope,
+  SigningKeyMaterial,
+} from "./providers/credentials/credential-standard-provider.interface.js";
+export {
+  canonicalizeJsonJcs,
+  decodeBase58Btc,
+  decodeEd25519PublicKeyMultibase,
+  encodeBase58Btc,
+  encodeEd25519PublicKeyMultibase,
+  extractEd25519PublicMaterial,
+  parseEd25519PrivateKeyFromJwk,
+  parseEd25519PrivateKeyFromPem,
+  publicKeyObjectFromJwk,
+  publicKeyObjectFromMultibase,
+} from "./providers/credentials/ed25519-multikey.util.js";
+export {
+  OBV3_CONTEXT_3_0_3_URL,
+  OBV3_EXTENSIONS_CONTEXT_URL,
+  W3C_DATA_INTEGRITY_V2_CONTEXT_URL,
+  W3C_DID_V1_CONTEXT_URL,
+  W3C_MULTIKEY_V1_CONTEXT_URL,
+  W3C_VC_V2_CONTEXT_URL,
+  getBundledContextUrls,
+  offlineDocumentLoader,
+} from "./providers/credentials/offline-context-loader.js";
+export {
+  extractIssuerDid,
+  signDocumentEddsaJcs2022,
+  signDocumentEddsaRdfc2022,
+  verifyDocumentDataIntegrityEddsa,
+  type DataIntegrityProofObject,
+} from "./providers/credentials/data-integrity-eddsa.util.js";
+export { OpenBadgesV3Provider } from "./providers/credentials/open-badges-v3.provider.js";
+export { CredentialStandardManager } from "./providers/credentials/credential-standard.manager.js";
+export {
+  DOMAIN_RESOLVER_PORT,
+  type DomainResolverPort,
+} from "./domains/keys/domain-resolver.port.js";
+export { KEY_LIFECYCLE_PORT, type KeyLifecyclePort } from "./domains/keys/key-lifecycle.port.js";
+export {
+  DidService,
+  type DidDocument,
+  type DidVerificationMethodDocument,
+  type ValidatedDidHost,
+} from "./domains/keys/did.service.js";
+export { SigningKeyService } from "./domains/keys/signing-key.service.js";
+export { KEY_FRAGMENT_REGEX, RotateOrgKeyDto } from "./dtos/keys/rotate-org-key.dto.js";
+export { ImportByokKeyDto } from "./dtos/keys/import-byok-key.dto.js";
+export { RevokeOrgKeyDto } from "./dtos/keys/revoke-org-key.dto.js";

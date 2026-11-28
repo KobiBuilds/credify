@@ -11,6 +11,7 @@ import { OrgInviteRepository } from "./database/repositories/org-invite.reposito
 import { WorkspaceRepository } from "./database/repositories/workspace.repository.js";
 import { WorkspaceMemberRepository } from "./database/repositories/workspace-member.repository.js";
 import { BillingWebhookEventRepository } from "./database/repositories/billing-webhook-event.repository.js";
+import { OrganizationKeyRepository } from "./database/repositories/organization-key.repository.js";
 import { LocalScryptProvider } from "./providers/auth/local-scrypt.provider.js";
 import { GoogleOidcProvider } from "./providers/auth/google-oidc.provider.js";
 import { GitHubOAuthProvider } from "./providers/auth/github-oauth.provider.js";
@@ -34,6 +35,8 @@ import { EmailService } from "./providers/mail/email.service.js";
 import { UnlimitedSelfHostProvider } from "./providers/billing/unlimited-selfhost.provider.js";
 import { StripeMeteredProvider } from "./providers/billing/stripe-metered.provider.js";
 import { BillingProviderManager } from "./providers/billing/billing-provider.manager.js";
+import { OpenBadgesV3Provider } from "./providers/credentials/open-badges-v3.provider.js";
+import { CredentialStandardManager } from "./providers/credentials/credential-standard.manager.js";
 import { RolesService } from "./domains/rbac/roles.service.js";
 import { JwtTokenService } from "./domains/auth/jwt.service.js";
 import { RateLimiterService } from "./domains/auth/rate-limiter.service.js";
@@ -42,6 +45,8 @@ import { OrgInvitesService } from "./domains/organizations/org-invites.service.j
 import { OrganizationsService } from "./domains/organizations/organizations.service.js";
 import { WorkspacesService } from "./domains/workspaces/workspaces.service.js";
 import { AuthService } from "./domains/auth/auth.service.js";
+import { DidService } from "./domains/keys/did.service.js";
+import { SigningKeyService } from "./domains/keys/signing-key.service.js";
 import { TemporalClientModule } from "./temporal/temporal-client.module.js";
 
 const REPOSITORIES = [
@@ -56,6 +61,7 @@ const REPOSITORIES = [
   WorkspaceRepository,
   WorkspaceMemberRepository,
   BillingWebhookEventRepository,
+  OrganizationKeyRepository,
 ];
 
 const PROVIDERS = [
@@ -85,6 +91,8 @@ const PROVIDERS = [
   UnlimitedSelfHostProvider,
   StripeMeteredProvider,
   BillingProviderManager,
+  OpenBadgesV3Provider,
+  CredentialStandardManager,
 ];
 
 const SERVICES = [
@@ -96,6 +104,8 @@ const SERVICES = [
   OrganizationsService,
   WorkspacesService,
   AuthService,
+  DidService,
+  SigningKeyService,
 ];
 
 @Global()

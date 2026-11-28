@@ -9,6 +9,8 @@ export type Permission =
   | "org:invites:manage"
   | "org:billing:read"
   | "org:billing:manage"
+  | "org:keys:read"
+  | "org:keys:manage"
   | "workspace:create"
   | "workspace:read"
   | "workspace:update"
@@ -44,6 +46,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "org:invites:manage",
       "org:billing:read",
       "org:billing:manage",
+      "org:keys:read",
+      "org:keys:manage",
       "workspace:create",
       "workspace:read",
       "workspace:update",
@@ -65,6 +69,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "org:invites:manage",
       "org:billing:read",
       "org:billing:manage",
+      "org:keys:read",
+      "org:keys:manage",
       "workspace:create",
       "workspace:read",
       "workspace:update",
@@ -77,7 +83,7 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
     key: "MEMBER",
     displayName: "Member",
     description: "Standard organization member with access to assigned workspaces.",
-    permissions: ["org:read", "org:members:read", "workspace:read"],
+    permissions: ["org:read", "org:members:read", "org:keys:read", "workspace:read"],
     isSystem: true,
   },
   VIEWER: {

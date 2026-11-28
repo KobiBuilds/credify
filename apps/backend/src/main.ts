@@ -1,9 +1,9 @@
 import "reflect-metadata";
-import { Logger, ValidationPipe } from "@nestjs/common";
+import { Logger } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
-import cookieParser from "cookie-parser";
 import { ConfigurationChecker } from "@credify/helpers";
 import { AppModule } from "./app.module.js";
+import { configureBackendApp } from "./app.bootstrap.js";
 
 function logConfigurationDiagnostics(): void {
   const checker = new ConfigurationChecker(process.env);
@@ -33,29 +33,7 @@ async function bootstrap(): Promise<void> {
     rawBody: true,
   });
 
-  app.use(cookieParser());
-
-  const frontendUrl = process.env.FRONTEND_URL?.trim() || "http://localhost:3000";
-  app.enableCors({
-    origin: [frontendUrl],
-    credentials: true,
-    allowedHeaders: [
-      "Authorization",
-      "Content-Type",
-      "x-credify-org",
-      "x-credify-workspace",
-      "Credify-Version",
-    ],
-  });
-
-  app.setGlobalPrefix("api");
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      transform: true,
-      forbidNonWhitelisted: true,
-    }),
-  );
+  configureBackendApp(app);
 
   const port = Number(process.env.PORT ?? 4000);
   await app.listen(port);

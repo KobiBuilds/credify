@@ -8,6 +8,8 @@ import { WorkspacesController } from "./api/workspaces/workspaces.controller.js"
 import { StorageController } from "./api/storage/storage.controller.js";
 import { BillingController } from "./api/billing/billing.controller.js";
 import { StripeWebhookController } from "./api/webhooks/stripe-webhook.controller.js";
+import { DidController } from "./api/did/did.controller.js";
+import { OrgKeysController } from "./api/keys/org-keys.controller.js";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "./common/guards/org-context.guard.js";
 import { OrgRolesGuard } from "./common/guards/org-roles.guard.js";
@@ -26,6 +28,8 @@ import { PlanGateGuard } from "./common/guards/plan-gate.guard.js";
     StorageController,
     BillingController,
     StripeWebhookController,
+    DidController,
+    OrgKeysController,
   ],
   providers: [
     JwtAuthGuard,

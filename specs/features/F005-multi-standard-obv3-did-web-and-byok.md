@@ -4,7 +4,7 @@ title: Multi-Standard CredentialStandardManager + OpenBadgesV3Provider (did:web,
 milestone: M1
 wedge: W1 / W3
 license_zone: AGPL-3.0
-status: approved
+status: in-progress
 depends_on: [F003]
 ---
 

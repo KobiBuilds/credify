@@ -4,7 +4,7 @@ title: W3C Bitstring Status List Revocation (Decoupled from deletedAt), Live PAT
 milestone: M1
 wedge: W1 / W2
 license_zone: AGPL-3.0
-status: approved
+status: in-progress
 depends_on: [F005]
 ---
 

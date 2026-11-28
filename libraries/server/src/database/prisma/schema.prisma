@@ -147,6 +147,7 @@ model Organization {
   workspaces           Workspace[]
   invites              OrgInvite[]
   billingWebhookEvents BillingWebhookEvent[]
+  keys                 OrganizationKey[]
 
   @@index([deletedAt])
   @@map("organizations")
@@ -245,4 +246,50 @@ model OrgInvite {
   @@index([organizationId, email])
   @@index([expiresAt])
   @@map("org_invites")
+}
+
+enum CredentialStandard {
+  OBV3
+
+  @@map("credential_standard")
+}
+
+enum OrgKeyStatus {
+  ACTIVE
+  RETIRED
+  REVOKED
+
+  @@map("org_key_status")
+}
+
+enum OrgKeyOrigin {
+  GENERATED
+  BYOK
+
+  @@map("org_key_origin")
+}
+
+model OrganizationKey {
+  id                  String       @id @default(uuid())
+  organizationId      String       @map("organization_id")
+  keyFragment         String       @map("key_fragment")
+  algorithm           String       @default("Ed25519")
+  origin              OrgKeyOrigin @default(GENERATED)
+  status              OrgKeyStatus @default(ACTIVE)
+  publicKeyMultibase  String       @map("public_key_multibase")
+  publicKeyJwkJson    Json         @map("public_key_jwk_json")
+  encryptedPrivateKey String       @map("encrypted_private_key")
+  fingerprint         String
+  rotatedAt           DateTime?    @map("rotated_at")
+  revokedAt           DateTime?    @map("revoked_at")
+  revocationReason    String?      @map("revocation_reason")
+  deletedAt           DateTime?    @map("deleted_at")
+  createdAt           DateTime     @default(now()) @map("created_at")
+  updatedAt           DateTime     @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, keyFragment])
+  @@index([organizationId, status, deletedAt])
+  @@map("organization_keys")
 }

@@ -273,3 +273,55 @@ export function createBillingPortal(
     baseUrl,
   });
 }
+
+export function rotateOrgSigningKey(
+  orgId: string,
+  input: { keyFragment?: string } = {},
+  baseUrl?: string,
+): Promise<import("./types.js").PublicOrganizationKeyDto> {
+  return apiFetch<import("./types.js").PublicOrganizationKeyDto>("/orgs/current/keys/rotate", {
+    method: "POST",
+    orgId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function importOrgSigningKey(
+  orgId: string,
+  input: {
+    format: "jwk" | "pem";
+    privateKeyJwk?: Record<string, unknown>;
+    privateKeyPem?: string;
+    keyFragment?: string;
+    activateImmediately?: boolean;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").PublicOrganizationKeyDto> {
+  return apiFetch<import("./types.js").PublicOrganizationKeyDto>("/orgs/current/keys/import", {
+    method: "POST",
+    orgId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function revokeOrgSigningKey(
+  orgId: string,
+  keyId: string,
+  input: { reason: string },
+  baseUrl?: string,
+): Promise<{
+  revokedKey: import("./types.js").PublicOrganizationKeyDto;
+  replacementKey?: import("./types.js").PublicOrganizationKeyDto;
+}> {
+  return apiFetch<{
+    revokedKey: import("./types.js").PublicOrganizationKeyDto;
+    replacementKey?: import("./types.js").PublicOrganizationKeyDto;
+  }>(`/orgs/current/keys/${encodeURIComponent(keyId)}/revoke`, {
+    method: "POST",
+    orgId,
+    body: input,
+    baseUrl,
+  });
+}
