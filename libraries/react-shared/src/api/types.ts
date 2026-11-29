@@ -75,6 +75,16 @@ export {
   type RosterRowOverrideInput,
   type RosterRowSeverity,
   type RosterTargetField,
+  LINKEDIN_ORG_ID_REGEX,
+  isPlatformHost,
+  normalizePortalHost,
+  type PlatformHostEnv,
+  type PortalHostContextDto,
+  type PublicIssuerProfileDto,
+  type PublicPortalCredentialDto,
+  type PublicPortalDownloadsDto,
+  type WalletProviderId,
+  type WalletShareActionDto,
 } from "@credify/helpers";
 
 export type SystemRoleKey = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";

@@ -96,6 +96,7 @@ export default function DomainsPage() {
   const [issuerWebsiteUrl, setIssuerWebsiteUrl] = useState("");
   const [portalSupportEmail, setPortalSupportEmail] = useState("");
   const [portalFooterText, setPortalFooterText] = useState("");
+  const [linkedinOrganizationId, setLinkedinOrganizationId] = useState("");
   const [hideCredifyBranding, setHideCredifyBranding] = useState(false);
   const [savingBranding, setSavingBranding] = useState(false);
 
@@ -137,6 +138,7 @@ export default function DomainsPage() {
     setIssuerWebsiteUrl(b.issuerWebsiteUrl ?? "");
     setPortalSupportEmail(b.portalSupportEmail ?? "");
     setPortalFooterText(b.portalFooterText ?? "");
+    setLinkedinOrganizationId(b.linkedinOrganizationId ?? "");
     setHideCredifyBranding(b.hideCredifyBranding);
   }, [brandingQuery.data]);
 
@@ -278,6 +280,7 @@ export default function DomainsPage() {
           issuerWebsiteUrl: issuerWebsiteUrl.trim() || null,
           portalSupportEmail: portalSupportEmail.trim() || null,
           portalFooterText: portalFooterText.trim() || null,
+          linkedinOrganizationId: linkedinOrganizationId.trim() || null,
           hideCredifyBranding,
         },
         apiBaseUrl,
@@ -724,6 +727,15 @@ export default function DomainsPage() {
               maxLength={280}
               value={portalFooterText}
               onChange={(e) => setPortalFooterText(e.target.value)}
+              disabled={!isOrgAdmin}
+            />
+            <Input
+              label="LinkedIn Organization ID (Optional)"
+              placeholder="1441"
+              hint="Numeric LinkedIn Company ID so 1-click Add to Profile links your official company page and logo."
+              maxLength={20}
+              value={linkedinOrganizationId}
+              onChange={(e) => setLinkedinOrganizationId(e.target.value)}
               disabled={!isOrgAdmin}
             />
           </div>

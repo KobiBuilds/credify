@@ -1,0 +1,238 @@
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  ToastProvider,
+  VariableContextComponent,
+  type PublicPortalCredentialDto,
+} from "@credify/react-shared";
+import { RecipientPortalClient } from "./recipient-portal-client";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function makePortalFixture(
+  overrides?: Partial<PublicPortalCredentialDto>,
+): PublicPortalCredentialDto {
+  return {
+    credential: {
+      id: "cred-1",
+      organizationId: "org-1",
+      workspaceId: "ws-1",
+      standardType: "OBV3",
+      status: "ACTIVE",
+      effectiveStatus: "ACTIVE",
+      revision: 1,
+      recipientName: "Ada Lovelace",
+      achievementName: "Distributed Systems",
+      achievementDescription: "Completed distributed systems track.",
+      achievementCriteriaNarrative: "Passed all 5 labs.",
+      achievementImageUrl: null,
+      evidence: [
+        {
+          id: "https://github.com/acme/project",
+          name: "Capstone",
+          narrative: "Verified repository",
+        },
+      ],
+      signedPayloadJson: {
+        type: ["VerifiableCredential", "OpenBadgeCredential"],
+        issuer: { id: "did:web:certs.acme.edu", name: "Acme Academy" },
+      },
+      proofSummaryJson: { cryptosuite: "eddsa-rdfc-2022" },
+      publicCredentialUrl: "https://api.credify.io/api/public/credentials/cred-1",
+      portalUrl: "https://certs.acme.edu/c/cred-1",
+      issuedAt: "2026-11-29T00:00:00.000Z",
+      expiresAt: null,
+      revokedAt: null,
+      revocationReason: null,
+      pdfKey: "credentials/org-1/cred-1/r1/certificate.pdf",
+      pngKey: "credentials/org-1/cred-1/r1/badge.png",
+      svgKey: "credentials/org-1/cred-1/r1/badge.svg",
+      ogImageKey: "credentials/org-1/cred-1/r1/og.png",
+      isTest: false,
+      createdAt: "2026-11-29T00:00:00.000Z",
+      updatedAt: "2026-11-29T00:00:00.000Z",
+    },
+    issuer: {
+      id: "org-1",
+      name: "Acme Academy",
+      slug: "acme",
+      logoUrl: "https://cdn.acme.edu/logo.png",
+      brandPrimaryColor: "#0f766e",
+      faviconUrl: null,
+      hideCredifyBranding: true,
+      issuerWebsiteUrl: "https://acme.edu",
+      portalSupportEmail: "support@acme.edu",
+      portalFooterText: "Acme Verification",
+      linkedinOrganizationId: "1441",
+      activeDidUri: "did:web:certs.acme.edu",
+    },
+    verification: {
+      valid: true,
+      status: "VALID",
+      standardType: "OBV3",
+      issuerDid: "did:web:certs.acme.edu",
+      subjectName: "Ada Lovelace",
+      achievementName: "Distributed Systems",
+      issuedAt: "2026-11-29T00:00:00.000Z",
+      expiresAt: null,
+      revokedAt: null,
+      revocationReason: null,
+      checks: [
+        { name: "Ed25519 Signature", passed: true, detail: "Signature verified." },
+        { name: "Bitstring Status List", passed: true, detail: "Not revoked." },
+      ],
+    },
+    canonicalPortalUrl: "https://certs.acme.edu/c/cred-1",
+    previewImageUrl: "https://api.credify.io/api/public/credentials/cred-1/preview?v=1",
+    ogImageUrl: "https://api.credify.io/api/public/credentials/cred-1/og-image?v=1",
+    downloads: {
+      enabled: true,
+      pdfUrl: "https://api.credify.io/api/public/credentials/cred-1/download?format=pdf",
+      pngUrl: "https://api.credify.io/api/public/credentials/cred-1/download?format=png",
+      svgUrl: "https://api.credify.io/api/public/credentials/cred-1/download?format=svg",
+      jsonLdUrl: "https://api.credify.io/api/public/credentials/cred-1?format=jsonld&download=1",
+    },
+    shareActions: [
+      {
+        provider: "linkedin",
+        label: "Add to LinkedIn Profile",
+        kind: "redirect_url",
+        url: "https://www.linkedin.com/profile/add?startTask=CERTIFICATION_NAME&organizationId=1441",
+      },
+    ],
+    isCustomDomain: true,
+    ...overrides,
+  };
+}
+
+describe("F011 RecipientPortalClient", () => {
+  let container: HTMLDivElement | null = null;
+  let root: Root | null = null;
+
+  afterEach(async () => {
+    if (root) {
+      await act(async () => {
+        root?.unmount();
+      });
+      root = null;
+    }
+    container?.remove();
+    container = null;
+  });
+
+  async function mountPortal(ui: ReactNode): Promise<HTMLDivElement> {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <VariableContextComponent
+          mainUrl="https://app.credify.io"
+          frontendUrl="https://app.credify.io"
+          apiBaseUrl="https://api.credify.io/api"
+          billingEnabled={false}
+          selfHosted={true}
+          genericOauthEnabled={false}
+          oauthDisplayName="SSO"
+          storageProvider="local"
+          disableRegistration={false}
+          version="0.1.0"
+        >
+          <ToastProvider>{ui}</ToastProvider>
+        </VariableContextComponent>,
+      );
+    });
+    return container;
+  }
+
+  it("renders ACTIVE credential with LinkedIn share link, downloads, and interactive Proof Drawer (AC-1, AC-4, AC-5)", async () => {
+    const onShare = vi.fn();
+    const el = await mountPortal(
+      <RecipientPortalClient portal={makePortalFixture()} onShare={onShare} />,
+    );
+
+    expect(el.textContent).toContain("Ada Lovelace");
+    expect(el.textContent).toContain("Distributed Systems");
+
+    const linkedInLink = Array.from(el.querySelectorAll("a")).find((a) =>
+      a.textContent?.includes("Add to LinkedIn Profile"),
+    );
+    expect(linkedInLink?.getAttribute("href")).toContain("organizationId=1441");
+    await act(async () => {
+      linkedInLink?.click();
+    });
+    expect(onShare).toHaveBeenCalledWith("linkedin");
+
+    // Open Proof Drawer and inspect checks
+    const proofBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Inspect Cryptographic Proof"),
+    );
+    await act(async () => {
+      proofBtn?.click();
+    });
+    expect(document.body.textContent).toContain("Ed25519 Signature");
+    expect(document.body.textContent).toContain("Bitstring Status List");
+  });
+
+  it("renders REVOKED red alert, disables PDF/PNG/SVG & LinkedIn while keeping Raw OBv3 JSON-LD accessible (AC-6)", async () => {
+    const base = makePortalFixture();
+    const revokedPortal = makePortalFixture({
+      credential: {
+        ...base.credential,
+        status: "REVOKED",
+        effectiveStatus: "REVOKED",
+        revokedAt: "2026-11-30T00:00:00.000Z",
+        revocationReason: "Issued in error",
+        ogImageKey: null,
+      },
+      verification: {
+        ...base.verification,
+        valid: false,
+        status: "REVOKED",
+      },
+      previewImageUrl: null,
+      ogImageUrl: null,
+      downloads: {
+        enabled: false,
+        pdfUrl: null,
+        pngUrl: null,
+        svgUrl: null,
+        jsonLdUrl: base.downloads.jsonLdUrl,
+      },
+      shareActions: [],
+    });
+
+    const el = await mountPortal(<RecipientPortalClient portal={revokedPortal} />);
+    const alert = el.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("REVOKED");
+    expect(el.textContent).toContain("Issued in error");
+
+    const pdfBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("PDF Certificate"),
+    );
+    expect(pdfBtn?.hasAttribute("disabled")).toBe(true);
+
+    const jsonLdLink = Array.from(el.querySelectorAll("a")).find((a) =>
+      a.textContent?.includes("Raw OBv3 JSON-LD"),
+    );
+    expect(jsonLdLink?.getAttribute("href")).toContain("?format=jsonld&download=1");
+  });
+
+  it("renders EXPIRED and TEST CREDENTIAL banners (AC-7)", async () => {
+    const base = makePortalFixture();
+    const testExpired = makePortalFixture({
+      credential: {
+        ...base.credential,
+        effectiveStatus: "EXPIRED",
+        expiresAt: "2025-01-01T00:00:00.000Z",
+        isTest: true,
+      },
+      shareActions: [],
+    });
+
+    const el = await mountPortal(<RecipientPortalClient portal={testExpired} />);
+    expect(el.textContent).toContain("This credential has EXPIRED");
+    expect(el.textContent).toContain("TEST CREDENTIAL — NOT FOR OFFICIAL USE");
+  });
+});

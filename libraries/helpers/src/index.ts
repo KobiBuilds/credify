@@ -95,3 +95,16 @@ export {
   type RosterRowSeverity,
   type RosterTargetField,
 } from "./contracts/rosters.contracts.js";
+
+export {
+  LINKEDIN_ORG_ID_REGEX,
+  isPlatformHost,
+  normalizePortalHost,
+  type PlatformHostEnv,
+  type PortalHostContextDto,
+  type PublicIssuerProfileDto,
+  type PublicPortalCredentialDto,
+  type PublicPortalDownloadsDto,
+  type WalletProviderId,
+  type WalletShareActionDto,
+} from "./contracts/portal.contracts.js";

@@ -1,32 +1,102 @@
-import { Controller, Get, Headers, Param, Query, Res } from "@nestjs/common";
+import { Controller, Get, Headers, Param, Query, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
 import {
   CredentialArtifactService,
   CredentialsService,
+  PublicPortalService,
   type DownloadArtifactFormat,
 } from "@credify/server";
+import { AuthRateLimit } from "../../common/decorators/auth.decorators.js";
+import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
 
 @Controller("public/credentials")
 export class PublicCredentialsController {
   constructor(
     private readonly credentialsService: CredentialsService,
     private readonly credentialArtifactService: CredentialArtifactService,
+    private readonly publicPortalService: PublicPortalService,
   ) {}
+
+  @Get(":id/preview")
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "portal:preview", limit: 120, windowSeconds: 60 })
+  async getPublicPreview(
+    @Param("id") id: string,
+    @Headers("host") hostHeader: string | undefined,
+    @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
+    @Res() res: Response,
+  ): Promise<void> {
+    const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
+      hostHeader,
+      forwardedPortalHost,
+    );
+    const artifact = await this.credentialArtifactService.loadPublicPreviewArtifact(
+      id,
+      effectiveHost,
+    );
+
+    res
+      .status(200)
+      .setHeader("Vary", "Host")
+      .setHeader("Content-Type", artifact.contentType)
+      .setHeader("Content-Disposition", "inline")
+      .setHeader("X-Content-Type-Options", "nosniff")
+      .setHeader("Cross-Origin-Resource-Policy", "cross-origin")
+      .setHeader("Cache-Control", "public, max-age=300")
+      .send(artifact.body);
+  }
+
+  @Get(":id/og-image")
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "portal:og-image", limit: 120, windowSeconds: 60 })
+  async getPublicOgImage(
+    @Param("id") id: string,
+    @Headers("host") hostHeader: string | undefined,
+    @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
+    @Res() res: Response,
+  ): Promise<void> {
+    const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
+      hostHeader,
+      forwardedPortalHost,
+    );
+    const artifact = await this.credentialArtifactService.loadPublicOgImageArtifact(
+      id,
+      effectiveHost,
+    );
+
+    res
+      .status(200)
+      .setHeader("Vary", "Host")
+      .setHeader("Content-Type", artifact.contentType)
+      .setHeader("Content-Disposition", "inline")
+      .setHeader("X-Content-Type-Options", "nosniff")
+      .setHeader("Cross-Origin-Resource-Policy", "cross-origin")
+      .setHeader("Cache-Control", "public, max-age=300")
+      .send(artifact.body);
+  }
 
   @Get(":id/download")
   async downloadPublicCredential(
     @Param("id") id: string,
     @Query("format") format: string | undefined,
+    @Headers("host") hostHeader: string | undefined,
+    @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
+    const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
+      hostHeader,
+      forwardedPortalHost,
+    );
     const resolvedFormat = (format?.trim().toLowerCase() || "pdf") as DownloadArtifactFormat;
     const artifact = await this.credentialArtifactService.loadPublicDownloadArtifact(
       id,
       resolvedFormat,
+      effectiveHost,
     );
 
     res
       .status(200)
+      .setHeader("Vary", "Host")
       .setHeader("Content-Type", artifact.contentType)
       .setHeader("Content-Disposition", `attachment; filename="${artifact.fileName}"`)
       .setHeader("X-Content-Type-Options", "nosniff")
@@ -41,21 +111,49 @@ export class PublicCredentialsController {
   async getPublicCredential(
     @Param("id") id: string,
     @Headers("accept") accept: string | undefined,
+    @Headers("host") hostHeader: string | undefined,
+    @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
+    @Query("format") format: string | undefined,
+    @Query("download") download: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
+    const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
+      hostHeader,
+      forwardedPortalHost,
+    );
     const credential = await this.credentialsService.getPublicCredential(id);
+    const hostContext = await this.publicPortalService.assertHostAccessForCredential(
+      credential.organizationId,
+      effectiveHost,
+    );
+
+    const normalizedFormat = format?.trim().toLowerCase();
     const wantsJsonLd =
-      typeof accept === "string" &&
-      (accept.includes("application/vc+ld+json") || accept.includes("application/ld+json"));
+      normalizedFormat === "jsonld" ||
+      (typeof accept === "string" &&
+        (accept.includes("application/vc+ld+json") || accept.includes("application/ld+json")));
+    const wantsDownload = download === "1" || download === "true";
+
+    res.setHeader("Vary", "Host");
 
     if (wantsJsonLd) {
       res
         .status(200)
         .setHeader("Content-Type", "application/vc+ld+json; charset=utf-8")
-        .send(JSON.stringify(credential.signedPayloadJson));
+        .setHeader("X-Content-Type-Options", "nosniff");
+      if (wantsDownload) {
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="credential-${credential.id}.json"`,
+        );
+      }
+      res.send(JSON.stringify(credential.signedPayloadJson));
       return;
     }
 
-    res.status(200).json({ credential });
+    const responseCredential = hostContext.isCustomDomain
+      ? await this.credentialsService.getPublicCredential(id, hostContext.hostname)
+      : credential;
+    res.status(200).json({ credential: responseCredential });
   }
 }

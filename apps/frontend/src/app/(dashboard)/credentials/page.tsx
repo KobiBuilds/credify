@@ -303,6 +303,17 @@ export default function CredentialsPage() {
       align: "right",
       cell: (row) => (
         <div className="flex items-center justify-end gap-1.5">
+          {row.portalUrl ? (
+            <a
+              href={row.portalUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-fg hover:bg-surface-elevated"
+            >
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              Portal
+            </a>
+          ) : null}
           <Button variant="secondary" size="sm" onClick={() => setInspectTarget(row)}>
             <Eye className="h-3.5 w-3.5" aria-hidden="true" />
             Inspect
@@ -583,6 +594,17 @@ export default function CredentialsPage() {
         }
         footer={
           <>
+            {inspectTarget?.portalUrl && (
+              <a
+                href={inspectTarget.portalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-fg hover:bg-surface-elevated"
+              >
+                <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                Open Portal
+              </a>
+            )}
             {inspectTarget && (
               <Link
                 href={`/verify?id=${encodeURIComponent(inspectTarget.id)}`}
@@ -598,8 +620,21 @@ export default function CredentialsPage() {
       >
         {inspectTarget && (
           <div className="space-y-3">
+            {inspectTarget.portalUrl && (
+              <div className="text-xs text-muted">
+                Portal URL:{" "}
+                <a
+                  href={inspectTarget.portalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="break-all font-mono text-brand hover:underline"
+                >
+                  {inspectTarget.portalUrl}
+                </a>
+              </div>
+            )}
             <div className="text-xs text-muted">
-              Public URL:{" "}
+              Public OBv3 URL:{" "}
               <code className="break-all font-mono text-fg">
                 {inspectTarget.publicCredentialUrl}
               </code>

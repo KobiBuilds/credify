@@ -208,6 +208,17 @@ export class OrganizationsService {
       patch.portalFooterText =
         dto.portalFooterText === null ? null : dto.portalFooterText.trim().slice(0, 280);
     }
+    if (dto.linkedinOrganizationId !== undefined) {
+      if (dto.linkedinOrganizationId === null) {
+        patch.linkedinOrganizationId = null;
+      } else {
+        const cleaned = dto.linkedinOrganizationId.trim();
+        if (!/^\d{1,20}$/.test(cleaned)) {
+          throw new BadRequestException("linkedinOrganizationId must contain 1 to 20 digits.");
+        }
+        patch.linkedinOrganizationId = cleaned;
+      }
+    }
 
     const updated = await this.organizationRepository.updateBranding(organizationId, patch);
     return { branding: updated };

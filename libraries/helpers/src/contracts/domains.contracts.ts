@@ -42,6 +42,7 @@ export interface OrganizationBrandingDto {
   issuerWebsiteUrl: string | null;
   portalSupportEmail: string | null;
   portalFooterText: string | null;
+  linkedinOrganizationId: string | null;
 }
 
 export type EmailConfigModeValue = "PLATFORM_DEFAULT" | "CUSTOM_SMTP" | "SES_DKIM";

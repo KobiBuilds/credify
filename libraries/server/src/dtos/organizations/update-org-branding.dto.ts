@@ -1,6 +1,6 @@
 import { Transform } from "class-transformer";
 import { IsBoolean, IsEmail, IsOptional, IsString, Matches, MaxLength } from "class-validator";
-import { BRAND_HEX_COLOR_REGEX } from "@credify/helpers";
+import { BRAND_HEX_COLOR_REGEX, LINKEDIN_ORG_ID_REGEX } from "@credify/helpers";
 
 function emptyStringToNull({ value }: { value: unknown }): unknown {
   if (typeof value === "string" && value.trim() === "") {
@@ -51,4 +51,12 @@ export class UpdateOrgBrandingDto {
   @IsString({ message: "portalFooterText must be a string or null." })
   @MaxLength(280, { message: "portalFooterText must be at most 280 characters." })
   portalFooterText?: string | null;
+
+  @IsOptional()
+  @Transform(emptyStringToNull)
+  @IsString({ message: "linkedinOrganizationId must be a numeric string or null." })
+  @Matches(LINKEDIN_ORG_ID_REGEX, {
+    message: "linkedinOrganizationId must contain 1 to 20 digits.",
+  })
+  linkedinOrganizationId?: string | null;
 }

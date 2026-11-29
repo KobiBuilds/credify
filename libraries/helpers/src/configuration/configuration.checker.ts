@@ -46,6 +46,7 @@ export class ConfigurationChecker {
     this.checkUrl("MAIN_URL", false);
     this.checkUrl("FRONTEND_URL", true);
     this.checkUrl("API_BASE_URL", true);
+    this.checkUrl("INTERNAL_API_URL", false);
 
     this.checkEnum("STORAGE_PROVIDER", VALID_STORAGE_PROVIDERS, false);
     this.checkEnum("ENCRYPTION_PROVIDER", VALID_ENCRYPTION_PROVIDERS, false);

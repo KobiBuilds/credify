@@ -1,16 +1,23 @@
 import { randomUUID } from "node:crypto";
-import { BadRequestException, Injectable, Logger, NotFoundException } from "@nestjs/common";
-import type {
-  ApiKeyModeValue,
-  BatchStatusValue,
-  DryRunCredentialResponseDto,
-  EnqueueBatchResponseDto,
-  IssuanceBatchDto,
-  IssuanceBatchErrorItem,
-  IssuedCredentialDto,
-  PaginatedCredentialsDto,
-  TemplateFormatValue,
-  TemplateOverlayElement,
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from "@nestjs/common";
+import {
+  BRAND_HEX_COLOR_REGEX,
+  type ApiKeyModeValue,
+  type BatchStatusValue,
+  type DryRunCredentialResponseDto,
+  type EnqueueBatchResponseDto,
+  type IssuanceBatchDto,
+  type IssuanceBatchErrorItem,
+  type IssuedCredentialDto,
+  type PaginatedCredentialsDto,
+  type TemplateFormatValue,
+  type TemplateOverlayElement,
 } from "@credify/helpers";
 import { Prisma, type IssuanceBatch } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
@@ -36,6 +43,7 @@ import { TemporalClientService } from "../../temporal/temporal-client.service.js
 import { BillingService } from "../billing/billing.service.js";
 import { CredentialsService } from "../credentials/credentials.service.js";
 import { DidService } from "../keys/did.service.js";
+import { PortalUrlService } from "../portal/portal-url.service.js";
 
 export interface StoredBatchItem {
   index: number;
@@ -68,6 +76,8 @@ export class B2bCredentialsService {
     private readonly storageService: StorageService,
     private readonly emailService: EmailService,
     private readonly temporalClient: TemporalClientService,
+    @Optional()
+    private readonly portalUrlService?: PortalUrlService,
   ) {}
 
   resolveIsTestFlag(requestedIsTest: boolean | undefined, apiKeyMode?: ApiKeyModeValue): boolean {
@@ -225,6 +235,9 @@ export class B2bCredentialsService {
     const issuedAt = new Date();
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
     const issuerDid = await this.didService.resolveActiveIssuerDid(organizationId);
+    const dryRunPortalUrl = this.portalUrlService
+      ? await this.portalUrlService.buildCredentialPortalUrl(organizationId, previewId)
+      : `${baseOrigin}/c/${encodeURIComponent(previewId)}`;
 
     const warnings = this.renderService.evaluateLayoutWarnings(resolved.templateConfig, {
       credentialId: previewId,
@@ -233,7 +246,7 @@ export class B2bCredentialsService {
       achievementDescription: resolved.achievementDescription,
       issuerName: org.name,
       issuedAt,
-      verificationUrl: `${baseOrigin}/verify?id=${previewId}`,
+      verificationUrl: dryRunPortalUrl,
       customFields: dto.customFields ?? null,
     });
 
@@ -768,7 +781,7 @@ export class B2bCredentialsService {
     credentialId: string;
   }): Promise<{ sent: boolean; messageId?: string }> {
     const [org, credential] = await Promise.all([
-      this.organizationRepository.findActiveById(input.organizationId),
+      this.organizationRepository.findPortalProfileById(input.organizationId),
       this.issuedCredentialRepository.findIssuerByIdInWorkspace(
         input.organizationId,
         input.workspaceId,
@@ -784,8 +797,10 @@ export class B2bCredentialsService {
       return { sent: false };
     }
 
-    const baseOrigin = this.didService.getConfiguredBaseOrigin();
-    const verifyUrl = `${baseOrigin}/verify?id=${encodeURIComponent(credential.id)}`;
+    const portalUrl = this.portalUrlService
+      ? await this.portalUrlService.buildCredentialPortalUrl(input.organizationId, credential.id)
+      : `${this.didService.getConfiguredBaseOrigin()}/c/${encodeURIComponent(credential.id)}`;
+
     const escapeHtml = (value: string): string =>
       value
         .replace(/&/g, "&amp;")
@@ -794,11 +809,49 @@ export class B2bCredentialsService {
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#39;");
 
+    const ctaColor =
+      org.brandPrimaryColor && BRAND_HEX_COLOR_REGEX.test(org.brandPrimaryColor.trim())
+        ? org.brandPrimaryColor.trim()
+        : "#4f46e5";
+
+    const safeLogoUrl =
+      org.logoUrl && /^https?:\/\//i.test(org.logoUrl.trim()) ? org.logoUrl.trim() : null;
+
+    const logoBlock = safeLogoUrl
+      ? `<div style="margin-bottom:16px;"><img src="${escapeHtml(safeLogoUrl)}" alt="${escapeHtml(org.name)}" style="max-height:48px;max-width:200px;object-fit:contain;" /></div>`
+      : "";
+
+    const footerParts: string[] = [];
+    if (org.portalFooterText) {
+      footerParts.push(escapeHtml(org.portalFooterText));
+    }
+    if (org.portalSupportEmail) {
+      footerParts.push(`Support: ${escapeHtml(org.portalSupportEmail)}`);
+    }
+    if (!org.hideCredifyBranding) {
+      footerParts.push("Powered by Credify");
+    }
+    const footerHtml =
+      footerParts.length > 0
+        ? `<p style="margin-top:24px;font-size:12px;color:#64748b;">${footerParts.join(" · ")}</p>`
+        : "";
+
+    const html = [
+      `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;">`,
+      logoBlock,
+      `<p>Hello ${escapeHtml(credential.recipientName)},</p>`,
+      `<p><strong>${escapeHtml(org.name)}</strong> has issued you the digital credential <strong>${escapeHtml(credential.achievementName)}</strong>.</p>`,
+      `<p style="margin:24px 0;"><a href="${escapeHtml(portalUrl)}" style="display:inline-block;background:${ctaColor};color:#ffffff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:600;">View &amp; Share Your Credential</a></p>`,
+      `<p style="font-size:13px;color:#475569;">Direct link: <a href="${escapeHtml(portalUrl)}">${escapeHtml(portalUrl)}</a></p>`,
+      footerHtml,
+      `</div>`,
+    ].join("");
+
     const result = await this.emailService.sendForOrganization(input.organizationId, {
       to: credential.recipientEmail,
       subject: `You earned "${credential.achievementName}" from ${org.name}`,
-      text: `Hello ${credential.recipientName},\n\n${org.name} has issued you the digital credential "${credential.achievementName}".\n\nVerify and view your credential: ${verifyUrl}`,
-      html: `<p>Hello ${escapeHtml(credential.recipientName)},</p><p><strong>${escapeHtml(org.name)}</strong> has issued you the digital credential <strong>${escapeHtml(credential.achievementName)}</strong>.</p><p><a href="${escapeHtml(verifyUrl)}">Verify your credential</a></p>`,
+      text: `Hello ${credential.recipientName},\n\n${org.name} has issued you the digital credential "${credential.achievementName}".\n\nView, verify, and share your credential: ${portalUrl}`,
+      html,
     });
 
     return { sent: true, messageId: result.messageId };

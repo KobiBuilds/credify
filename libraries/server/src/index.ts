@@ -562,3 +562,17 @@ export {
   RosterMappingEntryDto,
   UpdateRosterMappingDto,
 } from "./dtos/rosters/roster-preflight.dto.js";
+
+// F011 — Login-Free White-Label Recipient Portal & Pluggable WalletProvider
+export {
+  ORGANIZATION_PORTAL_SELECT,
+  type OrganizationPortalRecord,
+} from "./database/repositories/organization.repository.js";
+export type {
+  WalletProvider,
+  WalletShareInput,
+} from "./providers/wallets/wallet-provider.interface.js";
+export { LinkedInDeepLinkProvider } from "./providers/wallets/linkedin-deeplink.provider.js";
+export { WalletProviderManager } from "./providers/wallets/wallet-provider.manager.js";
+export { PortalUrlService } from "./domains/portal/portal-url.service.js";
+export { PublicPortalService } from "./domains/portal/public-portal.service.js";

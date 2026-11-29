@@ -69,6 +69,7 @@ export interface IssuedCredentialDto {
   signedPayloadJson: Record<string, unknown>;
   proofSummaryJson: Record<string, unknown>;
   publicCredentialUrl: string;
+  portalUrl: string;
   issuedAt: string;
   expiresAt: string | null;
   revokedAt: string | null;
@@ -110,6 +111,7 @@ export interface PublicCredentialResponseDto {
   signedPayloadJson: Record<string, unknown>;
   proofSummaryJson: Record<string, unknown>;
   publicCredentialUrl: string;
+  portalUrl: string;
   issuedAt: string;
   expiresAt: string | null;
   revokedAt: string | null;

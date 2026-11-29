@@ -140,6 +140,7 @@ model Organization {
   issuerWebsiteUrl        String?   @map("issuer_website_url")
   portalSupportEmail      String?   @map("portal_support_email")
   portalFooterText        String?   @map("portal_footer_text")
+  linkedinOrganizationId  String?   @map("linkedin_organization_id")
   planTier                PlanTier  @default(FREE) @map("plan_tier")
   stripeCustomerId        String?   @unique @map("stripe_customer_id")
   stripeSubscriptionId    String?   @unique @map("stripe_subscription_id")

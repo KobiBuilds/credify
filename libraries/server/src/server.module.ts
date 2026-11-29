@@ -91,6 +91,10 @@ import { DomainsService } from "./domains/domains/domains.service.js";
 import { OrgEmailService } from "./domains/domains/org-email.service.js";
 import { RosterPreflightRepository } from "./database/repositories/roster-preflight.repository.js";
 import { RosterPreflightService } from "./domains/rosters/roster-preflight.service.js";
+import { LinkedInDeepLinkProvider } from "./providers/wallets/linkedin-deeplink.provider.js";
+import { WalletProviderManager } from "./providers/wallets/wallet-provider.manager.js";
+import { PortalUrlService } from "./domains/portal/portal-url.service.js";
+import { PublicPortalService } from "./domains/portal/public-portal.service.js";
 import { TemporalClientModule } from "./temporal/temporal-client.module.js";
 
 const REPOSITORIES = [
@@ -175,6 +179,8 @@ const PROVIDERS = [
     useExisting: CredentialBakingService,
   },
   CredentialRenderService,
+  LinkedInDeepLinkProvider,
+  WalletProviderManager,
 ];
 
 const SERVICES = [
@@ -208,8 +214,10 @@ const SERVICES = [
     provide: CREDENTIAL_ASSET_LIFECYCLE_PORT,
     useExisting: TemporalCredentialAssetLifecycleAdapter,
   },
+  PortalUrlService,
   CredentialsService,
   VerifierService,
+  PublicPortalService,
   CredentialArtifactService,
   TemplatesService,
   B2bCredentialsService,

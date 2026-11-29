@@ -25,6 +25,7 @@
         "MAIN_URL",
         "FRONTEND_URL",
         "API_BASE_URL",
+        "INTERNAL_API_URL",
         "DISABLE_REGISTRATION",
         "GENERIC_OIDC_ENABLED",
         "GENERIC_OIDC_DISPLAY_NAME",

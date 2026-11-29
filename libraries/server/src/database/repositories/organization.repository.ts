@@ -33,6 +33,21 @@ export const ORGANIZATION_BRANDING_SELECT = {
   issuerWebsiteUrl: true,
   portalSupportEmail: true,
   portalFooterText: true,
+  linkedinOrganizationId: true,
+} as const;
+
+export const ORGANIZATION_PORTAL_SELECT = {
+  id: true,
+  name: true,
+  slug: true,
+  logoUrl: true,
+  brandPrimaryColor: true,
+  faviconUrl: true,
+  hideCredifyBranding: true,
+  issuerWebsiteUrl: true,
+  portalSupportEmail: true,
+  portalFooterText: true,
+  linkedinOrganizationId: true,
 } as const;
 
 export interface OrganizationBrandingRecord {
@@ -43,6 +58,13 @@ export interface OrganizationBrandingRecord {
   issuerWebsiteUrl: string | null;
   portalSupportEmail: string | null;
   portalFooterText: string | null;
+  linkedinOrganizationId: string | null;
+}
+
+export interface OrganizationPortalRecord extends OrganizationBrandingRecord {
+  id: string;
+  name: string;
+  slug: string;
 }
 
 export interface OrganizationRecord {
@@ -86,6 +108,13 @@ export class OrganizationRepository {
     return this.prisma.organization.findFirst({
       where: { id, deletedAt: null },
       select: ORGANIZATION_PUBLIC_SELECT,
+    });
+  }
+
+  async findPortalProfileById(id: string): Promise<OrganizationPortalRecord | null> {
+    return this.prisma.organization.findFirst({
+      where: { id, deletedAt: null },
+      select: ORGANIZATION_PORTAL_SELECT,
     });
   }
 

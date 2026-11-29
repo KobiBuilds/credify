@@ -26,6 +26,7 @@ import { V1RostersController } from "./api/v1/v1-rosters.controller.js";
 import { DomainsController } from "./api/domains/domains.controller.js";
 import { CaddyAskController } from "./api/domains/caddy-ask.controller.js";
 import { OrgEmailController } from "./api/domains/org-email.controller.js";
+import { PublicPortalController } from "./api/portal/public-portal.controller.js";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "./common/guards/org-context.guard.js";
 import { OrgRolesGuard } from "./common/guards/org-roles.guard.js";
@@ -53,6 +54,7 @@ import { CredifyVersionInterceptor } from "./common/interceptors/credify-version
     OrgKeysController,
     StatusListsController,
     PublicCredentialsController,
+    PublicPortalController,
     VerifyController,
     CredentialsController,
     TemplatesController,
