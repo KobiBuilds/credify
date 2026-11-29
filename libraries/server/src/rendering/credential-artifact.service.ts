@@ -1,0 +1,225 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+import type {
+  RenderWarningDto,
+  TemplateFormatValue,
+  TemplateOverlayElement,
+} from "@credify/helpers";
+import { CredentialTemplateRepository } from "../database/repositories/credential-template.repository.js";
+import { IssuedCredentialRepository } from "../database/repositories/issued-credential.repository.js";
+import { OrganizationRepository } from "../database/repositories/organization.repository.js";
+import { DidService } from "../domains/keys/did.service.js";
+import { StorageService } from "../providers/storage/storage.service.js";
+import { CredentialRenderService, type RenderTemplateConfig } from "./credential-render.service.js";
+
+export interface RenderCredentialInput {
+  organizationId: string;
+  workspaceId: string;
+  credentialId: string;
+  revision: number;
+  templateId?: string | null;
+  isTest?: boolean;
+}
+
+export interface RenderCredentialOutput {
+  pdfKey: string;
+  pngKey: string;
+  svgKey: string;
+  ogImageKey: string;
+  isTest: boolean;
+  warnings: RenderWarningDto[];
+}
+
+export type DownloadArtifactFormat = "pdf" | "png" | "svg";
+
+@Injectable()
+export class CredentialArtifactService {
+  constructor(
+    private readonly organizationRepository: OrganizationRepository,
+    private readonly issuedCredentialRepository: IssuedCredentialRepository,
+    private readonly templateRepository: CredentialTemplateRepository,
+    private readonly didService: DidService,
+    private readonly renderService: CredentialRenderService,
+    private readonly storageService: StorageService,
+  ) {}
+
+  /**
+   * Renders PDF, PNG, SVG (baked with OBv3 JSON-LD) and 1200x630 OpenGraph PNG,
+   * writes directly to StorageService under revision-versioned keys, updates IssuedCredential,
+   * and returns ONLY storage keys + warnings (zero binary payloads across Temporal).
+   */
+  async renderAndBakeAndStore(input: RenderCredentialInput): Promise<RenderCredentialOutput> {
+    const [org, credential] = await Promise.all([
+      this.organizationRepository.findActiveById(input.organizationId),
+      this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+        input.organizationId,
+        input.workspaceId,
+        input.credentialId,
+      ),
+    ]);
+
+    if (!org) {
+      throw new NotFoundException(`Organization "${input.organizationId}" not found.`);
+    }
+    if (!credential) {
+      throw new NotFoundException(`Credential "${input.credentialId}" not found.`);
+    }
+
+    const effectiveTemplateId =
+      input.templateId !== undefined ? input.templateId : credential.templateId;
+    const effectiveIsTest = input.isTest !== undefined ? input.isTest : credential.isTest;
+
+    let templateConfig: RenderTemplateConfig | null = null;
+    if (effectiveTemplateId) {
+      const template = await this.templateRepository.findActiveByIdInWorkspace(
+        input.organizationId,
+        input.workspaceId,
+        effectiveTemplateId,
+      );
+      if (template) {
+        templateConfig = {
+          widthPx: template.widthPx,
+          heightPx: template.heightPx,
+          format: template.format as TemplateFormatValue,
+          backgroundStorageKey: template.backgroundStorageKey,
+          backgroundContentType: template.backgroundContentType,
+          elements: (template.elementsJson as unknown as TemplateOverlayElement[]) ?? [],
+        };
+      }
+    }
+
+    const baseOrigin = this.didService.getConfiguredBaseOrigin();
+    const verificationUrl = `${baseOrigin}/verify?id=${encodeURIComponent(credential.id)}`;
+
+    const rendered = await this.renderService.renderArtifacts({
+      organizationId: input.organizationId,
+      template: templateConfig,
+      data: {
+        credentialId: credential.id,
+        recipientName: credential.recipientName,
+        achievementName: credential.achievementName,
+        achievementDescription: credential.achievementDescription,
+        issuerName: org.name,
+        issuedAt: credential.issuedAt,
+        verificationUrl,
+        customFields:
+          (credential.customFieldsJson as Record<string, string | number | boolean> | null) ?? null,
+      },
+      signedPayloadJson: credential.signedPayloadJson as Record<string, unknown>,
+      isTest: effectiveIsTest,
+    });
+
+    // Non-public keys for downloadable baked artifacts (prevents bypassing 409 REVOKED download gate)
+    const revPrefix = `credentials/${input.organizationId}/${credential.id}/r${input.revision}`;
+    const pdfKey = `${revPrefix}/certificate.pdf`;
+    const pngKey = `${revPrefix}/badge.png`;
+    const svgKey = `${revPrefix}/badge.svg`;
+    // Public social OpenGraph card (no private recipient email)
+    const ogImageKey = `public/credentials/${input.organizationId}/${credential.id}/r${input.revision}/og.png`;
+
+    await Promise.all([
+      this.storageService.upload({
+        key: pdfKey,
+        body: rendered.pdf,
+        contentType: "application/pdf",
+      }),
+      this.storageService.upload({
+        key: pngKey,
+        body: rendered.png,
+        contentType: "image/png",
+      }),
+      this.storageService.upload({
+        key: svgKey,
+        body: Buffer.from(rendered.svg, "utf8"),
+        contentType: "image/svg+xml",
+      }),
+      this.storageService.upload({
+        key: ogImageKey,
+        body: rendered.ogPng,
+        contentType: "image/png",
+      }),
+    ]);
+
+    await this.issuedCredentialRepository.updateArtifactKeys(credential.id, {
+      pdfKey,
+      pngKey,
+      svgKey,
+      ogImageKey,
+    });
+
+    return {
+      pdfKey,
+      pngKey,
+      svgKey,
+      ogImageKey,
+      isTest: effectiveIsTest,
+      warnings: rendered.warnings,
+    };
+  }
+
+  /**
+   * Public download handler for GET /api/public/credentials/:id/download?format=pdf|png|svg.
+   * Enforces 409 Conflict when credential is REVOKED while public JSON-LD still returns 200.
+   */
+  async loadPublicDownloadArtifact(
+    credentialId: string,
+    format: DownloadArtifactFormat,
+  ): Promise<{
+    body: Buffer;
+    contentType: string;
+    fileName: string;
+  }> {
+    if (format !== "pdf" && format !== "png" && format !== "svg") {
+      throw new BadRequestException('format query parameter must be "pdf", "png", or "svg".');
+    }
+
+    const credential = await this.issuedCredentialRepository.findPublicById(credentialId);
+    if (!credential) {
+      throw new NotFoundException("Credential not found.");
+    }
+
+    if (credential.status === "REVOKED") {
+      throw new ConflictException({
+        code: "CREDENTIAL_REVOKED",
+        message: "Downloads are disabled for revoked credentials.",
+      });
+    }
+
+    const key =
+      format === "pdf"
+        ? credential.pdfKey
+        : format === "png"
+          ? credential.pngKey
+          : credential.svgKey;
+
+    if (!key) {
+      throw new NotFoundException(
+        `Credential ${format.toUpperCase()} artifact has not been rendered yet.`,
+      );
+    }
+
+    const obj = await this.storageService.get(key);
+    const contentType =
+      format === "pdf"
+        ? "application/pdf"
+        : format === "png"
+          ? "image/png"
+          : "image/svg+xml; charset=utf-8";
+    const fileName =
+      format === "pdf"
+        ? `credential-${credential.id}.pdf`
+        : format === "png"
+          ? `credential-${credential.id}.png`
+          : `credential-${credential.id}.svg`;
+
+    return {
+      body: obj.body,
+      contentType,
+      fileName,
+    };
+  }
+}

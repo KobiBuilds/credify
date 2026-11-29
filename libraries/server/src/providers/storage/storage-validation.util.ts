@@ -2,7 +2,8 @@ import { BadRequestException } from "@nestjs/common";
 
 const VALID_KEY_REGEX = /^[a-zA-Z0-9!_.*'()-]+(?:\/[a-zA-Z0-9!_.*'()-]+)*$/;
 const ENCODED_TRAVERSAL_REGEX = /%(?:2e|2f|5c)/i;
-const DANGEROUS_SVG_ELEMENTS_REGEX = /<(?:script|foreignObject|iframe|object|embed|applet)\b/i;
+const DANGEROUS_SVG_ELEMENTS_REGEX =
+  /<(?:script|foreignObject|iframe|object|embed|applet|animate|set|handler)\b/i;
 const INLINE_EVENT_HANDLER_REGEX = /\bon[a-z0-9_-]+\s*=/i;
 const DTD_OR_ENTITY_REGEX = /<!(?:DOCTYPE|ENTITY)\b/i;
 const URI_ATTR_REGEX =
@@ -67,7 +68,7 @@ function decodeHtmlEntities(value: string): string {
     .replace(/&colon;/gi, ":");
 }
 
-function isDangerousUri(rawValue: string): boolean {
+function isDangerousUri(rawValue: string, blockExternalUris = false): boolean {
   const decoded = decodeHtmlEntities(rawValue);
   // Strip whitespace and control characters that browsers ignore inside URI schemes
   let compact = "";
@@ -90,29 +91,44 @@ function isDangerousUri(rawValue: string): boolean {
 
   if (lower.startsWith("data:image/svg+xml")) {
     const commaIdx = decoded.indexOf(",");
-    if (commaIdx !== -1) {
-      const meta = decoded.slice(0, commaIdx).toLowerCase();
-      const payloadRaw = decoded.slice(commaIdx + 1);
-      let nestedSvg: string;
-      if (meta.includes(";base64")) {
-        nestedSvg = Buffer.from(payloadRaw, "base64").toString("utf8");
-      } else {
-        try {
-          nestedSvg = decodeURIComponent(payloadRaw);
-        } catch {
-          nestedSvg = payloadRaw;
-        }
-      }
-      if (hasUnsafeSvgMarkup(nestedSvg)) {
-        return true;
+    if (commaIdx === -1) {
+      return true;
+    }
+    const meta = decoded.slice(0, commaIdx).toLowerCase();
+    const payloadRaw = decoded.slice(commaIdx + 1);
+    let nestedSvg: string;
+    if (meta.includes(";base64")) {
+      nestedSvg = Buffer.from(payloadRaw, "base64").toString("utf8");
+    } else {
+      try {
+        nestedSvg = decodeURIComponent(payloadRaw);
+      } catch {
+        nestedSvg = payloadRaw;
       }
     }
+    return hasUnsafeSvgMarkup(nestedSvg, blockExternalUris);
+  }
+
+  if (blockExternalUris) {
+    if (lower.length === 0 || lower.startsWith("#")) {
+      return false;
+    }
+    if (
+      lower.startsWith("data:image/png") ||
+      lower.startsWith("data:image/jpeg") ||
+      lower.startsWith("data:image/jpg") ||
+      lower.startsWith("data:image/webp") ||
+      lower.startsWith("data:image/gif")
+    ) {
+      return false;
+    }
+    return true;
   }
 
   return false;
 }
 
-function hasUnsafeSvgMarkup(svgText: string): boolean {
+function hasUnsafeSvgMarkup(svgText: string, blockExternalUris = false): boolean {
   if (
     DANGEROUS_SVG_ELEMENTS_REGEX.test(svgText) ||
     INLINE_EVENT_HANDLER_REGEX.test(svgText) ||
@@ -121,20 +137,16 @@ function hasUnsafeSvgMarkup(svgText: string): boolean {
     return true;
   }
 
-  URI_ATTR_REGEX.lastIndex = 0;
-  let attrMatch: RegExpExecArray | null;
-  while ((attrMatch = URI_ATTR_REGEX.exec(svgText)) !== null) {
+  for (const attrMatch of svgText.matchAll(URI_ATTR_REGEX)) {
     const val = attrMatch[1] ?? attrMatch[2] ?? attrMatch[3] ?? "";
-    if (isDangerousUri(val)) {
+    if (isDangerousUri(val, blockExternalUris)) {
       return true;
     }
   }
 
-  CSS_URL_REGEX.lastIndex = 0;
-  let cssMatch: RegExpExecArray | null;
-  while ((cssMatch = CSS_URL_REGEX.exec(svgText)) !== null) {
+  for (const cssMatch of svgText.matchAll(CSS_URL_REGEX)) {
     const val = cssMatch[1] ?? cssMatch[2] ?? cssMatch[3] ?? "";
-    if (isDangerousUri(val)) {
+    if (isDangerousUri(val, blockExternalUris)) {
       return true;
     }
   }
@@ -157,6 +169,7 @@ export function assertSafeSvgPayload(
   normalizedKey: string,
   contentType: string,
   body: Buffer,
+  options?: { blockExternalUris?: boolean },
 ): void {
   const isSvg =
     contentType.toLowerCase().includes("image/svg+xml") ||
@@ -168,7 +181,7 @@ export function assertSafeSvgPayload(
   }
 
   const utf8Text = body.toString("utf8");
-  if (hasUnsafeSvgMarkup(utf8Text)) {
+  if (hasUnsafeSvgMarkup(utf8Text, options?.blockExternalUris === true)) {
     throw new BadRequestException(
       "SVG payload contains forbidden active content, external entities, or unsafe URIs.",
     );

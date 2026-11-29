@@ -1,3 +1,5 @@
+import { SLUG_REGEX } from "../contracts/credentials.contracts.js";
+
 export type ConfigSeverity = "error" | "warning";
 
 export interface ConfigIssue {
@@ -49,6 +51,7 @@ export class ConfigurationChecker {
     this.checkEnum("EMAIL_PROVIDER", VALID_EMAIL_PROVIDERS, false);
     this.checkEnum("DOMAIN_PROVIDER", VALID_DOMAIN_PROVIDERS, false);
 
+    this.checkIssuerDid();
     this.checkAuthProviders();
     this.checkProviderRequirements();
     this.checkTemporal();
@@ -188,6 +191,61 @@ export class ConfigurationChecker {
         "error",
         `${key}="${val}" is invalid. Allowed values: ${Array.from(allowed).join(", ")}.`,
       );
+    }
+  }
+
+  private checkIssuerDid(): void {
+    const didBaseUrl = this.get("ISSUER_DID_BASE_URL");
+    if (didBaseUrl) {
+      if (didBaseUrl.endsWith("/")) {
+        this.addIssue(
+          "ISSUER_DID_BASE_URL",
+          "error",
+          "ISSUER_DID_BASE_URL must not end with a trailing slash.",
+        );
+      } else {
+        try {
+          const parsed = new URL(didBaseUrl);
+          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            this.addIssue(
+              "ISSUER_DID_BASE_URL",
+              "error",
+              "ISSUER_DID_BASE_URL must use http:// or https://.",
+            );
+          } else if (parsed.pathname !== "/" || parsed.search || parsed.hash) {
+            this.addIssue(
+              "ISSUER_DID_BASE_URL",
+              "error",
+              "ISSUER_DID_BASE_URL must be a pure origin (scheme + host + optional port) without path or query.",
+            );
+          }
+        } catch {
+          this.addIssue("ISSUER_DID_BASE_URL", "error", "ISSUER_DID_BASE_URL is not a valid URL.");
+        }
+      }
+    }
+
+    const defaultOrgSlug = this.get("DEFAULT_ISSUER_ORG_SLUG");
+    if (defaultOrgSlug && !SLUG_REGEX.test(defaultOrgSlug)) {
+      this.addIssue(
+        "DEFAULT_ISSUER_ORG_SLUG",
+        "error",
+        "DEFAULT_ISSUER_ORG_SLUG must be 3-63 lowercase alphanumeric characters or hyphens.",
+      );
+    }
+
+    this.checkEnum("ALLOW_HTTP_DID_WEB", VALID_BOOLEAN_STRINGS, false);
+    this.checkEnum("ALLOW_PRIVATE_WEBHOOK_TARGETS", VALID_BOOLEAN_STRINGS, false);
+
+    const fontsDir = this.env["FONTS_DIRECTORY"];
+    if (typeof fontsDir === "string" && fontsDir.length > 0) {
+      if (fontsDir.trim().length === 0 || fontsDir.includes("\0")) {
+        this.addIssue(
+          "FONTS_DIRECTORY",
+          "error",
+          "FONTS_DIRECTORY must be a non-empty path without null bytes.",
+        );
+      }
     }
   }
 

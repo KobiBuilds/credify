@@ -11,6 +11,7 @@ import type { AuthenticatedRequest } from "../types/request-context.js";
 export const ORG_ROLES_KEY = "credify:org_roles";
 export const ORG_PERMISSIONS_KEY = "credify:org_permissions";
 export const WORKSPACE_ROLES_KEY = "credify:workspace_roles";
+export const WORKSPACE_PERMISSIONS_KEY = "credify:workspace_permissions";
 export const AUTH_RATE_LIMIT_KEY = "credify:auth_rate_limit";
 
 export interface AuthRateLimitOptions {
@@ -26,6 +27,9 @@ export const RequireOrgPermissions = (...permissions: Permission[]) =>
 
 export const RequireWorkspaceRoles = (...roles: SystemRoleKey[]) =>
   SetMetadata(WORKSPACE_ROLES_KEY, roles);
+
+export const RequireWorkspacePermissions = (...permissions: Permission[]) =>
+  SetMetadata(WORKSPACE_PERMISSIONS_KEY, permissions);
 
 export const AuthRateLimit = (options: AuthRateLimitOptions) =>
   SetMetadata(AUTH_RATE_LIMIT_KEY, options);

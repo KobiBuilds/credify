@@ -92,6 +92,9 @@ jobs:
       - name: Typecheck, Unit Tests & Build (unified Turborepo graph)
         if: needs.changes.outputs.docs_only != 'true'
         run: pnpm exec turbo run typecheck test build
+      - name: OpenAPI 3.1 schema drift check (/api/v1/*)
+        if: needs.changes.outputs.docs_only != 'true'
+        run: pnpm --filter @credify/backend run openapi:export -- --check
 
   integration-and-obv3:
     name: Integration, Temporal & OBv3 Conformance (PG 18.7 + Redis 8 + Temporal)
@@ -128,6 +131,8 @@ jobs:
       TEMPORAL_ADDRESS: 127.0.0.1:7233
       TEMPORAL_NAMESPACE: default
       TEMPORAL_TLS: "false"
+      ALLOW_HTTP_DID_WEB: "true"
+      ALLOW_PRIVATE_WEBHOOK_TARGETS: "true"
       JWT_SECRET: ci-integration-test-jwt-secret-minimum-32-chars
       MAIN_URL: http://localhost:3000
       FRONTEND_URL: http://localhost:3000
@@ -212,7 +217,7 @@ jobs:
         run: docker rm -f credify_ci_temporal || true
 
   frontend-e2e:
-    name: Frontend Browser E2E (Playwright Chromium + PG 18.7 + Redis 8)
+    name: Frontend Browser E2E (Playwright Chromium + PG 18.7 + Redis 8 + Temporal)
     needs: [changes, verify]
     if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
@@ -243,6 +248,11 @@ jobs:
       DATABASE_URL: postgresql://credify:credify_ci_password@localhost:5432/credify_test?schema=public
       REDIS_URL: redis://localhost:6379
       FORCE_REDIS_IN_TESTS: "true"
+      TEMPORAL_ADDRESS: 127.0.0.1:7233
+      TEMPORAL_NAMESPACE: default
+      TEMPORAL_TLS: "false"
+      ALLOW_HTTP_DID_WEB: "true"
+      ALLOW_PRIVATE_WEBHOOK_TARGETS: "true"
       JWT_SECRET: ci-browser-e2e-jwt-secret-minimum-32-chars
       MAIN_URL: http://localhost:3000
       FRONTEND_URL: http://localhost:3000
@@ -263,13 +273,53 @@ jobs:
       - run: pnpm run db:generate
       - name: Generate ephemeral CI encryption key
         run: echo "ENCRYPTION_LOCAL_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - name: Initialize Temporal PostgreSQL 18 schemas (no Elasticsearch)
+        run: |
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 \
+            -e PGPORT=5432 \
+            -e PGUSER=credify \
+            -e PGPASSWORD=credify_ci_password \
+            -v "$PWD/var/docker/init-temporal-db.sh:/init-temporal-db.sh:ro" \
+            --entrypoint /bin/sh \
+            temporalio/admin-tools:1.28.1-tctl-1.18.4-cli-1.4.1 \
+            /init-temporal-db.sh
+      - name: Start Temporal server backed by PostgreSQL 18.7
+        run: |
+          docker run -d --name credify_ci_temporal_fe --network host \
+            -e DB=postgres12 \
+            -e DB_PORT=5432 \
+            -e POSTGRES_USER=credify \
+            -e POSTGRES_PWD=credify_ci_password \
+            -e POSTGRES_SEEDS=127.0.0.1 \
+            -e SKIP_SCHEMA_SETUP=true \
+            -e SKIP_DEFAULT_NAMESPACE_CREATION=false \
+            -e BIND_ON_IP=127.0.0.1 \
+            temporalio/auto-setup:1.28.1
+          for i in $(seq 1 60); do
+            if docker exec credify_ci_temporal_fe \
+              temporal operator namespace describe --namespace default --address 127.0.0.1:7233 >/dev/null 2>&1; then
+              echo "Temporal default namespace ready."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Temporal server failed to become ready in time."
+          docker logs credify_ci_temporal_fe
+          exit 1
       - name: Apply migrations & seed system roles
         run: |
           pnpm run db:migrate:deploy
           pnpm run db:seed
-      - name: Build backend and frontend
-        run: pnpm turbo run build --filter=@credify/backend --filter=@credify/frontend
+      - name: Build backend, orchestrator, and frontend
+        run: pnpm turbo run build --filter=@credify/backend --filter=@credify/orchestrator --filter=@credify/frontend
       - name: Install Playwright Chromium
         run: pnpm --filter @credify/frontend exec playwright install --with-deps chromium
       - name: Run Playwright browser E2E suite
         run: pnpm run test:e2e:browser
+      - name: Dump Temporal logs on failure
+        if: failure()
+        run: docker logs credify_ci_temporal_fe || true
+      - name: Stop Temporal container
+        if: always()
+        run: docker rm -f credify_ci_temporal_fe || true

@@ -17,6 +17,7 @@ import {
 } from "@credify/react-shared";
 import { useTenant } from "../../../context/tenant-context";
 import { RuntimeStatusCard } from "../../../components/runtime-status-card";
+import { SigningKeysSection } from "../../../components/signing-keys-section";
 
 export default function SettingsPage() {
   const { apiBaseUrl } = useVariables();
@@ -283,6 +284,9 @@ export default function SettingsPage() {
           )}
         </form>
       </section>
+
+      {/* Signing Keys & did:web Identity (F005) */}
+      <SigningKeysSection orgId={activeOrg.id} orgRole={activeOrg.role} />
 
       {/* Runtime Diagnostics */}
       <RuntimeStatusCard />

@@ -235,10 +235,19 @@ export { CreateBillingPortalDto } from "./dtos/billing/create-billing-portal.dto
 
 // Temporal Client (client-only, zero worker threads)
 export {
+  DELIVER_WEBHOOK_WORKFLOW_V1,
+  ISSUE_BATCH_WORKFLOW_V1,
+  ISSUE_CREDENTIAL_WORKFLOW_V1,
   MAX_TEMPORAL_PAYLOAD_BYTES,
+  RE_RENDER_CREDENTIAL_WORKFLOW_V1,
   SYSTEM_PING_WORKFLOW_V1,
   TEMPORAL_TASK_QUEUES,
+  type DeliverWebhookWorkflowInput,
+  type EnqueueWebhookDeliveriesInput,
+  type IssueBatchWorkflowInput,
+  type IssueCredentialWorkflowInput,
   type QueueProbeReport,
+  type ReRenderCredentialWorkflowInput,
   type SystemPingInput,
   type SystemPingResult,
   type TemporalTaskQueue,
@@ -250,3 +259,207 @@ export {
   type TemporalHealthStatus,
 } from "./temporal/temporal-client.service.js";
 export { TemporalClientModule } from "./temporal/temporal-client.module.js";
+
+// F005 — Multi-Standard OBv3, did:web & Signing Keys
+export {
+  OrganizationKeyRepository,
+  ORGANIZATION_KEY_PUBLIC_SELECT,
+  type OrganizationKeyPublicRecord,
+  type OrganizationKeySigningRecord,
+} from "./database/repositories/organization-key.repository.js";
+export type {
+  CredentialSignRequest,
+  CredentialStandardProvider,
+  CredentialSubjectInput,
+  CredentialVerificationCheck,
+  CredentialVerificationInput,
+  CredentialVerificationOutput,
+  ResolvedVerificationMethod,
+  SignedCredentialEnvelope,
+  SigningKeyMaterial,
+} from "./providers/credentials/credential-standard-provider.interface.js";
+export {
+  canonicalizeJsonJcs,
+  decodeBase58Btc,
+  decodeEd25519PublicKeyMultibase,
+  encodeBase58Btc,
+  encodeEd25519PublicKeyMultibase,
+  extractEd25519PublicMaterial,
+  parseEd25519PrivateKeyFromJwk,
+  parseEd25519PrivateKeyFromPem,
+  publicKeyObjectFromJwk,
+  publicKeyObjectFromMultibase,
+} from "./providers/credentials/ed25519-multikey.util.js";
+export {
+  OBV3_CONTEXT_3_0_3_URL,
+  OBV3_EXTENSIONS_CONTEXT_URL,
+  W3C_DATA_INTEGRITY_V2_CONTEXT_URL,
+  W3C_DID_V1_CONTEXT_URL,
+  W3C_MULTIKEY_V1_CONTEXT_URL,
+  W3C_VC_V2_CONTEXT_URL,
+  getBundledContextUrls,
+  offlineDocumentLoader,
+} from "./providers/credentials/offline-context-loader.js";
+export {
+  extractIssuerDid,
+  signDocumentEddsaJcs2022,
+  signDocumentEddsaRdfc2022,
+  verifyDocumentDataIntegrityEddsa,
+  type DataIntegrityProofObject,
+} from "./providers/credentials/data-integrity-eddsa.util.js";
+export { OpenBadgesV3Provider } from "./providers/credentials/open-badges-v3.provider.js";
+export { CredentialStandardManager } from "./providers/credentials/credential-standard.manager.js";
+export {
+  DOMAIN_RESOLVER_PORT,
+  type DomainResolverPort,
+} from "./domains/keys/domain-resolver.port.js";
+export { KEY_LIFECYCLE_PORT, type KeyLifecyclePort } from "./domains/keys/key-lifecycle.port.js";
+export {
+  DidService,
+  type DidDocument,
+  type DidVerificationMethodDocument,
+  type ValidatedDidHost,
+} from "./domains/keys/did.service.js";
+export { SigningKeyService } from "./domains/keys/signing-key.service.js";
+export { KEY_FRAGMENT_REGEX, RotateOrgKeyDto } from "./dtos/keys/rotate-org-key.dto.js";
+export { ImportByokKeyDto } from "./dtos/keys/import-byok-key.dto.js";
+export { RevokeOrgKeyDto } from "./dtos/keys/revoke-org-key.dto.js";
+
+// F006 — Bitstring Status List Revocation, Live PATCH & Public Verifier
+export {
+  STATUS_LIST_SELECT,
+  StatusListRepository,
+  type StatusListRecord,
+} from "./database/repositories/status-list.repository.js";
+export {
+  ISSUED_CREDENTIAL_ISSUER_SELECT,
+  ISSUED_CREDENTIAL_PUBLIC_SELECT,
+  IssuedCredentialRepository,
+  type IssuedCredentialInternalSignRecord,
+  type IssuedCredentialIssuerRecord,
+  type IssuedCredentialPublicRecord,
+} from "./database/repositories/issued-credential.repository.js";
+export {
+  CREDENTIAL_ASSET_LIFECYCLE_PORT,
+  type CredentialAssetLifecyclePort,
+} from "./domains/credentials/credential-asset-lifecycle.port.js";
+export {
+  BAKED_CREDENTIAL_EXTRACTOR_PORT,
+  type BakedCredentialExtractorPort,
+} from "./providers/credentials/baked-credential-extractor.port.js";
+export {
+  DEFAULT_BITSTRING_LENGTH,
+  MAX_DECOMPRESSED_BITSTRING_BYTES,
+  createEmptyEncodedBitstring,
+  decodeBitstringToBuffer,
+  encodeBitstringBuffer,
+  getBitstringBit,
+  setBitstringBit,
+} from "./domains/credentials/bitstring.util.js";
+export {
+  StatusListService,
+  type AllocatedStatusListSlot,
+} from "./domains/credentials/status-list.service.js";
+export {
+  CredentialsService,
+  computeEffectiveCredentialStatus,
+} from "./domains/credentials/credentials.service.js";
+export {
+  SsrfSafeHttpClient,
+  isPrivateOrReservedIp,
+  type SsrfSafeFetchOptions,
+  type SsrfSafeHttpResponse,
+} from "./domains/verifier/ssrf-safe-http.client.js";
+export { VerifierService, didWebToDocumentUrl } from "./domains/verifier/verifier.service.js";
+export {
+  CreateCredentialDto,
+  CredentialEvidenceItemDto,
+} from "./dtos/credentials/create-credential.dto.js";
+export { PatchCredentialDto } from "./dtos/credentials/patch-credential.dto.js";
+export { RevokeCredentialDto } from "./dtos/credentials/revoke-credential.dto.js";
+export { ListCredentialsQueryDto } from "./dtos/credentials/list-credentials-query.dto.js";
+export { VerifyCredentialDto } from "./dtos/credentials/verify-credential.dto.js";
+
+// F007 — Deterministic Zero-Chromium Rendering, Templates & Baking
+export {
+  CREDENTIAL_TEMPLATE_SELECT,
+  CredentialTemplateRepository,
+  type CredentialTemplateRecord,
+} from "./database/repositories/credential-template.repository.js";
+export { FontRegistryService, type LoadedSatoriFont } from "./rendering/font-registry.service.js";
+export {
+  SvgTemplateImporter,
+  type ImportedSvgTemplateResult,
+} from "./rendering/svg-template-importer.js";
+export { CredentialBakingService } from "./rendering/credential-baking.service.js";
+export {
+  CredentialRenderService,
+  buildDefaultTemplateConfig,
+  fitTextToBox,
+  resolveTemplateBinding,
+  type CredentialRenderData,
+  type RenderTemplateConfig,
+  type RenderedCredentialArtifacts,
+} from "./rendering/credential-render.service.js";
+export {
+  CredentialArtifactService,
+  type DownloadArtifactFormat,
+  type RenderCredentialInput,
+  type RenderCredentialOutput,
+} from "./rendering/credential-artifact.service.js";
+export { TemplatesService } from "./domains/templates/templates.service.js";
+export {
+  ALLOWED_TEMPLATE_FORMATS,
+  CreateTemplateDto,
+} from "./dtos/templates/create-template.dto.js";
+export { UpdateTemplateDto } from "./dtos/templates/update-template.dto.js";
+export { PreviewTemplateDto } from "./dtos/templates/preview-template.dto.js";
+
+// F008 — Idempotent B2B API, Scoped Keys, Batch Quota Guard & Replayable Webhooks
+export {
+  API_KEY_PUBLIC_SELECT,
+  ApiKeyRepository,
+  type ApiKeyPublicRecord,
+} from "./database/repositories/api-key.repository.js";
+export {
+  WEBHOOK_ENDPOINT_PUBLIC_SELECT,
+  WebhookEndpointRepository,
+  type WebhookEndpointDeliveryRecord,
+  type WebhookEndpointPublicRecord,
+} from "./database/repositories/webhook-endpoint.repository.js";
+export { WebhookDeliveryRepository } from "./database/repositories/webhook-delivery.repository.js";
+export { IssuanceBatchRepository } from "./database/repositories/issuance-batch.repository.js";
+export { IdempotencyRecordRepository } from "./database/repositories/idempotency-record.repository.js";
+export {
+  API_KEY_SCOPE_TO_PERMISSION,
+  ApiKeysService,
+  hashApiKeyToken,
+  isCredifyApiKeyToken,
+  type AuthenticatedApiKeyContext,
+} from "./domains/b2b/api-keys.service.js";
+export {
+  WebhooksService,
+  buildWebhookSecretAad,
+  signWebhookPayload,
+  type WebhookAttemptResult,
+} from "./domains/b2b/webhooks.service.js";
+export {
+  IdempotencyService,
+  canonicalizeJsonValue,
+  hashCanonicalRequestBody,
+  type IdempotencyReadOnlyLookup,
+} from "./domains/b2b/idempotency.service.js";
+export {
+  B2bCredentialsService,
+  type StoredBatchItem,
+} from "./domains/b2b/b2b-credentials.service.js";
+export { TemporalCredentialAssetLifecycleAdapter } from "./domains/b2b/temporal-credential-asset-lifecycle.adapter.js";
+export { CreateApiKeyDto } from "./dtos/b2b/create-api-key.dto.js";
+export { CreateWebhookEndpointDto } from "./dtos/b2b/create-webhook-endpoint.dto.js";
+export { UpdateWebhookEndpointDto } from "./dtos/b2b/update-webhook-endpoint.dto.js";
+export { ListWebhookDeliveriesQueryDto } from "./dtos/b2b/list-webhook-deliveries-query.dto.js";
+export { IssueV1CredentialDto } from "./dtos/b2b/issue-v1-credential.dto.js";
+export {
+  BatchCredentialItemDto,
+  BatchIssueCredentialsDto,
+} from "./dtos/b2b/batch-issue-credentials.dto.js";

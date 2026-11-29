@@ -1,0 +1,483 @@
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { Injectable, Logger, NotFoundException } from "@nestjs/common";
+import type {
+  CreateWebhookEndpointResponseDto,
+  PaginatedWebhookDeliveriesDto,
+  WebhookDeliveryDto,
+  WebhookDeliveryStatusValue,
+  WebhookEndpointDto,
+  WebhookEventType,
+} from "@credify/helpers";
+import type { Prisma, WebhookDelivery } from "../../database/generated/prisma/client.js";
+import { WebhookDeliveryRepository } from "../../database/repositories/webhook-delivery.repository.js";
+import {
+  WebhookEndpointRepository,
+  type WebhookEndpointPublicRecord,
+} from "../../database/repositories/webhook-endpoint.repository.js";
+import type { CreateWebhookEndpointDto } from "../../dtos/b2b/create-webhook-endpoint.dto.js";
+import type { ListWebhookDeliveriesQueryDto } from "../../dtos/b2b/list-webhook-deliveries-query.dto.js";
+import type { UpdateWebhookEndpointDto } from "../../dtos/b2b/update-webhook-endpoint.dto.js";
+import { EncryptionService } from "../../providers/encryption/encryption.service.js";
+import { TemporalClientService } from "../../temporal/temporal-client.service.js";
+import { SsrfSafeHttpClient } from "../verifier/ssrf-safe-http.client.js";
+
+const MAX_PREVIEW_CHARS = 1024;
+const DELIVERY_TIMEOUT_MS = 10_000;
+
+export interface WebhookAttemptResult {
+  deliveryId: string;
+  delivered: boolean;
+  retryable: boolean;
+  httpStatus: number | null;
+  errorMessage: string | null;
+}
+
+export function buildWebhookSecretAad(organizationId: string, endpointId: string): string {
+  return `org:${organizationId}:webhook:${endpointId}`;
+}
+
+export function signWebhookPayload(secret: string, timestampUnix: number, rawBody: string): string {
+  const digest = createHmac("sha256", secret)
+    .update(`${timestampUnix}.${rawBody}`, "utf8")
+    .digest("hex");
+  return `t=${timestampUnix},v1=${digest}`;
+}
+
+function truncateText(value: string | null | undefined, max = MAX_PREVIEW_CHARS): string | null {
+  if (!value) return null;
+  return value.length <= max ? value : value.slice(0, max);
+}
+
+@Injectable()
+export class WebhooksService {
+  private readonly logger = new Logger(WebhooksService.name);
+
+  constructor(
+    private readonly endpointRepository: WebhookEndpointRepository,
+    private readonly deliveryRepository: WebhookDeliveryRepository,
+    private readonly encryptionService: EncryptionService,
+    private readonly ssrfSafeHttpClient: SsrfSafeHttpClient,
+    private readonly temporalClient: TemporalClientService,
+  ) {}
+
+  allowPrivateWebhookTargets(): boolean {
+    return process.env.ALLOW_PRIVATE_WEBHOOK_TARGETS?.trim() === "true";
+  }
+
+  toEndpointDto(row: WebhookEndpointPublicRecord): WebhookEndpointDto {
+    return {
+      id: row.id,
+      organizationId: row.organizationId,
+      workspaceId: row.workspaceId,
+      url: row.url,
+      description: row.description,
+      events: row.events as WebhookEventType[],
+      isActive: row.isActive,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  toDeliveryDto(row: WebhookDelivery): WebhookDeliveryDto {
+    return {
+      id: row.id,
+      organizationId: row.organizationId,
+      workspaceId: row.workspaceId,
+      webhookEndpointId: row.webhookEndpointId,
+      eventId: row.eventId,
+      eventType: row.eventType as WebhookEventType,
+      isTest: row.isTest,
+      payloadJson: (row.payloadJson as Record<string, unknown>) ?? {},
+      status: row.status as WebhookDeliveryStatusValue,
+      attemptCount: row.attemptCount,
+      httpStatus: row.httpStatus,
+      responseBodyPreview: row.responseBodyPreview,
+      errorMessage: row.errorMessage,
+      replayedFromDeliveryId: row.replayedFromDeliveryId,
+      nextAttemptAt: row.nextAttemptAt ? row.nextAttemptAt.toISOString() : null,
+      deliveredAt: row.deliveredAt ? row.deliveredAt.toISOString() : null,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  private async validateWebhookUrl(rawUrl: string): Promise<string> {
+    const allowPrivate = this.allowPrivateWebhookTargets();
+    const { parsedUrl } = await this.ssrfSafeHttpClient.validateTargetUrl(rawUrl.trim(), {
+      allowHttp: allowPrivate,
+      allowPrivateIp: allowPrivate,
+    });
+    return parsedUrl.toString();
+  }
+
+  async listEndpoints(
+    organizationId: string,
+    workspaceId: string,
+  ): Promise<{ items: WebhookEndpointDto[] }> {
+    const rows = await this.endpointRepository.listActiveInWorkspace(organizationId, workspaceId);
+    return { items: rows.map((row) => this.toEndpointDto(row)) };
+  }
+
+  async createEndpoint(
+    organizationId: string,
+    workspaceId: string,
+    dto: CreateWebhookEndpointDto,
+  ): Promise<CreateWebhookEndpointResponseDto> {
+    const validatedUrl = await this.validateWebhookUrl(dto.url);
+    const id = randomUUID();
+    const rawSecret = `cred_whs_${randomBytes(16).toString("hex")}`;
+    const encryptedSecret = await this.encryptionService.encrypt(
+      rawSecret,
+      buildWebhookSecretAad(organizationId, id),
+    );
+
+    const created = await this.endpointRepository.create({
+      id,
+      organizationId,
+      workspaceId,
+      url: validatedUrl,
+      description: dto.description?.trim() ?? null,
+      events: Array.from(new Set(dto.events)),
+      encryptedSecret,
+      isActive: dto.isActive ?? true,
+    });
+
+    return {
+      endpoint: this.toEndpointDto(created),
+      secret: rawSecret,
+    };
+  }
+
+  async updateEndpoint(
+    organizationId: string,
+    workspaceId: string,
+    endpointId: string,
+    dto: UpdateWebhookEndpointDto,
+  ): Promise<WebhookEndpointDto> {
+    const existing = await this.endpointRepository.findActiveByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      endpointId,
+    );
+    if (!existing) {
+      throw new NotFoundException("Webhook endpoint not found.");
+    }
+
+    const nextUrl = dto.url !== undefined ? await this.validateWebhookUrl(dto.url) : undefined;
+    const updated = await this.endpointRepository.update(existing.id, {
+      ...(nextUrl !== undefined ? { url: nextUrl } : {}),
+      ...(dto.description !== undefined
+        ? { description: dto.description === null ? null : dto.description.trim() }
+        : {}),
+      ...(dto.events !== undefined ? { events: Array.from(new Set(dto.events)) } : {}),
+      ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+    });
+
+    return this.toEndpointDto(updated);
+  }
+
+  async rotateSecret(
+    organizationId: string,
+    workspaceId: string,
+    endpointId: string,
+  ): Promise<CreateWebhookEndpointResponseDto> {
+    const existing = await this.endpointRepository.findActiveByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      endpointId,
+    );
+    if (!existing) {
+      throw new NotFoundException("Webhook endpoint not found.");
+    }
+
+    const rawSecret = `cred_whs_${randomBytes(16).toString("hex")}`;
+    const encryptedSecret = await this.encryptionService.encrypt(
+      rawSecret,
+      buildWebhookSecretAad(organizationId, existing.id),
+    );
+    const updated = await this.endpointRepository.update(existing.id, { encryptedSecret });
+    return {
+      endpoint: this.toEndpointDto(updated),
+      secret: rawSecret,
+    };
+  }
+
+  async deleteEndpoint(
+    organizationId: string,
+    workspaceId: string,
+    endpointId: string,
+  ): Promise<{ deleted: true }> {
+    const existing = await this.endpointRepository.findActiveByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      endpointId,
+    );
+    if (!existing) {
+      throw new NotFoundException("Webhook endpoint not found.");
+    }
+    await this.endpointRepository.softDelete(existing.id);
+    return { deleted: true };
+  }
+
+  async listDeliveries(
+    organizationId: string,
+    workspaceId: string,
+    endpointId: string,
+    query: ListWebhookDeliveriesQueryDto,
+  ): Promise<PaginatedWebhookDeliveriesDto> {
+    const existing = await this.endpointRepository.findActiveByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      endpointId,
+    );
+    if (!existing) {
+      throw new NotFoundException("Webhook endpoint not found.");
+    }
+
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+    const { items, total } = await this.deliveryRepository.listByEndpoint({
+      organizationId,
+      workspaceId,
+      webhookEndpointId: endpointId,
+      page,
+      limit,
+    });
+
+    return {
+      items: items.map((row) => this.toDeliveryDto(row)),
+      total,
+      page,
+      limit,
+    };
+  }
+
+  /**
+   * Creates PENDING WebhookDelivery rows for all active subscribed workspace endpoints.
+   * Returns created delivery IDs for workflow fan-out.
+   */
+  async enqueueDeliveriesForEvent(input: {
+    organizationId: string;
+    workspaceId: string;
+    eventType: WebhookEventType;
+    isTest: boolean;
+    payload: Record<string, unknown>;
+    eventId?: string;
+  }): Promise<string[]> {
+    const endpoints = await this.endpointRepository.findSubscribedForEvent(
+      input.organizationId,
+      input.workspaceId,
+      input.eventType,
+    );
+    if (endpoints.length === 0) {
+      return [];
+    }
+
+    const eventId = input.eventId ?? randomUUID();
+    const envelope: Record<string, unknown> = {
+      id: eventId,
+      type: input.eventType,
+      isTest: input.isTest,
+      createdAt: new Date().toISOString(),
+      data: input.payload,
+    };
+
+    const createdIds: string[] = [];
+    for (const endpoint of endpoints) {
+      const delivery = await this.deliveryRepository.create({
+        organizationId: input.organizationId,
+        workspaceId: input.workspaceId,
+        webhookEndpointId: endpoint.id,
+        eventId,
+        eventType: input.eventType,
+        isTest: input.isTest,
+        payloadJson: envelope as Prisma.InputJsonValue,
+      });
+      createdIds.push(delivery.id);
+    }
+
+    return createdIds;
+  }
+
+  async replayDelivery(
+    organizationId: string,
+    workspaceId: string,
+    deliveryId: string,
+  ): Promise<WebhookDeliveryDto> {
+    const original = await this.deliveryRepository.findByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      deliveryId,
+    );
+    if (!original) {
+      throw new NotFoundException("Webhook delivery not found.");
+    }
+
+    const endpoint = await this.endpointRepository.findActiveByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      original.webhookEndpointId,
+    );
+    if (!endpoint) {
+      throw new NotFoundException("Webhook endpoint is no longer active.");
+    }
+
+    const replayed = await this.deliveryRepository.create({
+      organizationId: original.organizationId,
+      workspaceId: original.workspaceId,
+      webhookEndpointId: original.webhookEndpointId,
+      eventId: original.eventId,
+      eventType: original.eventType,
+      isTest: original.isTest,
+      payloadJson: original.payloadJson as Prisma.InputJsonValue,
+      replayedFromDeliveryId: original.id,
+    });
+
+    try {
+      await this.temporalClient.startDeliverWebhookWorkflow({ deliveryId: replayed.id });
+    } catch (err) {
+      this.logger.warn(
+        `Failed to dispatch deliverWebhookWorkflowV1 for replay ${replayed.id}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    return this.toDeliveryDto(replayed);
+  }
+
+  /**
+   * Executes a single outbound webhook delivery attempt under CONSTITUTION.md Law #8
+   * (strict no-throw discipline: catches, logs, persists outcome, and returns structured result).
+   */
+  async deliverAttempt(
+    deliveryId: string,
+    attemptNumber: number,
+    nextAttemptAt: Date | null = null,
+  ): Promise<WebhookAttemptResult> {
+    try {
+      const delivery = await this.deliveryRepository.findById(deliveryId);
+      if (!delivery) {
+        return {
+          deliveryId,
+          delivered: false,
+          retryable: false,
+          httpStatus: null,
+          errorMessage: "Webhook delivery record not found.",
+        };
+      }
+
+      const endpoint = await this.endpointRepository.findForDeliveryById(
+        delivery.webhookEndpointId,
+      );
+      if (!endpoint || !endpoint.isActive) {
+        const msg = "Webhook endpoint is inactive or deleted.";
+        await this.deliveryRepository.recordAttemptOutcome(delivery.id, {
+          status: "FAILED",
+          attemptCount: attemptNumber,
+          errorMessage: msg,
+          nextAttemptAt: null,
+        });
+        return {
+          deliveryId,
+          delivered: false,
+          retryable: false,
+          httpStatus: null,
+          errorMessage: msg,
+        };
+      }
+
+      const secret = await this.encryptionService.decrypt(
+        endpoint.encryptedSecret,
+        buildWebhookSecretAad(endpoint.organizationId, endpoint.id),
+      );
+      const rawBody = JSON.stringify(delivery.payloadJson);
+      const timestampUnix = Math.floor(Date.now() / 1000);
+      const signatureHeader = signWebhookPayload(secret, timestampUnix, rawBody);
+      const allowPrivate = this.allowPrivateWebhookTargets();
+
+      const response = await this.ssrfSafeHttpClient.requestText(endpoint.url, {
+        method: "POST",
+        allowHttp: allowPrivate,
+        allowPrivateIp: allowPrivate,
+        timeoutMs: DELIVERY_TIMEOUT_MS,
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "Credify-Webhooks/1.0",
+          "X-Credify-Signature": signatureHeader,
+          "X-Credify-Event": delivery.eventType,
+          "X-Credify-Delivery": delivery.id,
+          "X-Credify-Event-Id": delivery.eventId,
+        },
+        body: rawBody,
+      });
+
+      const bodyPreview = truncateText(response.body);
+      if (response.status >= 200 && response.status < 300) {
+        await this.deliveryRepository.recordAttemptOutcome(delivery.id, {
+          status: "SUCCEEDED",
+          attemptCount: attemptNumber,
+          httpStatus: response.status,
+          responseBodyPreview: bodyPreview,
+          errorMessage: null,
+          nextAttemptAt: null,
+          deliveredAt: new Date(),
+        });
+        return {
+          deliveryId,
+          delivered: true,
+          retryable: false,
+          httpStatus: response.status,
+          errorMessage: null,
+        };
+      }
+
+      const retryable =
+        response.status >= 500 || response.status === 429 || response.status === 408;
+      const errMsg = truncateText(`Receiver returned HTTP ${response.status}.`);
+      await this.deliveryRepository.recordAttemptOutcome(delivery.id, {
+        status: retryable && nextAttemptAt ? "PENDING" : "FAILED",
+        attemptCount: attemptNumber,
+        httpStatus: response.status,
+        responseBodyPreview: bodyPreview,
+        errorMessage: errMsg,
+        nextAttemptAt: retryable ? nextAttemptAt : null,
+      });
+
+      return {
+        deliveryId,
+        delivered: false,
+        retryable,
+        httpStatus: response.status,
+        errorMessage: errMsg,
+      };
+    } catch (err) {
+      const errMsg = truncateText(err instanceof Error ? err.message : String(err));
+      const isSsrfBlocked = Boolean(errMsg && errMsg.includes("Blocked SSRF"));
+      const retryable = !isSsrfBlocked;
+      this.logger.warn(
+        `Webhook delivery ${deliveryId} attempt ${attemptNumber} failed: ${errMsg ?? "unknown error"}`,
+      );
+
+      try {
+        await this.deliveryRepository.recordAttemptOutcome(deliveryId, {
+          status: retryable && nextAttemptAt ? "PENDING" : "FAILED",
+          attemptCount: attemptNumber,
+          httpStatus: null,
+          errorMessage: errMsg,
+          nextAttemptAt: retryable ? nextAttemptAt : null,
+        });
+      } catch (dbErr) {
+        this.logger.error(
+          `Failed to persist webhook failure state for ${deliveryId}: ${dbErr instanceof Error ? dbErr.message : String(dbErr)}`,
+        );
+      }
+
+      return {
+        deliveryId,
+        delivered: false,
+        retryable,
+        httpStatus: null,
+        errorMessage: errMsg,
+      };
+    }
+  }
+}

@@ -1,9 +1,11 @@
 import "reflect-metadata";
 import { randomBytes } from "node:crypto";
 import net, { type AddressInfo } from "node:net";
-import { type INestApplication, ValidationPipe } from "@nestjs/common";
+import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { AppModule } from "../../../src/app.module.js";
+
+import { configureBackendApp } from "../../../src/app.bootstrap.js";
 
 export interface LiveBackendApp {
   app: INestApplication;
@@ -116,14 +118,6 @@ export async function flushE2eRedis(
   });
 }
 
-async function tryImport(specifier: string): Promise<unknown | null> {
-  try {
-    return await import(specifier);
-  } catch {
-    return null;
-  }
-}
-
 export async function createLiveBackendApp(): Promise<LiveBackendApp> {
   assertSafeE2eDatabaseUrl();
 
@@ -136,29 +130,7 @@ export async function createLiveBackendApp(): Promise<LiveBackendApp> {
   }).compile();
 
   const app = moduleRef.createNestApplication({ rawBody: true });
-
-  const cookieParserModule = (await tryImport("cookie-parser")) as {
-    default?: () => unknown;
-  } | null;
-  if (typeof cookieParserModule?.default === "function") {
-    app.use(cookieParserModule.default());
-  }
-
-  app.setGlobalPrefix("api");
-
-  const [classValidator, classTransformer] = await Promise.all([
-    tryImport("class-validator"),
-    tryImport("class-transformer"),
-  ]);
-  if (classValidator && classTransformer) {
-    app.useGlobalPipes(
-      new ValidationPipe({
-        whitelist: true,
-        transform: true,
-        forbidNonWhitelisted: true,
-      }),
-    );
-  }
+  configureBackendApp(app);
 
   await app.listen(0, "127.0.0.1");
   const address = app.getHttpServer().address() as AddressInfo;

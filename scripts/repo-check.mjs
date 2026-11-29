@@ -25,6 +25,7 @@ const SENSITIVE_PRISMA_MODELS = new Set([
   "passwordResetToken",
   "orgInvite",
   "organizationKey",
+  "issuedCredential",
   "apiKey",
   "webhookEndpoint",
   "smtpConfig",

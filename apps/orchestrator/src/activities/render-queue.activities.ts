@@ -1,9 +1,18 @@
 import { Injectable } from "@nestjs/common";
-import { StorageProviderManager, type QueueProbeReport } from "@credify/server";
+import {
+  CredentialArtifactService,
+  StorageProviderManager,
+  type QueueProbeReport,
+  type RenderCredentialInput,
+  type RenderCredentialOutput,
+} from "@credify/server";
 
 @Injectable()
 export class RenderQueueActivities {
-  constructor(private readonly storageProviderManager: StorageProviderManager) {}
+  constructor(
+    private readonly storageProviderManager: StorageProviderManager,
+    private readonly credentialArtifactService: CredentialArtifactService,
+  ) {}
 
   async probeRenderQueue(): Promise<QueueProbeReport> {
     const provider = this.storageProviderManager.getActiveProvider();
@@ -14,5 +23,9 @@ export class RenderQueueActivities {
       checkedAtIso: new Date().toISOString(),
       storageProvider: provider.id,
     };
+  }
+
+  async renderAndBakeCredentialV1(input: RenderCredentialInput): Promise<RenderCredentialOutput> {
+    return this.credentialArtifactService.renderAndBakeAndStore(input);
   }
 }

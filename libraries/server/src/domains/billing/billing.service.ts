@@ -324,6 +324,24 @@ export class BillingService {
     }
   }
 
+  async releaseTemplatesQuota(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    count = 1,
+  ): Promise<void> {
+    if (!Number.isInteger(count) || count < 1) {
+      throw new BadRequestException("Template release count must be a positive integer.");
+    }
+
+    const org = await this.lockActiveOrganizationTx(tx, organizationId);
+    const nextCount = Math.max(0, org.activeTemplatesCount - count);
+    await tx.organization.update({
+      where: { id: organizationId },
+      data: { activeTemplatesCount: nextCount },
+      select: { id: true },
+    });
+  }
+
   async assertWorkspaceCreationQuotaTx(
     tx: Prisma.TransactionClient,
     organizationId: string,

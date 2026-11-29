@@ -15,10 +15,10 @@
 
 | Spec | Title | Wedge | License Zone | Depends On | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [F005](./features/F005-multi-standard-obv3-did-web-and-byok.md) | Multi-Standard `CredentialStandardManager` + `OpenBadgesV3Provider` (`did:web`, `/.well-known/did.json`, Encrypted Keys, BYOK) | W1 / W3 | `AGPL-3.0` | `F003` | `approved` |
-| [F006](./features/F006-bitstring-revocation-live-patch-and-verifier.md) | W3C Bitstring Status List Revocation (Decoupled from `deletedAt`), Live `PATCH` Post-Issuance Updates, & Public Verifier API | W1 / W2 | `AGPL-3.0` | `F005` | `approved` |
-| [F007](./features/F007-zero-chromium-renderer-overlay-and-baking.md) | Deterministic Zero-Chromium Renderer (`satori` + `@resvg/resvg-js` + `pdf-lib`), Figma/SVG Import + Lightweight Browser Field Overlay, & Baking | W2 / W3 | `AGPL-3.0` | `F004`, `F005`, `F006` | `approved` |
-| [F008](./features/F008-idempotent-b2b-api-keys-and-webhooks.md) | Idempotent B2B API (`Credify-Version`, `Idempotency-Key`, `?dry_run=true`, Scoped Keys, Batch Quota Guard) & Replayable Webhooks | W2 / W3 | `AGPL-3.0` | `F004`, `F006`, `F007` | `approved` |
+| [F005](./features/F005-multi-standard-obv3-did-web-and-byok.md) | Multi-Standard `CredentialStandardManager` + `OpenBadgesV3Provider` (`did:web`, `/.well-known/did.json`, Encrypted Keys, BYOK) | W1 / W3 | `AGPL-3.0` | `F003` | `verified` |
+| [F006](./features/F006-bitstring-revocation-live-patch-and-verifier.md) | W3C Bitstring Status List Revocation (Decoupled from `deletedAt`), Live `PATCH` Post-Issuance Updates, & Public Verifier API | W1 / W2 | `AGPL-3.0` | `F005` | `verified` |
+| [F007](./features/F007-zero-chromium-renderer-overlay-and-baking.md) | Deterministic Zero-Chromium Renderer (`satori` + `@resvg/resvg-js` + `pdf-lib`), Figma/SVG Import + Lightweight Browser Field Overlay, & Baking | W2 / W3 | `AGPL-3.0` | `F004`, `F005`, `F006` | `verified` |
+| [F008](./features/F008-idempotent-b2b-api-keys-and-webhooks.md) | Idempotent B2B API (`Credify-Version`, `Idempotency-Key`, `?dry_run=true`, Scoped Keys, Batch Quota Guard) & Replayable Webhooks | W2 / W3 | `AGPL-3.0` | `F004`, `F006`, `F007` | `verified` |
 
 ## Milestone 2 — Zero-Tax White-Label & High-Velocity Operations (MVP Launch)
 

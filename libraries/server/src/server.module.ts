@@ -11,6 +11,15 @@ import { OrgInviteRepository } from "./database/repositories/org-invite.reposito
 import { WorkspaceRepository } from "./database/repositories/workspace.repository.js";
 import { WorkspaceMemberRepository } from "./database/repositories/workspace-member.repository.js";
 import { BillingWebhookEventRepository } from "./database/repositories/billing-webhook-event.repository.js";
+import { OrganizationKeyRepository } from "./database/repositories/organization-key.repository.js";
+import { StatusListRepository } from "./database/repositories/status-list.repository.js";
+import { IssuedCredentialRepository } from "./database/repositories/issued-credential.repository.js";
+import { CredentialTemplateRepository } from "./database/repositories/credential-template.repository.js";
+import { ApiKeyRepository } from "./database/repositories/api-key.repository.js";
+import { WebhookEndpointRepository } from "./database/repositories/webhook-endpoint.repository.js";
+import { WebhookDeliveryRepository } from "./database/repositories/webhook-delivery.repository.js";
+import { IssuanceBatchRepository } from "./database/repositories/issuance-batch.repository.js";
+import { IdempotencyRecordRepository } from "./database/repositories/idempotency-record.repository.js";
 import { LocalScryptProvider } from "./providers/auth/local-scrypt.provider.js";
 import { GoogleOidcProvider } from "./providers/auth/google-oidc.provider.js";
 import { GitHubOAuthProvider } from "./providers/auth/github-oauth.provider.js";
@@ -34,6 +43,9 @@ import { EmailService } from "./providers/mail/email.service.js";
 import { UnlimitedSelfHostProvider } from "./providers/billing/unlimited-selfhost.provider.js";
 import { StripeMeteredProvider } from "./providers/billing/stripe-metered.provider.js";
 import { BillingProviderManager } from "./providers/billing/billing-provider.manager.js";
+import { BAKED_CREDENTIAL_EXTRACTOR_PORT } from "./providers/credentials/baked-credential-extractor.port.js";
+import { OpenBadgesV3Provider } from "./providers/credentials/open-badges-v3.provider.js";
+import { CredentialStandardManager } from "./providers/credentials/credential-standard.manager.js";
 import { RolesService } from "./domains/rbac/roles.service.js";
 import { JwtTokenService } from "./domains/auth/jwt.service.js";
 import { RateLimiterService } from "./domains/auth/rate-limiter.service.js";
@@ -42,6 +54,25 @@ import { OrgInvitesService } from "./domains/organizations/org-invites.service.j
 import { OrganizationsService } from "./domains/organizations/organizations.service.js";
 import { WorkspacesService } from "./domains/workspaces/workspaces.service.js";
 import { AuthService } from "./domains/auth/auth.service.js";
+import { DidService } from "./domains/keys/did.service.js";
+import { KEY_LIFECYCLE_PORT } from "./domains/keys/key-lifecycle.port.js";
+import { SigningKeyService } from "./domains/keys/signing-key.service.js";
+import { CREDENTIAL_ASSET_LIFECYCLE_PORT } from "./domains/credentials/credential-asset-lifecycle.port.js";
+import { StatusListService } from "./domains/credentials/status-list.service.js";
+import { CredentialsService } from "./domains/credentials/credentials.service.js";
+import { SsrfSafeHttpClient } from "./domains/verifier/ssrf-safe-http.client.js";
+import { VerifierService } from "./domains/verifier/verifier.service.js";
+import { FontRegistryService } from "./rendering/font-registry.service.js";
+import { SvgTemplateImporter } from "./rendering/svg-template-importer.js";
+import { CredentialBakingService } from "./rendering/credential-baking.service.js";
+import { CredentialRenderService } from "./rendering/credential-render.service.js";
+import { CredentialArtifactService } from "./rendering/credential-artifact.service.js";
+import { TemplatesService } from "./domains/templates/templates.service.js";
+import { ApiKeysService } from "./domains/b2b/api-keys.service.js";
+import { WebhooksService } from "./domains/b2b/webhooks.service.js";
+import { IdempotencyService } from "./domains/b2b/idempotency.service.js";
+import { B2bCredentialsService } from "./domains/b2b/b2b-credentials.service.js";
+import { TemporalCredentialAssetLifecycleAdapter } from "./domains/b2b/temporal-credential-asset-lifecycle.adapter.js";
 import { TemporalClientModule } from "./temporal/temporal-client.module.js";
 
 const REPOSITORIES = [
@@ -56,6 +87,15 @@ const REPOSITORIES = [
   WorkspaceRepository,
   WorkspaceMemberRepository,
   BillingWebhookEventRepository,
+  OrganizationKeyRepository,
+  StatusListRepository,
+  IssuedCredentialRepository,
+  CredentialTemplateRepository,
+  ApiKeyRepository,
+  WebhookEndpointRepository,
+  WebhookDeliveryRepository,
+  IssuanceBatchRepository,
+  IdempotencyRecordRepository,
 ];
 
 const PROVIDERS = [
@@ -85,6 +125,17 @@ const PROVIDERS = [
   UnlimitedSelfHostProvider,
   StripeMeteredProvider,
   BillingProviderManager,
+  OpenBadgesV3Provider,
+  CredentialStandardManager,
+  SsrfSafeHttpClient,
+  FontRegistryService,
+  SvgTemplateImporter,
+  CredentialBakingService,
+  {
+    provide: BAKED_CREDENTIAL_EXTRACTOR_PORT,
+    useExisting: CredentialBakingService,
+  },
+  CredentialRenderService,
 ];
 
 const SERVICES = [
@@ -96,6 +147,26 @@ const SERVICES = [
   OrganizationsService,
   WorkspacesService,
   AuthService,
+  DidService,
+  SigningKeyService,
+  StatusListService,
+  {
+    provide: KEY_LIFECYCLE_PORT,
+    useExisting: StatusListService,
+  },
+  ApiKeysService,
+  WebhooksService,
+  IdempotencyService,
+  TemporalCredentialAssetLifecycleAdapter,
+  {
+    provide: CREDENTIAL_ASSET_LIFECYCLE_PORT,
+    useExisting: TemporalCredentialAssetLifecycleAdapter,
+  },
+  CredentialsService,
+  VerifierService,
+  CredentialArtifactService,
+  TemplatesService,
+  B2bCredentialsService,
 ];
 
 @Global()

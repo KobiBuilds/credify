@@ -9,11 +9,22 @@ export type Permission =
   | "org:invites:manage"
   | "org:billing:read"
   | "org:billing:manage"
+  | "org:keys:read"
+  | "org:keys:manage"
   | "workspace:create"
   | "workspace:read"
   | "workspace:update"
   | "workspace:delete"
-  | "workspace:members:manage";
+  | "workspace:members:manage"
+  | "workspace:credentials:read"
+  | "workspace:credentials:write"
+  | "workspace:credentials:revoke"
+  | "workspace:templates:read"
+  | "workspace:templates:manage"
+  | "workspace:api-keys:read"
+  | "workspace:api-keys:manage"
+  | "workspace:webhooks:read"
+  | "workspace:webhooks:manage";
 
 export interface SystemRoleDefinition {
   key: SystemRoleKey;
@@ -44,11 +55,22 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "org:invites:manage",
       "org:billing:read",
       "org:billing:manage",
+      "org:keys:read",
+      "org:keys:manage",
       "workspace:create",
       "workspace:read",
       "workspace:update",
       "workspace:delete",
       "workspace:members:manage",
+      "workspace:credentials:read",
+      "workspace:credentials:write",
+      "workspace:credentials:revoke",
+      "workspace:templates:read",
+      "workspace:templates:manage",
+      "workspace:api-keys:read",
+      "workspace:api-keys:manage",
+      "workspace:webhooks:read",
+      "workspace:webhooks:manage",
     ],
     isSystem: true,
   },
@@ -65,11 +87,22 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "org:invites:manage",
       "org:billing:read",
       "org:billing:manage",
+      "org:keys:read",
+      "org:keys:manage",
       "workspace:create",
       "workspace:read",
       "workspace:update",
       "workspace:delete",
       "workspace:members:manage",
+      "workspace:credentials:read",
+      "workspace:credentials:write",
+      "workspace:credentials:revoke",
+      "workspace:templates:read",
+      "workspace:templates:manage",
+      "workspace:api-keys:read",
+      "workspace:api-keys:manage",
+      "workspace:webhooks:read",
+      "workspace:webhooks:manage",
     ],
     isSystem: true,
   },
@@ -77,14 +110,31 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
     key: "MEMBER",
     displayName: "Member",
     description: "Standard organization member with access to assigned workspaces.",
-    permissions: ["org:read", "org:members:read", "workspace:read"],
+    permissions: [
+      "org:read",
+      "org:members:read",
+      "org:keys:read",
+      "workspace:read",
+      "workspace:credentials:read",
+      "workspace:credentials:write",
+      "workspace:credentials:revoke",
+      "workspace:templates:read",
+      "workspace:templates:manage",
+      "workspace:api-keys:read",
+      "workspace:webhooks:read",
+    ],
     isSystem: true,
   },
   VIEWER: {
     key: "VIEWER",
     displayName: "Viewer",
     description: "Read-only access to assigned workspaces.",
-    permissions: ["org:read", "workspace:read"],
+    permissions: [
+      "org:read",
+      "workspace:read",
+      "workspace:credentials:read",
+      "workspace:templates:read",
+    ],
     isSystem: true,
   },
 };

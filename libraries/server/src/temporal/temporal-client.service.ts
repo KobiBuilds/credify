@@ -2,9 +2,17 @@ import { randomUUID } from "node:crypto";
 import { BadRequestException, Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { Client, Connection, type WorkflowHandleWithFirstExecutionRunId } from "@temporalio/client";
 import {
+  DELIVER_WEBHOOK_WORKFLOW_V1,
+  ISSUE_BATCH_WORKFLOW_V1,
+  ISSUE_CREDENTIAL_WORKFLOW_V1,
   MAX_TEMPORAL_PAYLOAD_BYTES,
+  RE_RENDER_CREDENTIAL_WORKFLOW_V1,
   SYSTEM_PING_WORKFLOW_V1,
   TEMPORAL_TASK_QUEUES,
+  type DeliverWebhookWorkflowInput,
+  type IssueBatchWorkflowInput,
+  type IssueCredentialWorkflowInput,
+  type ReRenderCredentialWorkflowInput,
   type SystemPingInput,
   type SystemPingResult,
   type TemporalTaskQueue,
@@ -180,6 +188,60 @@ export class TemporalClientService implements OnModuleDestroy {
       args: [{ correlationId }],
       workflowExecutionTimeout: "30s",
     });
+  }
+
+  async startIssueCredentialWorkflow(
+    input: IssueCredentialWorkflowInput,
+  ): Promise<{ workflowId: string }> {
+    const workflowId = `issue-credential:${input.credentialId}:r${input.revision}`;
+    await this.startWorkflow<[IssueCredentialWorkflowInput]>({
+      workflowType: ISSUE_CREDENTIAL_WORKFLOW_V1,
+      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
+      workflowId,
+      args: [input],
+      workflowExecutionTimeout: "15m",
+    });
+    return { workflowId };
+  }
+
+  async startReRenderCredentialWorkflow(
+    input: ReRenderCredentialWorkflowInput,
+  ): Promise<{ workflowId: string }> {
+    const workflowId = `re-render-credential:${input.credentialId}:r${input.revision}`;
+    await this.startWorkflow<[ReRenderCredentialWorkflowInput]>({
+      workflowType: RE_RENDER_CREDENTIAL_WORKFLOW_V1,
+      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
+      workflowId,
+      args: [input],
+      workflowExecutionTimeout: "15m",
+    });
+    return { workflowId };
+  }
+
+  async startIssueBatchWorkflow(input: IssueBatchWorkflowInput): Promise<{ workflowId: string }> {
+    const workflowId = `issue-batch:${input.batchId}`;
+    await this.startWorkflow<[IssueBatchWorkflowInput]>({
+      workflowType: ISSUE_BATCH_WORKFLOW_V1,
+      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
+      workflowId,
+      args: [input],
+      workflowExecutionTimeout: "1h",
+    });
+    return { workflowId };
+  }
+
+  async startDeliverWebhookWorkflow(
+    input: DeliverWebhookWorkflowInput,
+  ): Promise<{ workflowId: string }> {
+    const workflowId = `deliver-webhook:${input.deliveryId}`;
+    await this.startWorkflow<[DeliverWebhookWorkflowInput]>({
+      workflowType: DELIVER_WEBHOOK_WORKFLOW_V1,
+      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
+      workflowId,
+      args: [input],
+      workflowExecutionTimeout: "30m",
+    });
+    return { workflowId };
   }
 
   async checkHealth(): Promise<TemporalHealthStatus> {

@@ -1,0 +1,150 @@
+import { Injectable } from "@nestjs/common";
+import type { Prisma } from "../generated/prisma/client.js";
+import { PrismaService } from "../prisma.service.js";
+
+/**
+ * Public webhook endpoint projection (CONSTITUTION.md Law #4 & scripts/repo-check.mjs).
+ * Strictly omits `encryptedSecret`.
+ */
+export const WEBHOOK_ENDPOINT_PUBLIC_SELECT = {
+  id: true,
+  organizationId: true,
+  workspaceId: true,
+  url: true,
+  description: true,
+  events: true,
+  isActive: true,
+  deletedAt: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+const WEBHOOK_ENDPOINT_DELIVERY_SELECT = {
+  ...WEBHOOK_ENDPOINT_PUBLIC_SELECT,
+  encryptedSecret: true,
+} as const;
+
+export interface WebhookEndpointPublicRecord {
+  id: string;
+  organizationId: string;
+  workspaceId: string;
+  url: string;
+  description: string | null;
+  events: string[];
+  isActive: boolean;
+  deletedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface WebhookEndpointDeliveryRecord extends WebhookEndpointPublicRecord {
+  encryptedSecret: string;
+}
+
+type DbClient = PrismaService | Prisma.TransactionClient;
+
+@Injectable()
+export class WebhookEndpointRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async create(
+    data: {
+      id: string;
+      organizationId: string;
+      workspaceId: string;
+      url: string;
+      description: string | null;
+      events: string[];
+      encryptedSecret: string;
+      isActive: boolean;
+    },
+    db: DbClient = this.prisma,
+  ): Promise<WebhookEndpointPublicRecord> {
+    return db.webhookEndpoint.create({
+      data,
+      select: WEBHOOK_ENDPOINT_PUBLIC_SELECT,
+    });
+  }
+
+  async listActiveInWorkspace(
+    organizationId: string,
+    workspaceId: string,
+    db: DbClient = this.prisma,
+  ): Promise<WebhookEndpointPublicRecord[]> {
+    return db.webhookEndpoint.findMany({
+      where: { organizationId, workspaceId, deletedAt: null },
+      select: WEBHOOK_ENDPOINT_PUBLIC_SELECT,
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  async findActiveByIdInWorkspace(
+    organizationId: string,
+    workspaceId: string,
+    id: string,
+    db: DbClient = this.prisma,
+  ): Promise<WebhookEndpointPublicRecord | null> {
+    return db.webhookEndpoint.findFirst({
+      where: { id, organizationId, workspaceId, deletedAt: null },
+      select: WEBHOOK_ENDPOINT_PUBLIC_SELECT,
+    });
+  }
+
+  async findSubscribedForEvent(
+    organizationId: string,
+    workspaceId: string,
+    eventType: string,
+    db: DbClient = this.prisma,
+  ): Promise<WebhookEndpointPublicRecord[]> {
+    return db.webhookEndpoint.findMany({
+      where: {
+        organizationId,
+        workspaceId,
+        isActive: true,
+        deletedAt: null,
+        events: { has: eventType },
+      },
+      select: WEBHOOK_ENDPOINT_PUBLIC_SELECT,
+    });
+  }
+
+  async findForDeliveryById(
+    id: string,
+    db: DbClient = this.prisma,
+  ): Promise<WebhookEndpointDeliveryRecord | null> {
+    return db.webhookEndpoint.findFirst({
+      where: { id, deletedAt: null },
+      select: WEBHOOK_ENDPOINT_DELIVERY_SELECT,
+    });
+  }
+
+  async update(
+    id: string,
+    data: {
+      url?: string;
+      description?: string | null;
+      events?: string[];
+      isActive?: boolean;
+      encryptedSecret?: string;
+    },
+    db: DbClient = this.prisma,
+  ): Promise<WebhookEndpointPublicRecord> {
+    return db.webhookEndpoint.update({
+      where: { id },
+      data,
+      select: WEBHOOK_ENDPOINT_PUBLIC_SELECT,
+    });
+  }
+
+  async softDelete(
+    id: string,
+    deletedAt = new Date(),
+    db: DbClient = this.prisma,
+  ): Promise<WebhookEndpointPublicRecord> {
+    return db.webhookEndpoint.update({
+      where: { id },
+      data: { deletedAt, isActive: false },
+      select: WEBHOOK_ENDPOINT_PUBLIC_SELECT,
+    });
+  }
+}

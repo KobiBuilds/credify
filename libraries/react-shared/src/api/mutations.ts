@@ -273,3 +273,444 @@ export function createBillingPortal(
     baseUrl,
   });
 }
+
+export function rotateOrgSigningKey(
+  orgId: string,
+  input: { keyFragment?: string } = {},
+  baseUrl?: string,
+): Promise<import("./types.js").PublicOrganizationKeyDto> {
+  return apiFetch<import("./types.js").PublicOrganizationKeyDto>("/orgs/current/keys/rotate", {
+    method: "POST",
+    orgId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function importOrgSigningKey(
+  orgId: string,
+  input: {
+    format: "jwk" | "pem";
+    privateKeyJwk?: Record<string, unknown>;
+    privateKeyPem?: string;
+    keyFragment?: string;
+    activateImmediately?: boolean;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").PublicOrganizationKeyDto> {
+  return apiFetch<import("./types.js").PublicOrganizationKeyDto>("/orgs/current/keys/import", {
+    method: "POST",
+    orgId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function revokeOrgSigningKey(
+  orgId: string,
+  keyId: string,
+  input: { reason: string },
+  baseUrl?: string,
+): Promise<{
+  revokedKey: import("./types.js").PublicOrganizationKeyDto;
+  replacementKey?: import("./types.js").PublicOrganizationKeyDto;
+}> {
+  return apiFetch<{
+    revokedKey: import("./types.js").PublicOrganizationKeyDto;
+    replacementKey?: import("./types.js").PublicOrganizationKeyDto;
+  }>(`/orgs/current/keys/${encodeURIComponent(keyId)}/revoke`, {
+    method: "POST",
+    orgId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function createCredential(
+  orgId: string,
+  workspaceId: string,
+  input: {
+    standardType?: "OBV3";
+    recipientName: string;
+    recipientEmail: string;
+    achievementName: string;
+    achievementDescription: string;
+    achievementCriteriaNarrative?: string;
+    achievementImageUrl?: string;
+    expiresAt?: string;
+    customFields?: Record<string, string | number | boolean>;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").IssuedCredentialDto> {
+  return apiFetch<import("./types.js").IssuedCredentialDto>("/credentials", {
+    method: "POST",
+    orgId,
+    workspaceId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function patchCredential(
+  orgId: string,
+  workspaceId: string,
+  credentialId: string,
+  input: {
+    recipientName?: string;
+    recipientEmail?: string;
+    achievementName?: string;
+    achievementDescription?: string;
+    achievementCriteriaNarrative?: string | null;
+    achievementImageUrl?: string | null;
+    expiresAt?: string | null;
+    customFields?: Record<string, string | number | boolean> | null;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").IssuedCredentialDto> {
+  return apiFetch<import("./types.js").IssuedCredentialDto>(
+    `/credentials/${encodeURIComponent(credentialId)}`,
+    {
+      method: "PATCH",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function revokeCredential(
+  orgId: string,
+  workspaceId: string,
+  credentialId: string,
+  input: { reason: string },
+  baseUrl?: string,
+): Promise<import("./types.js").IssuedCredentialDto> {
+  return apiFetch<import("./types.js").IssuedCredentialDto>(
+    `/credentials/${encodeURIComponent(credentialId)}/revoke`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function fetchPublicCredential(
+  credentialId: string,
+  baseUrl?: string,
+): Promise<{ credential: import("./types.js").PublicCredentialResponseDto }> {
+  return apiFetch<{ credential: import("./types.js").PublicCredentialResponseDto }>(
+    `/public/credentials/${encodeURIComponent(credentialId)}`,
+    {
+      method: "GET",
+      skipAuthRefresh: true,
+      baseUrl,
+    },
+  );
+}
+
+export function verifyCredentialJson(
+  credential: Record<string, unknown>,
+  baseUrl?: string,
+): Promise<import("./types.js").VerificationResultDto> {
+  return apiFetch<import("./types.js").VerificationResultDto>("/verify", {
+    method: "POST",
+    body: { credential },
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function verifyCredentialFile(
+  file: File,
+  baseUrl?: string,
+): Promise<import("./types.js").VerificationResultDto> {
+  const formData = new FormData();
+  formData.append("file", file);
+  return apiFetch<import("./types.js").VerificationResultDto>("/verify/file", {
+    method: "POST",
+    body: formData,
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function createTemplate(
+  orgId: string,
+  workspaceId: string,
+  input: {
+    name: string;
+    description?: string;
+    format?: import("./types.js").TemplateFormatValue;
+    widthPx?: number;
+    heightPx?: number;
+    backgroundSvg?: string;
+    backgroundPngBase64?: string;
+    elements?: import("./types.js").TemplateOverlayElement[];
+    defaultAchievementName: string;
+    defaultAchievementDescription: string;
+    defaultCriteriaNarrative?: string;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").CredentialTemplateDto> {
+  return apiFetch<import("./types.js").CredentialTemplateDto>("/templates", {
+    method: "POST",
+    orgId,
+    workspaceId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function updateTemplate(
+  orgId: string,
+  workspaceId: string,
+  templateId: string,
+  input: {
+    name?: string;
+    description?: string | null;
+    format?: import("./types.js").TemplateFormatValue;
+    widthPx?: number;
+    heightPx?: number;
+    backgroundSvg?: string;
+    backgroundPngBase64?: string;
+    elements?: import("./types.js").TemplateOverlayElement[];
+    defaultAchievementName?: string;
+    defaultAchievementDescription?: string;
+    defaultCriteriaNarrative?: string | null;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").CredentialTemplateDto> {
+  return apiFetch<import("./types.js").CredentialTemplateDto>(
+    `/templates/${encodeURIComponent(templateId)}`,
+    {
+      method: "PATCH",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function deleteTemplate(
+  orgId: string,
+  workspaceId: string,
+  templateId: string,
+  baseUrl?: string,
+): Promise<{ deleted: true }> {
+  return apiFetch<{ deleted: true }>(`/templates/${encodeURIComponent(templateId)}`, {
+    method: "DELETE",
+    orgId,
+    workspaceId,
+    baseUrl,
+  });
+}
+
+export function previewTemplate(
+  orgId: string,
+  workspaceId: string,
+  templateId: string,
+  input: {
+    sampleData?: Record<string, unknown>;
+    format?: "png" | "svg" | "pdf";
+    isTest?: boolean;
+  } = {},
+  baseUrl?: string,
+): Promise<import("./types.js").TemplatePreviewResponseDto> {
+  return apiFetch<import("./types.js").TemplatePreviewResponseDto>(
+    `/templates/${encodeURIComponent(templateId)}/preview`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function createApiKey(
+  orgId: string,
+  workspaceId: string,
+  input: {
+    name: string;
+    mode?: import("./types.js").ApiKeyModeValue;
+    scopes: import("./types.js").ApiKeyScope[];
+    apiVersion?: string;
+    expiresAt?: string;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").CreateApiKeyResponseDto> {
+  return apiFetch<import("./types.js").CreateApiKeyResponseDto>("/api-keys", {
+    method: "POST",
+    orgId,
+    workspaceId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function revokeApiKey(
+  orgId: string,
+  workspaceId: string,
+  keyId: string,
+  baseUrl?: string,
+): Promise<import("./types.js").ApiKeyDto> {
+  return apiFetch<import("./types.js").ApiKeyDto>(`/api-keys/${encodeURIComponent(keyId)}`, {
+    method: "DELETE",
+    orgId,
+    workspaceId,
+    baseUrl,
+  });
+}
+
+export function createWebhookEndpoint(
+  orgId: string,
+  workspaceId: string,
+  input: {
+    url: string;
+    description?: string;
+    events: import("./types.js").WebhookEventType[];
+    isActive?: boolean;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").CreateWebhookEndpointResponseDto> {
+  return apiFetch<import("./types.js").CreateWebhookEndpointResponseDto>("/webhooks", {
+    method: "POST",
+    orgId,
+    workspaceId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function updateWebhookEndpoint(
+  orgId: string,
+  workspaceId: string,
+  endpointId: string,
+  input: {
+    url?: string;
+    description?: string | null;
+    events?: import("./types.js").WebhookEventType[];
+    isActive?: boolean;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").WebhookEndpointDto> {
+  return apiFetch<import("./types.js").WebhookEndpointDto>(
+    `/webhooks/${encodeURIComponent(endpointId)}`,
+    {
+      method: "PATCH",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function rotateWebhookSecret(
+  orgId: string,
+  workspaceId: string,
+  endpointId: string,
+  baseUrl?: string,
+): Promise<import("./types.js").CreateWebhookEndpointResponseDto> {
+  return apiFetch<import("./types.js").CreateWebhookEndpointResponseDto>(
+    `/webhooks/${encodeURIComponent(endpointId)}/rotate-secret`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: {},
+      baseUrl,
+    },
+  );
+}
+
+export function deleteWebhookEndpoint(
+  orgId: string,
+  workspaceId: string,
+  endpointId: string,
+  baseUrl?: string,
+): Promise<{ deleted: true }> {
+  return apiFetch<{ deleted: true }>(`/webhooks/${encodeURIComponent(endpointId)}`, {
+    method: "DELETE",
+    orgId,
+    workspaceId,
+    baseUrl,
+  });
+}
+
+export function replayWebhookDelivery(
+  orgId: string,
+  workspaceId: string,
+  deliveryId: string,
+  baseUrl?: string,
+): Promise<import("./types.js").WebhookDeliveryDto> {
+  return apiFetch<import("./types.js").WebhookDeliveryDto>(
+    `/webhooks/deliveries/${encodeURIComponent(deliveryId)}/replay`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: {},
+      baseUrl,
+    },
+  );
+}
+
+export function issueV1Credential(
+  orgId: string,
+  workspaceId: string,
+  input: {
+    templateId?: string;
+    recipientName: string;
+    recipientEmail: string;
+    achievementName?: string;
+    achievementDescription?: string;
+    achievementCriteriaNarrative?: string;
+    expiresAt?: string;
+    isTest?: boolean;
+    sendRecipientEmail?: boolean;
+  },
+  options?: { idempotencyKey?: string; baseUrl?: string },
+): Promise<import("./types.js").IssuedCredentialDto> {
+  return apiFetch<import("./types.js").IssuedCredentialDto>("/v1/credentials", {
+    method: "POST",
+    orgId,
+    workspaceId,
+    body: input,
+    headers: options?.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : undefined,
+    baseUrl: options?.baseUrl,
+  });
+}
+
+export function dryRunV1Credential(
+  orgId: string,
+  workspaceId: string,
+  input: {
+    templateId?: string;
+    recipientName: string;
+    recipientEmail: string;
+    achievementName?: string;
+    achievementDescription?: string;
+    achievementCriteriaNarrative?: string;
+    expiresAt?: string;
+    isTest?: boolean;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").DryRunCredentialResponseDto> {
+  return apiFetch<import("./types.js").DryRunCredentialResponseDto>(
+    "/v1/credentials?dry_run=true",
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}

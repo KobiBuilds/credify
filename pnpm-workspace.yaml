@@ -4,6 +4,7 @@ packages:
   - "sdks/*"
 allowBuilds:
   "@prisma/engines": true
+  "@scarf/scarf": false
   "@swc/core": false
   esbuild: true
   lefthook: false

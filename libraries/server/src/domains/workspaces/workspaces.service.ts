@@ -17,7 +17,12 @@ import {
 import { OrgMemberRepository } from "../../database/repositories/org-member.repository.js";
 import { BillingService } from "../billing/billing.service.js";
 import { RolesService } from "../rbac/roles.service.js";
-import { isOrgAdminRole } from "../rbac/rbac.constants.js";
+import {
+  SYSTEM_ROLES,
+  isOrgAdminRole,
+  isSystemRoleKey,
+  type Permission,
+} from "../rbac/rbac.constants.js";
 import type { CreateWorkspaceDto } from "../../dtos/workspaces/create-workspace.dto.js";
 import type { UpdateWorkspaceDto } from "../../dtos/workspaces/update-workspace.dto.js";
 import type { AddWorkspaceMemberDto } from "../../dtos/workspaces/add-workspace-member.dto.js";
@@ -29,6 +34,7 @@ export interface VisibleWorkspaceSummary extends WorkspaceRecord {
 export interface WorkspaceContext {
   workspace: WorkspaceRecord;
   effectiveRoleKey: string;
+  permissions: Permission[];
 }
 
 export interface WorkspaceMemberSummary extends WorkspaceMemberWithUser {
@@ -91,11 +97,30 @@ export class WorkspacesService {
     });
   }
 
+  private async resolvePermissionsForRole(
+    roleKey: string,
+    explicitPermissions?: readonly string[],
+  ): Promise<Permission[]> {
+    if (explicitPermissions && explicitPermissions.length > 0) {
+      return [...explicitPermissions] as Permission[];
+    }
+    if (isSystemRoleKey(roleKey)) {
+      return [...SYSTEM_ROLES[roleKey].permissions];
+    }
+    try {
+      const role = await this.rolesService.getRequiredRoleByKey(roleKey);
+      return [...role.permissions] as Permission[];
+    } catch {
+      return [];
+    }
+  }
+
   async resolveWorkspaceContext(
     organizationId: string,
     workspaceId: string,
     userId: string,
     orgRoleKey: string,
+    orgRolePermissions?: readonly string[],
   ): Promise<WorkspaceContext> {
     const workspace = await this.workspaceRepository.findActiveByIdInOrg(
       organizationId,
@@ -109,6 +134,7 @@ export class WorkspacesService {
       return {
         workspace,
         effectiveRoleKey: orgRoleKey,
+        permissions: await this.resolvePermissionsForRole(orgRoleKey, orgRolePermissions),
       };
     }
 
@@ -117,9 +143,13 @@ export class WorkspacesService {
       throw new ForbiddenException("You do not have access to this workspace.");
     }
 
+    const effectiveRoleKey = membership.role?.key ?? orgRoleKey;
+    const explicitPermissions = membership.role?.permissions ?? orgRolePermissions;
+
     return {
       workspace,
-      effectiveRoleKey: membership.role?.key ?? orgRoleKey,
+      effectiveRoleKey,
+      permissions: await this.resolvePermissionsForRole(effectiveRoleKey, explicitPermissions),
     };
   }
 

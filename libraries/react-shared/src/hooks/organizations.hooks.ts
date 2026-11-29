@@ -8,6 +8,7 @@ import type {
   OrgInviteDto,
   OrgMemberDto,
   OrganizationContextDto,
+  OrganizationDidSummaryDto,
   UserOrgSummaryDto,
 } from "../api/types.js";
 
@@ -75,6 +76,21 @@ export function useOrgBilling(
     orgId && enabled ? ["/orgs/current/billing", orgId, apiBaseUrl] : null,
     ([path, activeOrgId, baseUrl]: [string, string, string]) =>
       apiFetch<BillingSummaryDto>(path, { orgId: activeOrgId, baseUrl }),
+    {
+      shouldRetryOnError: false,
+    },
+  );
+}
+
+export function useOrgSigningKeys(
+  orgId: string | null | undefined,
+  enabled = true,
+): SWRResponse<OrganizationDidSummaryDto, ApiError> {
+  const { apiBaseUrl } = useVariables();
+  return useSWR<OrganizationDidSummaryDto, ApiError>(
+    orgId && enabled ? ["/orgs/current/keys", orgId, apiBaseUrl] : null,
+    ([path, activeOrgId, baseUrl]: [string, string, string]) =>
+      apiFetch<OrganizationDidSummaryDto>(path, { orgId: activeOrgId, baseUrl }),
     {
       shouldRetryOnError: false,
     },

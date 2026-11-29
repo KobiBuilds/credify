@@ -4,7 +4,7 @@ title: Deterministic Zero-Chromium Renderer (satori + @resvg/resvg-js + pdf-lib)
 milestone: M1
 wedge: W2 / W3
 license_zone: AGPL-3.0
-status: approved
+status: verified
 depends_on: [F004, F005, F006]
 ---
 

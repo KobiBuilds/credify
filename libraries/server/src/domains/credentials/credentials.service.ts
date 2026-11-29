@@ -1,0 +1,522 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from "@nestjs/common";
+import type {
+  CredentialEvidenceItem,
+  CredentialStandardKey,
+  CredentialStatusKey,
+  IssuedCredentialDto,
+  PaginatedCredentialsDto,
+  PublicCredentialResponseDto,
+} from "@credify/helpers";
+import { Prisma } from "../../database/generated/prisma/client.js";
+import { PrismaService } from "../../database/prisma.service.js";
+import {
+  IssuedCredentialRepository,
+  type IssuedCredentialIssuerRecord,
+  type IssuedCredentialPublicRecord,
+} from "../../database/repositories/issued-credential.repository.js";
+import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
+import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
+import type { CreateCredentialDto } from "../../dtos/credentials/create-credential.dto.js";
+import type { ListCredentialsQueryDto } from "../../dtos/credentials/list-credentials-query.dto.js";
+import type { PatchCredentialDto } from "../../dtos/credentials/patch-credential.dto.js";
+import { normalizeEmail } from "../auth/auth.crypto.js";
+import { BillingService } from "../billing/billing.service.js";
+import { DidService } from "../keys/did.service.js";
+import { SigningKeyService } from "../keys/signing-key.service.js";
+import {
+  CREDENTIAL_ASSET_LIFECYCLE_PORT,
+  type CredentialAssetLifecyclePort,
+} from "./credential-asset-lifecycle.port.js";
+import { StatusListService } from "./status-list.service.js";
+
+export function computeEffectiveCredentialStatus(
+  status: CredentialStatusKey,
+  expiresAt: Date | null,
+  now = new Date(),
+): CredentialStatusKey {
+  if (status === "REVOKED") {
+    return "REVOKED";
+  }
+  if (status === "ACTIVE" && expiresAt !== null && expiresAt.getTime() <= now.getTime()) {
+    return "EXPIRED";
+  }
+  return status;
+}
+
+@Injectable()
+export class CredentialsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly organizationRepository: OrganizationRepository,
+    private readonly issuedCredentialRepository: IssuedCredentialRepository,
+    private readonly statusListService: StatusListService,
+    private readonly signingKeyService: SigningKeyService,
+    private readonly didService: DidService,
+    private readonly credentialStandardManager: CredentialStandardManager,
+    private readonly billingService: BillingService,
+    @Optional()
+    @Inject(CREDENTIAL_ASSET_LIFECYCLE_PORT)
+    private readonly credentialAssetLifecycle?: CredentialAssetLifecyclePort,
+  ) {}
+
+  buildPublicCredentialUrl(credentialId: string): string {
+    const baseOrigin = this.didService.getConfiguredBaseOrigin();
+    return `${baseOrigin}/api/public/credentials/${encodeURIComponent(credentialId)}`;
+  }
+
+  toIssuerDto(row: IssuedCredentialIssuerRecord): IssuedCredentialDto {
+    const status = row.status as CredentialStatusKey;
+    return {
+      id: row.id,
+      organizationId: row.organizationId,
+      workspaceId: row.workspaceId,
+      standardType: row.standardType as CredentialStandardKey,
+      status,
+      effectiveStatus: computeEffectiveCredentialStatus(status, row.expiresAt),
+      revision: row.revision,
+      recipientName: row.recipientName,
+      recipientEmail: row.recipientEmail,
+      achievementName: row.achievementName,
+      achievementDescription: row.achievementDescription,
+      achievementCriteriaNarrative: row.achievementCriteriaNarrative,
+      achievementImageUrl: row.achievementImageUrl,
+      evidence: (row.evidenceJson as CredentialEvidenceItem[] | null) ?? null,
+      customFields:
+        (row.customFieldsJson as Record<string, string | number | boolean> | null) ?? null,
+      signedPayloadJson: row.signedPayloadJson as Record<string, unknown>,
+      proofSummaryJson: row.proofSummaryJson as Record<string, unknown>,
+      publicCredentialUrl: this.buildPublicCredentialUrl(row.id),
+      issuedAt: row.issuedAt.toISOString(),
+      expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
+      revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
+      revocationReason: row.revocationReason,
+      pdfKey: row.pdfKey,
+      pngKey: row.pngKey,
+      svgKey: row.svgKey,
+      ogImageKey: row.ogImageKey,
+      templateId: row.templateId,
+      batchId: row.batchId,
+      isTest: row.isTest,
+      sendRecipientEmail: row.sendRecipientEmail,
+      temporalWorkflowId: row.temporalWorkflowId,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  toPublicDto(row: IssuedCredentialPublicRecord): PublicCredentialResponseDto {
+    const status = row.status as CredentialStatusKey;
+    return {
+      id: row.id,
+      organizationId: row.organizationId,
+      workspaceId: row.workspaceId,
+      standardType: row.standardType as CredentialStandardKey,
+      status,
+      effectiveStatus: computeEffectiveCredentialStatus(status, row.expiresAt),
+      revision: row.revision,
+      recipientName: row.recipientName,
+      achievementName: row.achievementName,
+      achievementDescription: row.achievementDescription,
+      achievementCriteriaNarrative: row.achievementCriteriaNarrative,
+      achievementImageUrl: row.achievementImageUrl,
+      evidence: (row.evidenceJson as CredentialEvidenceItem[] | null) ?? null,
+      signedPayloadJson: row.signedPayloadJson as Record<string, unknown>,
+      proofSummaryJson: row.proofSummaryJson as Record<string, unknown>,
+      publicCredentialUrl: this.buildPublicCredentialUrl(row.id),
+      issuedAt: row.issuedAt.toISOString(),
+      expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
+      revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
+      revocationReason: row.revocationReason,
+      pdfKey: row.pdfKey,
+      pngKey: row.pngKey,
+      svgKey: row.svgKey,
+      ogImageKey: row.ogImageKey,
+      isTest: row.isTest,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  async issueDirectCredential(
+    organizationId: string,
+    workspaceId: string,
+    dto: CreateCredentialDto,
+    options?: {
+      templateId?: string | null;
+      batchId?: string | null;
+      isTest?: boolean;
+      sendRecipientEmail?: boolean;
+      skipQuotaReservation?: boolean;
+    },
+  ): Promise<IssuedCredentialDto> {
+    const org = await this.organizationRepository.findActiveById(organizationId);
+    if (!org) {
+      throw new NotFoundException("Organization not found.");
+    }
+
+    const isTest = options?.isTest === true;
+    const sendRecipientEmail = options?.sendRecipientEmail ?? !isTest;
+    const standardType: CredentialStandardKey = dto.standardType ?? "OBV3";
+    const provider = this.credentialStandardManager.getProvider(standardType);
+    const credentialId = randomUUID();
+    const credentialUri = this.buildPublicCredentialUrl(credentialId);
+    const issuedAt = new Date();
+    const expiresAt = dto.expiresAt ? new Date(dto.expiresAt) : null;
+    if (expiresAt && Number.isNaN(expiresAt.getTime())) {
+      throw new BadRequestException("expiresAt must be a valid ISO-8601 date.");
+    }
+    const normalizedEmail = normalizeEmail(dto.recipientEmail);
+    const identitySalt = randomBytes(16).toString("hex");
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      if (!isTest && !options?.skipQuotaReservation) {
+        await this.billingService.reserveCredentialsQuota(tx, organizationId, 1);
+      }
+
+      const slot = await this.statusListService.allocateIndex(tx, organizationId);
+      const signingKey = await this.signingKeyService.getActiveSigningMaterial(organizationId, tx);
+
+      const envelope = await provider.sign({
+        credentialId,
+        credentialUri,
+        issuer: {
+          did: signingKey.issuerDid,
+          name: org.name,
+          url: this.didService.getConfiguredBaseOrigin(),
+          ...(org.logoUrl ? { imageUrl: org.logoUrl } : {}),
+        },
+        subject: {
+          recipientName: dto.recipientName.trim(),
+          recipientEmail: normalizedEmail,
+          identitySalt,
+          achievementName: dto.achievementName.trim(),
+          achievementDescription: dto.achievementDescription.trim(),
+          ...(dto.achievementCriteriaNarrative
+            ? { achievementCriteriaNarrative: dto.achievementCriteriaNarrative.trim() }
+            : {}),
+          ...(dto.achievementImageUrl ? { achievementImageUrl: dto.achievementImageUrl } : {}),
+          issuedAt,
+          ...(expiresAt ? { expiresAt } : {}),
+          statusListEntry: {
+            id: `${slot.statusListUrl}#${slot.statusListIndex}`,
+            statusListCredential: slot.statusListUrl,
+            statusListIndex: String(slot.statusListIndex),
+            statusPurpose: "revocation",
+          },
+          ...(dto.customFields ? { customFields: dto.customFields } : {}),
+          ...(dto.evidence ? { evidence: dto.evidence } : {}),
+        },
+        signingKey,
+      });
+
+      return this.issuedCredentialRepository.create(
+        {
+          id: credentialId,
+          organizationId,
+          workspaceId,
+          signingKeyId: signingKey.keyId,
+          standardType,
+          status: "ACTIVE",
+          revision: 1,
+          recipientName: dto.recipientName.trim(),
+          recipientEmail: normalizedEmail,
+          identitySalt: envelope.identitySalt,
+          achievementName: dto.achievementName.trim(),
+          achievementDescription: dto.achievementDescription.trim(),
+          achievementCriteriaNarrative: dto.achievementCriteriaNarrative?.trim() ?? null,
+          achievementImageUrl: dto.achievementImageUrl ?? null,
+          evidenceJson: dto.evidence
+            ? (dto.evidence as unknown as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
+          customFieldsJson: dto.customFields
+            ? (dto.customFields as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
+          signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
+          proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
+          statusListId: slot.statusListId,
+          statusListIndex: slot.statusListIndex,
+          issuedAt,
+          expiresAt,
+          templateId: options?.templateId ?? null,
+          batchId: options?.batchId ?? null,
+          isTest,
+          sendRecipientEmail,
+        },
+        tx,
+      );
+    });
+
+    return this.toIssuerDto(created);
+  }
+
+  async listCredentials(
+    organizationId: string,
+    workspaceId: string,
+    query: ListCredentialsQueryDto,
+    isTestFilter?: boolean,
+  ): Promise<PaginatedCredentialsDto> {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+
+    const { items, total } = await this.issuedCredentialRepository.listInWorkspace({
+      organizationId,
+      workspaceId,
+      page,
+      limit,
+      status: query.status,
+      q: query.q,
+      isTest: isTestFilter,
+    });
+
+    return {
+      items: items.map((row) => this.toIssuerDto(row)),
+      total,
+      page,
+      limit,
+    };
+  }
+
+  async getCredential(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+    isTestFilter?: boolean,
+  ): Promise<IssuedCredentialDto> {
+    const row = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      credentialId,
+      this.prisma,
+      isTestFilter,
+    );
+    if (!row) {
+      throw new NotFoundException("Credential not found.");
+    }
+    return this.toIssuerDto(row);
+  }
+
+  async getPublicCredential(credentialId: string): Promise<PublicCredentialResponseDto> {
+    const row = await this.issuedCredentialRepository.findPublicById(credentialId);
+    if (!row) {
+      throw new NotFoundException("Credential not found.");
+    }
+    return this.toPublicDto(row);
+  }
+
+  async patchCredential(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+    dto: PatchCredentialDto,
+    isTestFilter?: boolean,
+  ): Promise<IssuedCredentialDto> {
+    const org = await this.organizationRepository.findActiveById(organizationId);
+    if (!org) {
+      throw new NotFoundException("Organization not found.");
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const existing = await this.issuedCredentialRepository.findInternalForPatch(
+        organizationId,
+        workspaceId,
+        credentialId,
+        tx,
+        isTestFilter,
+      );
+      if (!existing) {
+        throw new NotFoundException("Credential not found.");
+      }
+
+      if (existing.status === "REVOKED") {
+        throw new ConflictException("Cannot update a revoked credential.");
+      }
+
+      const nextRecipientName =
+        dto.recipientName !== undefined ? dto.recipientName.trim() : existing.recipientName;
+      const nextRecipientEmail =
+        dto.recipientEmail !== undefined
+          ? normalizeEmail(dto.recipientEmail)
+          : existing.recipientEmail;
+      const nextIdentitySalt =
+        dto.recipientEmail !== undefined && nextRecipientEmail !== existing.recipientEmail
+          ? randomBytes(16).toString("hex")
+          : existing.identitySalt;
+      const nextAchievementName =
+        dto.achievementName !== undefined ? dto.achievementName.trim() : existing.achievementName;
+      const nextAchievementDescription =
+        dto.achievementDescription !== undefined
+          ? dto.achievementDescription.trim()
+          : existing.achievementDescription;
+      const nextCriteriaNarrative =
+        dto.achievementCriteriaNarrative !== undefined
+          ? dto.achievementCriteriaNarrative === null
+            ? null
+            : dto.achievementCriteriaNarrative.trim()
+          : existing.achievementCriteriaNarrative;
+      const nextImageUrl =
+        dto.achievementImageUrl !== undefined
+          ? dto.achievementImageUrl
+          : existing.achievementImageUrl;
+      const nextExpiresAt =
+        dto.expiresAt !== undefined
+          ? dto.expiresAt === null
+            ? null
+            : new Date(dto.expiresAt)
+          : existing.expiresAt;
+      const nextEvidence =
+        dto.evidence !== undefined
+          ? dto.evidence
+          : ((existing.evidenceJson as CredentialEvidenceItem[] | null) ?? null);
+      const nextCustomFields =
+        dto.customFields !== undefined
+          ? dto.customFields
+          : ((existing.customFieldsJson as Record<string, string | number | boolean> | null) ??
+            null);
+
+      const provider = this.credentialStandardManager.getProvider(
+        existing.standardType as CredentialStandardKey,
+      );
+      const signingKey = await this.signingKeyService.getActiveSigningMaterial(organizationId, tx);
+      const statusListUrl = this.statusListService.buildStatusListUrl(
+        org.slug,
+        existing.statusListId,
+      );
+
+      const envelope = await provider.sign({
+        credentialId: existing.id,
+        credentialUri: this.buildPublicCredentialUrl(existing.id),
+        issuer: {
+          did: signingKey.issuerDid,
+          name: org.name,
+          url: this.didService.getConfiguredBaseOrigin(),
+          ...(org.logoUrl ? { imageUrl: org.logoUrl } : {}),
+        },
+        subject: {
+          recipientName: nextRecipientName,
+          recipientEmail: nextRecipientEmail,
+          identitySalt: nextIdentitySalt,
+          achievementName: nextAchievementName,
+          achievementDescription: nextAchievementDescription,
+          ...(nextCriteriaNarrative ? { achievementCriteriaNarrative: nextCriteriaNarrative } : {}),
+          ...(nextImageUrl ? { achievementImageUrl: nextImageUrl } : {}),
+          issuedAt: existing.issuedAt,
+          ...(nextExpiresAt ? { expiresAt: nextExpiresAt } : {}),
+          statusListEntry: {
+            id: `${statusListUrl}#${existing.statusListIndex}`,
+            statusListCredential: statusListUrl,
+            statusListIndex: String(existing.statusListIndex),
+            statusPurpose: "revocation",
+          },
+          ...(nextCustomFields ? { customFields: nextCustomFields } : {}),
+          ...(nextEvidence ? { evidence: nextEvidence } : {}),
+        },
+        signingKey,
+      });
+
+      return this.issuedCredentialRepository.updatePatched(
+        existing.id,
+        {
+          signingKeyId: signingKey.keyId,
+          revision: existing.revision + 1,
+          recipientName: nextRecipientName,
+          recipientEmail: nextRecipientEmail,
+          identitySalt: envelope.identitySalt,
+          achievementName: nextAchievementName,
+          achievementDescription: nextAchievementDescription,
+          achievementCriteriaNarrative: nextCriteriaNarrative,
+          achievementImageUrl: nextImageUrl,
+          evidenceJson: nextEvidence
+            ? (nextEvidence as unknown as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
+          customFieldsJson: nextCustomFields
+            ? (nextCustomFields as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
+          signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
+          proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
+          expiresAt: nextExpiresAt,
+        },
+        tx,
+      );
+    });
+
+    if (this.credentialAssetLifecycle) {
+      await this.credentialAssetLifecycle.onCredentialPatched({
+        organizationId,
+        workspaceId,
+        credentialId: updated.id,
+        revision: updated.revision,
+      });
+    }
+
+    return this.toIssuerDto(updated);
+  }
+
+  /**
+   * Decoupled Revocation (CONSTITUTION.md Law #5):
+   * Sets status = "REVOKED", revokedAt, revocationReason, flips Bitstring bit to 1,
+   * and NEVER touches deletedAt.
+   */
+  async revokeCredential(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+    reason: string,
+    isTestFilter?: boolean,
+  ): Promise<IssuedCredentialDto> {
+    const trimmedReason = reason.trim();
+    if (!trimmedReason) {
+      throw new BadRequestException("Revocation reason must not be empty.");
+    }
+
+    const revoked = await this.prisma.$transaction(async (tx) => {
+      const existing = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+        organizationId,
+        workspaceId,
+        credentialId,
+        tx,
+        isTestFilter,
+      );
+      if (!existing) {
+        throw new NotFoundException("Credential not found.");
+      }
+
+      if (existing.status === "REVOKED") {
+        throw new ConflictException("Credential is already revoked.");
+      }
+
+      const updated = await this.issuedCredentialRepository.markRevoked(
+        existing.id,
+        new Date(),
+        trimmedReason,
+        tx,
+      );
+
+      await this.statusListService.setBit(
+        tx,
+        existing.statusListId,
+        existing.statusListIndex,
+        true,
+      );
+      return updated;
+    });
+
+    if (this.credentialAssetLifecycle) {
+      await this.credentialAssetLifecycle.onCredentialRevoked({
+        organizationId,
+        workspaceId,
+        credentialId: revoked.id,
+        reason: trimmedReason,
+      });
+    }
+
+    return this.toIssuerDto(revoked);
+  }
+}

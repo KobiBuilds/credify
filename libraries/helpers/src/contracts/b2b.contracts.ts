@@ -1,0 +1,149 @@
+import type { RenderWarningDto } from "./templates.contracts.js";
+
+export const CREDIFY_API_VERSION = "2026-11-01" as const;
+
+export const SUPPORTED_CREDIFY_API_VERSIONS: readonly string[] = [CREDIFY_API_VERSION];
+
+export type ApiKeyModeValue = "LIVE" | "TEST";
+
+export type ApiKeyScope =
+  | "credentials:read"
+  | "credentials:write"
+  | "credentials:revoke"
+  | "templates:read"
+  | "webhooks:read"
+  | "webhooks:manage";
+
+export const ALL_API_KEY_SCOPES: readonly ApiKeyScope[] = [
+  "credentials:read",
+  "credentials:write",
+  "credentials:revoke",
+  "templates:read",
+  "webhooks:read",
+  "webhooks:manage",
+];
+
+export interface ApiKeyDto {
+  id: string;
+  organizationId: string;
+  workspaceId: string;
+  name: string;
+  mode: ApiKeyModeValue;
+  keyPrefix: string;
+  scopes: ApiKeyScope[];
+  apiVersion: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateApiKeyResponseDto {
+  apiKey: ApiKeyDto;
+  rawKey: string;
+}
+
+export type WebhookEventType =
+  | "credential.issued"
+  | "credential.rendered"
+  | "credential.updated"
+  | "credential.revoked"
+  | "batch.completed";
+
+export const ALL_WEBHOOK_EVENTS: readonly WebhookEventType[] = [
+  "credential.issued",
+  "credential.rendered",
+  "credential.updated",
+  "credential.revoked",
+  "batch.completed",
+];
+
+export type WebhookDeliveryStatusValue = "PENDING" | "SUCCEEDED" | "FAILED";
+
+export interface WebhookEndpointDto {
+  id: string;
+  organizationId: string;
+  workspaceId: string;
+  url: string;
+  description: string | null;
+  events: WebhookEventType[];
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateWebhookEndpointResponseDto {
+  endpoint: WebhookEndpointDto;
+  secret: string;
+}
+
+export interface WebhookDeliveryDto {
+  id: string;
+  organizationId: string;
+  workspaceId: string;
+  webhookEndpointId: string;
+  eventId: string;
+  eventType: WebhookEventType;
+  isTest: boolean;
+  payloadJson: Record<string, unknown>;
+  status: WebhookDeliveryStatusValue;
+  attemptCount: number;
+  httpStatus: number | null;
+  responseBodyPreview: string | null;
+  errorMessage: string | null;
+  replayedFromDeliveryId: string | null;
+  nextAttemptAt: string | null;
+  deliveredAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaginatedWebhookDeliveriesDto {
+  items: WebhookDeliveryDto[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export type BatchStatusValue = "QUEUED" | "PROCESSING" | "COMPLETED" | "PARTIAL_FAILURE" | "FAILED";
+
+export interface IssuanceBatchErrorItem {
+  index: number;
+  recipientEmail?: string;
+  reason: string;
+}
+
+export interface IssuanceBatchDto {
+  id: string;
+  organizationId: string;
+  workspaceId: string;
+  templateId: string | null;
+  status: BatchStatusValue;
+  isTest: boolean;
+  totalCount: number;
+  processedCount: number;
+  failedCount: number;
+  temporalWorkflowId: string | null;
+  errors: IssuanceBatchErrorItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EnqueueBatchResponseDto {
+  batchId: string;
+  status: "QUEUED";
+  totalCount: number;
+  isTest: boolean;
+}
+
+export interface DryRunCredentialResponseDto {
+  dryRun: true;
+  valid: true;
+  isTest: boolean;
+  standardType: "OBV3";
+  issuerDid: string;
+  templateId: string | null;
+  warnings: RenderWarningDto[];
+  previewPayloadJson: Record<string, unknown>;
+}

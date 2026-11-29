@@ -307,4 +307,27 @@ describe("ConfigurationChecker", () => {
     expect(keys).toContain("TEMPORAL_EMAIL_RPS");
     expect(keys).toContain("TEMPORAL_WEBHOOKS_MAX_CONCURRENT");
   });
+
+  it("validates ISSUER_DID_BASE_URL, DEFAULT_ISSUER_ORG_SLUG, and ALLOW_HTTP_DID_WEB", () => {
+    const valid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      ISSUER_DID_BASE_URL: "https://certs.example.org",
+      DEFAULT_ISSUER_ORG_SLUG: "acme-academy",
+      ALLOW_HTTP_DID_WEB: "false",
+    });
+    expect(valid.check()).toEqual([]);
+
+    const invalid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      ISSUER_DID_BASE_URL: "https://certs.example.org/with-path",
+      DEFAULT_ISSUER_ORG_SLUG: "INVALID_SLUG!",
+      ALLOW_HTTP_DID_WEB: "yes",
+    });
+    invalid.check();
+    expect(invalid.hasErrors()).toBe(true);
+    const keys = invalid.getIssues().map((i) => i.key);
+    expect(keys).toContain("ISSUER_DID_BASE_URL");
+    expect(keys).toContain("DEFAULT_ISSUER_ORG_SLUG");
+    expect(keys).toContain("ALLOW_HTTP_DID_WEB");
+  });
 });

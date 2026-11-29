@@ -1,6 +1,7 @@
+import { CREDIFY_API_VERSION } from "@credify/helpers";
 import { loadVars } from "../context/variable-context.js";
 
-export const CREDIFY_API_VERSION = "2026-11-01";
+export { CREDIFY_API_VERSION };
 
 const SKIP_REFRESH_PATHS = new Set([
   "/auth/login",
@@ -145,8 +146,12 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
 
   let serializedBody: BodyInit | undefined;
   if (body !== undefined) {
-    headers.set("Content-Type", "application/json");
-    serializedBody = JSON.stringify(body);
+    if (typeof FormData !== "undefined" && body instanceof FormData) {
+      serializedBody = body;
+    } else {
+      headers.set("Content-Type", "application/json");
+      serializedBody = JSON.stringify(body);
+    }
   }
 
   const response = await fetch(buildUrl(resolvedBaseUrl, path), {

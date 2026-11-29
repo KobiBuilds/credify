@@ -1,3 +1,5 @@
+import type { WebhookEventType } from "@credify/helpers";
+
 export const TEMPORAL_TASK_QUEUES = {
   MAIN: "main",
   RENDER: "render",
@@ -8,6 +10,10 @@ export const TEMPORAL_TASK_QUEUES = {
 export type TemporalTaskQueue = (typeof TEMPORAL_TASK_QUEUES)[keyof typeof TEMPORAL_TASK_QUEUES];
 
 export const SYSTEM_PING_WORKFLOW_V1 = "systemPingWorkflowV1" as const;
+export const ISSUE_CREDENTIAL_WORKFLOW_V1 = "issueCredentialWorkflowV1" as const;
+export const RE_RENDER_CREDENTIAL_WORKFLOW_V1 = "reRenderCredentialWorkflowV1" as const;
+export const ISSUE_BATCH_WORKFLOW_V1 = "issueBatchWorkflowV1" as const;
+export const DELIVER_WEBHOOK_WORKFLOW_V1 = "deliverWebhookWorkflowV1" as const;
 
 export const MAX_TEMPORAL_PAYLOAD_BYTES = 65_536;
 
@@ -30,4 +36,42 @@ export interface SystemPingResult {
   workflowVersion: "v1";
   correlationId: string;
   queues: Record<TemporalTaskQueue, QueueProbeReport>;
+}
+
+export interface IssueCredentialWorkflowInput {
+  organizationId: string;
+  workspaceId: string;
+  credentialId: string;
+  revision: number;
+  templateId?: string | null;
+  isTest: boolean;
+  sendRecipientEmail: boolean;
+}
+
+export interface ReRenderCredentialWorkflowInput {
+  organizationId: string;
+  workspaceId: string;
+  credentialId: string;
+  revision: number;
+}
+
+export interface IssueBatchWorkflowInput {
+  organizationId: string;
+  workspaceId: string;
+  batchId: string;
+  templateId?: string | null;
+  isTest: boolean;
+  itemsStorageKey: string;
+}
+
+export interface DeliverWebhookWorkflowInput {
+  deliveryId: string;
+}
+
+export interface EnqueueWebhookDeliveriesInput {
+  organizationId: string;
+  workspaceId: string;
+  eventType: WebhookEventType;
+  isTest: boolean;
+  payload: Record<string, unknown>;
 }

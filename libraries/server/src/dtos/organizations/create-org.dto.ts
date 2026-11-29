@@ -1,6 +1,7 @@
 import { IsOptional, IsString, IsUrl, Matches, MaxLength, MinLength } from "class-validator";
+import { SLUG_REGEX } from "@credify/helpers";
 
-export const SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$/;
+export { SLUG_REGEX };
 
 export class CreateOrganizationDto {
   @IsString({ message: "Organization name must be a string." })

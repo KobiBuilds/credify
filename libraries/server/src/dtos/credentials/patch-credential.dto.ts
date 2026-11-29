@@ -1,0 +1,65 @@
+import { Type } from "class-transformer";
+import {
+  IsArray,
+  IsEmail,
+  IsISO8601,
+  IsObject,
+  IsOptional,
+  IsString,
+  IsUrl,
+  MaxLength,
+  MinLength,
+  ValidateNested,
+} from "class-validator";
+import { CredentialEvidenceItemDto } from "./create-credential.dto.js";
+
+export class PatchCredentialDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  recipientName?: string;
+
+  @IsOptional()
+  @IsEmail({}, { message: "recipientEmail must be a valid email address." })
+  @MaxLength(320)
+  recipientEmail?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  achievementName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(4000)
+  achievementDescription?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  achievementCriteriaNarrative?: string | null;
+
+  @IsOptional()
+  @IsUrl(
+    { protocols: ["http", "https"], require_protocol: true, require_tld: false },
+    { message: "achievementImageUrl must be a valid http:// or https:// URL." },
+  )
+  achievementImageUrl?: string | null;
+
+  @IsOptional()
+  @IsISO8601({}, { message: "expiresAt must be a valid ISO-8601 timestamp." })
+  expiresAt?: string | null;
+
+  @IsOptional()
+  @IsObject()
+  customFields?: Record<string, string | number | boolean> | null;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CredentialEvidenceItemDto)
+  evidence?: CredentialEvidenceItemDto[] | null;
+}
