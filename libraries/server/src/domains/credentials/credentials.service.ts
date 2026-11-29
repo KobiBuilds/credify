@@ -225,7 +225,7 @@ export class CredentialsService {
       if (Number.isNaN(parsed.getTime())) {
         throw new BadRequestException("expiresAt must be a valid ISO-8601 date.");
       }
-      if (parsed.getTime() <= issuedAt.getTime()) {
+      if (input.issuedAt !== undefined && parsed.getTime() <= issuedAt.getTime()) {
         throw new BadRequestException("expiresAt must be strictly after issuedAt.");
       }
       expiresAt = parsed;

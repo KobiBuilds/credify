@@ -558,6 +558,123 @@ describe("F016 Live E2E: Native LTI 1.3 OIDC, Deep Linking 2.0, AGS Grade Gate, 
     });
     expect(whTampered.status).toBe(400);
 
+    // AC-3 edge case: Learner attempting LtiDeepLinkingRequest is rejected with 403 HTML card
+    const learnerDlLogin = await runOidcLogin(registration.toolUrls.launchUrl);
+    const learnerDlToken = await signPlatformIdToken({
+      sub: "learner-dl-1",
+      name: "Learner Attempt",
+      email: "learner-dl@acme.edu",
+      nonce: learnerDlLogin.nonce,
+      jti: randomUUID(),
+      "https://purl.imsglobal.org/spec/lti/claim/message_type": "LtiDeepLinkingRequest",
+      "https://purl.imsglobal.org/spec/lti/claim/version": "1.3.0",
+      "https://purl.imsglobal.org/spec/lti/claim/deployment_id": "deploy-prod-1",
+      "https://purl.imsglobal.org/spec/lti/claim/target_link_uri": registration.toolUrls.launchUrl,
+      "https://purl.imsglobal.org/spec/lti/claim/roles": [
+        "http://purl.imsglobal.org/vocab/lis/v2/membership#Learner",
+      ],
+      "https://purl.imsglobal.org/spec/lti/claim/context": {
+        id: "course-cs101",
+        title: "CS101",
+      },
+      "https://purl.imsglobal.org/spec/lti-dl/claim/deep_linking_settings": {
+        deep_link_return_url: `${mockLmsBaseUrl}/deep_link/return`,
+        data: "csrf-learner",
+      },
+    });
+    const learnerDlRes = await fetch(registration.toolUrls.launchUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        id_token: learnerDlToken,
+        state: learnerDlLogin.state,
+      }).toString(),
+      redirect: "manual",
+    });
+    expect(learnerDlRes.status).toBe(403);
+    expect(await learnerDlRes.text()).toContain("Instructor");
+
+    // AC-5 edge case: Cloud quota exhaustion on webhook records sanitized FAILED LmsIssuanceEvent without throwing
+    const currentOrgId = headers["x-credify-org"]!;
+    const prevBilling = process.env.BILLING_ENABLED;
+    process.env.BILLING_ENABLED = "true";
+    try {
+      await prisma.organization.update({
+        where: { id: currentOrgId },
+        data: {
+          planTier: "FREE",
+          periodCredentialsIssued: 1000,
+          annualCredentialsIssued: 1000,
+          annualPeriodStart: new Date(Date.now() - 86_400_000),
+          annualPeriodEnd: new Date(Date.now() + 30 * 86_400_000),
+        },
+      });
+      const quotaBody = JSON.stringify({
+        eventId: "moodle-evt-quota",
+        lmsUserSub: "moodle-learner-quota",
+        recipientName: "Quota Learner",
+        recipientEmail: "quota-learner@acme.edu",
+        contextId: "course-moodle-202",
+      });
+      const quotaTs = Math.floor(Date.now() / 1000);
+      const quotaHmac = createHmac("sha256", createdRule.webhookSecret)
+        .update(`${quotaTs}.${quotaBody}`, "utf8")
+        .digest("hex");
+      const whQuota = await fetch(createdRule.webhookUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Credify-Lms-Signature": `t=${quotaTs},v1=${quotaHmac}`,
+        },
+        body: quotaBody,
+      });
+      expect(whQuota.status).toBe(200);
+      const whQuotaBody = (await whQuota.json()) as { status: string; errorMessage?: string };
+      expect(whQuotaBody.status).toBe("FAILED");
+      const failedEvent = await prisma.lmsIssuanceEvent.findFirst({
+        where: { ruleId: createdRule.rule.id, lmsUserSub: "moodle-learner-quota" },
+        select: { status: true, errorMessage: true },
+      });
+      expect(failedEvent?.status).toBe("FAILED");
+      expect(failedEvent?.errorMessage).toBeTruthy();
+    } finally {
+      if (prevBilling === undefined) delete process.env.BILLING_ENABLED;
+      else process.env.BILLING_ENABLED = prevBilling;
+    }
+
+    // Fallback /api/lti/login fails closed (400) when multiple active registrations share (iss, client_id)
+    const ws2Res = await fetch(`${live.baseUrl}/api/workspaces`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: "Secondary LMS WS", slug: "secondary-lms-ws" }),
+    });
+    expect(ws2Res.status).toBe(201);
+    const ws2Id = ((await ws2Res.json()) as { id: string }).id;
+    const reg2Res = await fetch(`${live.baseUrl}/api/lms/registrations`, {
+      method: "POST",
+      headers: {
+        ...headers,
+        "x-credify-workspace": ws2Id,
+      },
+      body: JSON.stringify({
+        name: "Second Canvas Registration",
+        issuer: mockLmsBaseUrl,
+        clientId: "lms-client-1",
+        deploymentId: null,
+        authLoginUrl: `${mockLmsBaseUrl}/oidc/auth`,
+        authTokenUrl: `${mockLmsBaseUrl}/oauth2/token`,
+        jwksUrl: `${mockLmsBaseUrl}/jwks.json`,
+        platformInstanceOrigin: mockLmsBaseUrl,
+      }),
+    });
+    expect(reg2Res.status).toBe(201);
+
+    const ambiguousLoginRes = await fetch(
+      `${live.baseUrl}/api/lti/login?iss=${encodeURIComponent(mockLmsBaseUrl)}&client_id=${encodeURIComponent("lms-client-1")}&login_hint=h1&target_link_uri=${encodeURIComponent(registration.toolUrls.launchUrl)}`,
+      { redirect: "manual" },
+    );
+    expect(ambiguousLoginRes.status).toBe(400);
+
     // Soft-delete registration cascades to child rules -> subsequent webhook returns 404
     const delRegRes = await fetch(`${live.baseUrl}/api/lms/registrations/${registration.id}`, {
       method: "DELETE",

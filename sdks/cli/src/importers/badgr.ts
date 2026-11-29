@@ -188,7 +188,27 @@ function collectJsonRecords(
 }
 
 function extractZipSafely(zipBuffer: Buffer): Array<{ name: string; content: string }> {
-  const extracted = unzipSync(new Uint8Array(zipBuffer));
+  let declaredBytes = 0;
+  const extracted = unzipSync(new Uint8Array(zipBuffer), {
+    filter(file) {
+      const normalized = file.name.replace(/\\/g, "/");
+      if (normalized.startsWith("/") || normalized.split("/").some((segment) => segment === "..")) {
+        throw new Error(`Unsafe ZIP entry path traversal rejected: "${file.name}"`);
+      }
+      if (file.originalSize > MAX_ZIP_UNCOMPRESSED_BYTES) {
+        throw new Error(
+          `ZIP archive exceeds maximum uncompressed size of ${MAX_ZIP_UNCOMPRESSED_BYTES} bytes.`,
+        );
+      }
+      declaredBytes += file.originalSize;
+      if (declaredBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
+        throw new Error(
+          `ZIP archive exceeds maximum uncompressed size of ${MAX_ZIP_UNCOMPRESSED_BYTES} bytes.`,
+        );
+      }
+      return normalized.endsWith(".json") || normalized.endsWith(".csv");
+    },
+  });
   let totalBytes = 0;
   const files: Array<{ name: string; content: string }> = [];
 
@@ -365,7 +385,8 @@ export function parseBadgrExport(options: {
 
     const issuedRaw = (raw.issuedOn || raw.issuedAt || "").trim();
     const issuedDate = issuedRaw ? new Date(issuedRaw) : new Date();
-    if (Number.isNaN(issuedDate.getTime())) {
+    const maxFutureMs = Date.now() + 5 * 60 * 1000;
+    if (Number.isNaN(issuedDate.getTime()) || issuedDate.getTime() > maxFutureMs) {
       invalidRows.push({ sourceRef: externalId, reason: `Invalid issuedOn date "${issuedRaw}".` });
       continue;
     }

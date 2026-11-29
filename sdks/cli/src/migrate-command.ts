@@ -46,6 +46,8 @@ export interface MigrateCommandResult {
   invalidRows: number;
   hydratedExistingCount: number;
   submittedCount: number;
+  failedCount: number;
+  batchErrors: Array<{ batchId: string; status: string; failedCount: number; errors: unknown[] }>;
   redirectCount: number;
   redirectFiles: string[];
 }
@@ -227,6 +229,8 @@ export async function runMigrateCommand(
       invalidRows: parsed.invalidRows.length,
       hydratedExistingCount: 0,
       submittedCount: 0,
+      failedCount: 0,
+      batchErrors: [],
       redirectCount: 0,
       redirectFiles: [],
     };
@@ -269,6 +273,13 @@ export async function runMigrateCommand(
   // 2. Submit only net-new chunks (or re-submit safely if state lacked server records)
   const pending = parsed.assertions.filter((a) => !state.completed[a.externalId]);
   let submittedCount = 0;
+  let failedCount = 0;
+  const batchErrors: Array<{
+    batchId: string;
+    status: string;
+    failedCount: number;
+    errors: unknown[];
+  }> = [];
 
   for (let i = 0; i < pending.length; i += batchSize) {
     const chunk = pending.slice(i, i + batchSize);
@@ -295,10 +306,32 @@ export async function runMigrateCommand(
     });
 
     submittedCount += chunk.length;
-    await client.batches.waitForCompletion(enqueued.batchId, {
+    const finalBatch = await client.batches.waitForCompletion(enqueued.batchId, {
       pollIntervalMs: options.pollIntervalMs ?? 500,
       timeoutMs: 300_000,
     });
+    const batchFailedCount =
+      typeof finalBatch.failedCount === "number" ? finalBatch.failedCount : 0;
+    const errorsList = Array.isArray(finalBatch.errors) ? finalBatch.errors : [];
+    if (
+      batchFailedCount > 0 ||
+      finalBatch.status === "FAILED" ||
+      finalBatch.status === "PARTIAL_FAILURE"
+    ) {
+      failedCount += batchFailedCount;
+      batchErrors.push({
+        batchId: enqueued.batchId,
+        status: finalBatch.status,
+        failedCount: batchFailedCount,
+        errors: errorsList,
+      });
+    }
+    if (finalBatch.status === "FAILED") {
+      saveStateFile(stateFilePath, state);
+      throw new Error(
+        `Migration batch ${enqueued.batchId} failed (${batchFailedCount} failed items): ${JSON.stringify(errorsList).slice(0, 500)}`,
+      );
+    }
 
     // Multi-page lookup of credentials created in this batch (F015 §4.1)
     const batchCreds = await listAllBatchCredentials(client, enqueued.batchId);
@@ -366,6 +399,8 @@ export async function runMigrateCommand(
     invalidRows: parsed.invalidRows.length,
     hydratedExistingCount,
     submittedCount,
+    failedCount,
+    batchErrors,
     redirectCount: redirectEntries.length,
     redirectFiles,
   };

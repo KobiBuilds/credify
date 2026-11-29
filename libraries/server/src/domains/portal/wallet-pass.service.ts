@@ -200,7 +200,7 @@ export class WalletPassService {
     return {
       buffer,
       updatedAt,
-      filename: `credential-${credentialId}.pkpass`,
+      filename: `credential-${renderInput.credentialId}.pkpass`,
     };
   }
 

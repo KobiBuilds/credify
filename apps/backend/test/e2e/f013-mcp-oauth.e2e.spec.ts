@@ -414,8 +414,23 @@ describe("F013 Production MCP Server & OAuth 2.1 DCR Live E2E", () => {
     expect(preflightJson.result.isError).toBeUndefined();
     expect(preflightJson.result.structuredContent.summary.totalRows).toBe(1600);
 
-    // Create a LIVE webhook delivery and verify TEST MCP token cannot list or replay it
-    await webhooksService.createEndpoint(owner.orgId, owner.workspaceId, {
+    // Streamable HTTP GET /api/mcp returns 200 + Mcp-Session-Id header before flushing SSE
+    const streamGetAbort = new AbortController();
+    const streamGetRes = await fetch(`${live.baseUrl}/api/mcp`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${rotated1.access_token}`,
+        "Mcp-Session-Id": mcpSessionId,
+      },
+      signal: streamGetAbort.signal,
+    });
+    expect(streamGetRes.status).toBe(200);
+    expect(streamGetRes.headers.get("mcp-session-id")).toBe(mcpSessionId);
+    expect(streamGetRes.headers.get("content-type")).toContain("text/event-stream");
+    streamGetAbort.abort();
+
+    // Create a LIVE webhook delivery and verify TEST MCP token and TEST API key cannot list or replay it
+    const createdEndpoint = await webhooksService.createEndpoint(owner.orgId, owner.workspaceId, {
       url: "http://127.0.0.1:19999/hook",
       events: ["credential.issued"],
     });
@@ -427,6 +442,73 @@ describe("F013 Production MCP Server & OAuth 2.1 DCR Live E2E", () => {
       payload: { credentialId: "live-secret-cred" },
     });
     expect(liveDeliveryIds).toHaveLength(1);
+
+    // Mint a TEST mode-locked API key and confirm V1 webhook endpoints isolate LIVE deliveries + cross-principal Mcp-Session-Id returns 403
+    const testKeyRes = await fetch(`${live.baseUrl}/api/api-keys`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${owner.accessToken}`,
+        "x-credify-org": owner.orgId,
+        "x-credify-workspace": owner.workspaceId,
+      },
+      body: JSON.stringify({
+        name: "Test Mode Isolation Key",
+        mode: "TEST",
+        scopes: ["webhooks:read", "webhooks:manage", "credentials:read"],
+      }),
+    });
+    expect(testKeyRes.status).toBe(201);
+    const testApiKey = ((await testKeyRes.json()) as { rawKey: string }).rawKey;
+
+    const v1ListLiveRes = await fetch(
+      `${live.baseUrl}/api/v1/webhooks/${createdEndpoint.endpoint.id}/deliveries`,
+      {
+        headers: { Authorization: `Bearer ${testApiKey}` },
+      },
+    );
+    expect(v1ListLiveRes.status).toBe(200);
+    expect(((await v1ListLiveRes.json()) as { items: unknown[] }).items).toHaveLength(0);
+
+    const v1ReplayLiveRes = await fetch(
+      `${live.baseUrl}/api/v1/webhooks/deliveries/${liveDeliveryIds[0]}/replay`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${testApiKey}` },
+      },
+    );
+    expect(v1ReplayLiveRes.status).toBe(404);
+
+    // Cross-principal Mcp-Session-Id rejected with 403
+    const crossSessionRes = await fetch(`${live.baseUrl}/api/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${testApiKey}`,
+        "Mcp-Session-Id": mcpSessionId,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 98, method: "ping" }),
+    });
+    expect(crossSessionRes.status).toBe(403);
+
+    // DELETE /api/mcp terminates session -> subsequent GET returns 404
+    const delSessionRes = await fetch(`${live.baseUrl}/api/mcp`, {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${rotated1.access_token}`,
+        "Mcp-Session-Id": mcpSessionId,
+      },
+    });
+    expect(delSessionRes.status).toBe(204);
+
+    const deletedGetRes = await fetch(`${live.baseUrl}/api/mcp`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${rotated1.access_token}`,
+        "Mcp-Session-Id": mcpSessionId,
+      },
+    });
+    expect(deletedGetRes.status).toBe(404);
 
     const listHookRes = await fetch(`${live.baseUrl}/api/mcp`, {
       method: "POST",

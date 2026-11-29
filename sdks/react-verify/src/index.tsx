@@ -392,7 +392,12 @@ export function CredentialVerifier({
     }
   }, [result, onVerified]);
 
-  const isLight = theme === "light";
+  const prefersLight =
+    theme === "auto" &&
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: light)").matches;
+  const isLight = theme === "light" || prefersLight;
   const surfaceBg = isLight ? "#ffffff" : "#0f172a";
   const textColor = isLight ? "#0f172a" : "#f8fafc";
   const mutedColor = isLight ? "#475569" : "#94a3b8";

@@ -180,7 +180,7 @@ describe("F008 Temporal Issuance, Re-Render, Batch & Signed Webhook Workflows Li
         ],
       });
 
-      const batchHandle = client.workflow.getHandle(`issue-batch:${batchResp.batchId}`);
+      const batchHandle = client.workflow.getHandle(`issue-batch-v3:${batchResp.batchId}`);
       const batchOutcome = (await batchHandle.result()) as {
         status: string;
         processedCount: number;

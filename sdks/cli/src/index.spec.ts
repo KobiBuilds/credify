@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { zipSync } from "fflate";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -9,6 +10,7 @@ import {
   CLI_VERSION,
   escapeVercelSourcePath,
   fetchCertifierFromApi,
+  isDirectCliExecution,
   loadCompiledTemplateFile,
   normalizeLegacyRedirectPath,
   parseBadgrExport,
@@ -435,5 +437,56 @@ describe("@credify/cli F015 unit suite", () => {
         },
       ]),
     ).toThrow(/forbidden directive-injection/i);
+  });
+
+  it("AC-6: detects direct CLI execution through symlinks (npx/pnpm exec) and relative paths", () => {
+    const dir = makeTempDir();
+    tempDirs.push(dir);
+
+    const realBin = path.join(dir, "dist-index.js");
+    const binLink = path.join(dir, "credify-link");
+    writeFileSync(realBin, "// cli entry\n", "utf8");
+    symlinkSync(realBin, binLink);
+
+    const moduleUrl = pathToFileURL(realBin).href;
+    expect(isDirectCliExecution(realBin, moduleUrl)).toBe(true);
+    expect(isDirectCliExecution(binLink, moduleUrl)).toBe(true);
+    expect(isDirectCliExecution(path.relative(process.cwd(), binLink), moduleUrl)).toBe(true);
+    expect(isDirectCliExecution(path.join(dir, "other.js"), moduleUrl)).toBe(false);
+  });
+
+  it("records invalid future issued_at and malformed/pre-issuance revoked_at in invalidRows without throwing", () => {
+    const dir = makeTempDir();
+    tempDirs.push(dir);
+
+    const futureDate = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const certCsv = path.join(dir, "bad-certifier.csv");
+    writeFileSync(
+      certCsv,
+      [
+        "credential_id,recipient_name,recipient_email,group_name,issue_date,status,revoked_at",
+        `cert-fut,Future User,future@acme.edu,Course A,${futureDate},issued,`,
+        "cert-badrev,Bad Rev,badrev@acme.edu,Course A,2024-05-01T00:00:00Z,revoked,not-a-date",
+        "cert-earlyrev,Early Rev,early@acme.edu,Course A,2024-05-01T00:00:00Z,revoked,2024-04-01T00:00:00Z",
+      ].join("\n"),
+      "utf8",
+    );
+    const certParsed = parseCertifierCsv(certCsv);
+    expect(certParsed.assertions).toHaveLength(0);
+    expect(certParsed.invalidRows).toHaveLength(3);
+
+    const credlyCsv = path.join(dir, "bad-credly.csv");
+    writeFileSync(
+      credlyCsv,
+      [
+        "badge_id,recipient_name,recipient_email,badge_template_name,issued_at,state,revoked_at",
+        `credly-fut,Future User,future@acme.edu,Badge A,${futureDate},accepted,`,
+        "credly-badrev,Bad Rev,badrev@acme.edu,Badge A,2024-05-01T00:00:00Z,revoked,invalid-ts",
+      ].join("\n"),
+      "utf8",
+    );
+    const credlyParsed = parseCredlyCsv({ inputPath: credlyCsv });
+    expect(credlyParsed.assertions).toHaveLength(0);
+    expect(credlyParsed.invalidRows).toHaveLength(2);
   });
 });

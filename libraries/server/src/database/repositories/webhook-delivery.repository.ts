@@ -49,6 +49,7 @@ export class WebhookDeliveryRepository {
       organizationId: string;
       workspaceId: string;
       webhookEndpointId: string;
+      isTest?: boolean;
       page: number;
       limit: number;
     },
@@ -58,6 +59,7 @@ export class WebhookDeliveryRepository {
       organizationId: input.organizationId,
       workspaceId: input.workspaceId,
       webhookEndpointId: input.webhookEndpointId,
+      ...(input.isTest !== undefined ? { isTest: input.isTest } : {}),
     };
 
     const [items, total] = await Promise.all([

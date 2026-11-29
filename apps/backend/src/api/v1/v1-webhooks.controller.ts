@@ -9,6 +9,7 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   UseGuards,
   UseInterceptors,
 } from "@nestjs/common";
@@ -30,6 +31,7 @@ import { RequireScopes } from "../../common/decorators/scopes.decorator.js";
 import { CombinedAuthGuard } from "../../common/guards/combined-auth.guard.js";
 import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
+import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 
 @ApiTags("Webhooks")
 @ApiBearerAuth()
@@ -89,12 +91,14 @@ export class V1WebhooksController {
   @RequireScopes("webhooks:read")
   @ApiOperation({ summary: "List paginated delivery attempts for a webhook endpoint" })
   async listDeliveries(
+    @Req() req: AuthenticatedRequest,
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
     @Param("id") id: string,
     @Query() query: ListWebhookDeliveriesQueryDto,
   ): Promise<PaginatedWebhookDeliveriesDto> {
-    return this.webhooksService.listDeliveries(orgId, workspaceId, id, query);
+    const expectedIsTest = req.apiKeyMode !== undefined ? req.apiKeyMode === "TEST" : undefined;
+    return this.webhooksService.listDeliveries(orgId, workspaceId, id, query, expectedIsTest);
   }
 
   @Post("deliveries/:deliveryId/replay")
@@ -102,10 +106,12 @@ export class V1WebhooksController {
   @RequireScopes("webhooks:manage")
   @ApiOperation({ summary: "Replay a historical webhook delivery preserving original eventId" })
   async replayDelivery(
+    @Req() req: AuthenticatedRequest,
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
     @Param("deliveryId") deliveryId: string,
   ): Promise<WebhookDeliveryDto> {
-    return this.webhooksService.replayDelivery(orgId, workspaceId, deliveryId);
+    const expectedIsTest = req.apiKeyMode !== undefined ? req.apiKeyMode === "TEST" : undefined;
+    return this.webhooksService.replayDelivery(orgId, workspaceId, deliveryId, expectedIsTest);
   }
 }

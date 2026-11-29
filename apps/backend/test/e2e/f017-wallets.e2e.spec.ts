@@ -495,6 +495,38 @@ describe("F017 Live E2E: Apple .pkpass, Google Wallet JWT, PassKit Live Refresh 
     );
     expect(revokedDownloadRes.status).toBe(409);
 
+    // Cross-org custom domain Host returns 404 on /wallet/apple and /wallet/google (AC-4)
+    const otherOrg = await prisma.organization.create({
+      data: {
+        name: "Other Issuer Org",
+        slug: `other-wallet-org-${Date.now()}`,
+      },
+      select: { id: true },
+    });
+    const otherDomain = `certs-${Date.now()}.other-issuer.test`;
+    await prisma.customDomain.create({
+      data: {
+        organizationId: otherOrg.id,
+        hostname: otherDomain,
+        provider: "cloudflare",
+        status: "ACTIVE",
+        verificationToken: "tok-wallet-cross-org",
+        cnameTarget: "portal.credify.dev",
+        dnsRecordsJson: [],
+        verifiedAt: new Date(),
+      },
+    });
+    const crossAppleRes = await fetch(
+      `${live.baseUrl}/api/public/credentials/${activeCred.id}/wallet/apple`,
+      { headers: { "x-credify-portal-host": otherDomain } },
+    );
+    expect(crossAppleRes.status).toBe(404);
+    const crossGoogleRes = await fetch(
+      `${live.baseUrl}/api/public/credentials/${activeCred.id}/wallet/google`,
+      { headers: { "x-credify-portal-host": otherDomain }, redirect: "manual" },
+    );
+    expect(crossGoogleRes.status).toBe(404);
+
     // Log endpoint + device unregister
     const logRes = await fetch(`${live.baseUrl}/api/public/wallet/apple/v1/log`, {
       method: "POST",

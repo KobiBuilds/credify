@@ -224,6 +224,7 @@ export class WebhooksService {
     workspaceId: string,
     endpointId: string,
     query: ListWebhookDeliveriesQueryDto,
+    expectedIsTest?: boolean,
   ): Promise<PaginatedWebhookDeliveriesDto> {
     const existing = await this.endpointRepository.findActiveByIdInWorkspace(
       organizationId,
@@ -240,6 +241,7 @@ export class WebhooksService {
       organizationId,
       workspaceId,
       webhookEndpointId: endpointId,
+      isTest: expectedIsTest,
       page,
       limit,
     });

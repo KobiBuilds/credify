@@ -186,7 +186,7 @@ test.describe("Milestone 3 (F013–F018) Full-Stack Browser E2E", () => {
       contextId: "course-cs101",
       contextTitle: "CS101 Distributed Systems",
       deepLinkReturnUrl: "https://canvas.acme.edu/deep_link/return",
-      data: "pw-dl-csrf",
+      deepLinkData: "pw-dl-csrf",
       agsLineItemUrl: null,
     });
     await page.route("https://canvas.acme.edu/deep_link/return", async (route) => {

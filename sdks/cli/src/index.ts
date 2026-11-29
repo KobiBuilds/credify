@@ -1,3 +1,6 @@
+import { realpathSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { runMigrateCommand } from "./migrate-command.js";
 import { runTemplatePreview, runTemplatePush } from "./template-loader.js";
 import type { MigrationSource } from "./types.js";
@@ -213,7 +216,23 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
   }
 }
 
-if (typeof process.argv[1] === "string" && import.meta.url === `file://${process.argv[1]}`) {
+export function isDirectCliExecution(
+  argv1: string | undefined = process.argv[1],
+  moduleUrl: string = import.meta.url,
+): boolean {
+  if (typeof argv1 !== "string" || argv1.length === 0) {
+    return false;
+  }
+  const modulePath = fileURLToPath(moduleUrl);
+  const entryArg = path.resolve(argv1);
+  try {
+    return realpathSync(entryArg) === realpathSync(modulePath);
+  } catch {
+    return entryArg === path.resolve(modulePath);
+  }
+}
+
+if (isDirectCliExecution()) {
   void runCli().then((code) => {
     process.exit(code);
   });

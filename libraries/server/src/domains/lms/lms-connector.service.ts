@@ -975,8 +975,27 @@ export class LmsConnectorService implements OnModuleDestroy {
       // Atomically pin deploymentId on first cryptographically verified launch regardless of role (F016 §3.1)
       let effectiveDeploymentId = registration.deploymentId;
       if (effectiveDeploymentId === null) {
-        await this.lmsRepository.pinDeploymentIdIfNull(registration.id, claims.deploymentId);
-        effectiveDeploymentId = claims.deploymentId;
+        const pinned = await this.lmsRepository.pinDeploymentIdIfNull(
+          registration.id,
+          claims.deploymentId,
+        );
+        if (pinned === 0) {
+          const refreshed = await this.lmsRepository.findActiveRegistrationInternalById(
+            registration.id,
+          );
+          if (!refreshed || refreshed.deploymentId !== claims.deploymentId) {
+            return {
+              kind: "html",
+              status: HttpStatus.UNAUTHORIZED,
+              title: "Deployment Mismatch",
+              heading: "Unrecognized LTI Deployment",
+              message: "The LMS deployment_id does not match this registration.",
+            };
+          }
+          effectiveDeploymentId = refreshed.deploymentId;
+        } else {
+          effectiveDeploymentId = claims.deploymentId;
+        }
       } else if (effectiveDeploymentId !== claims.deploymentId) {
         return {
           kind: "html",

@@ -846,19 +846,15 @@ export class McpOAuthService {
       code.mode as ApiKeyModeValue,
     );
 
-    await this.prisma.$transaction(async (tx) => {
-      const claimed = await this.mcpOAuthRepository.claimAuthorizationCode(
+    const claimed = await this.prisma.$transaction(async (tx) => {
+      const updated = await this.mcpOAuthRepository.claimAuthorizationCode(
         code.id,
         now,
         familyId,
         tx,
       );
-      if (claimed === 0) {
-        throw new McpOAuthProtocolException(
-          "invalid_grant",
-          "Authorization code has already been used.",
-          HttpStatus.BAD_REQUEST,
-        );
+      if (updated === 0) {
+        return false;
       }
 
       await this.mcpOAuthRepository.createToken(
@@ -878,7 +874,21 @@ export class McpOAuthService {
         },
         tx,
       );
+      return true;
     });
+
+    if (!claimed) {
+      const latest = await this.mcpOAuthRepository.findAuthorizationCodeByHash(codeHash);
+      if (latest?.tokenFamilyId) {
+        await this.mcpOAuthRepository.revokeFamily(latest.tokenFamilyId);
+        await this.mcpSessionService.revokePrincipalSessions(`oauth:${latest.tokenFamilyId}`);
+      }
+      throw new McpOAuthProtocolException(
+        "invalid_grant",
+        "Authorization code has already been used.",
+        HttpStatus.BAD_REQUEST,
+      );
+    }
 
     return {
       access_token: rawAccess,
@@ -1020,15 +1030,10 @@ export class McpOAuthService {
       token.mode as ApiKeyModeValue,
     );
 
-    await this.prisma.$transaction(async (tx) => {
+    const rotated = await this.prisma.$transaction(async (tx) => {
       const replaced = await this.mcpOAuthRepository.markTokenReplaced(token.id, newTokenId, tx);
       if (replaced === 0) {
-        await this.mcpOAuthRepository.revokeFamily(token.familyId, tx);
-        throw new McpOAuthProtocolException(
-          "invalid_grant",
-          "Refresh token has already been rotated.",
-          HttpStatus.BAD_REQUEST,
-        );
+        return false;
       }
 
       await this.mcpOAuthRepository.createToken(
@@ -1049,7 +1054,18 @@ export class McpOAuthService {
         },
         tx,
       );
+      return true;
     });
+
+    if (!rotated) {
+      await this.mcpOAuthRepository.revokeFamily(token.familyId);
+      await this.mcpSessionService.revokePrincipalSessions(`oauth:${token.familyId}`);
+      throw new McpOAuthProtocolException(
+        "invalid_grant",
+        "Refresh token has already been rotated.",
+        HttpStatus.BAD_REQUEST,
+      );
+    }
 
     return {
       access_token: rawAccess,
@@ -1064,32 +1080,28 @@ export class McpOAuthService {
     dto: OAuthRevokeRequestDto,
     authorizationHeader?: string,
   ): Promise<Record<string, never>> {
-    const basic = extractBasicAuthCredentials(authorizationHeader);
-    const bodyClientId = dto.client_id?.trim() || undefined;
-    if (basic && bodyClientId && basic.clientId !== bodyClientId) {
+    const { clientId, clientSecret, usedBasicAuth } = this.resolveClientCredentials(
+      dto,
+      authorizationHeader,
+    );
+
+    const client = await this.mcpOAuthRepository.findActiveClientForAuthByClientId(clientId);
+    if (!client) {
       throw new McpOAuthProtocolException(
-        "invalid_request",
-        "Conflicting client_id in Authorization header and request body.",
-        HttpStatus.BAD_REQUEST,
+        "invalid_client",
+        "Unknown or revoked OAuth client.",
+        HttpStatus.UNAUTHORIZED,
+        usedBasicAuth ? 'Basic realm="credify-oauth"' : undefined,
       );
     }
-
-    const clientId = basic?.clientId ?? bodyClientId;
-    const clientSecret = basic ? basic.clientSecret : dto.client_secret?.trim();
-
-    if (clientId) {
-      const client = await this.mcpOAuthRepository.findActiveClientForAuthByClientId(clientId);
-      if (client) {
-        this.assertClientAuthentication(client, clientSecret, Boolean(basic));
-      }
-    }
+    this.assertClientAuthentication(client, clientSecret, usedBasicAuth);
 
     const tokenHash = hashMcpToken(dto.token.trim());
     const matched =
       (await this.mcpOAuthRepository.findTokenByRefreshHash(tokenHash)) ??
       (await this.mcpOAuthRepository.findTokenByAccessHash(tokenHash));
 
-    if (matched && (!clientId || matched.clientId === clientId)) {
+    if (matched && matched.clientId === client.clientId) {
       await this.mcpOAuthRepository.revokeFamily(matched.familyId);
       await this.mcpSessionService.revokePrincipalSessions(`oauth:${matched.familyId}`);
     }

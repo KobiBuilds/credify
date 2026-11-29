@@ -487,13 +487,17 @@ export class LmsRepository {
     scorePct: number | null;
     errorMessage: string;
   }): Promise<LmsIssuanceEventRecord> {
-    const existing = await this.findEventByRuleAndUser(params.ruleId, params.lmsUserSub);
-    if (existing) {
-      if (existing.status === "ISSUED") {
+    const guardedUpdate = async (
+      existing: LmsIssuanceEventRecord,
+    ): Promise<LmsIssuanceEventRecord> => {
+      if (existing.status === "ISSUED" || existing.status === "PROCESSING") {
         return existing;
       }
-      return this.prisma.lmsIssuanceEvent.update({
-        where: { id: existing.id },
+      await this.prisma.lmsIssuanceEvent.updateMany({
+        where: {
+          id: existing.id,
+          status: { notIn: ["ISSUED", "PROCESSING"] },
+        },
         data: {
           triggerSource: params.triggerSource,
           externalEventId: params.externalEventId,
@@ -504,24 +508,43 @@ export class LmsRepository {
           errorMessage: params.errorMessage.slice(0, 500),
           processedAt: new Date(),
         },
-        select: LMS_ISSUANCE_EVENT_SELECT,
       });
+      const updated = await this.findEventByRuleAndUser(params.ruleId, params.lmsUserSub);
+      return updated ?? existing;
+    };
+
+    const existing = await this.findEventByRuleAndUser(params.ruleId, params.lmsUserSub);
+    if (existing) {
+      return guardedUpdate(existing);
     }
-    return this.createEvent({
-      organizationId: params.organizationId,
-      workspaceId: params.workspaceId,
-      registrationId: params.registrationId,
-      ruleId: params.ruleId,
-      triggerSource: params.triggerSource,
-      externalEventId: params.externalEventId,
-      lmsUserSub: params.lmsUserSub,
-      recipientEmail: params.recipientEmail,
-      recipientName: params.recipientName,
-      status: "SKIPPED_SCORE",
-      scorePct: params.scorePct,
-      errorMessage: params.errorMessage.slice(0, 500),
-      processedAt: new Date(),
-    });
+
+    try {
+      return await this.createEvent({
+        organizationId: params.organizationId,
+        workspaceId: params.workspaceId,
+        registrationId: params.registrationId,
+        ruleId: params.ruleId,
+        triggerSource: params.triggerSource,
+        externalEventId: params.externalEventId,
+        lmsUserSub: params.lmsUserSub,
+        recipientEmail: params.recipientEmail,
+        recipientName: params.recipientName,
+        status: "SKIPPED_SCORE",
+        scorePct: params.scorePct,
+        errorMessage: params.errorMessage.slice(0, 500),
+        processedAt: new Date(),
+      });
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== "P2002") {
+        throw err;
+      }
+      const raced = await this.findEventByRuleAndUser(params.ruleId, params.lmsUserSub);
+      if (!raced) {
+        throw err;
+      }
+      return guardedUpdate(raced);
+    }
   }
 
   async finalizeEvent(

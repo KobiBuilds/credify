@@ -112,8 +112,8 @@ export class McpTransportController {
     const existing = await this.mcpSessionService.getSession(sessionId);
     this.assertSessionOwnership(existing, principal);
 
-    this.setSseHeaders(res);
     res.setHeader("Mcp-Session-Id", sessionId);
+    this.setSseHeaders(res);
 
     const unsubscribe = await this.mcpSessionService.subscribeSession(sessionId, (payload) => {
       if (!res.writableEnded) {

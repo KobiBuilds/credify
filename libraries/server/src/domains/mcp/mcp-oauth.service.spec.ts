@@ -185,4 +185,92 @@ describe("McpOAuthService (F013)", () => {
       UnauthorizedException,
     );
   });
+
+  it("commits family and session revocation outside $transaction on concurrent refresh-token reuse", async () => {
+    const revokeFamily = vi.fn().mockResolvedValue(1);
+    const revokePrincipalSessions = vi.fn().mockResolvedValue(undefined);
+    const prisma = {
+      $transaction: vi.fn(async (fn: (tx: unknown) => Promise<boolean>) => fn({})),
+    };
+    const repo = {
+      findActiveClientForAuthByClientId: vi.fn().mockResolvedValue({
+        clientId: "mcp_cid_1",
+        tokenEndpointAuthMethod: "none",
+        clientSecretHash: null,
+      }),
+      findTokenByRefreshHash: vi.fn().mockResolvedValue({
+        id: "tok-1",
+        familyId: "fam-race-1",
+        clientId: "mcp_cid_1",
+        userId: "user-1",
+        organizationId: "org-1",
+        workspaceId: "ws-1",
+        mode: "TEST",
+        scopes: ["credentials:read"],
+        refreshExpiresAt: new Date(Date.now() + 86400_000),
+        revokedAt: null,
+        replacedByTokenId: null,
+      }),
+      markTokenReplaced: vi.fn().mockResolvedValue(0),
+      revokeFamily,
+    };
+    const userRepo = {
+      findPublicById: vi.fn().mockResolvedValue({ id: "user-1", email: "user@example.edu" }),
+    };
+    const orgsService = {
+      getOrganizationContext: vi.fn().mockResolvedValue({
+        organization: { id: "org-1" },
+        role: { key: "OWNER" },
+        permissions: ["workspace:credentials:read"],
+      }),
+    };
+    const wsService = {
+      resolveWorkspaceContext: vi.fn().mockResolvedValue({
+        workspace: { id: "ws-1" },
+        permissions: ["workspace:credentials:read"],
+      }),
+    };
+
+    const svc = new McpOAuthService(
+      prisma as never,
+      repo as never,
+      userRepo as never,
+      orgsService as never,
+      wsService as never,
+      { revokePrincipalSessions } as never,
+    );
+
+    await expect(
+      svc.exchangeToken({
+        grant_type: "refresh_token",
+        client_id: "mcp_cid_1",
+        refresh_token: "cred_mcp_rt_concurrent",
+      }),
+    ).rejects.toThrow(McpOAuthProtocolException);
+
+    // Revocation was called OUTSIDE the transaction (no tx arg passed) and Redis sessions revoked
+    expect(revokeFamily).toHaveBeenCalledTimes(1);
+    expect(revokeFamily).toHaveBeenCalledWith("fam-race-1");
+    expect(revokePrincipalSessions).toHaveBeenCalledWith("oauth:fam-race-1");
+  });
+
+  it("enforces client_id authentication on RFC 7009 revokeToken", async () => {
+    const repo = {
+      findActiveClientForAuthByClientId: vi.fn().mockResolvedValue(null),
+      revokeFamily: vi.fn(),
+    };
+    const svc = new McpOAuthService(
+      {} as never,
+      repo as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+    await expect(svc.revokeToken({ token: "cred_mcp_rt_any" })).rejects.toThrow(
+      McpOAuthProtocolException,
+    );
+    expect(repo.revokeFamily).not.toHaveBeenCalled();
+  });
 });

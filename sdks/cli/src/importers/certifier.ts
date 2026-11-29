@@ -80,7 +80,8 @@ export function parseCertifierCsv(inputPath: string): MigrationParseResult {
 
     const issuedRaw = (row.issue_date || row.issueDate || row["Issue Date"] || "").trim();
     const issuedDate = issuedRaw ? new Date(issuedRaw) : new Date();
-    if (Number.isNaN(issuedDate.getTime())) {
+    const maxFutureMs = Date.now() + 5 * 60 * 1000;
+    if (Number.isNaN(issuedDate.getTime()) || issuedDate.getTime() > maxFutureMs) {
       invalidRows.push({ sourceRef: externalId, reason: `Invalid issueDate "${issuedRaw}".` });
       continue;
     }
@@ -100,9 +101,14 @@ export function parseCertifierCsv(inputPath: string): MigrationParseResult {
     let revokedAt: string | undefined;
     let revocationReason: string | undefined;
     if (status === "revoked") {
-      const revDate = row.revoked_at
-        ? new Date(row.revoked_at)
+      const revRaw = (row.revoked_at || "").trim();
+      const revDate = revRaw
+        ? new Date(revRaw)
         : new Date(Math.max(issuedDate.getTime(), Date.now()));
+      if (Number.isNaN(revDate.getTime()) || revDate.getTime() < issuedDate.getTime()) {
+        invalidRows.push({ sourceRef: externalId, reason: `Invalid revoked_at "${revRaw}".` });
+        continue;
+      }
       revokedAt = revDate.toISOString();
       revocationReason = (
         row.revocation_reason || "Revoked in Certifier prior to migration"
@@ -182,7 +188,8 @@ export async function fetchCertifierFromApi(options: {
       }
 
       const issuedDate = item.issueDate ? new Date(item.issueDate) : new Date();
-      if (Number.isNaN(issuedDate.getTime())) {
+      const maxFutureMs = Date.now() + 5 * 60 * 1000;
+      if (Number.isNaN(issuedDate.getTime()) || issuedDate.getTime() > maxFutureMs) {
         invalidRows.push({
           sourceRef: externalId,
           reason: `Invalid issueDate "${String(item.issueDate)}".`,
@@ -199,15 +206,24 @@ export async function fetchCertifierFromApi(options: {
       }
 
       const isRevoked = (item.status ?? "").toLowerCase() === "revoked";
-      const revokedAt = isRevoked
-        ? (item.revokedAt
-            ? new Date(item.revokedAt)
-            : new Date(Math.max(issuedDate.getTime(), Date.now()))
-          ).toISOString()
-        : undefined;
-      const revocationReason = isRevoked
-        ? (item.revocationReason || "Revoked in Certifier prior to migration").trim()
-        : undefined;
+      let revokedAt: string | undefined;
+      let revocationReason: string | undefined;
+      if (isRevoked) {
+        const revDate = item.revokedAt
+          ? new Date(item.revokedAt)
+          : new Date(Math.max(issuedDate.getTime(), Date.now()));
+        if (Number.isNaN(revDate.getTime()) || revDate.getTime() < issuedDate.getTime()) {
+          invalidRows.push({
+            sourceRef: externalId,
+            reason: `Invalid revokedAt "${String(item.revokedAt)}".`,
+          });
+          continue;
+        }
+        revokedAt = revDate.toISOString();
+        revocationReason = (
+          item.revocationReason || "Revoked in Certifier prior to migration"
+        ).trim();
+      }
 
       const achievementName = (item.group?.name || "Certificate").trim();
       const achievementDescription = (item.group?.description || achievementName).trim();

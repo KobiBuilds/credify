@@ -123,7 +123,8 @@ export function parseCredlyCsv(options: {
 
     const issuedRaw = (row.issued_at || row["Issued At"] || row.issuedAt || "").trim();
     const issuedDate = issuedRaw ? new Date(issuedRaw) : new Date();
-    if (Number.isNaN(issuedDate.getTime())) {
+    const maxFutureMs = Date.now() + 5 * 60 * 1000;
+    if (Number.isNaN(issuedDate.getTime()) || issuedDate.getTime() > maxFutureMs) {
       invalidRows.push({ sourceRef: externalId, reason: `Invalid issued_at "${issuedRaw}".` });
       continue;
     }
@@ -143,9 +144,14 @@ export function parseCredlyCsv(options: {
     let revokedAt: string | undefined;
     let revocationReason: string | undefined;
     if (state === "revoked") {
-      const revDate = row.revoked_at
-        ? new Date(row.revoked_at)
+      const revRaw = (row.revoked_at || "").trim();
+      const revDate = revRaw
+        ? new Date(revRaw)
         : new Date(Math.max(issuedDate.getTime(), Date.now()));
+      if (Number.isNaN(revDate.getTime()) || revDate.getTime() < issuedDate.getTime()) {
+        invalidRows.push({ sourceRef: externalId, reason: `Invalid revoked_at "${revRaw}".` });
+        continue;
+      }
       revokedAt = revDate.toISOString();
       revocationReason = (row.revocation_reason || "Revoked in Credly prior to migration").trim();
     }
