@@ -1,5 +1,6 @@
 import { type INestApplication, ValidationPipe } from "@nestjs/common";
 import cookieParser from "cookie-parser";
+import express, { type Request, type Response } from "express";
 import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "@credify/server";
 import { buildV1OpenApiDocument } from "./openapi/v1-openapi.builder.js";
 
@@ -26,7 +27,19 @@ function collectStaticAllowedOrigins(): Set<string> {
   return origins;
 }
 
+function captureRawBody(req: Request, _res: Response, buf: Buffer): void {
+  if (buf && buf.length > 0) {
+    (req as Request & { rawBody?: Buffer }).rawBody = buf;
+  }
+}
+
 export function configureBackendApp(app: INestApplication): void {
+  // Route-scoped 10 MB JSON parser for roster preflight ahead of default 100 KB JSON parser,
+  // preserving req.rawBody for Stripe webhook signature verification (F010 §4.4).
+  app.use("/api/v1/rosters/preflight", express.json({ limit: "10mb", verify: captureRawBody }));
+  app.use(express.json({ limit: "100kb", verify: captureRawBody }));
+  app.use(express.urlencoded({ extended: true, limit: "100kb", verify: captureRawBody }));
+
   app.use(cookieParser());
 
   let domainResolver: DomainResolverPort | null = null;
@@ -86,7 +99,7 @@ export function configureBackendApp(app: INestApplication): void {
       "Credify-Version",
       "Idempotency-Key",
     ],
-    exposedHeaders: ["Credify-Version", "Idempotency-Replayed"],
+    exposedHeaders: ["Credify-Version", "Idempotency-Replayed", "Content-Disposition"],
   });
 
   app.setGlobalPrefix("api", {

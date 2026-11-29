@@ -52,6 +52,18 @@ export class MainQueueActivities {
     return this.b2bCredentialsService.signSingleBatchItem(input);
   }
 
+  async recordBatchProgressV1(input: {
+    batchId: string;
+    processedCount: number;
+    failedCount: number;
+  }): Promise<void> {
+    await this.b2bCredentialsService.recordBatchProgress(
+      input.batchId,
+      input.processedCount,
+      input.failedCount,
+    );
+  }
+
   async finalizeBatchV1(input: {
     batchId: string;
     processedCount: number;

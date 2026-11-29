@@ -22,6 +22,7 @@ import { V1BatchesController } from "./api/v1/v1-batches.controller.js";
 import { V1TemplatesController } from "./api/v1/v1-templates.controller.js";
 import { V1WebhooksController } from "./api/v1/v1-webhooks.controller.js";
 import { V1OpenApiController } from "./api/v1/v1-openapi.controller.js";
+import { V1RostersController } from "./api/v1/v1-rosters.controller.js";
 import { DomainsController } from "./api/domains/domains.controller.js";
 import { CaddyAskController } from "./api/domains/caddy-ask.controller.js";
 import { OrgEmailController } from "./api/domains/org-email.controller.js";
@@ -62,6 +63,7 @@ import { CredifyVersionInterceptor } from "./common/interceptors/credify-version
     V1TemplatesController,
     V1WebhooksController,
     V1OpenApiController,
+    V1RostersController,
     DomainsController,
     CaddyAskController,
     OrgEmailController,

@@ -530,3 +530,35 @@ export {
   UpsertOrgSmtpConfigDto,
 } from "./dtos/domains/org-email.dto.js";
 export { UpdateOrgBrandingDto } from "./dtos/organizations/update-org-branding.dto.js";
+
+// F010 — Fuzzy CSV/XLSX Roster Preflight & Batch Studio
+export {
+  ISSUE_BATCH_WORKFLOW_V2,
+  type IssueBatchWorkflowV2Input,
+} from "./temporal/temporal.contracts.js";
+export { RosterPreflightRepository } from "./database/repositories/roster-preflight.repository.js";
+export { escapeCsvCell, serializeCsvRows } from "./domains/rosters/csv-escape.util.js";
+export {
+  RosterFileParser,
+  detectRosterFormat,
+  type ParsedRosterTable,
+} from "./domains/rosters/roster-file.parser.js";
+export {
+  RosterHeaderMapper,
+  extractTemplateCustomFieldKeys,
+  levenshteinDistance,
+} from "./domains/rosters/roster-header.mapper.js";
+export {
+  RosterDateNormalizer,
+  type NormalizedDateResult,
+} from "./domains/rosters/roster-date.normalizer.js";
+export { RosterPreflightService } from "./domains/rosters/roster-preflight.service.js";
+export {
+  CreateRosterPreflightDto,
+  DispatchRosterDto,
+  ListBatchesQueryDto,
+  ListRosterRowsQueryDto,
+  PatchRosterRowDto,
+  RosterMappingEntryDto,
+  UpdateRosterMappingDto,
+} from "./dtos/rosters/roster-preflight.dto.js";

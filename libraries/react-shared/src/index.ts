@@ -111,6 +111,27 @@ export {
   type OrgEmailConfigDto,
   type OrganizationBrandingDto,
   type TestOrgSmtpResponseDto,
+  ROSTER_MAX_CELL_CHARS,
+  ROSTER_MAX_COLUMNS,
+  ROSTER_MAX_FILE_BYTES,
+  ROSTER_MAX_ROWS,
+  ROSTER_MAX_UNCOMPRESSED_BYTES,
+  type DispatchRosterResponseDto,
+  type PaginatedBatchesDto,
+  type PaginatedRosterRowsDto,
+  type RosterColumnMappingDto,
+  type RosterColumnMatchSource,
+  type RosterFileFormatValue,
+  type RosterNormalizedRowDto,
+  type RosterOverflowPreviewDto,
+  type RosterPreflightDto,
+  type RosterPreflightStatusValue,
+  type RosterPreflightSummaryDto,
+  type RosterRowIssueCode,
+  type RosterRowIssueDto,
+  type RosterRowOverrideInput,
+  type RosterRowSeverity,
+  type RosterTargetField,
 } from "./api/types.js";
 export {
   acceptInvite,
@@ -130,8 +151,11 @@ export {
   deleteTemplate,
   deleteWebhookEndpoint,
   deleteWorkspace,
+  dispatchRosterPreflight,
+  downloadRosterErrorsCsv,
   dryRunV1Credential,
   fetchPublicCredential,
+  fetchRosterRowPreview,
   forgotPassword,
   importOrgSigningKey,
   initOrgSesDkim,
@@ -140,6 +164,7 @@ export {
   login,
   logout,
   patchCredential,
+  patchRosterRow,
   previewTemplate,
   register,
   removeOrgMember,
@@ -158,9 +183,11 @@ export {
   updateOrgBranding,
   updateOrgMemberRole,
   updateOrganization,
+  updateRosterMapping,
   updateTemplate,
   updateWebhookEndpoint,
   updateWorkspace,
+  uploadRosterPreflight,
   upsertOrgSmtpConfig,
   verifyCredentialFile,
   verifyCredentialJson,
@@ -196,6 +223,13 @@ export {
   useWebhookEndpoints,
 } from "./hooks/b2b.hooks.js";
 export { useOrgBranding, useOrgDomains, useOrgEmailConfig } from "./hooks/domains.hooks.js";
+export {
+  useBatches,
+  useRosterPreflight,
+  useRosterRows,
+  type UseBatchesParams,
+  type UseRosterRowsParams,
+} from "./hooks/rosters.hooks.js";
 
 // Owned Native UI Primitives (Zero Third-Party UI Widget Libraries)
 export {

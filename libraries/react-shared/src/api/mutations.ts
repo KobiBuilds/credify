@@ -880,3 +880,156 @@ export function revertOrgEmailToDefault(
     },
   );
 }
+
+// --- F010: Fuzzy Roster Preflight & Batch Studio ---
+
+export function uploadRosterPreflight(
+  orgId: string,
+  workspaceId: string,
+  input: {
+    file: File;
+    templateId?: string;
+    isTest?: boolean;
+    sheetName?: string;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").RosterPreflightDto> {
+  const form = new FormData();
+  form.append("file", input.file, input.file.name);
+  if (input.templateId) form.append("templateId", input.templateId);
+  if (input.isTest !== undefined) form.append("isTest", String(input.isTest));
+  if (input.sheetName) form.append("sheetName", input.sheetName);
+
+  return apiFetch<import("./types.js").RosterPreflightDto>("/v1/rosters/preflight", {
+    method: "POST",
+    orgId,
+    workspaceId,
+    body: form,
+    baseUrl,
+  });
+}
+
+export function updateRosterMapping(
+  orgId: string,
+  workspaceId: string,
+  preflightId: string,
+  input: {
+    templateId?: string | null;
+    isTest?: boolean;
+    mappings: Array<{
+      columnIndex?: number;
+      sourceHeader: string;
+      targetField: import("./types.js").RosterTargetField;
+    }>;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").RosterPreflightDto> {
+  return apiFetch<import("./types.js").RosterPreflightDto>(
+    `/v1/rosters/${encodeURIComponent(preflightId)}/mapping`,
+    {
+      method: "PATCH",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function patchRosterRow(
+  orgId: string,
+  workspaceId: string,
+  preflightId: string,
+  rowIndex: number,
+  input: import("./types.js").RosterRowOverrideInput,
+  baseUrl?: string,
+): Promise<{
+  row: import("./types.js").RosterNormalizedRowDto;
+  summary: import("./types.js").RosterPreflightSummaryDto;
+}> {
+  return apiFetch<{
+    row: import("./types.js").RosterNormalizedRowDto;
+    summary: import("./types.js").RosterPreflightSummaryDto;
+  }>(`/v1/rosters/${encodeURIComponent(preflightId)}/rows/${rowIndex}`, {
+    method: "PATCH",
+    orgId,
+    workspaceId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function fetchRosterRowPreview(
+  orgId: string,
+  workspaceId: string,
+  preflightId: string,
+  rowIndex: number,
+  format: "svg" | "png" = "svg",
+  baseUrl?: string,
+): Promise<import("./types.js").TemplatePreviewResponseDto> {
+  return apiFetch<import("./types.js").TemplatePreviewResponseDto>(
+    `/v1/rosters/${encodeURIComponent(preflightId)}/rows/${rowIndex}/preview?format=${format}`,
+    {
+      method: "GET",
+      orgId,
+      workspaceId,
+      baseUrl,
+    },
+  );
+}
+
+export function dispatchRosterPreflight(
+  orgId: string,
+  workspaceId: string,
+  preflightId: string,
+  input: {
+    skipInvalidRows?: boolean;
+    deduplicateEmails?: boolean;
+    sendRecipientEmail?: boolean;
+  },
+  options?: { idempotencyKey?: string; baseUrl?: string },
+): Promise<import("./types.js").DispatchRosterResponseDto> {
+  return apiFetch<import("./types.js").DispatchRosterResponseDto>(
+    `/v1/rosters/${encodeURIComponent(preflightId)}/dispatch`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: input,
+      headers: options?.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : undefined,
+      baseUrl: options?.baseUrl,
+    },
+  );
+}
+
+export async function downloadRosterErrorsCsv(
+  orgId: string,
+  workspaceId: string,
+  preflightId: string,
+  baseUrl: string,
+): Promise<{ blob: Blob; filename: string }> {
+  const normalizedBase = baseUrl.replace(/\/+$/, "");
+  const res = await fetch(
+    `${normalizedBase}/v1/rosters/${encodeURIComponent(preflightId)}/errors.csv`,
+    {
+      method: "GET",
+      credentials: "include",
+      headers: {
+        "x-credify-org": orgId,
+        "x-credify-workspace": workspaceId,
+        "Credify-Version": "2026-11-01",
+      },
+    },
+  );
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(text || `Failed to download errors CSV (HTTP ${res.status}).`);
+  }
+
+  const disposition = res.headers.get("Content-Disposition") ?? "";
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || `roster-issues-${preflightId}.csv`;
+  const blob = await res.blob();
+  return { blob, filename };
+}

@@ -89,6 +89,8 @@ import { TemporalCredentialAssetLifecycleAdapter } from "./domains/b2b/temporal-
 import { DomainsResolverAdapter } from "./domains/domains/domains-resolver.adapter.js";
 import { DomainsService } from "./domains/domains/domains.service.js";
 import { OrgEmailService } from "./domains/domains/org-email.service.js";
+import { RosterPreflightRepository } from "./database/repositories/roster-preflight.repository.js";
+import { RosterPreflightService } from "./domains/rosters/roster-preflight.service.js";
 import { TemporalClientModule } from "./temporal/temporal-client.module.js";
 
 const REPOSITORIES = [
@@ -114,6 +116,7 @@ const REPOSITORIES = [
   IdempotencyRecordRepository,
   CustomDomainRepository,
   OrgEmailConfigRepository,
+  RosterPreflightRepository,
 ];
 
 const PROVIDERS = [
@@ -210,6 +213,7 @@ const SERVICES = [
   CredentialArtifactService,
   TemplatesService,
   B2bCredentialsService,
+  RosterPreflightService,
 ];
 
 @Global()

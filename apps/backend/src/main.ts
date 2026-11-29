@@ -30,7 +30,7 @@ async function bootstrap(): Promise<void> {
   process.env.TZ = "UTC";
 
   const app = await NestFactory.create(AppModule, {
-    rawBody: true,
+    bodyParser: false,
   });
 
   configureBackendApp(app);

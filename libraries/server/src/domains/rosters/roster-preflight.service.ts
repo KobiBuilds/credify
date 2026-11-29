@@ -1,0 +1,1372 @@
+import { randomUUID } from "node:crypto";
+import {
+  BadRequestException,
+  ConflictException,
+  GoneException,
+  Injectable,
+  NotFoundException,
+  UnprocessableEntityException,
+} from "@nestjs/common";
+import type {
+  ApiKeyModeValue,
+  DispatchRosterResponseDto,
+  PaginatedRosterRowsDto,
+  RenderWarningDto,
+  RosterColumnMappingDto,
+  RosterFileFormatValue,
+  RosterNormalizedRowDto,
+  RosterOverflowPreviewDto,
+  RosterPreflightDto,
+  RosterPreflightStatusValue,
+  RosterPreflightSummaryDto,
+  RosterRowIssueDto,
+  RosterRowOverrideInput,
+  RosterTargetField,
+  TemplateOverlayElement,
+  TemplatePreviewResponseDto,
+} from "@credify/helpers";
+import type { Prisma, RosterPreflight } from "../../database/generated/prisma/client.js";
+import {
+  CredentialTemplateRepository,
+  type CredentialTemplateRecord,
+} from "../../database/repositories/credential-template.repository.js";
+import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
+import { RosterPreflightRepository } from "../../database/repositories/roster-preflight.repository.js";
+import type {
+  CreateRosterPreflightDto,
+  DispatchRosterDto,
+  ListRosterRowsQueryDto,
+  PatchRosterRowDto,
+  RosterMappingEntryDto,
+  UpdateRosterMappingDto,
+} from "../../dtos/rosters/roster-preflight.dto.js";
+import { StorageService } from "../../providers/storage/storage.service.js";
+import {
+  CredentialRenderService,
+  buildDefaultTemplateConfig,
+  type RenderTemplateConfig,
+} from "../../rendering/credential-render.service.js";
+import { B2bCredentialsService, type StoredBatchItem } from "../b2b/b2b-credentials.service.js";
+import { DidService } from "../keys/did.service.js";
+import { serializeCsvRows } from "./csv-escape.util.js";
+import { RosterDateNormalizer } from "./roster-date.normalizer.js";
+import { RosterFileParser } from "./roster-file.parser.js";
+import { RosterHeaderMapper } from "./roster-header.mapper.js";
+
+const PREFLIGHT_TTL_MS = 24 * 60 * 60 * 1000;
+const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const VALID_STATIC_TARGETS = new Set<string>([
+  "recipientName",
+  "recipientEmail",
+  "achievementName",
+  "achievementDescription",
+  "achievementCriteriaNarrative",
+  "achievementImageUrl",
+  "expiresAt",
+  "sendRecipientEmail",
+]);
+const CUSTOM_FIELD_TARGET_REGEX = /^customFields\.[a-zA-Z0-9_-]{1,64}$/;
+
+interface StoredRawRosterPayload {
+  headers: string[];
+  rows: string[][];
+}
+
+function isValidTargetField(field: string | null | undefined): field is RosterTargetField {
+  if (field === null || field === undefined) return true;
+  return VALID_STATIC_TARGETS.has(field) || CUSTOM_FIELD_TARGET_REGEX.test(field);
+}
+
+function parseBooleanCell(raw: string): { value?: boolean; error?: string } {
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return {};
+  if (lower === "true" || lower === "yes" || lower === "1") return { value: true };
+  if (lower === "false" || lower === "no" || lower === "0") return { value: false };
+  return { error: `Invalid boolean value "${raw}". Expected true/false, yes/no, or 1/0.` };
+}
+
+function isValidHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function templateRecordToRenderConfig(tpl: CredentialTemplateRecord): RenderTemplateConfig {
+  return {
+    format: tpl.format,
+    widthPx: tpl.widthPx,
+    heightPx: tpl.heightPx,
+    backgroundStorageKey: tpl.backgroundStorageKey,
+    backgroundContentType: tpl.backgroundContentType,
+    elements: Array.isArray(tpl.elementsJson)
+      ? (tpl.elementsJson as unknown as TemplateOverlayElement[])
+      : [],
+  };
+}
+
+@Injectable()
+export class RosterPreflightService {
+  private readonly fileParser = new RosterFileParser();
+  private readonly headerMapper = new RosterHeaderMapper();
+  private readonly dateNormalizer = new RosterDateNormalizer();
+
+  constructor(
+    private readonly rosterPreflightRepository: RosterPreflightRepository,
+    private readonly organizationRepository: OrganizationRepository,
+    private readonly templateRepository: CredentialTemplateRepository,
+    private readonly storageService: StorageService,
+    private readonly renderService: CredentialRenderService,
+    private readonly didService: DidService,
+    private readonly b2bCredentialsService: B2bCredentialsService,
+  ) {}
+
+  private resolveIsTestLockFilter(apiKeyMode?: ApiKeyModeValue): boolean | undefined {
+    if (apiKeyMode === "TEST") return true;
+    if (apiKeyMode === "LIVE") return false;
+    return undefined;
+  }
+
+  private async resolveTemplateForWorkspace(
+    organizationId: string,
+    workspaceId: string,
+    templateId: string | null | undefined,
+  ): Promise<CredentialTemplateRecord | null> {
+    if (!templateId) return null;
+    const tpl = await this.templateRepository.findActiveByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      templateId,
+    );
+    if (!tpl) {
+      throw new NotFoundException({
+        code: "TEMPLATE_NOT_FOUND",
+        message: "Credential template not found in this workspace.",
+      });
+    }
+    return tpl;
+  }
+
+  private mergeManualMappings(
+    baseMappings: RosterColumnMappingDto[],
+    overrides: RosterMappingEntryDto[],
+  ): RosterColumnMappingDto[] {
+    const next = baseMappings.map((m) => ({ ...m }));
+    const seenTargets = new Set<string>();
+
+    // Apply overrides by columnIndex or sourceHeader
+    for (const ov of overrides) {
+      const target = ov.targetField ?? null;
+      if (!isValidTargetField(target)) {
+        throw new BadRequestException(`Unsupported mapping targetField "${String(target)}".`);
+      }
+
+      const idx =
+        ov.columnIndex !== undefined
+          ? next.findIndex((m) => m.columnIndex === ov.columnIndex)
+          : next.findIndex((m) => m.sourceHeader === ov.sourceHeader);
+      if (idx === -1) {
+        throw new BadRequestException(
+          `Column "${ov.sourceHeader}" (index ${String(ov.columnIndex ?? "?")}) does not exist in this roster.`,
+        );
+      }
+
+      next[idx] = {
+        ...next[idx],
+        targetField: target,
+        matchSource: target === null ? "unmapped" : "manual",
+        confidence: target === null ? 0 : 1,
+      };
+    }
+
+    for (const m of next) {
+      if (m.targetField !== null) {
+        if (seenTargets.has(m.targetField)) {
+          throw new BadRequestException(
+            `Duplicate column mapping targetField "${m.targetField}". Each target field can only be mapped once.`,
+          );
+        }
+        seenTargets.add(m.targetField);
+      }
+    }
+
+    return next;
+  }
+
+  private evaluateRows(input: {
+    rawRows: string[][];
+    mappings: RosterColumnMappingDto[];
+    overrides: Record<string, RosterRowOverrideInput>;
+    template: CredentialTemplateRecord | null;
+    issuerName: string;
+    baseOrigin: string;
+  }): {
+    normalizedRows: RosterNormalizedRowDto[];
+    summary: RosterPreflightSummaryDto;
+    templateConfig: RenderTemplateConfig;
+  } {
+    const templateConfig = input.template
+      ? templateRecordToRenderConfig(input.template)
+      : buildDefaultTemplateConfig("CERTIFICATE_A4_LANDSCAPE");
+
+    const defaultAchievementName = input.template?.defaultAchievementName ?? "";
+    const defaultAchievementDescription = input.template?.defaultAchievementDescription ?? "";
+    const defaultCriteriaNarrative = input.template?.defaultCriteriaNarrative ?? undefined;
+    const issuedAtNow = new Date();
+
+    const firstEmailRowIndex = new Map<string, number>();
+    const normalizedRows: RosterNormalizedRowDto[] = [];
+
+    for (let rowIndex = 0; rowIndex < input.rawRows.length; rowIndex += 1) {
+      const rawCells = input.rawRows[rowIndex];
+      const override = input.overrides[String(rowIndex)];
+      const hasInlineOverride = Boolean(override && Object.keys(override).length > 0);
+      const issues: RosterRowIssueDto[] = [];
+
+      let recipientName = "";
+      let recipientEmail = "";
+      let achievementName = "";
+      let achievementDescription = "";
+      let achievementCriteriaNarrative: string | undefined = undefined;
+      let achievementImageUrl: string | undefined = undefined;
+      let rawExpiresAt: string | undefined = undefined;
+      let rawSendEmail: string | undefined = undefined;
+      const customFields: Record<string, string | number | boolean> = {};
+
+      for (const mapping of input.mappings) {
+        if (!mapping.targetField) continue;
+        const val = (rawCells[mapping.columnIndex] ?? "").trim();
+        if (mapping.targetField === "recipientName") recipientName = val;
+        else if (mapping.targetField === "recipientEmail") recipientEmail = val;
+        else if (mapping.targetField === "achievementName") achievementName = val;
+        else if (mapping.targetField === "achievementDescription") achievementDescription = val;
+        else if (mapping.targetField === "achievementCriteriaNarrative" && val) {
+          achievementCriteriaNarrative = val;
+        } else if (mapping.targetField === "achievementImageUrl" && val) {
+          achievementImageUrl = val;
+        } else if (mapping.targetField === "expiresAt" && val) {
+          rawExpiresAt = val;
+        } else if (mapping.targetField === "sendRecipientEmail" && val) {
+          rawSendEmail = val;
+        } else if (mapping.targetField.startsWith("customFields.") && val) {
+          const customKey = mapping.targetField.slice("customFields.".length);
+          customFields[customKey] = val;
+        }
+      }
+
+      // Apply template fallbacks before overrides
+      if (!achievementName && defaultAchievementName) {
+        achievementName = defaultAchievementName;
+      }
+      if (!achievementDescription && defaultAchievementDescription) {
+        achievementDescription = defaultAchievementDescription;
+      }
+      if (!achievementCriteriaNarrative && defaultCriteriaNarrative) {
+        achievementCriteriaNarrative = defaultCriteriaNarrative;
+      }
+
+      // Apply inline overrides (supporting explicit null to clear optional fields)
+      let overrideSendEmail: boolean | undefined = undefined;
+      if (override) {
+        if (override.recipientName !== undefined) recipientName = override.recipientName.trim();
+        if (override.recipientEmail !== undefined) recipientEmail = override.recipientEmail.trim();
+        if (override.achievementName !== undefined) {
+          achievementName = override.achievementName.trim();
+        }
+        if (override.achievementDescription !== undefined) {
+          achievementDescription = override.achievementDescription.trim();
+        }
+        if (override.achievementCriteriaNarrative !== undefined) {
+          achievementCriteriaNarrative =
+            override.achievementCriteriaNarrative === null
+              ? undefined
+              : override.achievementCriteriaNarrative.trim() || undefined;
+        }
+        if (override.achievementImageUrl !== undefined) {
+          achievementImageUrl =
+            override.achievementImageUrl === null
+              ? undefined
+              : override.achievementImageUrl.trim() || undefined;
+        }
+        if (override.expiresAt !== undefined) {
+          rawExpiresAt =
+            override.expiresAt === null ? undefined : override.expiresAt.trim() || undefined;
+        }
+        if (override.sendRecipientEmail !== undefined) {
+          rawSendEmail = undefined;
+          overrideSendEmail =
+            override.sendRecipientEmail === null ? undefined : override.sendRecipientEmail;
+        }
+        if (override.customFields !== undefined) {
+          for (const k of Object.keys(customFields)) {
+            delete customFields[k];
+          }
+          if (override.customFields !== null) {
+            Object.assign(customFields, override.customFields);
+          }
+        }
+      }
+
+      // Validate required fields & lengths aligned with BatchCredentialItemDto
+      if (!recipientName) {
+        issues.push({
+          code: "MISSING_RECIPIENT_NAME",
+          severity: "error",
+          field: "recipientName",
+          message: "Recipient name is required.",
+        });
+      } else if (recipientName.length > 200) {
+        issues.push({
+          code: "VALUE_TOO_LONG",
+          severity: "error",
+          field: "recipientName",
+          message: "Recipient name exceeds 200 characters.",
+          rawValue: recipientName.slice(0, 60),
+        });
+      }
+
+      const normalizedEmail = recipientEmail.toLowerCase();
+      if (!normalizedEmail || !SIMPLE_EMAIL_REGEX.test(normalizedEmail)) {
+        issues.push({
+          code: "INVALID_EMAIL",
+          severity: "error",
+          field: "recipientEmail",
+          message: "Recipient email must be a valid email address.",
+          ...(recipientEmail ? { rawValue: recipientEmail } : {}),
+        });
+      } else if (normalizedEmail.length > 320) {
+        issues.push({
+          code: "VALUE_TOO_LONG",
+          severity: "error",
+          field: "recipientEmail",
+          message: "Recipient email exceeds 320 characters.",
+          rawValue: normalizedEmail.slice(0, 60),
+        });
+      } else {
+        const firstIdx = firstEmailRowIndex.get(normalizedEmail);
+        if (firstIdx !== undefined) {
+          issues.push({
+            code: "DUPLICATE_EMAIL",
+            severity: "warning",
+            field: "recipientEmail",
+            message: `Duplicate email address (first seen at row ${firstIdx}).`,
+            rawValue: normalizedEmail,
+          });
+        } else {
+          firstEmailRowIndex.set(normalizedEmail, rowIndex);
+        }
+      }
+
+      if (!achievementName) {
+        issues.push({
+          code: "MISSING_ACHIEVEMENT_NAME",
+          severity: "error",
+          field: "achievementName",
+          message: "Achievement name is required (map a column or select a template).",
+        });
+      } else if (achievementName.length > 200) {
+        issues.push({
+          code: "VALUE_TOO_LONG",
+          severity: "error",
+          field: "achievementName",
+          message: "Achievement name exceeds 200 characters.",
+        });
+      }
+
+      if (!achievementDescription) {
+        issues.push({
+          code: "MISSING_ACHIEVEMENT_DESCRIPTION",
+          severity: "error",
+          field: "achievementDescription",
+          message: "Achievement description is required (map a column or select a template).",
+        });
+      } else if (achievementDescription.length > 4000) {
+        issues.push({
+          code: "VALUE_TOO_LONG",
+          severity: "error",
+          field: "achievementDescription",
+          message: "Achievement description exceeds 4000 characters.",
+        });
+      }
+
+      if (achievementCriteriaNarrative && achievementCriteriaNarrative.length > 4000) {
+        issues.push({
+          code: "VALUE_TOO_LONG",
+          severity: "error",
+          field: "achievementCriteriaNarrative",
+          message: "Criteria narrative exceeds 4000 characters.",
+        });
+      }
+
+      if (achievementImageUrl) {
+        if (achievementImageUrl.length > 2048) {
+          issues.push({
+            code: "VALUE_TOO_LONG",
+            severity: "error",
+            field: "achievementImageUrl",
+            message: "Achievement image URL exceeds 2048 characters.",
+          });
+        } else if (!isValidHttpUrl(achievementImageUrl)) {
+          issues.push({
+            code: "INVALID_URL",
+            severity: "error",
+            field: "achievementImageUrl",
+            message: "Achievement image URL must be a valid https:// or http:// URL.",
+            rawValue: achievementImageUrl,
+          });
+        }
+      }
+
+      let expiresAtIso: string | undefined = undefined;
+      if (rawExpiresAt) {
+        const normalizedDate = this.dateNormalizer.normalize(rawExpiresAt);
+        if (normalizedDate.error || !normalizedDate.iso) {
+          issues.push({
+            code: "INVALID_DATE",
+            severity: "error",
+            field: "expiresAt",
+            message: normalizedDate.error ?? `Invalid expiration date "${rawExpiresAt}".`,
+            rawValue: rawExpiresAt,
+          });
+        } else {
+          expiresAtIso = normalizedDate.iso;
+          if (normalizedDate.ambiguous) {
+            issues.push({
+              code: "AMBIGUOUS_DATE",
+              severity: "warning",
+              field: "expiresAt",
+              message: `Ambiguous date "${rawExpiresAt}" interpreted as ${expiresAtIso.slice(0, 10)} (MM/DD/YYYY).`,
+              rawValue: rawExpiresAt,
+            });
+          }
+        }
+      }
+
+      let sendRecipientEmail: boolean | undefined = overrideSendEmail;
+      if (rawSendEmail !== undefined) {
+        const parsedBool = parseBooleanCell(rawSendEmail);
+        if (parsedBool.error) {
+          issues.push({
+            code: "INVALID_BOOLEAN",
+            severity: "error",
+            field: "sendRecipientEmail",
+            message: parsedBool.error,
+            rawValue: rawSendEmail,
+          });
+        } else {
+          sendRecipientEmail = parsedBool.value;
+        }
+      }
+
+      // Evaluate <AutoShrinkText> layout warnings against the template
+      const renderWarnings: RenderWarningDto[] = this.renderService.evaluateLayoutWarnings(
+        templateConfig,
+        {
+          credentialId: `preview-row-${rowIndex}`,
+          recipientName: recipientName || "Recipient Name",
+          achievementName: achievementName || "Achievement",
+          achievementDescription: achievementDescription || "Description",
+          issuerName: input.issuerName,
+          issuedAt: issuedAtNow,
+          verificationUrl: `${input.baseOrigin}/verify?id=preview-${rowIndex}`,
+          customFields: Object.keys(customFields).length > 0 ? customFields : null,
+        },
+      );
+
+      for (const w of renderWarnings) {
+        issues.push({
+          code: w.reason === "TEXT_OVERFLOW" ? "TEXT_OVERFLOW" : "MIN_FONT_REACHED",
+          severity: "warning",
+          field: w.binding,
+          message:
+            w.reason === "TEXT_OVERFLOW"
+              ? `Text overflows bounding box for ${w.binding} even at minimum font size (${w.fittedFontSize}px).`
+              : `Text reached minimum font size (${w.fittedFontSize}px) for ${w.binding}.`,
+        });
+      }
+
+      const hasError = issues.some((i) => i.severity === "error");
+      const hasWarning = issues.some((i) => i.severity === "warning");
+
+      normalizedRows.push({
+        rowIndex,
+        severity: hasError ? "error" : hasWarning ? "warning" : "valid",
+        recipientName,
+        recipientEmail: normalizedEmail,
+        achievementName,
+        achievementDescription,
+        ...(achievementCriteriaNarrative ? { achievementCriteriaNarrative } : {}),
+        ...(achievementImageUrl ? { achievementImageUrl } : {}),
+        ...(expiresAtIso ? { expiresAt: expiresAtIso } : {}),
+        ...(rawExpiresAt ? { rawExpiresAt } : {}),
+        ...(sendRecipientEmail !== undefined ? { sendRecipientEmail } : {}),
+        ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
+        issues,
+        renderWarnings,
+        hasInlineOverride,
+      });
+    }
+
+    let validCount = 0;
+    let warningCount = 0;
+    let errorCount = 0;
+    let duplicateEmailCount = 0;
+    let overflowRowCount = 0;
+
+    for (const row of normalizedRows) {
+      if (row.severity === "valid") validCount += 1;
+      else if (row.severity === "warning") warningCount += 1;
+      else errorCount += 1;
+
+      if (row.issues.some((i) => i.code === "DUPLICATE_EMAIL")) {
+        duplicateEmailCount += 1;
+      }
+      if (row.renderWarnings.length > 0) {
+        overflowRowCount += 1;
+      }
+    }
+
+    return {
+      normalizedRows,
+      summary: {
+        totalRows: normalizedRows.length,
+        validCount,
+        warningCount,
+        errorCount,
+        duplicateEmailCount,
+        overflowRowCount,
+      },
+      templateConfig,
+    };
+  }
+
+  private selectOverflowCandidates(rows: RosterNormalizedRowDto[]): RosterNormalizedRowDto[] {
+    const scored = rows.map((row) => {
+      const hasOverflow = row.renderWarnings.some((w) => w.reason === "TEXT_OVERFLOW");
+      const hasMinFont = row.renderWarnings.some((w) => w.reason === "MIN_FONT_REACHED");
+      const tier = hasOverflow ? 3 : hasMinFont ? 2 : 1;
+      return {
+        row,
+        tier,
+        nameLen: row.recipientName.length + row.achievementName.length,
+      };
+    });
+
+    scored.sort((a, b) => {
+      if (b.tier !== a.tier) return b.tier - a.tier;
+      if (b.nameLen !== a.nameLen) return b.nameLen - a.nameLen;
+      return a.row.rowIndex - b.row.rowIndex;
+    });
+
+    return scored.slice(0, 3).map((s) => s.row);
+  }
+
+  private async generateAndStoreOverflowPreviews(input: {
+    organizationId: string;
+    preflightId: string;
+    templateConfig: RenderTemplateConfig;
+    candidates: RosterNormalizedRowDto[];
+    issuerName: string;
+    baseOrigin: string;
+    isTest: boolean;
+  }): Promise<{ storageKey: string; previews: RosterOverflowPreviewDto[] }> {
+    const previews: RosterOverflowPreviewDto[] = [];
+    const now = new Date();
+
+    for (const row of input.candidates) {
+      const rendered = await this.renderService.renderPreview({
+        organizationId: input.organizationId,
+        template: input.templateConfig,
+        data: {
+          credentialId: `preview-row-${row.rowIndex}`,
+          recipientName: row.recipientName || "Recipient Name",
+          achievementName: row.achievementName || "Achievement",
+          achievementDescription: row.achievementDescription || "Description",
+          issuerName: input.issuerName,
+          issuedAt: now,
+          verificationUrl: `${input.baseOrigin}/verify?id=preview-${row.rowIndex}`,
+          customFields: row.customFields ?? null,
+        },
+        format: "svg",
+        isTest: input.isTest,
+      });
+
+      previews.push({
+        rowIndex: row.rowIndex,
+        recipientName: row.recipientName,
+        achievementName: row.achievementName,
+        warnings: rendered.warnings,
+        contentType: rendered.contentType,
+        previewDataUrl: rendered.dataUrl,
+      });
+    }
+
+    const storageKey = `rosters/${input.organizationId}/${input.preflightId}/overflow-previews.json`;
+    await this.storageService.upload({
+      key: storageKey,
+      body: Buffer.from(JSON.stringify(previews), "utf8"),
+      contentType: "application/json",
+    });
+
+    return { storageKey, previews };
+  }
+
+  private async loadRawPayload(storageKey: string): Promise<StoredRawRosterPayload> {
+    const obj = await this.storageService.get(storageKey);
+    return JSON.parse(obj.body.toString("utf8")) as StoredRawRosterPayload;
+  }
+
+  private async loadCachedOverflowPreviews(
+    storageKey: string | null,
+  ): Promise<RosterOverflowPreviewDto[]> {
+    if (!storageKey) return [];
+    try {
+      const obj = await this.storageService.get(storageKey);
+      return JSON.parse(obj.body.toString("utf8")) as RosterOverflowPreviewDto[];
+    } catch {
+      return [];
+    }
+  }
+
+  private async loadPreflightOrThrow(
+    organizationId: string,
+    workspaceId: string,
+    preflightId: string,
+    apiKeyMode?: ApiKeyModeValue,
+    options: { requireStaged?: boolean } = {},
+  ): Promise<RosterPreflight> {
+    const isTestLock = this.resolveIsTestLockFilter(apiKeyMode);
+    const preflight = await this.rosterPreflightRepository.findByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      preflightId,
+      isTestLock,
+    );
+    if (!preflight) {
+      throw new NotFoundException("Roster preflight not found.");
+    }
+
+    if (preflight.status === "EXPIRED") {
+      throw new GoneException({
+        code: "PREFLIGHT_EXPIRED",
+        message: "This roster preflight has expired. Please upload the roster file again.",
+      });
+    }
+
+    if (preflight.status === "STAGED" && preflight.expiresAt.getTime() <= Date.now()) {
+      await this.rosterPreflightRepository.markExpiredIfStaged(
+        preflight.id,
+        organizationId,
+        workspaceId,
+      );
+      await Promise.all([
+        this.storageService.delete(preflight.rawStorageKey).catch(() => undefined),
+        preflight.overflowPreviewsStorageKey
+          ? this.storageService.delete(preflight.overflowPreviewsStorageKey).catch(() => undefined)
+          : Promise.resolve(),
+      ]);
+      throw new GoneException({
+        code: "PREFLIGHT_EXPIRED",
+        message: "This roster preflight has expired. Please upload the roster file again.",
+      });
+    }
+
+    if (options.requireStaged && preflight.status !== "STAGED") {
+      throw new ConflictException({
+        code: "PREFLIGHT_ALREADY_DISPATCHED",
+        message: "This roster preflight has already been dispatched and can no longer be modified.",
+      });
+    }
+
+    return preflight;
+  }
+
+  private toDto(
+    row: RosterPreflight,
+    overflowPreviews: RosterOverflowPreviewDto[],
+  ): RosterPreflightDto {
+    return {
+      id: row.id,
+      organizationId: row.organizationId,
+      workspaceId: row.workspaceId,
+      templateId: row.templateId,
+      status: row.status as RosterPreflightStatusValue,
+      isTest: row.isTest,
+      fileName: row.fileName,
+      fileFormat: row.fileFormat as RosterFileFormatValue,
+      sheetName: row.sheetName,
+      availableSheets: Array.isArray(row.availableSheetsJson)
+        ? (row.availableSheetsJson as unknown as string[])
+        : null,
+      headers: Array.isArray(row.headersJson) ? (row.headersJson as unknown as string[]) : [],
+      mappings: Array.isArray(row.mappingJson)
+        ? (row.mappingJson as unknown as RosterColumnMappingDto[])
+        : [],
+      summary: row.summaryJson as unknown as RosterPreflightSummaryDto,
+      overflowPreviews,
+      dispatchedBatchId: row.dispatchedBatchId,
+      expiresAt: row.expiresAt.toISOString(),
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  async createPreflight(input: {
+    organizationId: string;
+    workspaceId: string;
+    createdByUserId: string | null;
+    dto: CreateRosterPreflightDto;
+    file?: { originalname: string; mimetype: string; buffer: Buffer };
+    apiKeyMode?: ApiKeyModeValue;
+  }): Promise<RosterPreflightDto> {
+    const isTest = this.b2bCredentialsService.resolveIsTestFlag(input.dto.isTest, input.apiKeyMode);
+
+    const org = await this.organizationRepository.findActiveById(input.organizationId);
+    if (!org) {
+      throw new NotFoundException("Organization not found.");
+    }
+
+    const template = await this.resolveTemplateForWorkspace(
+      input.organizationId,
+      input.workspaceId,
+      input.dto.templateId,
+    );
+
+    let parsedTable;
+    if (input.file) {
+      parsedTable = await this.fileParser.parseBuffer({
+        buffer: input.file.buffer,
+        fileName: input.file.originalname || "roster.csv",
+        mimeType: input.file.mimetype,
+        sheetName: input.dto.sheetName,
+      });
+    } else if (typeof input.dto.csvText === "string" && input.dto.csvText.trim().length > 0) {
+      parsedTable = this.fileParser.parseCsvText(
+        input.dto.csvText,
+        input.dto.fileName?.trim() || "roster.csv",
+      );
+    } else {
+      throw new BadRequestException(
+        "Provide either a multipart 'file' (.csv or .xlsx) or a non-empty JSON 'csvText' payload.",
+      );
+    }
+
+    const templateElements =
+      template && Array.isArray(template.elementsJson)
+        ? (template.elementsJson as unknown as TemplateOverlayElement[])
+        : undefined;
+
+    let mappings = this.headerMapper.suggestMappings({
+      headers: parsedTable.headers,
+      rows: parsedTable.rows,
+      templateElements,
+    });
+
+    // Apply optional initial mapping overrides (either JSON array or stringified mappingJson)
+    let initialOverrides: RosterMappingEntryDto[] | undefined = input.dto.mapping;
+    if (!initialOverrides && input.dto.mappingJson) {
+      try {
+        const decoded = JSON.parse(input.dto.mappingJson) as unknown;
+        if (!Array.isArray(decoded)) {
+          throw new Error("mappingJson must be a JSON array.");
+        }
+        initialOverrides = decoded as RosterMappingEntryDto[];
+      } catch (err) {
+        throw new BadRequestException(
+          `Invalid mappingJson: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    if (initialOverrides && initialOverrides.length > 0) {
+      mappings = this.mergeManualMappings(mappings, initialOverrides);
+    }
+
+    const preflightId = randomUUID();
+    const baseOrigin = this.didService.getConfiguredBaseOrigin();
+    const evaluated = this.evaluateRows({
+      rawRows: parsedTable.rows,
+      mappings,
+      overrides: {},
+      template,
+      issuerName: org.name,
+      baseOrigin,
+    });
+
+    const rawStorageKey = `rosters/${input.organizationId}/${preflightId}/parsed-raw.json`;
+    await this.storageService.upload({
+      key: rawStorageKey,
+      body: Buffer.from(
+        JSON.stringify({
+          headers: parsedTable.headers,
+          rows: parsedTable.rows,
+        } satisfies StoredRawRosterPayload),
+        "utf8",
+      ),
+      contentType: "application/json",
+    });
+
+    const candidates = this.selectOverflowCandidates(evaluated.normalizedRows);
+    const { storageKey: overflowPreviewsStorageKey, previews } =
+      await this.generateAndStoreOverflowPreviews({
+        organizationId: input.organizationId,
+        preflightId,
+        templateConfig: evaluated.templateConfig,
+        candidates,
+        issuerName: org.name,
+        baseOrigin,
+        isTest,
+      });
+
+    const created = await this.rosterPreflightRepository.create({
+      id: preflightId,
+      organizationId: input.organizationId,
+      workspaceId: input.workspaceId,
+      templateId: template?.id ?? null,
+      createdByUserId: input.createdByUserId,
+      isTest,
+      fileName: parsedTable.fileName,
+      fileFormat: parsedTable.fileFormat,
+      sheetName: parsedTable.sheetName,
+      ...(parsedTable.availableSheets
+        ? {
+            availableSheetsJson: parsedTable.availableSheets as unknown as Prisma.InputJsonValue,
+          }
+        : {}),
+      rawStorageKey,
+      overflowPreviewsStorageKey,
+      headersJson: parsedTable.headers as unknown as Prisma.InputJsonValue,
+      mappingJson: mappings as unknown as Prisma.InputJsonValue,
+      summaryJson: evaluated.summary as unknown as Prisma.InputJsonValue,
+      totalRows: evaluated.summary.totalRows,
+      validCount: evaluated.summary.validCount,
+      warningCount: evaluated.summary.warningCount,
+      errorCount: evaluated.summary.errorCount,
+      expiresAt: new Date(Date.now() + PREFLIGHT_TTL_MS),
+    });
+
+    return this.toDto(created, previews);
+  }
+
+  async getPreflight(
+    organizationId: string,
+    workspaceId: string,
+    preflightId: string,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<RosterPreflightDto> {
+    const preflight = await this.loadPreflightOrThrow(
+      organizationId,
+      workspaceId,
+      preflightId,
+      apiKeyMode,
+    );
+    const previews = await this.loadCachedOverflowPreviews(preflight.overflowPreviewsStorageKey);
+    return this.toDto(preflight, previews);
+  }
+
+  async listRows(
+    organizationId: string,
+    workspaceId: string,
+    preflightId: string,
+    query: ListRosterRowsQueryDto,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<PaginatedRosterRowsDto> {
+    const preflight = await this.loadPreflightOrThrow(
+      organizationId,
+      workspaceId,
+      preflightId,
+      apiKeyMode,
+    );
+
+    const [org, rawPayload, template] = await Promise.all([
+      this.organizationRepository.findActiveById(organizationId),
+      this.loadRawPayload(preflight.rawStorageKey),
+      preflight.templateId
+        ? this.templateRepository.findActiveByIdInWorkspace(
+            organizationId,
+            workspaceId,
+            preflight.templateId,
+          )
+        : Promise.resolve(null),
+    ]);
+
+    const evaluated = this.evaluateRows({
+      rawRows: rawPayload.rows,
+      mappings: preflight.mappingJson as unknown as RosterColumnMappingDto[],
+      overrides:
+        (preflight.rowOverridesJson as unknown as Record<string, RosterRowOverrideInput>) ?? {},
+      template,
+      issuerName: org?.name ?? "Issuer",
+      baseOrigin: this.didService.getConfiguredBaseOrigin(),
+    });
+
+    const severityFilter = query.severity ?? "all";
+    const search = query.search?.trim().toLowerCase() ?? "";
+
+    const filtered = evaluated.normalizedRows.filter((row) => {
+      if (severityFilter !== "all" && row.severity !== severityFilter) {
+        return false;
+      }
+      if (search) {
+        const hay =
+          `${row.recipientName} ${row.recipientEmail} ${row.achievementName}`.toLowerCase();
+        if (!hay.includes(search)) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    const page = Math.max(1, query.page ?? 1);
+    const limit = Math.min(200, Math.max(1, query.limit ?? 50));
+    const start = (page - 1) * limit;
+
+    return {
+      preflightId: preflight.id,
+      items: filtered.slice(start, start + limit),
+      total: filtered.length,
+      page,
+      limit,
+    };
+  }
+
+  async updateMapping(
+    organizationId: string,
+    workspaceId: string,
+    preflightId: string,
+    dto: UpdateRosterMappingDto,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<RosterPreflightDto> {
+    const preflight = await this.loadPreflightOrThrow(
+      organizationId,
+      workspaceId,
+      preflightId,
+      apiKeyMode,
+      { requireStaged: true },
+    );
+
+    const nextIsTest =
+      dto.isTest !== undefined
+        ? this.b2bCredentialsService.resolveIsTestFlag(dto.isTest, apiKeyMode)
+        : preflight.isTest;
+
+    const nextTemplateId = dto.templateId !== undefined ? dto.templateId : preflight.templateId;
+    const [org, rawPayload, template] = await Promise.all([
+      this.organizationRepository.findActiveById(organizationId),
+      this.loadRawPayload(preflight.rawStorageKey),
+      this.resolveTemplateForWorkspace(organizationId, workspaceId, nextTemplateId),
+    ]);
+
+    const currentMappings = preflight.mappingJson as unknown as RosterColumnMappingDto[];
+    const nextMappings = this.mergeManualMappings(currentMappings, dto.mappings);
+    const overrides =
+      (preflight.rowOverridesJson as unknown as Record<string, RosterRowOverrideInput>) ?? {};
+
+    const baseOrigin = this.didService.getConfiguredBaseOrigin();
+    const evaluated = this.evaluateRows({
+      rawRows: rawPayload.rows,
+      mappings: nextMappings,
+      overrides,
+      template,
+      issuerName: org?.name ?? "Issuer",
+      baseOrigin,
+    });
+
+    const candidates = this.selectOverflowCandidates(evaluated.normalizedRows);
+    const { storageKey: overflowPreviewsStorageKey, previews } =
+      await this.generateAndStoreOverflowPreviews({
+        organizationId,
+        preflightId: preflight.id,
+        templateConfig: evaluated.templateConfig,
+        candidates,
+        issuerName: org?.name ?? "Issuer",
+        baseOrigin,
+        isTest: nextIsTest,
+      });
+
+    const updated = await this.rosterPreflightRepository.updateEvaluation(preflight.id, {
+      templateId: template?.id ?? null,
+      isTest: nextIsTest,
+      mappingJson: nextMappings as unknown as Prisma.InputJsonValue,
+      summaryJson: evaluated.summary as unknown as Prisma.InputJsonValue,
+      overflowPreviewsStorageKey,
+      validCount: evaluated.summary.validCount,
+      warningCount: evaluated.summary.warningCount,
+      errorCount: evaluated.summary.errorCount,
+    });
+
+    return this.toDto(updated, previews);
+  }
+
+  async patchRow(
+    organizationId: string,
+    workspaceId: string,
+    preflightId: string,
+    rowIndex: number,
+    dto: PatchRosterRowDto,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<{ row: RosterNormalizedRowDto; summary: RosterPreflightSummaryDto }> {
+    const preflight = await this.loadPreflightOrThrow(
+      organizationId,
+      workspaceId,
+      preflightId,
+      apiKeyMode,
+      { requireStaged: true },
+    );
+
+    if (!Number.isInteger(rowIndex) || rowIndex < 0 || rowIndex >= preflight.totalRows) {
+      throw new NotFoundException(`Row index ${rowIndex} is out of bounds.`);
+    }
+
+    const [org, rawPayload, template] = await Promise.all([
+      this.organizationRepository.findActiveById(organizationId),
+      this.loadRawPayload(preflight.rawStorageKey),
+      preflight.templateId
+        ? this.templateRepository.findActiveByIdInWorkspace(
+            organizationId,
+            workspaceId,
+            preflight.templateId,
+          )
+        : Promise.resolve(null),
+    ]);
+
+    const overrides: Record<string, RosterRowOverrideInput> = {
+      ...((preflight.rowOverridesJson as unknown as Record<string, RosterRowOverrideInput>) ?? {}),
+    };
+    const existingRowOverride = overrides[String(rowIndex)] ?? {};
+    const mergedRowOverride: RosterRowOverrideInput = {
+      ...existingRowOverride,
+      ...(dto.recipientName !== undefined ? { recipientName: dto.recipientName } : {}),
+      ...(dto.recipientEmail !== undefined ? { recipientEmail: dto.recipientEmail } : {}),
+      ...(dto.achievementName !== undefined ? { achievementName: dto.achievementName } : {}),
+      ...(dto.achievementDescription !== undefined
+        ? { achievementDescription: dto.achievementDescription }
+        : {}),
+      ...(dto.achievementCriteriaNarrative !== undefined
+        ? { achievementCriteriaNarrative: dto.achievementCriteriaNarrative }
+        : {}),
+      ...(dto.achievementImageUrl !== undefined
+        ? { achievementImageUrl: dto.achievementImageUrl }
+        : {}),
+      ...(dto.expiresAt !== undefined ? { expiresAt: dto.expiresAt } : {}),
+      ...(dto.sendRecipientEmail !== undefined
+        ? { sendRecipientEmail: dto.sendRecipientEmail }
+        : {}),
+      ...(dto.customFields !== undefined ? { customFields: dto.customFields } : {}),
+    };
+    overrides[String(rowIndex)] = mergedRowOverride;
+
+    const baseOrigin = this.didService.getConfiguredBaseOrigin();
+    const evaluated = this.evaluateRows({
+      rawRows: rawPayload.rows,
+      mappings: preflight.mappingJson as unknown as RosterColumnMappingDto[],
+      overrides,
+      template,
+      issuerName: org?.name ?? "Issuer",
+      baseOrigin,
+    });
+
+    // Regenerate cached overflow previews if this row is or was in the candidate set
+    const candidates = this.selectOverflowCandidates(evaluated.normalizedRows);
+    const existingPreviews = await this.loadCachedOverflowPreviews(
+      preflight.overflowPreviewsStorageKey,
+    );
+    const touchesCandidate =
+      candidates.some((c) => c.rowIndex === rowIndex) ||
+      existingPreviews.some((p) => p.rowIndex === rowIndex);
+
+    let overflowPreviewsStorageKey = preflight.overflowPreviewsStorageKey;
+    if (touchesCandidate) {
+      const regenerated = await this.generateAndStoreOverflowPreviews({
+        organizationId,
+        preflightId: preflight.id,
+        templateConfig: evaluated.templateConfig,
+        candidates,
+        issuerName: org?.name ?? "Issuer",
+        baseOrigin,
+        isTest: preflight.isTest,
+      });
+      overflowPreviewsStorageKey = regenerated.storageKey;
+    }
+
+    await this.rosterPreflightRepository.updateEvaluation(preflight.id, {
+      rowOverridesJson: overrides as unknown as Prisma.InputJsonValue,
+      summaryJson: evaluated.summary as unknown as Prisma.InputJsonValue,
+      overflowPreviewsStorageKey,
+      validCount: evaluated.summary.validCount,
+      warningCount: evaluated.summary.warningCount,
+      errorCount: evaluated.summary.errorCount,
+    });
+
+    return {
+      row: evaluated.normalizedRows[rowIndex],
+      summary: evaluated.summary,
+    };
+  }
+
+  async getRowPreview(
+    organizationId: string,
+    workspaceId: string,
+    preflightId: string,
+    rowIndex: number,
+    formatRaw: string | undefined,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<TemplatePreviewResponseDto> {
+    const format = (formatRaw?.trim().toLowerCase() || "svg") as string;
+    if (format !== "svg" && format !== "png") {
+      throw new BadRequestException('format must be "svg" or "png".');
+    }
+
+    const preflight = await this.loadPreflightOrThrow(
+      organizationId,
+      workspaceId,
+      preflightId,
+      apiKeyMode,
+    );
+
+    if (!Number.isInteger(rowIndex) || rowIndex < 0 || rowIndex >= preflight.totalRows) {
+      throw new NotFoundException(`Row index ${rowIndex} is out of bounds.`);
+    }
+
+    const template = await this.resolveTemplateForWorkspace(
+      organizationId,
+      workspaceId,
+      preflight.templateId,
+    );
+    const [org, rawPayload] = await Promise.all([
+      this.organizationRepository.findActiveById(organizationId),
+      this.loadRawPayload(preflight.rawStorageKey),
+    ]);
+
+    const baseOrigin = this.didService.getConfiguredBaseOrigin();
+    const evaluated = this.evaluateRows({
+      rawRows: rawPayload.rows,
+      mappings: preflight.mappingJson as unknown as RosterColumnMappingDto[],
+      overrides:
+        (preflight.rowOverridesJson as unknown as Record<string, RosterRowOverrideInput>) ?? {},
+      template,
+      issuerName: org?.name ?? "Issuer",
+      baseOrigin,
+    });
+
+    const row = evaluated.normalizedRows[rowIndex];
+    const rendered = await this.renderService.renderPreview({
+      organizationId,
+      template: evaluated.templateConfig,
+      data: {
+        credentialId: `preview-row-${row.rowIndex}`,
+        recipientName: row.recipientName || "Recipient Name",
+        achievementName: row.achievementName || "Achievement",
+        achievementDescription: row.achievementDescription || "Description",
+        issuerName: org?.name ?? "Issuer",
+        issuedAt: new Date(),
+        verificationUrl: `${baseOrigin}/verify?id=preview-${row.rowIndex}`,
+        customFields: row.customFields ?? null,
+      },
+      format,
+      isTest: preflight.isTest,
+    });
+
+    return {
+      contentType: rendered.contentType,
+      dataUrlOrSvg: rendered.dataUrl,
+      warnings: rendered.warnings,
+    };
+  }
+
+  async exportErrorsCsv(
+    organizationId: string,
+    workspaceId: string,
+    preflightId: string,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<{ filename: string; csv: string }> {
+    const preflight = await this.loadPreflightOrThrow(
+      organizationId,
+      workspaceId,
+      preflightId,
+      apiKeyMode,
+    );
+
+    const [org, rawPayload, template] = await Promise.all([
+      this.organizationRepository.findActiveById(organizationId),
+      this.loadRawPayload(preflight.rawStorageKey),
+      preflight.templateId
+        ? this.templateRepository.findActiveByIdInWorkspace(
+            organizationId,
+            workspaceId,
+            preflight.templateId,
+          )
+        : Promise.resolve(null),
+    ]);
+
+    const evaluated = this.evaluateRows({
+      rawRows: rawPayload.rows,
+      mappings: preflight.mappingJson as unknown as RosterColumnMappingDto[],
+      overrides:
+        (preflight.rowOverridesJson as unknown as Record<string, RosterRowOverrideInput>) ?? {},
+      template,
+      issuerName: org?.name ?? "Issuer",
+      baseOrigin: this.didService.getConfiguredBaseOrigin(),
+    });
+
+    const issueRows = evaluated.normalizedRows
+      .filter((r) => r.severity === "warning" || r.severity === "error")
+      .map((r) => [
+        r.rowIndex,
+        r.severity,
+        r.recipientName,
+        r.recipientEmail,
+        r.achievementName,
+        r.rawExpiresAt ?? "",
+        r.issues.map((i) => i.code).join("; "),
+        r.issues.map((i) => i.message).join(" | "),
+      ]);
+
+    const csv = serializeCsvRows(
+      [
+        "rowIndex",
+        "severity",
+        "recipientName",
+        "recipientEmail",
+        "achievementName",
+        "rawExpiresAt",
+        "issueCodes",
+        "issueMessages",
+      ],
+      issueRows,
+    );
+
+    return {
+      filename: `roster-issues-${preflight.id}.csv`,
+      csv,
+    };
+  }
+
+  async dispatchPreflight(input: {
+    organizationId: string;
+    workspaceId: string;
+    createdByUserId: string | null;
+    preflightId: string;
+    dto: DispatchRosterDto;
+    apiKeyMode?: ApiKeyModeValue;
+  }): Promise<DispatchRosterResponseDto> {
+    const preflight = await this.loadPreflightOrThrow(
+      input.organizationId,
+      input.workspaceId,
+      input.preflightId,
+      input.apiKeyMode,
+      { requireStaged: true },
+    );
+
+    // Ensure linked template (if any) has not been deleted since staging
+    const template = await this.resolveTemplateForWorkspace(
+      input.organizationId,
+      input.workspaceId,
+      preflight.templateId,
+    );
+
+    const [org, rawPayload] = await Promise.all([
+      this.organizationRepository.findActiveById(input.organizationId),
+      this.loadRawPayload(preflight.rawStorageKey),
+    ]);
+
+    const evaluated = this.evaluateRows({
+      rawRows: rawPayload.rows,
+      mappings: preflight.mappingJson as unknown as RosterColumnMappingDto[],
+      overrides:
+        (preflight.rowOverridesJson as unknown as Record<string, RosterRowOverrideInput>) ?? {},
+      template,
+      issuerName: org?.name ?? "Issuer",
+      baseOrigin: this.didService.getConfiguredBaseOrigin(),
+    });
+
+    if (evaluated.summary.errorCount > 0 && input.dto.skipInvalidRows !== true) {
+      throw new UnprocessableEntityException({
+        code: "ROSTER_HAS_ERRORS",
+        message: `Roster has ${evaluated.summary.errorCount} invalid row(s). Fix them inline or pass skipInvalidRows: true.`,
+      });
+    }
+
+    const defaultSendEmail = input.dto.sendRecipientEmail ?? true;
+    const deduplicateEmails = input.dto.deduplicateEmails === true;
+    const seenEmails = new Set<string>();
+    const dispatchableItems: StoredBatchItem[] = [];
+    let skippedErrorCount = 0;
+    let skippedDuplicateCount = 0;
+
+    for (const row of evaluated.normalizedRows) {
+      if (row.severity === "error") {
+        skippedErrorCount += 1;
+        continue;
+      }
+
+      if (deduplicateEmails) {
+        if (seenEmails.has(row.recipientEmail)) {
+          skippedDuplicateCount += 1;
+          continue;
+        }
+        seenEmails.add(row.recipientEmail);
+      }
+
+      dispatchableItems.push({
+        index: row.rowIndex,
+        recipientName: row.recipientName,
+        recipientEmail: row.recipientEmail,
+        achievementName: row.achievementName,
+        achievementDescription: row.achievementDescription,
+        ...(row.achievementCriteriaNarrative
+          ? { achievementCriteriaNarrative: row.achievementCriteriaNarrative }
+          : {}),
+        ...(row.achievementImageUrl ? { achievementImageUrl: row.achievementImageUrl } : {}),
+        ...(row.expiresAt ? { expiresAt: row.expiresAt } : {}),
+        ...(row.customFields ? { customFields: row.customFields } : {}),
+        sendRecipientEmail: preflight.isTest ? false : (row.sendRecipientEmail ?? defaultSendEmail),
+      });
+    }
+
+    if (dispatchableItems.length === 0) {
+      throw new BadRequestException({
+        code: "ROSTER_EMPTY_AFTER_FILTERS",
+        message: "Zero valid rows remain to dispatch after applying skip/deduplication filters.",
+      });
+    }
+
+    const enqueued = await this.b2bCredentialsService.enqueuePreparedBatchV2({
+      organizationId: input.organizationId,
+      workspaceId: input.workspaceId,
+      createdByUserId: input.createdByUserId,
+      templateId: template?.id ?? null,
+      isTest: preflight.isTest,
+      sourceFileName: preflight.fileName,
+      items: dispatchableItems,
+      beforeCommitTx: async (tx) => {
+        const claimed = await this.rosterPreflightRepository.claimForDispatchTx(tx, {
+          id: preflight.id,
+          organizationId: input.organizationId,
+          workspaceId: input.workspaceId,
+          now: new Date(),
+        });
+        if (!claimed) {
+          throw new ConflictException({
+            code: "PREFLIGHT_ALREADY_DISPATCHED",
+            message: "This roster preflight was already dispatched or expired concurrently.",
+          });
+        }
+      },
+      afterBatchCreateTx: async (tx, batchId) => {
+        await this.rosterPreflightRepository.linkDispatchedBatchTx(tx, preflight.id, batchId);
+      },
+    });
+
+    return {
+      preflightId: preflight.id,
+      batchId: enqueued.batchId,
+      status: "QUEUED",
+      totalCount: enqueued.totalCount,
+      skippedErrorCount,
+      skippedDuplicateCount,
+      isTest: preflight.isTest,
+    };
+  }
+}

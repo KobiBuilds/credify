@@ -53,6 +53,7 @@ model User {
   sentOrgInvites      OrgInvite[]          @relation("OrgInvitesSentBy")
   issuanceBatches     IssuanceBatch[]
   createdApiKeys      ApiKey[]
+  rosterPreflights    RosterPreflight[]
 
   @@map("users")
 }
@@ -165,6 +166,7 @@ model Organization {
   webhookDeliveries    WebhookDelivery[]
   customDomains        CustomDomain[]
   smtpConfig           SmtpConfig?
+  rosterPreflights     RosterPreflight[]
 
   @@index([deletedAt])
   @@map("organizations")
@@ -226,6 +228,7 @@ model Workspace {
   webhookEndpoints   WebhookEndpoint[]
   webhookDeliveries  WebhookDelivery[]
   idempotencyRecords IdempotencyRecord[]
+  rosterPreflights   RosterPreflight[]
 
   @@unique([organizationId, slug])
   @@index([organizationId, deletedAt])
@@ -448,6 +451,7 @@ model CredentialTemplate {
   workspace         Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   issuanceBatches   IssuanceBatch[]
   issuedCredentials IssuedCredential[]
+  rosterPreflights  RosterPreflight[]
 
   @@index([organizationId, workspaceId, deletedAt, createdAt])
   @@map("credential_templates")
@@ -485,6 +489,7 @@ model IssuanceBatch {
   templateId         String?     @map("template_id")
   status             BatchStatus @default(QUEUED)
   isTest             Boolean     @default(false) @map("is_test")
+  sourceFileName     String?     @map("source_file_name")
   totalCount         Int         @map("total_count")
   processedCount     Int         @default(0) @map("processed_count")
   failedCount        Int         @default(0) @map("failed_count")
@@ -495,13 +500,15 @@ model IssuanceBatch {
   createdAt          DateTime    @default(now()) @map("created_at")
   updatedAt          DateTime    @updatedAt @map("updated_at")
 
-  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  workspace    Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  template     CredentialTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
-  createdBy    User?               @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
-  credentials  IssuedCredential[]
+  organization    Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace       Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  template        CredentialTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  createdBy       User?               @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  credentials     IssuedCredential[]
+  rosterPreflight RosterPreflight?
 
   @@index([organizationId, workspaceId, createdAt])
+  @@index([organizationId, workspaceId, isTest, createdAt])
   @@map("issuance_batches")
 }
 
@@ -679,5 +686,52 @@ model SmtpConfig {
 
   @@map("smtp_configs")
 }
+
+enum RosterPreflightStatus {
+  STAGED
+  DISPATCHED
+  EXPIRED
+
+  @@map("roster_preflight_status")
+}
+
+model RosterPreflight {
+  id                         String                @id @default(uuid())
+  organizationId             String                @map("organization_id")
+  workspaceId                String                @map("workspace_id")
+  templateId                 String?               @map("template_id")
+  createdByUserId            String?               @map("created_by_user_id")
+  status                     RosterPreflightStatus @default(STAGED)
+  isTest                     Boolean               @default(false) @map("is_test")
+  fileName                   String                @map("file_name")
+  fileFormat                 String                @map("file_format")
+  sheetName                  String?               @map("sheet_name")
+  availableSheetsJson        Json?                 @map("available_sheets_json")
+  rawStorageKey              String                @map("raw_storage_key")
+  overflowPreviewsStorageKey String?               @map("overflow_previews_storage_key")
+  headersJson                Json                  @map("headers_json")
+  mappingJson                Json                  @map("mapping_json")
+  rowOverridesJson           Json?                 @map("row_overrides_json")
+  summaryJson                Json                  @map("summary_json")
+  totalRows                  Int                   @map("total_rows")
+  validCount                 Int                   @default(0) @map("valid_count")
+  warningCount               Int                   @default(0) @map("warning_count")
+  errorCount                 Int                   @default(0) @map("error_count")
+  dispatchedBatchId          String?               @unique @map("dispatched_batch_id")
+  expiresAt                  DateTime              @map("expires_at")
+  createdAt                  DateTime              @default(now()) @map("created_at")
+  updatedAt                  DateTime              @updatedAt @map("updated_at")
+
+  organization    Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace       Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  template        CredentialTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  createdBy       User?               @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  dispatchedBatch IssuanceBatch?      @relation(fields: [dispatchedBatchId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, workspaceId, createdAt])
+  @@index([expiresAt, status])
+  @@map("roster_preflights")
+}
+
 
 

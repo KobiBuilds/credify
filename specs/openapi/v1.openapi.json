@@ -1,6 +1,35 @@
 {
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/batches": {
+      "get": {
+        "operationId": "V1BatchesController_list",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List workspace issuance batches paginated newest-first",
+        "tags": [
+          "Batches"
+        ]
+      }
+    },
     "/api/v1/batches/{id}": {
       "get": {
         "operationId": "V1BatchesController_getById",
@@ -341,6 +370,363 @@
         "summary": "Retrieve the OpenAPI 3.1 specification for /api/v1/*",
         "tags": [
           "Meta"
+        ]
+      }
+    },
+    "/api/v1/rosters/preflight": {
+      "post": {
+        "operationId": "V1RostersController_preflight",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRosterPreflightDto"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRosterPreflightDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Parse and validate a CSV/XLSX roster (up to 5,000 rows), suggest fuzzy column mappings, and precompute zero-Chromium overflow previews",
+        "tags": [
+          "Rosters"
+        ]
+      }
+    },
+    "/api/v1/rosters/{id}": {
+      "get": {
+        "operationId": "V1RostersController_getById",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Retrieve staged roster preflight summary, mappings, and cached overflow previews",
+        "tags": [
+          "Rosters"
+        ]
+      }
+    },
+    "/api/v1/rosters/{id}/dispatch": {
+      "post": {
+        "operationId": "V1RostersController_dispatch",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispatchRosterDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV2",
+        "tags": [
+          "Rosters"
+        ]
+      }
+    },
+    "/api/v1/rosters/{id}/errors.csv": {
+      "get": {
+        "operationId": "V1RostersController_exportErrorsCsv",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Export warning and error rows as a formula-injection-neutralized CSV file",
+        "tags": [
+          "Rosters"
+        ]
+      }
+    },
+    "/api/v1/rosters/{id}/mapping": {
+      "patch": {
+        "operationId": "V1RostersController_updateMapping",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRosterMappingDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Override column mappings or template selection and re-evaluate staged roster",
+        "tags": [
+          "Rosters"
+        ]
+      }
+    },
+    "/api/v1/rosters/{id}/rows": {
+      "get": {
+        "operationId": "V1RostersController_listRows",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Paginate normalized roster rows with severity and search filters",
+        "tags": [
+          "Rosters"
+        ]
+      }
+    },
+    "/api/v1/rosters/{id}/rows/{rowIndex}": {
+      "patch": {
+        "operationId": "V1RostersController_patchRow",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rowIndex",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchRosterRowDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Fix or clear fields on an individual staged roster row inline without re-uploading",
+        "tags": [
+          "Rosters"
+        ]
+      }
+    },
+    "/api/v1/rosters/{id}/rows/{rowIndex}/preview": {
+      "get": {
+        "operationId": "V1RostersController_getRowPreview",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rowIndex",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Render an on-demand lightweight zero-Chromium SVG or PNG preview for a staged roster row",
+        "tags": [
+          "Rosters"
         ]
       }
     },
@@ -721,6 +1107,38 @@
           }
         }
       },
+      "CreateRosterPreflightDto": {
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "csvText": {
+            "type": "string"
+          },
+          "templateId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "isTest": {
+            "type": "boolean"
+          },
+          "sheetName": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "mappingJson": {
+            "type": "string"
+          },
+          "mapping": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RosterMappingEntryDto"
+            }
+          }
+        }
+      },
       "CreateWebhookEndpointDto": {
         "type": "object",
         "required": [
@@ -753,6 +1171,20 @@
             }
           },
           "isActive": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DispatchRosterDto": {
+        "type": "object",
+        "properties": {
+          "skipInvalidRows": {
+            "type": "boolean"
+          },
+          "deduplicateEmails": {
+            "type": "boolean"
+          },
+          "sendRecipientEmail": {
             "type": "boolean"
           }
         }
@@ -925,6 +1357,64 @@
           }
         }
       },
+      "PatchRosterRowDto": {
+        "type": "object",
+        "properties": {
+          "recipientName": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "recipientEmail": {
+            "type": "string",
+            "maxLength": 320
+          },
+          "achievementName": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "achievementDescription": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "achievementCriteriaNarrative": {
+            "type": "string",
+            "maxLength": 4000,
+            "nullable": true
+          },
+          "achievementImageUrl": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "nullable": true
+          },
+          "expiresAt": {
+            "type": "string",
+            "maxLength": 128,
+            "nullable": true
+          },
+          "sendRecipientEmail": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "customFields": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "nullable": true
+          }
+        }
+      },
       "RevokeCredentialDto": {
         "type": "object",
         "required": [
@@ -935,6 +1425,49 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 500
+          }
+        }
+      },
+      "RosterMappingEntryDto": {
+        "type": "object",
+        "required": [
+          "sourceHeader"
+        ],
+        "properties": {
+          "columnIndex": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sourceHeader": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "targetField": {
+            "type": "string",
+            "maxLength": 128,
+            "nullable": true
+          }
+        }
+      },
+      "UpdateRosterMappingDto": {
+        "type": "object",
+        "required": [
+          "mappings"
+        ],
+        "properties": {
+          "templateId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "isTest": {
+            "type": "boolean"
+          },
+          "mappings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RosterMappingEntryDto"
+            }
           }
         }
       },

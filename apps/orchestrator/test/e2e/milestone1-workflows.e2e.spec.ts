@@ -196,6 +196,63 @@ describe("F008 Temporal Issuance, Re-Render, Batch & Signed Webhook Workflows Li
       expect(batchRow?.status).toBe("COMPLETED");
       expect(batchRow?.processedCount).toBe(2);
       expect(await waitForEvent("batch.completed")).toBeDefined();
+
+      // 3. F010: Enqueue V2 batch via enqueuePreparedBatchV2 -> issueBatchWorkflowV2 completes with recordBatchProgressV1
+      const v2Batch = await b2bService.enqueuePreparedBatchV2({
+        organizationId: orgId,
+        workspaceId,
+        createdByUserId: reg.user.id,
+        templateId: null,
+        sourceFileName: "live-v2.csv",
+        isTest: true,
+        items: [
+          {
+            index: 0,
+            recipientName: "V2 Learner One",
+            recipientEmail: "v2-1@example.org",
+            achievementName: "V2 Course",
+            achievementDescription: "Completed V2 cohort.",
+            sendRecipientEmail: true,
+          },
+          {
+            index: 1,
+            recipientName: "V2 Learner Two",
+            recipientEmail: "v2-2@example.org",
+            achievementName: "V2 Course",
+            achievementDescription: "Completed V2 cohort.",
+            sendRecipientEmail: true,
+          },
+          {
+            index: 2,
+            recipientName: "V2 Learner Three",
+            recipientEmail: "v2-3@example.org",
+            achievementName: "V2 Course",
+            achievementDescription: "Completed V2 cohort.",
+            sendRecipientEmail: true,
+          },
+        ],
+      });
+      expect(v2Batch.status).toBe("QUEUED");
+      expect(v2Batch.totalCount).toBe(3);
+
+      const v2Handle = client.workflow.getHandle(`issue-batch-v2:${v2Batch.batchId}`);
+      const v2Outcome = (await v2Handle.result()) as {
+        status: string;
+        processedCount: number;
+        failedCount: number;
+        totalCount: number;
+      };
+      expect(v2Outcome.status).toBe("COMPLETED");
+      expect(v2Outcome.processedCount).toBe(3);
+      expect(v2Outcome.failedCount).toBe(0);
+      expect(v2Outcome.totalCount).toBe(3);
+
+      const v2Row = await prisma.issuanceBatch.findUnique({
+        where: { id: v2Batch.batchId },
+      });
+      expect(v2Row?.status).toBe("COMPLETED");
+      expect(v2Row?.processedCount).toBe(3);
+      expect(v2Row?.sourceFileName).toBe("live-v2.csv");
     } finally {
       await new Promise<void>((resolve) => receiver.close(() => resolve()));
     }

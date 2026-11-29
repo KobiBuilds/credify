@@ -119,6 +119,7 @@ export class B2bCredentialsService {
       templateId: row.templateId,
       status: row.status as BatchStatusValue,
       isTest: row.isTest,
+      sourceFileName: row.sourceFileName ?? null,
       totalCount: row.totalCount,
       processedCount: row.processedCount,
       failedCount: row.failedCount,
@@ -447,6 +448,150 @@ export class B2bCredentialsService {
       totalCount: normalizedItems.length,
       isTest,
     };
+  }
+
+  /**
+   * High-scale V2 batch enqueue used by F010 RosterPreflightService (up to 5,000 items).
+   * Fast-fail quota pre-check -> Storage upload -> atomic tx (preflight claim + quota reservation + batch create)
+   * with best-effort storage cleanup on rollback -> Temporal issueBatchWorkflowV2 dispatch.
+   */
+  async enqueuePreparedBatchV2(input: {
+    organizationId: string;
+    workspaceId: string;
+    createdByUserId: string | null;
+    templateId: string | null;
+    isTest: boolean;
+    sourceFileName: string | null;
+    items: StoredBatchItem[];
+    beforeCommitTx?: (tx: Prisma.TransactionClient, batchId: string) => Promise<void>;
+    afterBatchCreateTx?: (tx: Prisma.TransactionClient, batchId: string) => Promise<void>;
+  }): Promise<{ batchId: string; status: "QUEUED"; totalCount: number; isTest: boolean }> {
+    if (input.items.length < 1 || input.items.length > 5000) {
+      throw new BadRequestException(
+        "Prepared batch items must contain between 1 and 5000 entries.",
+      );
+    }
+
+    // 1. Fast-fail quota check before writing to StorageService (zero orphan objects on 402)
+    if (!input.isTest) {
+      await this.billingService.assertPlanLimit(
+        input.organizationId,
+        "credentials",
+        input.items.length,
+      );
+    }
+
+    const batchId = randomUUID();
+    const itemsStorageKey = `batches/${input.organizationId}/${batchId}/items.json`;
+
+    // 2. Upload items.json to StorageService before DB tx
+    await this.storageService.upload({
+      key: itemsStorageKey,
+      body: Buffer.from(JSON.stringify(input.items), "utf8"),
+      contentType: "application/json",
+    });
+
+    // 3. Atomic Prisma transaction with best-effort storage cleanup on rollback
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        if (input.beforeCommitTx) {
+          await input.beforeCommitTx(tx, batchId);
+        }
+
+        if (!input.isTest) {
+          await this.billingService.reserveCredentialsQuota(
+            tx,
+            input.organizationId,
+            input.items.length,
+          );
+        }
+
+        await this.batchRepository.create(
+          {
+            id: batchId,
+            organizationId: input.organizationId,
+            workspaceId: input.workspaceId,
+            templateId: input.templateId,
+            isTest: input.isTest,
+            sourceFileName: input.sourceFileName,
+            totalCount: input.items.length,
+            itemsStorageKey,
+            createdByUserId: input.createdByUserId,
+          },
+          tx,
+        );
+
+        if (input.afterBatchCreateTx) {
+          await input.afterBatchCreateTx(tx, batchId);
+        }
+      });
+    } catch (err) {
+      await this.storageService.delete(itemsStorageKey).catch(() => undefined);
+      throw err;
+    }
+
+    // 4. Dispatch durable Temporal issueBatchWorkflowV2
+    try {
+      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV2({
+        organizationId: input.organizationId,
+        workspaceId: input.workspaceId,
+        batchId,
+        templateId: input.templateId,
+        isTest: input.isTest,
+        itemsStorageKey,
+      });
+      await this.batchRepository.setWorkflowId(batchId, workflowId);
+    } catch (err) {
+      this.logger.warn(
+        `Batch V2 ${batchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    return {
+      batchId,
+      status: "QUEUED",
+      totalCount: input.items.length,
+      isTest: input.isTest,
+    };
+  }
+
+  async listBatches(
+    organizationId: string,
+    workspaceId: string,
+    query: { page?: number; limit?: number; isTest?: boolean },
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<{ items: IssuanceBatchDto[]; total: number; page: number; limit: number }> {
+    const page = Math.max(1, query.page ?? 1);
+    const limit = Math.min(100, Math.max(1, query.limit ?? 20));
+    const isTestFilter =
+      apiKeyMode === "TEST" ? true : apiKeyMode === "LIVE" ? false : query.isTest;
+
+    const { items, total } = await this.batchRepository.listInWorkspace({
+      organizationId,
+      workspaceId,
+      isTest: isTestFilter,
+      page,
+      limit,
+    });
+
+    return {
+      items: items.map((row) => this.toBatchDto(row)),
+      total,
+      page,
+      limit,
+    };
+  }
+
+  async recordBatchProgress(
+    batchId: string,
+    processedCount: number,
+    failedCount: number,
+  ): Promise<void> {
+    await this.batchRepository.updateProgress(batchId, {
+      status: "PROCESSING",
+      processedCount,
+      failedCount,
+    });
   }
 
   async getBatch(

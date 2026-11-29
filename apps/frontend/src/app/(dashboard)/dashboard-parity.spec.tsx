@@ -191,7 +191,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     expect(container!.textContent).toContain("Organization directory restricted");
   });
 
-  it("renders honest milestone-badged EmptyState for remaining Milestone 2 surface (/batch) and live F009 /domains", async () => {
+  it("renders live F009 /domains and F010 /batch surfaces without placeholder EmptyStates", async () => {
     mockTenant = makeTenant("OWNER");
     globalThis.fetch = vi.fn().mockImplementation((url: string) => {
       if (url.includes("/orgs/current/domains")) {
@@ -243,6 +243,12 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
           }),
         );
       }
+      if (url.includes("/templates")) {
+        return Promise.resolve(jsonResponse({ items: [] }));
+      }
+      if (url.includes("/v1/batches")) {
+        return Promise.resolve(jsonResponse({ items: [], total: 0, page: 1, limit: 10 }));
+      }
       return Promise.resolve(jsonResponse({}));
     });
 
@@ -253,7 +259,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
       </div>,
     );
 
-    expect(container!.textContent).toContain("Milestone 2 · F010");
+    expect(container!.textContent).toContain("Batch Studio");
     expect(container!.textContent).toContain("Domains & White-Label Delivery");
   });
 });
