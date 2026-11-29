@@ -376,7 +376,7 @@ function BackpackInner() {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="ada-lovelace"
-              hint="3–40 lowercase letters, numbers, or hyphens."
+              hint="3–63 lowercase letters, numbers, or hyphens."
             />
 
             <Input

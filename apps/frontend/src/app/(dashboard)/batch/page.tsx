@@ -1,6 +1,13 @@
 "use client";
 
-import { useMemo, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+} from "react";
 import {
   Badge,
   Button,
@@ -529,6 +536,31 @@ export default function BatchStudioPage() {
   ];
 
   const activeBatch = activeBatchQuery.data ?? null;
+  const activeBatchStatus = activeBatch?.status ?? null;
+
+  useEffect(() => {
+    if (
+      activeBatchStatus === "COMPLETED" ||
+      activeBatchStatus === "PARTIAL_FAILURE" ||
+      activeBatchStatus === "FAILED"
+    ) {
+      void batchesQuery.mutate();
+    }
+  }, [activeBatchStatus, batchesQuery]);
+
+  function handleDropzoneDragOver(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+  }
+
+  function handleDropzoneDrop(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    if (!canWrite) return;
+    const dropped = e.dataTransfer.files?.[0] ?? null;
+    if (dropped) {
+      setSelectedFile(dropped);
+    }
+  }
+
   const progressPct =
     activeBatch && activeBatch.totalCount > 0
       ? Math.min(
@@ -601,10 +633,14 @@ export default function BatchStudioPage() {
           </div>
 
           <form onSubmit={handleAnalyzeRoster} className="space-y-4">
-            <div className="rounded-lg border border-dashed border-border bg-bg p-6 text-center space-y-2">
+            <div
+              onDragOver={handleDropzoneDragOver}
+              onDrop={handleDropzoneDrop}
+              className="rounded-lg border border-dashed border-border bg-bg p-6 text-center space-y-2"
+            >
               <FileSpreadsheet className="mx-auto h-8 w-8 text-muted" aria-hidden="true" />
               <label className="block text-sm font-medium text-fg" htmlFor="roster-file-input">
-                Choose a .csv or .xlsx roster file (max 10 MB / 5,000 rows)
+                Choose or drop a .csv or .xlsx roster file (max 10 MB / 5,000 rows)
               </label>
               <input
                 id="roster-file-input"
@@ -929,6 +965,23 @@ export default function BatchStudioPage() {
                   ? ` · ${activeBatch.failedCount} failed`
                   : ""}
               </p>
+
+              {activeBatch && activeBatch.errors && activeBatch.errors.length > 0 ? (
+                <div className="rounded-lg border border-danger/30 bg-danger/5 p-3 space-y-1.5">
+                  <p className="text-xs font-semibold text-danger">
+                    Item Errors ({activeBatch.errors.length})
+                  </p>
+                  <ul className="max-h-40 space-y-1 overflow-y-auto text-xs text-fg">
+                    {activeBatch.errors.map((itemErr, idx) => (
+                      <li key={`${itemErr.index}-${idx}`} className="font-mono">
+                        Row #{itemErr.index + 1}
+                        {itemErr.recipientEmail ? ` (${itemErr.recipientEmail})` : ""}:{" "}
+                        {itemErr.reason}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
             </div>
           )}
         </section>

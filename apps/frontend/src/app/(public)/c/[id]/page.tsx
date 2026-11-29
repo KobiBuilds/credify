@@ -1,8 +1,10 @@
+import type { CSSProperties } from "react";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
+import { BRAND_HEX_COLOR_REGEX } from "@credify/helpers";
 import { RecipientPortalClient } from "../../../../components/recipient-portal-client";
-import { fetchPortalCredential } from "../../../../lib/portal-ssr";
+import { computeBrandHoverHex, fetchPortalCredential } from "../../../../lib/portal-ssr";
 
 export const dynamic = "force-dynamic";
 
@@ -79,6 +81,25 @@ export default async function CredentialPortalPage({ params }: CredentialPortalP
         <p className="mt-2 text-sm text-muted">
           The verification service returned status {result.httpStatus}. Please try again shortly.
         </p>
+      </div>
+    );
+  }
+
+  const rawBrand = result.data.issuer.brandPrimaryColor?.trim();
+  const brandColor =
+    !result.data.isCustomDomain && rawBrand && BRAND_HEX_COLOR_REGEX.test(rawBrand)
+      ? rawBrand
+      : null;
+  const brandHoverColor = computeBrandHoverHex(brandColor);
+
+  if (brandColor) {
+    const brandStyle = {
+      "--credify-brand": brandColor,
+      ...(brandHoverColor ? { "--credify-brand-hover": brandHoverColor } : {}),
+    } as CSSProperties;
+    return (
+      <div style={brandStyle}>
+        <RecipientPortalClient portal={result.data} />
       </div>
     );
   }

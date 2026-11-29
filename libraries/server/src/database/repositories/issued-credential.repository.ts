@@ -590,6 +590,7 @@ export class IssuedCredentialRepository {
         recipientEmail: normalizedEmail,
         deletedAt: null,
         isTest: false,
+        organization: { deletedAt: null },
       },
       select: { id: true },
     });
@@ -605,6 +606,7 @@ export class IssuedCredentialRepository {
         recipientEmail: normalizedEmail,
         deletedAt: null,
         isTest: false,
+        organization: { deletedAt: null },
       },
       orderBy: { issuedAt: "desc" },
       select: { recipientName: true },

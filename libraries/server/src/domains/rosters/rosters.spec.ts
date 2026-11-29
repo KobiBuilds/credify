@@ -2,7 +2,7 @@ import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
 import { escapeCsvCell, serializeCsvRows } from "./csv-escape.util.js";
 import { RosterDateNormalizer } from "./roster-date.normalizer.js";
-import { RosterFileParser } from "./roster-file.parser.js";
+import { RosterFileParser, detectRosterFormat } from "./roster-file.parser.js";
 import { RosterHeaderMapper, levenshteinDistance } from "./roster-header.mapper.js";
 
 describe("F010 Roster Parser, Fuzzy Header Mapper, Date Normalizer & CSV Neutralizer", () => {
@@ -150,5 +150,55 @@ describe("F010 Roster Parser, Fuzzy Header Mapper, Date Normalizer & CSV Neutral
     const csv = serializeCsvRows(["name"], [["=1+1"], [" =2+2"]]);
     expect(csv).toContain("'=1+1");
     expect(csv).toContain("' =2+2");
+  });
+
+  it("enforces strict octet-stream .csv check, >10 MB payload limit, and 50 MB ZIP Central Directory uncompressed cap", async () => {
+    const parser = new RosterFileParser();
+
+    // application/octet-stream is allowed for .csv but rejected for non-.csv extensions
+    expect(detectRosterFormat("roster.csv", "application/octet-stream")).toBe("csv");
+    expect(() => detectRosterFormat("evil.html", "application/octet-stream")).toThrow(
+      /Only \.csv and \.xlsx/i,
+    );
+
+    // > 10 MB file rejected with 413 PayloadTooLargeException
+    const oversized = Buffer.alloc(10 * 1024 * 1024 + 1, 0x61);
+    await expect(
+      parser.parseBuffer({
+        buffer: oversized,
+        fileName: "huge.csv",
+        mimeType: "text/csv",
+      }),
+    ).rejects.toThrow(/exceeds maximum size/i);
+
+    // Crafted minimal ZIP with Central Directory declaring 60 MB uncompressed size is rejected before decompression
+    const entryName = Buffer.from("xl/sharedStrings.xml", "utf8");
+    const localHeader = Buffer.alloc(30 + entryName.length);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(entryName.length, 26);
+    entryName.copy(localHeader, 30);
+
+    const cdOffset = localHeader.length;
+    const cdEntry = Buffer.alloc(46 + entryName.length);
+    cdEntry.writeUInt32LE(0x02014b50, 0);
+    cdEntry.writeUInt32LE(60 * 1024 * 1024, 24); // 60 MB uncompressed (> 50 MB cap)
+    cdEntry.writeUInt16LE(entryName.length, 28);
+    entryName.copy(cdEntry, 46);
+
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8);
+    eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(cdEntry.length, 12);
+    eocd.writeUInt32LE(cdOffset, 16);
+
+    const zipBomb = Buffer.concat([localHeader, cdEntry, eocd]);
+    await expect(
+      parser.parseBuffer({
+        buffer: zipBomb,
+        fileName: "bomb.xlsx",
+        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      }),
+    ).rejects.toThrow(/50 MB uncompressed safety cap/i);
   });
 });

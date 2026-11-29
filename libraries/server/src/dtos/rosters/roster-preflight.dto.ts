@@ -11,6 +11,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from "class-validator";
 import type { RosterTargetField } from "@credify/helpers";
@@ -99,22 +100,22 @@ export class UpdateRosterMappingDto {
 }
 
 export class PatchRosterRowDto {
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsString({ message: "recipientName must be a string." })
   @MaxLength(200, { message: "recipientName must be at most 200 characters." })
   recipientName?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsString({ message: "recipientEmail must be a string." })
   @MaxLength(320, { message: "recipientEmail must be at most 320 characters." })
   recipientEmail?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsString({ message: "achievementName must be a string." })
   @MaxLength(200, { message: "achievementName must be at most 200 characters." })
   achievementName?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsString({ message: "achievementDescription must be a string." })
   @MaxLength(4000, { message: "achievementDescription must be at most 4000 characters." })
   achievementDescription?: string;

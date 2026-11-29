@@ -137,15 +137,18 @@ export function detectRosterFormat(fileName: string, mimeType?: string): RosterF
     return "xlsx";
   }
 
-  const allowedCsvMimes = new Set([
-    "",
+  const explicitCsvMimes = new Set([
     "text/csv",
     "application/csv",
     "text/plain",
     "application/vnd.ms-excel",
-    "application/octet-stream",
   ]);
-  if (lowerName.endsWith(".csv") || allowedCsvMimes.has(lowerMime)) {
+  const genericBinaryMimes = new Set(["", "application/octet-stream"]);
+
+  if (
+    explicitCsvMimes.has(lowerMime) ||
+    (lowerName.endsWith(".csv") && genericBinaryMimes.has(lowerMime))
+  ) {
     return "csv";
   }
 
@@ -153,6 +156,82 @@ export function detectRosterFormat(fileName: string, mimeType?: string): RosterF
     code: "UNSUPPORTED_ROSTER_FORMAT",
     message: "Only .csv and .xlsx roster files are supported.",
   });
+}
+
+/**
+ * Inspects the ZIP End-of-Central-Directory (EOCD) and Central Directory headers
+ * before decompressing any entry into ExcelJS, blocking zip bombs hidden in
+ * sharedStrings.xml, styles.xml, or worksheet XML (> 50 MB uncompressed).
+ */
+export function assertZipUncompressedWithinCap(buffer: Buffer, maxUncompressedBytes: number): void {
+  const EOCD_SIG = 0x06054b50;
+  const CD_SIG = 0x02014b50;
+
+  const minStart = Math.max(0, buffer.length - 65_557);
+  let eocdOffset = -1;
+  for (let offset = buffer.length - 22; offset >= minStart; offset -= 1) {
+    if (buffer.readUInt32LE(offset) === EOCD_SIG) {
+      eocdOffset = offset;
+      break;
+    }
+  }
+
+  if (eocdOffset < 0) {
+    throw new BadRequestException({
+      code: "INVALID_XLSX_FILE",
+      message: "Uploaded .xlsx file is missing a valid ZIP central directory.",
+    });
+  }
+
+  const totalEntries = buffer.readUInt16LE(eocdOffset + 10);
+  const cdSize = buffer.readUInt32LE(eocdOffset + 12);
+  const cdOffset = buffer.readUInt32LE(eocdOffset + 16);
+
+  if (
+    totalEntries === 0xffff ||
+    cdSize === 0xffffffff ||
+    cdOffset === 0xffffffff ||
+    cdOffset + cdSize > buffer.length
+  ) {
+    throw new BadRequestException({
+      code: "ROSTER_FILE_TOO_LARGE_UNCOMPRESSED",
+      message: "XLSX workbook exceeds the 50 MB uncompressed safety cap or uses unsupported ZIP64.",
+    });
+  }
+
+  let cursor = cdOffset;
+  let totalUncompressed = 0;
+
+  for (let i = 0; i < totalEntries; i += 1) {
+    if (cursor + 46 > buffer.length || buffer.readUInt32LE(cursor) !== CD_SIG) {
+      throw new BadRequestException({
+        code: "INVALID_XLSX_FILE",
+        message: "Uploaded .xlsx file has a malformed ZIP central directory entry.",
+      });
+    }
+
+    const uncompressedSize = buffer.readUInt32LE(cursor + 24);
+    const nameLen = buffer.readUInt16LE(cursor + 28);
+    const extraLen = buffer.readUInt16LE(cursor + 30);
+    const commentLen = buffer.readUInt16LE(cursor + 32);
+
+    if (uncompressedSize === 0xffffffff) {
+      throw new BadRequestException({
+        code: "ROSTER_FILE_TOO_LARGE_UNCOMPRESSED",
+        message: "XLSX workbook exceeds the 50 MB uncompressed safety cap.",
+      });
+    }
+
+    totalUncompressed += uncompressedSize;
+    if (totalUncompressed > maxUncompressedBytes) {
+      throw new BadRequestException({
+        code: "ROSTER_FILE_TOO_LARGE_UNCOMPRESSED",
+        message: "XLSX workbook exceeds the 50 MB uncompressed safety cap.",
+      });
+    }
+
+    cursor += 46 + nameLen + extraLen + commentLen;
+  }
 }
 
 export class RosterFileParser {
@@ -269,6 +348,8 @@ export class RosterFileParser {
         message: "Uploaded .xlsx file is not a valid ZIP-based Excel workbook.",
       });
     }
+
+    assertZipUncompressedWithinCap(buffer, ROSTER_MAX_UNCOMPRESSED_BYTES);
 
     // Track cumulative uncompressed payload bytes while streaming worksheet XML
     let estimatedUncompressedBytes = 0;

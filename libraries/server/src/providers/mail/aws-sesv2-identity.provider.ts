@@ -4,7 +4,7 @@ import {
   GetEmailIdentityCommand,
   SESv2Client,
 } from "@aws-sdk/client-sesv2";
-import { Inject, Injectable } from "@nestjs/common";
+import { ConflictException, Inject, Injectable } from "@nestjs/common";
 import type { DnsInstructionRecord } from "@credify/helpers";
 import { DNS_LOOKUP_PORT, type DnsLookupPort } from "../domains/dns-lookup.port.js";
 import type {
@@ -144,9 +144,12 @@ export class AwsSesV2IdentityProvider implements EmailIdentityProvider {
       dkimTokens = created.DkimAttributes?.Tokens ?? [];
     } catch (err) {
       if (isErrorName(err, "AlreadyExistsException")) {
-        // Fetch existing DKIM tokens; per-org DNS TXT verification of `ownershipToken`
-        // at _credify-email-verify.<domain> is still strictly enforced before activation.
-        void allowExistingForOwner;
+        if (!allowExistingForOwner) {
+          throw new ConflictException({
+            code: "SES_DOMAIN_ALREADY_CLAIMED",
+            message: `AWS SES identity "${domain}" already exists and cannot be claimed by another organization.`,
+          });
+        }
         const existing = await client.send(new GetEmailIdentityCommand({ EmailIdentity: domain }));
         dkimTokens = existing.DkimAttributes?.Tokens ?? [];
       } else {

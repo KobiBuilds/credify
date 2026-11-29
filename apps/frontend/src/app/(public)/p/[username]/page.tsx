@@ -43,7 +43,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { username } = await params;
   const reqHeaders = await headers();
-  const rawHost = reqHeaders.get("x-credify-portal-host") ?? reqHeaders.get("host");
+  const rawHost = reqHeaders.get("x-forwarded-host") || reqHeaders.get("host");
   const result = await fetchPublicLearnerProfile(username, rawHost);
 
   if (result.status !== "ok") {
@@ -76,7 +76,7 @@ export default async function PublicLearnerPortfolioPage({
 }) {
   const { username } = await params;
   const reqHeaders = await headers();
-  const rawHost = reqHeaders.get("x-credify-portal-host") ?? reqHeaders.get("host");
+  const rawHost = reqHeaders.get("x-forwarded-host") || reqHeaders.get("host");
   const result = await fetchPublicLearnerProfile(username, rawHost);
 
   if (result.status === "not_found") {

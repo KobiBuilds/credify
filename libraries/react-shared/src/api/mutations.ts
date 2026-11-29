@@ -1,4 +1,4 @@
-import { apiFetch } from "./api-client.js";
+import { CREDIFY_API_VERSION, apiFetch } from "./api-client.js";
 import type {
   AcceptOrgInviteResultDto,
   AuthSessionResponse,
@@ -1017,7 +1017,7 @@ export async function downloadRosterErrorsCsv(
       headers: {
         "x-credify-org": orgId,
         "x-credify-workspace": workspaceId,
-        "Credify-Version": "2026-11-01",
+        "Credify-Version": CREDIFY_API_VERSION,
       },
     },
   );
@@ -1076,7 +1076,7 @@ export async function downloadAnalyticsCsv(
     headers: {
       "x-credify-org": orgId,
       "x-credify-workspace": workspaceId,
-      "Credify-Version": "2026-11-01",
+      "Credify-Version": CREDIFY_API_VERSION,
     },
   });
 

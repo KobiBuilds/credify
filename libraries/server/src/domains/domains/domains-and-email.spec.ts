@@ -403,4 +403,149 @@ describe("F009 Domains & Per-Org Email Unit Suite", () => {
     expect(summary.activeDidUri).toBe("did:web:certs.acme.edu");
     expect(summary.rootDidDocumentUrl).toBe("https://certs.acme.edu/.well-known/did.json");
   });
+
+  it("blocks platform EMAIL_FROM_ADDRESS domain claim, prevents unverified SESv2 deletion on revert, and honors allowExistingForOwner", async () => {
+    process.env.EMAIL_FROM_ADDRESS = "noreply@platform-credify.example";
+    process.env.AWS_SES_REGION = "us-east-1";
+
+    const deleteDomainIdentity = vi.fn().mockResolvedValue(undefined);
+    const repo = {
+      findInternalByOrganizationId: vi.fn().mockResolvedValue({
+        id: "cfg-unverified",
+        organizationId: "org-1",
+        configuredMode: "SES_DKIM",
+        activeMode: "PLATFORM_DEFAULT",
+        verificationStatus: "PENDING",
+        sesDomain: "unverified.acme.edu",
+      }),
+      listActiveOrgSesDomainsExcludingOrg: vi.fn().mockResolvedValue([]),
+      revertToDefault: vi.fn().mockResolvedValue({
+        id: "cfg-unverified",
+        organizationId: "org-1",
+        configuredMode: "PLATFORM_DEFAULT",
+        activeMode: "PLATFORM_DEFAULT",
+        verificationStatus: "UNCONFIGURED",
+        fromName: null,
+        fromAddress: null,
+        replyTo: null,
+        smtpHost: null,
+        smtpPort: null,
+        smtpSecure: false,
+        smtpUsername: null,
+        hasSmtpPassword: false,
+        sesDomain: null,
+        sesRegion: null,
+        sesDkimRecordsJson: null,
+        lastError: null,
+        lastVerifiedAt: null,
+        updatedAt: new Date(),
+      }),
+      countOtherActiveOrgsUsingSesDomain: vi.fn().mockResolvedValue(0),
+    } as unknown as OrgEmailConfigRepository;
+
+    const svc = new OrgEmailService(repo, {} as EncryptionService, {} as NodemailerSmtpProvider, {
+      isAvailable: () => true,
+      createDomainIdentity: vi.fn(),
+      checkDomainIdentity: vi.fn(),
+      deleteDomainIdentity,
+    });
+
+    // 1. Overlapping platform EMAIL_FROM_ADDRESS domain must be rejected (409 SES_DOMAIN_RESERVED)
+    await expect(
+      svc.initSesDkim("org-1", {
+        sesDomain: "mail.platform-credify.example",
+        fromName: "Spoof",
+        fromAddress: "certs@mail.platform-credify.example",
+      }),
+    ).rejects.toThrow(/platform default sender domain/i);
+
+    // 2. Unverified org calling revert-default with clearSavedConfig=true must NEVER delete SES identity
+    await svc.revertToDefault("org-1", { clearSavedConfig: true });
+    expect(deleteDomainIdentity).not.toHaveBeenCalled();
+
+    // 3. AwsSesV2IdentityProvider rejects AlreadyExistsException when allowExistingForOwner=false
+    const dnsStub: DnsLookupPort = {
+      resolveTxt: vi.fn().mockResolvedValue([]),
+      resolveCname: vi.fn().mockResolvedValue([]),
+      lookupAll: vi.fn().mockResolvedValue([]),
+    };
+    const sesProvider = new AwsSesV2IdentityProvider(dnsStub);
+    sesProvider.setClientForTesting({
+      send: vi
+        .fn()
+        .mockRejectedValue(Object.assign(new Error("exists"), { name: "AlreadyExistsException" })),
+    });
+    await expect(
+      sesProvider.createDomainIdentity("taken.example.org", "tok-1", false),
+    ).rejects.toThrow(/already exists/i);
+  });
+
+  it("EmailService.sendForOrganization routes SES_DKIM with regionOverride, enforces fromAddress domain, and never silently falls back", async () => {
+    const fallbackSend = vi.fn();
+    const manager = {
+      getProvider: vi.fn().mockReturnValue({
+        providerId: "console",
+        send: fallbackSend,
+      }),
+    } as unknown as EmailProviderManager;
+
+    const sesSend = vi
+      .fn()
+      .mockResolvedValue({ messageId: "ses-msg-1", provider: "aws-sesv2-dkim" });
+    const sesDkimProvider = {
+      send: sesSend,
+    } as unknown as AwsSesV2DkimProvider;
+
+    const repo = {
+      findInternalByOrganizationId: vi.fn().mockResolvedValue({
+        id: "cfg-ses",
+        organizationId: "org-1",
+        configuredMode: "SES_DKIM",
+        activeMode: "SES_DKIM",
+        verificationStatus: "VERIFIED",
+        fromName: "Acme Academy",
+        fromAddress: "certs@mail.acme.edu",
+        replyTo: "support@acme.edu",
+        sesDomain: "acme.edu",
+        sesRegion: "eu-west-1",
+      }),
+    } as unknown as OrgEmailConfigRepository;
+
+    const emailService = new EmailService(
+      manager,
+      repo,
+      {} as EncryptionService,
+      {} as NodemailerSmtpProvider,
+      sesDkimProvider,
+    );
+
+    const okRes = await emailService.sendForOrganization("org-1", {
+      to: "learner@example.com",
+      subject: "Your Badge",
+      html: "<p>Hi</p>",
+      text: "Hi",
+    });
+    expect(okRes.messageId).toBe("ses-msg-1");
+    expect(sesSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fromName: "Acme Academy",
+        fromAddress: "certs@mail.acme.edu",
+        replyTo: "support@acme.edu",
+      }),
+      { regionOverride: "eu-west-1" },
+    );
+    expect(fallbackSend).not.toHaveBeenCalled();
+
+    // Transient SES error must propagate without silent fallback to platform default
+    sesSend.mockRejectedValueOnce(new Error("SES throttling"));
+    await expect(
+      emailService.sendForOrganization("org-1", {
+        to: "learner@example.com",
+        subject: "Your Badge",
+        html: "<p>Hi</p>",
+        text: "Hi",
+      }),
+    ).rejects.toThrow("SES throttling");
+    expect(fallbackSend).not.toHaveBeenCalled();
+  });
 });

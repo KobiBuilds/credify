@@ -153,9 +153,13 @@ test.describe("Milestone 2 (F009–F012) Full-Stack Browser E2E", () => {
     // F012 AC-2: ?claim= parameter MUST be stripped from URL bar immediately
     await expect(publicPage).toHaveURL(new RegExp(`/c/${adaCred!.id}$`));
 
-    // F011 AC-2: SSR OpenGraph metadata tags present in <head>
+    // F011 AC-1 & AC-2: Platform-host issuer branding (--credify-brand) & SSR OpenGraph tags
+    const brandedWrapper = publicPage.locator('[style*="--credify-brand"]').first();
+    await expect(brandedWrapper).toHaveAttribute("style", /#0f766e/i);
     const ogTitle = await publicPage.locator('meta[property="og:title"]').getAttribute("content");
     expect(ogTitle).toContain("Distributed Systems Honors");
+    const ogImage = await publicPage.locator('meta[property="og:image"]').getAttribute("content");
+    expect(ogImage).toContain(`/public/credentials/${adaCred!.id}/og-image`);
 
     // F011 AC-4: LinkedIn Add-to-Profile link includes saved organizationId=1441
     const linkedInHref = await publicPage
@@ -176,6 +180,8 @@ test.describe("Milestone 2 (F009–F012) Full-Stack Browser E2E", () => {
     await expect(publicPage.getByRole("link", { name: "Save to Backpack" })).toBeVisible();
 
     // 5. F011 Custom-Domain SSR White-Label Portal via real Chromium host-resolver-rules
+    await publicPage.goto("http://certs.acme.test:3000/");
+    await expect(publicPage.getByRole("heading", { name: /Acme Academy/i }).first()).toBeVisible();
     await publicPage.goto(`http://certs.acme.test:3000/c/${adaCred!.id}`);
     await expect(publicPage.getByRole("heading", { name: "Ada Lovelace" })).toBeVisible();
     await expect(publicPage.getByText("Verified by Acme Academy")).toBeVisible();
@@ -196,7 +202,10 @@ test.describe("Milestone 2 (F009–F012) Full-Stack Browser E2E", () => {
     await expect(graceRow.getByText("REVOKED", { exact: true })).toBeVisible();
 
     await publicPage.goto(`/c/${graceCred!.id}`);
-    await expect(publicPage.getByRole("alert")).toContainText("This credential has been REVOKED");
+    await expect(
+      publicPage.getByRole("alert").filter({ hasText: "This credential has been REVOKED" }),
+    ).toBeVisible();
+    await expect(publicPage.locator('meta[property="og:image"]')).toHaveCount(0);
     await expect(publicPage.getByRole("button", { name: "PDF Certificate" })).toBeDisabled();
     await expect(publicPage.getByRole("link", { name: "Raw OBv3 JSON-LD" })).toBeVisible();
 

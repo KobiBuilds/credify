@@ -306,6 +306,81 @@ describe("F009 Live E2E: Custom Domains, Branding & Per-Org Email", () => {
     });
     expect(rejectedCors.headers.get("access-control-allow-origin")).toBeNull();
 
+    // Add second custom domain -> 409 DOMAIN_NOT_ACTIVE on PATCH /primary while PENDING_DNS
+    const createD2Res = await fetch(`${live.baseUrl}/api/orgs/current/domains`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${orgA.accessToken}`,
+        "x-credify-org": orgA.orgId,
+      },
+      body: JSON.stringify({ hostname: "badges.acme.edu" }),
+    });
+    expect(createD2Res.status).toBe(201);
+    const { domain: d2 } = (await createD2Res.json()) as {
+      domain: {
+        id: string;
+        dnsRecords: Array<{ type: string; name: string; value: string }>;
+      };
+    };
+
+    const promotePendingRes = await fetch(
+      `${live.baseUrl}/api/orgs/current/domains/${d2.id}/primary`,
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${orgA.accessToken}`,
+          "x-credify-org": orgA.orgId,
+        },
+      },
+    );
+    expect(promotePendingRes.status).toBe(409);
+
+    // Verify second domain -> switch primary -> DELETE second domain & verify cache invalidation
+    const txtRecord2 = d2.dnsRecords.find((r) => r.type === "TXT")!;
+    txtRecords.set(txtRecord2.name.toLowerCase(), [[txtRecord2.value]]);
+    cnameRecords.set("badges.acme.edu", ["edge.credify.test"]);
+
+    const verifyD2Res = await fetch(`${live.baseUrl}/api/orgs/current/domains/${d2.id}/verify`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${orgA.accessToken}`,
+        "x-credify-org": orgA.orgId,
+      },
+    });
+    expect(verifyD2Res.status).toBe(200);
+
+    const promoteActiveRes = await fetch(
+      `${live.baseUrl}/api/orgs/current/domains/${d2.id}/primary`,
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${orgA.accessToken}`,
+          "x-credify-org": orgA.orgId,
+        },
+      },
+    );
+    expect(promoteActiveRes.status).toBe(200);
+    const promotedD2 = (await promoteActiveRes.json()) as { domain: { isPrimary: boolean } };
+    expect(promotedD2.domain.isPrimary).toBe(true);
+
+    const deleteD2Res = await fetch(`${live.baseUrl}/api/orgs/current/domains/${d2.id}`, {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${orgA.accessToken}`,
+        "x-credify-org": orgA.orgId,
+      },
+    });
+    expect(deleteD2Res.status).toBe(200);
+
+    const askDeletedD2 = await fetch(
+      `${live.baseUrl}/api/domains/caddy/ask?domain=badges.acme.edu`,
+      {
+        headers: { "x-credify-caddy-secret": process.env.CADDY_ASK_SECRET! },
+      },
+    );
+    expect(askDeletedD2.status).toBe(403);
+
     // Soft-delete Org A -> immediately invalidates Redis caches so /.well-known/did.json & Caddy ask fail
     const delOrgRes = await fetch(`${live.baseUrl}/api/orgs/current`, {
       method: "DELETE",

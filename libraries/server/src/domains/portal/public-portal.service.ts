@@ -92,8 +92,11 @@ export class PublicPortalService {
   ): string | null {
     const env = readPlatformHostEnv();
     const normalizedReqHost = normalizePortalHost(reqHostHeader);
+    if (!normalizedReqHost) {
+      return null;
+    }
 
-    if (normalizedReqHost && !isPlatformHost(normalizedReqHost, env)) {
+    if (!isPlatformHost(normalizedReqHost, env)) {
       return normalizedReqHost;
     }
 

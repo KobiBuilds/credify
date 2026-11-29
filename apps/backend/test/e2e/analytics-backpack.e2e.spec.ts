@@ -419,5 +419,57 @@ describe("F012 Live E2E: Privacy Analytics, Claims, HKDF Learner Auth Isolation 
       .get("/api/learner/backpack")
       .set("Cookie", `credify_learner_session=${learnerCookie}`)
       .expect(401);
+
+    // 6. Cross-workspace 404 on GET /api/analytics/credentials/:id (AC-4)
+    await request(live.app.getHttpServer())
+      .get(`/api/analytics/credentials/${cred.id}`)
+      .set("Authorization", `Bearer ${other.token}`)
+      .set("x-credify-org", other.orgId)
+      .set("x-credify-workspace", other.workspaceId)
+      .expect(404);
+
+    // 7. POST /api/learner/auth/magic-link enforces anti-enumeration 200 and pre-lookup per-email 429 on 4th request (AC-5)
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const mlRes = await request(live.app.getHttpServer())
+        .post("/api/learner/auth/magic-link")
+        .send({ email: "nobody-rate-limit@example.com" })
+        .expect(200);
+      expect(mlRes.body.sent).toBe(true);
+    }
+    await request(live.app.getHttpServer())
+      .post("/api/learner/auth/magic-link")
+      .send({ email: "nobody-rate-limit@example.com" })
+      .expect(429);
+
+    // 8. REVOKED credentials are excluded from public /api/public/profiles/:username (AC-7)
+    const reSignupCookie = String(reSignupRes.headers["set-cookie"] ?? "").match(
+      /credify_learner_session=([^;]+)/,
+    )?.[1];
+    expect(reSignupCookie).toBeTruthy();
+
+    await request(live.app.getHttpServer())
+      .patch("/api/learner/profile")
+      .set("Cookie", `credify_learner_session=${reSignupCookie}`)
+      .send({ username: "ada-revoked-check", isPublic: true })
+      .expect(200);
+    await request(live.app.getHttpServer())
+      .patch(`/api/learner/credentials/${cred.id}/visibility`)
+      .set("Cookie", `credify_learner_session=${reSignupCookie}`)
+      .send({ isVisible: true })
+      .expect(200);
+
+    // Revoke cred -> must disappear from public profile while profile remains 200 on platform host
+    await request(live.app.getHttpServer())
+      .post(`/api/credentials/${cred.id}/revoke`)
+      .set("Authorization", `Bearer ${acme.token}`)
+      .set("x-credify-org", acme.orgId)
+      .set("x-credify-workspace", acme.workspaceId)
+      .send({ reason: "Revoked in E2E profile test" })
+      .expect(200);
+
+    const pubAfterRevoke = await request(live.app.getHttpServer())
+      .get("/api/public/profiles/ada-revoked-check")
+      .expect(200);
+    expect(pubAfterRevoke.body.credentials).toHaveLength(0);
   });
 });

@@ -26,8 +26,10 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
+const mockHeaders = vi.fn(async () => new Headers({ host: "app.credify.io" }));
+
 vi.mock("next/headers", () => ({
-  headers: async () => new Headers({ host: "app.credify.io" }),
+  headers: () => mockHeaders(),
 }));
 
 vi.mock("../../../context/tenant-context", () => ({
@@ -64,7 +66,8 @@ describe("F012 Analytics & Learner Backpack UI", () => {
   let root: Root | null = null;
 
   beforeEach(() => {
-    mockUseTemplates.mockReturnValue({ data: { templates: [] }, isLoading: false });
+    mockHeaders.mockResolvedValue(new Headers({ host: "app.credify.io" }));
+    mockUseTemplates.mockReturnValue({ data: { items: [] }, isLoading: false });
     mockRequestLearnerMagicLink.mockReset();
     mockSetLearnerCredentialVisibility.mockReset();
     mockFetchPublicLearnerProfile.mockReset();
@@ -308,12 +311,19 @@ describe("F012 Analytics & Learner Backpack UI", () => {
       ],
     };
 
+    mockHeaders.mockResolvedValue(
+      new Headers({
+        host: "frontend:3000",
+        "x-forwarded-host": "certs.acme.edu",
+      }),
+    );
     mockFetchPublicLearnerProfile.mockResolvedValue({ status: "ok", data: publicProfile });
     const node = await PublicLearnerPortfolioPage({
       params: Promise.resolve({ username: "ada-lovelace" }),
     });
     const el = await mountWithProviders(node);
 
+    expect(mockFetchPublicLearnerProfile).toHaveBeenCalledWith("ada-lovelace", "certs.acme.edu");
     expect(el.textContent).toContain("Ada Lovelace");
     expect(el.textContent).toContain("@ada-lovelace");
     expect(el.textContent).toContain("Showing verified credentials issued by Acme Academy");

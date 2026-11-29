@@ -351,5 +351,51 @@ describe("F010 Live E2E: Fuzzy Roster Preflight, Inline Fixes, Errors CSV & Batc
       },
     );
     expect(selfHostAllowed.status).toBe(202);
+
+    // 4. Null required field in PATCH /rows/:idx -> 400 (never 500), malformed mappingJson -> 400, >10MB -> 413
+    const validStage = await fetch(`${live.baseUrl}/api/v1/rosters/preflight`, {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fileName: "null-check.csv",
+        csvText: "name,email,course,description\nAda,ada@acme.edu,CS,Desc\n",
+      }),
+    });
+    expect(validStage.status).toBe(201);
+    const validStageJson = (await validStage.json()) as { id: string };
+
+    const nullPatchRes = await fetch(`${live.baseUrl}/api/v1/rosters/${validStageJson.id}/rows/0`, {
+      method: "PATCH",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ recipientName: null }),
+    });
+    expect(nullPatchRes.status).toBe(400);
+
+    const badMappingForm = new FormData();
+    badMappingForm.append(
+      "file",
+      new Blob(["name,email\nAda,ada@acme.edu\n"], { type: "text/csv" }),
+      "bad-map.csv",
+    );
+    badMappingForm.append("mappingJson", "[null]");
+    const badMappingRes = await fetch(`${live.baseUrl}/api/v1/rosters/preflight`, {
+      method: "POST",
+      headers: authHeaders,
+      body: badMappingForm,
+    });
+    expect(badMappingRes.status).toBe(400);
+
+    const hugeForm = new FormData();
+    hugeForm.append(
+      "file",
+      new Blob([Buffer.alloc(10 * 1024 * 1024 + 512, 0x61)], { type: "text/csv" }),
+      "too-big.csv",
+    );
+    const hugeRes = await fetch(`${live.baseUrl}/api/v1/rosters/preflight`, {
+      method: "POST",
+      headers: authHeaders,
+      body: hugeForm,
+    });
+    expect(hugeRes.status).toBe(413);
   });
 });

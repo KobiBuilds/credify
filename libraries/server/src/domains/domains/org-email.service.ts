@@ -324,6 +324,16 @@ export class OrgEmailService {
       );
     }
 
+    const platformEmailDomain = extractEmailDomain(
+      process.env.EMAIL_FROM_ADDRESS?.trim().toLowerCase() ?? "",
+    );
+    if (platformEmailDomain && domainsOverlap(sesDomain, platformEmailDomain)) {
+      throw new ConflictException({
+        code: "SES_DOMAIN_RESERVED",
+        message: `Sender domain "${sesDomain}" overlaps the platform default sender domain and cannot be claimed.`,
+      });
+    }
+
     // Cross-org exclusivity guard (exact, parent, or subdomain overlap across active orgs)
     const otherClaims =
       await this.orgEmailConfigRepository.listActiveOrgSesDomainsExcludingOrg(organizationId);
@@ -418,13 +428,24 @@ export class OrgEmailService {
     const existing =
       await this.orgEmailConfigRepository.findInternalByOrganizationId(organizationId);
     const previousSesDomain = existing?.sesDomain ?? null;
+    const provedOwnership =
+      existing?.configuredMode === "SES_DKIM" && existing.verificationStatus === "VERIFIED";
 
     const updated = await this.orgEmailConfigRepository.revertToDefault(
       organizationId,
       clearSavedConfig,
     );
 
-    if (clearSavedConfig && previousSesDomain) {
+    const platformEmailDomain = extractEmailDomain(
+      process.env.EMAIL_FROM_ADDRESS?.trim().toLowerCase() ?? "",
+    );
+    const overlapsPlatform = Boolean(
+      previousSesDomain &&
+      platformEmailDomain &&
+      domainsOverlap(previousSesDomain, platformEmailDomain),
+    );
+
+    if (clearSavedConfig && previousSesDomain && provedOwnership && !overlapsPlatform) {
       const otherOwners = await this.orgEmailConfigRepository.countOtherActiveOrgsUsingSesDomain(
         previousSesDomain,
         organizationId,

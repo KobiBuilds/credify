@@ -1,4 +1,14 @@
-import { Controller, Get, Headers, Logger, Param, Query, Res, UseGuards } from "@nestjs/common";
+import {
+  Controller,
+  Get,
+  Headers,
+  Logger,
+  NotFoundException,
+  Param,
+  Query,
+  Res,
+  UseGuards,
+} from "@nestjs/common";
 import type { Response } from "express";
 import {
   AnalyticsService,
@@ -137,11 +147,14 @@ export class PublicCredentialsController {
       hostHeader,
       forwardedPortalHost,
     );
-    const credential = await this.credentialsService.getPublicCredential(id);
-    const hostContext = await this.publicPortalService.assertHostAccessForCredential(
-      credential.organizationId,
-      effectiveHost,
+    const hostContext = await this.publicPortalService.resolveHostContext(effectiveHost);
+    const credential = await this.credentialsService.getPublicCredential(
+      id,
+      hostContext.isCustomDomain ? hostContext.hostname : null,
     );
+    if (hostContext.isCustomDomain && hostContext.issuer?.id !== credential.organizationId) {
+      throw new NotFoundException(`Credential "${id}" not found on this domain.`);
+    }
 
     const normalizedFormat = format?.trim().toLowerCase();
     const wantsJsonLd =
@@ -167,9 +180,6 @@ export class PublicCredentialsController {
       return;
     }
 
-    const responseCredential = hostContext.isCustomDomain
-      ? await this.credentialsService.getPublicCredential(id, hostContext.hostname)
-      : credential;
-    res.status(200).json({ credential: responseCredential });
+    res.status(200).json({ credential });
   }
 }

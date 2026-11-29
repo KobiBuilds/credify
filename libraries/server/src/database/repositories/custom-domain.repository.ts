@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import type {
   CustomDomainStatusValue,
   DnsInstructionRecord,
@@ -243,6 +243,20 @@ export class CustomDomainRepository {
 
   async setPrimaryAtomic(organizationId: string, id: string): Promise<CustomDomainRecord> {
     const row = await this.prisma.$transaction(async (tx) => {
+      const target = await tx.customDomain.findFirst({
+        where: { id, organizationId, deletedAt: null },
+        select: { id: true, status: true },
+      });
+      if (!target) {
+        throw new NotFoundException(`Custom domain "${id}" not found.`);
+      }
+      if (target.status !== "ACTIVE") {
+        throw new ConflictException({
+          code: "DOMAIN_NOT_ACTIVE",
+          message: "Only ACTIVE verified custom domains can be marked as primary.",
+        });
+      }
+
       await tx.customDomain.updateMany({
         where: { organizationId, isPrimary: true, deletedAt: null, id: { not: id } },
         data: { isPrimary: false },

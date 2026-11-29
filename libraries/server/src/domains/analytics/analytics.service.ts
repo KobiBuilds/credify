@@ -308,16 +308,16 @@ export class AnalyticsService implements OnModuleDestroy {
           message: "Invalid or expired claim token.",
         });
       }
-      if (credential.status === "REVOKED") {
-        throw new ConflictException({
-          code: "CREDENTIAL_REVOKED",
-          message: "Revoked credentials cannot be claimed.",
-        });
-      }
       if (!verifyCredentialClaimToken(dto.claimToken, credential.id, credential.identitySalt)) {
         throw new ForbiddenException({
           code: "INVALID_CLAIM_TOKEN",
           message: "Invalid or expired claim token.",
+        });
+      }
+      if (credential.status === "REVOKED") {
+        throw new ConflictException({
+          code: "CREDENTIAL_REVOKED",
+          message: "Revoked credentials cannot be claimed.",
         });
       }
       if (credential.isTest) {

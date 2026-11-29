@@ -270,12 +270,16 @@ export class RosterPreflightService {
       // Apply inline overrides (supporting explicit null to clear optional fields)
       let overrideSendEmail: boolean | undefined = undefined;
       if (override) {
-        if (override.recipientName !== undefined) recipientName = override.recipientName.trim();
-        if (override.recipientEmail !== undefined) recipientEmail = override.recipientEmail.trim();
-        if (override.achievementName !== undefined) {
+        if (typeof override.recipientName === "string") {
+          recipientName = override.recipientName.trim();
+        }
+        if (typeof override.recipientEmail === "string") {
+          recipientEmail = override.recipientEmail.trim();
+        }
+        if (typeof override.achievementName === "string") {
           achievementName = override.achievementName.trim();
         }
-        if (override.achievementDescription !== undefined) {
+        if (typeof override.achievementDescription === "string") {
           achievementDescription = override.achievementDescription.trim();
         }
         if (override.achievementCriteriaNarrative !== undefined) {
@@ -772,7 +776,38 @@ export class RosterPreflightService {
         if (!Array.isArray(decoded)) {
           throw new Error("mappingJson must be a JSON array.");
         }
-        initialOverrides = decoded as RosterMappingEntryDto[];
+        const validated: RosterMappingEntryDto[] = [];
+        for (let idx = 0; idx < decoded.length; idx += 1) {
+          const item = decoded[idx];
+          if (!item || typeof item !== "object" || Array.isArray(item)) {
+            throw new Error(`mappingJson[${idx}] must be an object.`);
+          }
+          const rec = item as Record<string, unknown>;
+          if (typeof rec.sourceHeader !== "string" || rec.sourceHeader.trim().length === 0) {
+            throw new Error(`mappingJson[${idx}].sourceHeader must be a non-empty string.`);
+          }
+          if (
+            rec.columnIndex !== undefined &&
+            (typeof rec.columnIndex !== "number" ||
+              !Number.isInteger(rec.columnIndex) ||
+              rec.columnIndex < 0)
+          ) {
+            throw new Error(`mappingJson[${idx}].columnIndex must be a non-negative integer.`);
+          }
+          if (
+            rec.targetField !== undefined &&
+            rec.targetField !== null &&
+            typeof rec.targetField !== "string"
+          ) {
+            throw new Error(`mappingJson[${idx}].targetField must be a string or null.`);
+          }
+          validated.push({
+            columnIndex: rec.columnIndex as number | undefined,
+            sourceHeader: rec.sourceHeader,
+            targetField: (rec.targetField ?? null) as RosterMappingEntryDto["targetField"],
+          });
+        }
+        initialOverrides = validated;
       } catch (err) {
         throw new BadRequestException(
           `Invalid mappingJson: ${err instanceof Error ? err.message : String(err)}`,
