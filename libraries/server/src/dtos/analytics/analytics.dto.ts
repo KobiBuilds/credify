@@ -21,8 +21,9 @@ export class RecordAnalyticsEventDto {
   format?: AnalyticsClientDownloadFormat | string;
 
   @IsOptional()
-  @IsIn(["linkedin", "copy_link", "x", "email"], {
-    message: 'channel must be one of "linkedin", "copy_link", "x", "email".',
+  @IsIn(["linkedin", "copy_link", "x", "email", "apple_wallet", "google_wallet"], {
+    message:
+      'channel must be one of "linkedin", "copy_link", "x", "email", "apple_wallet", "google_wallet".',
   })
   channel?: AnalyticsShareChannel;
 

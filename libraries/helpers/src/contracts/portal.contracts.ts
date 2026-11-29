@@ -118,7 +118,7 @@ export function isPlatformHost(normalizedHost: string, env: PlatformHostEnv): bo
   return false;
 }
 
-export type WalletProviderId = "linkedin";
+export type WalletProviderId = "linkedin" | "apple_wallet" | "google_wallet";
 
 export interface WalletShareActionDto {
   provider: WalletProviderId;

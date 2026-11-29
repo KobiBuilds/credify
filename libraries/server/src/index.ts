@@ -692,3 +692,31 @@ export {
   UpdateLmsCourseRuleDto,
   UpdateLmsRegistrationDto,
 } from "./dtos/lms/lms.dto.js";
+
+// F017 — Digital Wallet Passes (Apple .pkpass & Google Wallet JWT)
+export {
+  APPLE_WALLET_REGISTRATION_PUBLIC_SELECT,
+  AppleWalletRegistrationRepository,
+  type AppleWalletDeviceRegistrationRecord,
+} from "./database/repositories/apple-wallet-registration.repository.js";
+export type { WalletPassRenderInput } from "./providers/wallets/wallet-provider.interface.js";
+export {
+  createDetachedPkcs7Signature,
+  normalizePemEnvValue,
+  verifyDetachedPkcs7Signature,
+  type DetachedPkcs7SignInput,
+  type VerifiedPkcs7Result,
+} from "./providers/wallets/pkcs7-detached-signer.js";
+export {
+  buildZipArchive,
+  readZipArchive,
+  type ZipArchiveEntry,
+} from "./providers/wallets/zip-archive.util.js";
+export { ApplePassKitProvider } from "./providers/wallets/apple-passkit.provider.js";
+export { GoogleWalletProvider } from "./providers/wallets/google-wallet.provider.js";
+export {
+  WalletPassService,
+  type ApplePassDownloadResult,
+  type ApplePassRefreshResult,
+} from "./domains/portal/wallet-pass.service.js";
+export { AppleWalletLogDto, RegisterAppleWalletDeviceDto } from "./dtos/portal/apple-wallet.dto.js";

@@ -425,9 +425,10 @@ model IssuedCredential {
   statusList          StatusList                    @relation(fields: [statusListId], references: [id], onDelete: Restrict)
   template            CredentialTemplate?           @relation(fields: [templateId], references: [id], onDelete: SetNull)
   batch               IssuanceBatch?                @relation(fields: [batchId], references: [id], onDelete: SetNull)
-  analyticsDaily      CredentialAnalyticsDaily[]
-  learnerVisibilities LearnerCredentialVisibility[]
-  lmsIssuanceEvents   LmsIssuanceEvent[]
+  analyticsDaily           CredentialAnalyticsDaily[]
+  learnerVisibilities      LearnerCredentialVisibility[]
+  lmsIssuanceEvents        LmsIssuanceEvent[]
+  appleWalletRegistrations AppleWalletDeviceRegistration[]
 
   @@unique([statusListId, statusListIndex])
   @@index([organizationId, workspaceId, deletedAt, createdAt])
@@ -1037,6 +1038,23 @@ model LmsIssuanceEvent {
   @@index([organizationId, workspaceId, createdAt])
   @@index([ruleId, externalEventId])
   @@map("lms_issuance_events")
+}
+
+model AppleWalletDeviceRegistration {
+  id                      String   @id @default(uuid())
+  credentialId            String   @map("credential_id")
+  deviceLibraryIdentifier String   @map("device_library_identifier")
+  passTypeIdentifier      String   @map("pass_type_identifier")
+  encryptedPushToken      String   @map("encrypted_push_token")
+  createdAt               DateTime @default(now()) @map("created_at")
+  updatedAt               DateTime @updatedAt @map("updated_at")
+
+  credential IssuedCredential @relation(fields: [credentialId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceLibraryIdentifier, passTypeIdentifier, credentialId])
+  @@index([deviceLibraryIdentifier, passTypeIdentifier])
+  @@index([credentialId])
+  @@map("apple_wallet_device_registrations")
 }
 
 

@@ -54,6 +54,8 @@ import { McpAuthGuard } from "./common/guards/mcp-auth.guard.js";
 import { McpOriginGuard } from "./common/guards/mcp-origin.guard.js";
 import { IdempotencyInterceptor } from "./common/interceptors/idempotency.interceptor.js";
 import { CredifyVersionInterceptor } from "./common/interceptors/credify-version.interceptor.js";
+import { PublicWalletController } from "./api/wallet/public-wallet.controller.js";
+import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-service.controller.js";
 
 @Module({
   imports: [ConfigModule.forRoot({ isGlobal: true }), ServerModule],
@@ -70,6 +72,8 @@ import { CredifyVersionInterceptor } from "./common/interceptors/credify-version
     StatusListsController,
     PublicCredentialsController,
     PublicPortalController,
+    PublicWalletController,
+    ApplePassWebServiceController,
     PublicAnalyticsController,
     AnalyticsController,
     LearnerBackpackController,

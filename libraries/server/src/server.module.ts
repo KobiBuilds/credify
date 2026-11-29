@@ -92,9 +92,13 @@ import { OrgEmailService } from "./domains/domains/org-email.service.js";
 import { RosterPreflightRepository } from "./database/repositories/roster-preflight.repository.js";
 import { RosterPreflightService } from "./domains/rosters/roster-preflight.service.js";
 import { LinkedInDeepLinkProvider } from "./providers/wallets/linkedin-deeplink.provider.js";
+import { ApplePassKitProvider } from "./providers/wallets/apple-passkit.provider.js";
+import { GoogleWalletProvider } from "./providers/wallets/google-wallet.provider.js";
 import { WalletProviderManager } from "./providers/wallets/wallet-provider.manager.js";
+import { AppleWalletRegistrationRepository } from "./database/repositories/apple-wallet-registration.repository.js";
 import { PortalUrlService } from "./domains/portal/portal-url.service.js";
 import { PublicPortalService } from "./domains/portal/public-portal.service.js";
+import { WalletPassService } from "./domains/portal/wallet-pass.service.js";
 import { AnalyticsRepository } from "./database/repositories/analytics.repository.js";
 import { LearnerProfileRepository } from "./database/repositories/learner-profile.repository.js";
 import { LearnerMagicLinkRepository } from "./database/repositories/learner-magic-link.repository.js";
@@ -142,6 +146,7 @@ const REPOSITORIES = [
   LearnerVisibilityRepository,
   McpOAuthRepository,
   LmsRepository,
+  AppleWalletRegistrationRepository,
 ];
 
 const PROVIDERS = [
@@ -201,6 +206,8 @@ const PROVIDERS = [
   },
   CredentialRenderService,
   LinkedInDeepLinkProvider,
+  ApplePassKitProvider,
+  GoogleWalletProvider,
   WalletProviderManager,
   Lti13Provider,
   LmsProviderManager,
@@ -242,6 +249,7 @@ const SERVICES = [
   CredentialsService,
   VerifierService,
   PublicPortalService,
+  WalletPassService,
   AnalyticsService,
   LearnerBackpackService,
   CredentialArtifactService,

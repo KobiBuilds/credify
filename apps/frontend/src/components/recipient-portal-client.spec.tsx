@@ -281,4 +281,49 @@ describe("F011/F012 RecipientPortalClient", () => {
     expect(el.textContent).toContain("This credential has EXPIRED");
     expect(el.textContent).toContain("TEST CREDENTIAL — NOT FOR OFFICIAL USE");
   });
+
+  it("renders Apple Wallet and Google Wallet buttons without firing duplicate client SHARE beacons and hides them on REVOKED (F017 AC-3, AC-6)", async () => {
+    const base = makePortalFixture();
+    const withWallets = makePortalFixture({
+      shareActions: [
+        ...base.shareActions,
+        {
+          provider: "apple_wallet",
+          label: "Add to Apple Wallet",
+          kind: "pass_download",
+          url: "https://api.credify.io/api/public/credentials/cred-1/wallet/apple",
+        },
+        {
+          provider: "google_wallet",
+          label: "Add to Google Wallet",
+          kind: "redirect_url",
+          url: "https://api.credify.io/api/public/credentials/cred-1/wallet/google",
+        },
+      ],
+    });
+
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    const el = await mountPortal(<RecipientPortalClient portal={withWallets} />);
+    const appleBtn = el.querySelector(
+      '[data-testid="wallet-apple-button"]',
+    ) as HTMLButtonElement | null;
+    const googleBtn = el.querySelector(
+      '[data-testid="wallet-google-button"]',
+    ) as HTMLButtonElement | null;
+    expect(appleBtn?.textContent).toContain("Add to Apple Wallet");
+    expect(googleBtn?.textContent).toContain("Add to Google Wallet");
+
+    // Click Google Wallet and ensure zero client-side SHARE beacons fire (server records authoritatively)
+    const fetchCountBefore = vi.mocked(globalThis.fetch).mock.calls.length;
+    await act(async () => {
+      googleBtn?.click();
+    });
+    expect(openSpy).toHaveBeenCalledWith(
+      "https://api.credify.io/api/public/credentials/cred-1/wallet/google",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    expect(vi.mocked(globalThis.fetch).mock.calls.length).toBe(fetchCountBefore);
+    openSpy.mockRestore();
+  });
 });

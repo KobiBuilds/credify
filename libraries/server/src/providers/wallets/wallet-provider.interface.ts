@@ -7,11 +7,33 @@ export interface WalletShareInput {
   achievementName: string;
   issuerName: string;
   linkedinOrganizationId?: string | null;
+  brandPrimaryColor?: string | null;
+  issuerLogoUrl?: string | null;
+  apiBaseUrl: string;
   status: CredentialStatusKey;
   isTest: boolean;
   issuedAt: Date;
   expiresAt: Date | null;
   portalUrl: string;
+}
+
+export interface WalletPassRenderInput {
+  organizationId: string;
+  credentialId: string;
+  recipientName: string;
+  achievementName: string;
+  achievementDescription: string;
+  issuerName: string;
+  brandPrimaryColor?: string | null;
+  issuerLogoUrl?: string | null;
+  apiBaseUrl: string;
+  canonicalPortalUrl: string;
+  status: CredentialStatusKey;
+  effectiveStatus: CredentialStatusKey;
+  issuedAt: Date;
+  expiresAt: Date | null;
+  revokedAt?: Date | null;
+  revocationReason?: string | null;
 }
 
 export interface WalletProvider {

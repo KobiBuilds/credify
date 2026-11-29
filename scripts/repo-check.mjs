@@ -38,6 +38,7 @@ const SENSITIVE_PRISMA_MODELS = new Set([
   "lmsRegistration",
   "lmsCourseRule",
   "lmsIssuanceEvent",
+  "appleWalletDeviceRegistration",
 ]);
 
 const RETURNING_PRISMA_METHODS = new Set([
