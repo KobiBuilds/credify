@@ -49,6 +49,11 @@ export class UpdateTemplateDto {
   backgroundPngBase64?: string;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  backgroundStorageKey?: string | null;
+
+  @IsOptional()
   @IsArray()
   elements?: TemplateOverlayElement[];
 

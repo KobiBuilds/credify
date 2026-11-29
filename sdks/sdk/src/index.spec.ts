@@ -1,8 +1,32 @@
-import { describe, expect, it } from "vitest";
-import { CredifyClient, SDK_VERSION } from "./index.js";
+import { createHmac } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
+import { describe, expect, it, vi } from "vitest";
+import {
+  CertifierCompatClient,
+  CredifyApiError,
+  CredifyClient,
+  CredifySignatureVerificationError,
+  SDK_VERSION,
+  WEBHOOK_SIGNATURE_HEADER,
+  verifyWebhookSignature,
+} from "./index.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const sdkRoot = path.resolve(__dirname, "..");
+const repoRoot = path.resolve(sdkRoot, "../..");
+
+function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", ...headers },
+  });
+}
 
 describe("@credify/sdk", () => {
-  it("normalizes trailing slashes and formats request headers", () => {
+  it("normalizes trailing slashes, formats request headers, and requires apiKey", () => {
     const client = new CredifyClient({
       apiKey: "cred_test_example",
       baseUrl: "https://certs.example.com/api/v1/",
@@ -15,9 +39,268 @@ describe("@credify/sdk", () => {
       "Credify-Version": "2026-11-01",
       "Idempotency-Key": "idem-123",
     });
+
+    expect(() => new CredifyClient({ apiKey: "" })).toThrow("CredifyClient requires an apiKey.");
   });
 
-  it("throws when apiKey is missing", () => {
-    expect(() => new CredifyClient({ apiKey: "" })).toThrow("CredifyClient requires an apiKey.");
+  it("auto-generates Idempotency-Key, retries 429 honoring Retry-After, handles FormData, 0-based patchRow, and verify.json envelope", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    let issueAttempts = 0;
+
+    const mockFetch = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = String(input);
+      calls.push({ url, init });
+
+      if (url.endsWith("/api/v1/credentials") && init.method === "POST") {
+        issueAttempts += 1;
+        if (issueAttempts === 1) {
+          return jsonResponse({ message: "Rate limited" }, 429, { "Retry-After": "0" });
+        }
+        return jsonResponse({ id: "cred-1", status: "ACTIVE" }, 201);
+      }
+
+      if (url.endsWith("/api/v1/rosters/preflight") && init.method === "POST") {
+        return jsonResponse({ id: "pf-1" }, 201);
+      }
+
+      if (url.endsWith("/api/v1/rosters/pf-1/rows/0") && init.method === "PATCH") {
+        return jsonResponse({ row: { rowIndex: 0 }, summary: { totalRows: 1 } }, 200);
+      }
+
+      if (url.endsWith("/subpath/api/verify") && init.method === "POST") {
+        return jsonResponse({ valid: true, status: "VALID", checks: [] }, 200);
+      }
+
+      return jsonResponse({ message: "Not found" }, 404);
+    });
+
+    const client = new CredifyClient({
+      apiKey: "cred_live_test",
+      baseUrl: "https://certs.example.edu/subpath/api/v1/",
+      fetch: mockFetch as typeof globalThis.fetch,
+      maxRetries: 2,
+    });
+
+    // 1. Auto Idempotency-Key + 429 retry preserves exact same key
+    const issued = await client.credentials.issue({
+      recipientName: "Ada Lovelace",
+      recipientEmail: "ada@example.edu",
+      achievementName: "Honors",
+      achievementDescription: "Completed with honors.",
+    });
+    expect(issued.id).toBe("cred-1");
+    expect(issueAttempts).toBe(2);
+    const firstHeaders = calls[0]!.init.headers as Record<string, string>;
+    const secondHeaders = calls[1]!.init.headers as Record<string, string>;
+    expect(firstHeaders["Idempotency-Key"]).toMatch(/^cred_idem_/);
+    expect(secondHeaders["Idempotency-Key"]).toBe(firstHeaders["Idempotency-Key"]);
+
+    // 2. FormData omits Content-Type header
+    const form = new FormData();
+    form.append(
+      "file",
+      new Blob(["name,email\nAda,ada@example.edu"], { type: "text/csv" }),
+      "r.csv",
+    );
+    await client.rosters.preflight(form);
+    const formHeaders = calls[2]!.init.headers as Record<string, string>;
+    expect(formHeaders["Content-Type"]).toBeUndefined();
+
+    // 3. 0-based rowIndex on rosters.patchRow
+    await client.rosters.patchRow("pf-1", 0, { recipientName: "Grace Hopper" });
+    expect(calls[3]!.url).toBe("https://certs.example.edu/subpath/api/v1/rosters/pf-1/rows/0");
+
+    // 4. subpath-safe verify.json wraps payload in { credential }
+    const verifyRes = await client.verify.json({
+      "@context": ["https://www.w3.org/ns/credentials/v2"],
+    });
+    expect(verifyRes.valid).toBe(true);
+    expect(calls[4]!.url).toBe("https://certs.example.edu/subpath/api/verify");
+    expect(JSON.parse(String(calls[4]!.init.body))).toEqual({
+      credential: { "@context": ["https://www.w3.org/ns/credentials/v2"] },
+    });
+  });
+
+  it("polls batches.waitForCompletion until terminal state and surfaces CredifyApiError on 4xx", async () => {
+    let polls = 0;
+    const mockFetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/batches/b-1")) {
+        polls += 1;
+        return jsonResponse({
+          id: "b-1",
+          status: polls < 2 ? "PROCESSING" : "COMPLETED",
+          totalCount: 10,
+          processedCount: polls < 2 ? 5 : 10,
+          failedCount: 0,
+        });
+      }
+      return jsonResponse({ message: "Forbidden", error: "Forbidden" }, 403);
+    });
+
+    const client = new CredifyClient({
+      apiKey: "cred_live_test",
+      baseUrl: "https://api.example.edu/api/v1",
+      fetch: mockFetch as typeof globalThis.fetch,
+    });
+
+    const seenStatuses: string[] = [];
+    const finalBatch = await client.batches.waitForCompletion("b-1", {
+      pollIntervalMs: 5,
+      timeoutMs: 2_000,
+      onProgress: (b) => seenStatuses.push(b.status),
+    });
+    expect(finalBatch.status).toBe("COMPLETED");
+    expect(seenStatuses).toEqual(["PROCESSING", "COMPLETED"]);
+
+    await expect(client.credentials.get("missing")).rejects.toBeInstanceOf(CredifyApiError);
+  });
+
+  it("maps CertifierCompatClient create, createAndIssue, retrieve, list, revoke, and designs methods", async () => {
+    const requests: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+    const mockFetch = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = String(input);
+      const body = init.body
+        ? (JSON.parse(String(init.body)) as Record<string, unknown>)
+        : undefined;
+      requests.push({ url, method: init.method ?? "GET", body });
+
+      if (url.endsWith("/credentials") && init.method === "POST") {
+        return jsonResponse({ id: "cred-certifier", status: "ACTIVE" }, 201);
+      }
+      if (url.endsWith("/credentials/cred-certifier/revoke")) {
+        return jsonResponse({ id: "cred-certifier", status: "REVOKED" }, 200);
+      }
+      if (url.endsWith("/templates")) {
+        return jsonResponse({ items: [{ id: "tpl-1", name: "Diploma" }] }, 200);
+      }
+      return jsonResponse({ id: "tpl-1", name: "Diploma" }, 200);
+    });
+
+    const compat = new CertifierCompatClient({
+      apiKey: "cred_live_test",
+      baseUrl: "https://api.example.edu/api/v1",
+      defaultTemplateId: "tpl-default",
+      fetch: mockFetch as typeof globalThis.fetch,
+    });
+
+    await compat.credentials.create({
+      recipient: { name: "Ada", email: "ada@example.edu" },
+      designId: "tpl-design",
+      customAttributes: { cohort: "2026" },
+    });
+    expect(requests[0]!.body).toMatchObject({
+      recipientName: "Ada",
+      recipientEmail: "ada@example.edu",
+      templateId: "tpl-design",
+      sendRecipientEmail: false,
+      customFields: { cohort: "2026" },
+    });
+
+    await compat.credentials.createAndIssue({
+      recipient: { name: "Grace", email: "grace@example.edu" },
+      expiryDate: "2030-01-01T00:00:00.000Z",
+    });
+    expect(requests[1]!.body).toMatchObject({
+      templateId: "tpl-default",
+      sendRecipientEmail: true,
+      expiresAt: "2030-01-01T00:00:00.000Z",
+    });
+
+    await compat.credentials.revoke("cred-certifier");
+    expect(requests[2]!.body).toEqual({ reason: "Revoked via CertifierCompatClient" });
+
+    const designs = await compat.designs.list();
+    expect(designs.items).toHaveLength(1);
+    const design = await compat.designs.retrieve("tpl-1");
+    expect(design.id).toBe("tpl-1");
+  });
+
+  it("verifies X-Credify-Signature webhooks via WebCrypto and rejects tampered bodies or stale timestamps", async () => {
+    const secret = "test_webhook_signing_secret_123456";
+    const payload = JSON.stringify({ event: "credential.issued", credentialId: "c-1" });
+    const now = 1_800_000_000;
+    const digest = createHmac("sha256", secret).update(`${now}.${payload}`, "utf8").digest("hex");
+    const sigHeader = `t=${now},v1=${digest}`;
+
+    expect(WEBHOOK_SIGNATURE_HEADER).toBe("x-credify-signature");
+
+    const verified = await verifyWebhookSignature({
+      payload,
+      headers: { "X-Credify-Signature": sigHeader },
+      secret,
+      nowSeconds: now + 30,
+    });
+    expect(verified).toEqual({ timestamp: now, signature: digest });
+
+    await expect(
+      verifyWebhookSignature({
+        payload: `${payload} `,
+        signatureHeader: sigHeader,
+        secret,
+        nowSeconds: now + 30,
+      }),
+    ).rejects.toBeInstanceOf(CredifySignatureVerificationError);
+
+    await expect(
+      verifyWebhookSignature({
+        payload,
+        signatureHeader: sigHeader,
+        secret,
+        nowSeconds: now + 301,
+      }),
+    ).rejects.toBeInstanceOf(CredifySignatureVerificationError);
+  });
+
+  it("maintains OpenAPI schema parity with specs/openapi/v1.openapi.json and stays < 15 KB gzipped", () => {
+    const openapiPath = path.join(repoRoot, "specs/openapi/v1.openapi.json");
+    const generatedPath = path.join(sdkRoot, "src/generated/v1-openapi.ts");
+
+    const openapi = JSON.parse(readFileSync(openapiPath, "utf8")) as {
+      paths: Record<string, Record<string, { operationId?: string }>>;
+      components: { schemas: Record<string, unknown> };
+    };
+    const generated = readFileSync(generatedPath, "utf8");
+
+    for (const routePath of Object.keys(openapi.paths)) {
+      expect(generated).toContain(`"${routePath}"`);
+    }
+    for (const schemaName of [
+      "CreateTemplateDto",
+      "UpdateTemplateDto",
+      "PreviewTemplateDto",
+      "CredentialTemplateDto",
+      "TemplatePreviewResponseDto",
+      "IssuedCredentialDto",
+      "PaginatedCredentialsDto",
+      "DryRunCredentialResponseDto",
+      "EnqueueBatchResponseDto",
+      "IssuanceBatchDto",
+      "PaginatedBatchesDto",
+      "RosterPreflightDto",
+      "PaginatedRosterRowsDto",
+      "DispatchRosterResponseDto",
+      "WebhookEndpointDto",
+      "CreateWebhookEndpointResponseDto",
+      "WebhookDeliveryDto",
+      "PaginatedWebhookDeliveriesDto",
+    ]) {
+      expect(openapi.components.schemas).toHaveProperty(schemaName);
+      expect(generated).toContain(`${schemaName}:`);
+    }
+
+    const pkg = JSON.parse(readFileSync(path.join(sdkRoot, "package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+      license?: string;
+    };
+    expect(pkg.license).toBe("MIT");
+    expect(Object.keys(pkg.dependencies ?? {})).toHaveLength(0);
+
+    const distPath = path.join(sdkRoot, "dist/index.js");
+    if (existsSync(distPath)) {
+      const distBuf = readFileSync(distPath);
+      expect(distBuf.byteLength).toBeLessThan(40 * 1024);
+      expect(gzipSync(distBuf).byteLength).toBeLessThan(15 * 1024);
+    }
   });
 });

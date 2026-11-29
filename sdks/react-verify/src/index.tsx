@@ -1,17 +1,578 @@
+import { useEffect, useMemo, useState } from "react";
+
+export type VerificationStatus =
+  "VALID" | "REVOKED" | "EXPIRED" | "INVALID_SIGNATURE" | "UNTRUSTED_ISSUER" | "MALFORMED";
+
+export interface VerificationCheck {
+  name: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface VerifiedCredentialData {
+  valid: boolean;
+  status: VerificationStatus;
+  credentialId: string | null;
+  issuerDid: string | null;
+  issuerName: string | null;
+  issuerLogoUrl: string | null;
+  subjectName: string | null;
+  achievementName: string | null;
+  achievementDescription: string | null;
+  issuedAt: string | null;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  revocationReason: string | null;
+  portalUrl: string | null;
+  checks: VerificationCheck[];
+}
+
+export type VerifierState =
+  | { state: "idle"; data: null; error: null }
+  | { state: "loading"; data: null; error: null }
+  | { state: "verified"; data: VerifiedCredentialData; error: null }
+  | { state: "error"; data: null; error: string };
+
 export interface CredentialVerifierProps {
-  credentialId: string;
+  credentialId?: string;
+  credentialJson?: Record<string, unknown>;
+  apiBaseUrl?: string;
   didWebDomain?: string;
-  theme?: "light" | "dark";
+  theme?: "light" | "dark" | "auto";
+  compact?: boolean;
+  showProofDetails?: boolean;
+  onVerified?: (result: VerifierState) => void;
+}
+
+export interface UseCredentialVerificationInput {
+  credentialId?: string;
+  credentialJson?: Record<string, unknown>;
+  apiBaseUrl?: string;
+  didWebDomain?: string;
+}
+
+export interface Ed25519PublicJwk {
+  kty: "OKP";
+  crv: "Ed25519";
+  x: string;
+  [key: string]: unknown;
+}
+
+const DEFAULT_API_BASE = "https://api.credify.dev/api";
+
+export function sanitizeHrefOrAssetUrl(
+  rawUrl: string | null | undefined,
+  apiBaseUrl = DEFAULT_API_BASE,
+): string | null {
+  if (!rawUrl || typeof rawUrl !== "string") {
+    return null;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return null;
+  }
+  let candidate = trimmed;
+  if (trimmed.startsWith("/")) {
+    try {
+      const apiOrigin = new URL(apiBaseUrl).origin;
+      candidate = `${apiOrigin}${trimmed}`;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+    if (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+    ) {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeDidWebDomain(rawDomain: string): string {
+  const stripped = rawDomain
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/.*$/, "")
+    .toLowerCase();
+  return encodeURIComponent(stripped);
+}
+
+export function matchesDidWebDomain(
+  issuerDid: string | null | undefined,
+  didWebDomain: string | undefined,
+): boolean {
+  if (!didWebDomain || !didWebDomain.trim()) {
+    return true;
+  }
+  if (!issuerDid || typeof issuerDid !== "string") {
+    return false;
+  }
+  const normalizedDid = issuerDid.trim().toLowerCase();
+  const encodedAuthority = normalizeDidWebDomain(didWebDomain).toLowerCase();
+  if (!encodedAuthority) {
+    return false;
+  }
+  const exactRoot = `did:web:${encodedAuthority}`;
+  if (normalizedDid === exactRoot) {
+    return true;
+  }
+  const orgPrefix = `${exactRoot}:orgs:`;
+  if (normalizedDid.startsWith(orgPrefix)) {
+    const slugPart = normalizedDid.slice(orgPrefix.length);
+    return slugPart.length > 0 && !slugPart.includes("/") && !/\s/.test(slugPart);
+  }
+  return false;
+}
+
+export async function verifyEd25519JwkSignatureWebCrypto(input: {
+  messageBytes: Uint8Array;
+  signatureBytes: Uint8Array;
+  publicKeyJwk: Ed25519PublicJwk;
+}): Promise<boolean> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new Error("WebCrypto subtle API is unavailable in this environment.");
+  }
+  const key = await subtle.importKey("jwk", input.publicKeyJwk, { name: "Ed25519" }, false, [
+    "verify",
+  ]);
+  const messageCopy = new Uint8Array(input.messageBytes);
+  const sigCopy = new Uint8Array(input.signatureBytes);
+  return subtle.verify("Ed25519", key, sigCopy, messageCopy);
+}
+
+function applyDidWebPinning(
+  data: VerifiedCredentialData,
+  didWebDomain?: string,
+): VerifiedCredentialData {
+  if (!didWebDomain || !didWebDomain.trim()) {
+    return data;
+  }
+  const trusted = matchesDidWebDomain(data.issuerDid, didWebDomain);
+  if (trusted) {
+    return {
+      ...data,
+      checks: [
+        ...data.checks,
+        {
+          name: "issuer_domain_pinning",
+          passed: true,
+          detail: `Issuer DID matches expected domain "${didWebDomain}".`,
+        },
+      ],
+    };
+  }
+  return {
+    ...data,
+    valid: false,
+    status: "UNTRUSTED_ISSUER",
+    checks: [
+      ...data.checks,
+      {
+        name: "issuer_domain_pinning",
+        passed: false,
+        detail: `Issuer DID "${data.issuerDid ?? "(missing)"}" does not match expected domain "${didWebDomain}".`,
+      },
+    ],
+  };
+}
+
+export function useCredentialVerification({
+  credentialId,
+  credentialJson,
+  apiBaseUrl = DEFAULT_API_BASE,
+  didWebDomain,
+}: UseCredentialVerificationInput): VerifierState {
+  const normalizedBase = useMemo(() => apiBaseUrl.replace(/\/+$/, ""), [apiBaseUrl]);
+  const serializedJson = useMemo(
+    () => (credentialJson ? JSON.stringify(credentialJson) : null),
+    [credentialJson],
+  );
+  const [state, setState] = useState<VerifierState>(() =>
+    credentialId || serializedJson
+      ? { state: "loading", data: null, error: null }
+      : { state: "idle", data: null, error: null },
+  );
+
+  useEffect(() => {
+    if (!credentialId && !serializedJson) {
+      setState({ state: "idle", data: null, error: null });
+      return;
+    }
+
+    const controller = new AbortController();
+    setState({ state: "loading", data: null, error: null });
+
+    const run = async () => {
+      try {
+        if (credentialId) {
+          const url = `${normalizedBase}/public/portal/credentials/${encodeURIComponent(credentialId)}`;
+          const res = await fetch(url, {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            signal: controller.signal,
+          });
+          if (!res.ok) {
+            throw new Error(`Verification lookup failed (HTTP ${res.status}).`);
+          }
+          const body = (await res.json()) as {
+            credential?: {
+              id?: string;
+              recipientName?: string;
+              achievementName?: string;
+              achievementDescription?: string;
+              issuedAt?: string;
+              expiresAt?: string | null;
+              revokedAt?: string | null;
+              revocationReason?: string | null;
+              portalUrl?: string | null;
+            };
+            issuer?: {
+              name?: string | null;
+              logoUrl?: string | null;
+              activeDidUri?: string | null;
+            };
+            verification?: {
+              valid?: boolean;
+              status?: VerificationStatus;
+              issuerDid?: string | null;
+              subjectName?: string | null;
+              achievementName?: string | null;
+              issuedAt?: string | null;
+              expiresAt?: string | null;
+              revokedAt?: string | null;
+              revocationReason?: string | null;
+              checks?: VerificationCheck[];
+            };
+            canonicalPortalUrl?: string | null;
+          };
+
+          const v = body.verification;
+          const c = body.credential;
+          const normalized: VerifiedCredentialData = {
+            valid: Boolean(v?.valid),
+            status: v?.status ?? "MALFORMED",
+            credentialId: c?.id ?? credentialId,
+            issuerDid: v?.issuerDid ?? body.issuer?.activeDidUri ?? null,
+            issuerName: body.issuer?.name ?? null,
+            issuerLogoUrl: sanitizeHrefOrAssetUrl(body.issuer?.logoUrl, normalizedBase),
+            subjectName: v?.subjectName ?? c?.recipientName ?? null,
+            achievementName: v?.achievementName ?? c?.achievementName ?? null,
+            achievementDescription: c?.achievementDescription ?? null,
+            issuedAt: v?.issuedAt ?? c?.issuedAt ?? null,
+            expiresAt: v?.expiresAt ?? c?.expiresAt ?? null,
+            revokedAt: v?.revokedAt ?? c?.revokedAt ?? null,
+            revocationReason: v?.revocationReason ?? c?.revocationReason ?? null,
+            portalUrl: sanitizeHrefOrAssetUrl(
+              body.canonicalPortalUrl ?? c?.portalUrl,
+              normalizedBase,
+            ),
+            checks: Array.isArray(v?.checks) ? v.checks : [],
+          };
+          setState({
+            state: "verified",
+            data: applyDidWebPinning(normalized, didWebDomain),
+            error: null,
+          });
+          return;
+        }
+
+        const parsedPayload = JSON.parse(serializedJson!) as Record<string, unknown>;
+        const res = await fetch(`${normalizedBase}/verify`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({ credential: parsedPayload }),
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          throw new Error(`Credential verification failed (HTTP ${res.status}).`);
+        }
+        const v = (await res.json()) as {
+          valid?: boolean;
+          status?: VerificationStatus;
+          issuerDid?: string | null;
+          subjectName?: string | null;
+          achievementName?: string | null;
+          issuedAt?: string | null;
+          expiresAt?: string | null;
+          revokedAt?: string | null;
+          revocationReason?: string | null;
+          checks?: VerificationCheck[];
+        };
+        const normalized: VerifiedCredentialData = {
+          valid: Boolean(v.valid),
+          status: v.status ?? "MALFORMED",
+          credentialId: typeof parsedPayload.id === "string" ? parsedPayload.id : null,
+          issuerDid: v.issuerDid ?? null,
+          issuerName: null,
+          issuerLogoUrl: null,
+          subjectName: v.subjectName ?? null,
+          achievementName: v.achievementName ?? null,
+          achievementDescription: null,
+          issuedAt: v.issuedAt ?? null,
+          expiresAt: v.expiresAt ?? null,
+          revokedAt: v.revokedAt ?? null,
+          revocationReason: v.revocationReason ?? null,
+          portalUrl: null,
+          checks: Array.isArray(v.checks) ? v.checks : [],
+        };
+        setState({
+          state: "verified",
+          data: applyDidWebPinning(normalized, didWebDomain),
+          error: null,
+        });
+      } catch (err) {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setState({
+          state: "error",
+          data: null,
+          error: err instanceof Error ? err.message : "Unable to verify credential.",
+        });
+      }
+    };
+
+    void run();
+    return () => controller.abort();
+  }, [credentialId, serializedJson, normalizedBase, didWebDomain]);
+
+  return state;
+}
+
+const STATUS_BADGE_STYLES: Record<VerificationStatus, { bg: string; fg: string; label: string }> = {
+  VALID: { bg: "#064e3b", fg: "#6ee7b7", label: "VALID" },
+  REVOKED: { bg: "#7f1d1d", fg: "#fca5a5", label: "REVOKED" },
+  EXPIRED: { bg: "#78350f", fg: "#fcd34d", label: "EXPIRED" },
+  INVALID_SIGNATURE: { bg: "#7f1d1d", fg: "#fca5a5", label: "INVALID SIGNATURE" },
+  UNTRUSTED_ISSUER: { bg: "#7c2d12", fg: "#fdba74", label: "UNTRUSTED ISSUER" },
+  MALFORMED: { bg: "#3f3f46", fg: "#e4e4e7", label: "MALFORMED" },
+};
+
+function formatIsoDate(value: string | null): string | null {
+  if (!value) return null;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toISOString().slice(0, 10);
 }
 
 export function CredentialVerifier({
   credentialId,
+  credentialJson,
+  apiBaseUrl = DEFAULT_API_BASE,
   didWebDomain,
   theme = "dark",
+  compact = false,
+  showProofDetails = true,
+  onVerified,
 }: CredentialVerifierProps) {
+  const result = useCredentialVerification({
+    credentialId,
+    credentialJson,
+    apiBaseUrl,
+    didWebDomain,
+  });
+  const [proofOpen, setProofOpen] = useState(false);
+
+  useEffect(() => {
+    if (onVerified && (result.state === "verified" || result.state === "error")) {
+      onVerified(result);
+    }
+  }, [result, onVerified]);
+
+  const isLight = theme === "light";
+  const surfaceBg = isLight ? "#ffffff" : "#0f172a";
+  const textColor = isLight ? "#0f172a" : "#f8fafc";
+  const mutedColor = isLight ? "#475569" : "#94a3b8";
+  const borderColor = isLight ? "#e2e8f0" : "#1e293b";
+
   return (
-    <div data-credify-verifier={credentialId} data-domain={didWebDomain} data-theme={theme}>
-      <span>Credential Verifier ({credentialId})</span>
-    </div>
+    <section
+      role="region"
+      aria-label="Credential Verification"
+      aria-live="polite"
+      data-credify-verifier={credentialId ?? "inline-json"}
+      data-domain={didWebDomain}
+      data-theme={theme}
+      style={{
+        fontFamily: "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+        background: surfaceBg,
+        color: textColor,
+        border: `1px solid ${borderColor}`,
+        borderRadius: "12px",
+        padding: compact ? "12px 14px" : "18px 20px",
+        maxWidth: "560px",
+        boxSizing: "border-box",
+      }}
+    >
+      {result.state === "idle" ? (
+        <p style={{ margin: 0, fontSize: "13px", color: mutedColor }}>
+          Provide a credentialId or credentialJson to verify.
+        </p>
+      ) : null}
+
+      {result.state === "loading" ? (
+        <p style={{ margin: 0, fontSize: "13px", color: mutedColor }}>
+          Verifying cryptographic proof...
+        </p>
+      ) : null}
+
+      {result.state === "error" ? (
+        <div role="alert" style={{ color: "#f87171", fontSize: "13px" }}>
+          {result.error}
+        </div>
+      ) : null}
+
+      {result.state === "verified" ? (
+        <div>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              flexWrap: "wrap",
+            }}
+          >
+            <span
+              data-credify-status={result.data.status}
+              style={{
+                display: "inline-block",
+                padding: "3px 10px",
+                borderRadius: "9999px",
+                fontSize: "11px",
+                fontWeight: 700,
+                letterSpacing: "0.04em",
+                backgroundColor: STATUS_BADGE_STYLES[result.data.status].bg,
+                color: STATUS_BADGE_STYLES[result.data.status].fg,
+              }}
+            >
+              {STATUS_BADGE_STYLES[result.data.status].label}
+            </span>
+            {result.data.issuerLogoUrl ? (
+              <img
+                src={result.data.issuerLogoUrl}
+                alt={result.data.issuerName ?? "Issuer logo"}
+                style={{ maxHeight: "26px", maxWidth: "120px", objectFit: "contain" }}
+              />
+            ) : null}
+          </div>
+
+          <h3
+            style={{
+              margin: compact ? "8px 0 4px" : "12px 0 4px",
+              fontSize: compact ? "15px" : "18px",
+              fontWeight: 700,
+              lineHeight: 1.3,
+            }}
+          >
+            {result.data.achievementName ?? "Digital Credential"}
+          </h3>
+
+          {result.data.subjectName ? (
+            <p style={{ margin: "0 0 6px", fontSize: "14px" }}>
+              Awarded to <strong>{result.data.subjectName}</strong>
+            </p>
+          ) : null}
+
+          <div style={{ fontSize: "12px", color: mutedColor, display: "grid", gap: "3px" }}>
+            {result.data.issuerName ? <span>Issuer: {result.data.issuerName}</span> : null}
+            {result.data.issuerDid ? (
+              <span style={{ wordBreak: "break-all" }}>DID: {result.data.issuerDid}</span>
+            ) : null}
+            {result.data.issuedAt ? (
+              <span>Issued: {formatIsoDate(result.data.issuedAt)}</span>
+            ) : null}
+            {result.data.expiresAt ? (
+              <span>Expires: {formatIsoDate(result.data.expiresAt)}</span>
+            ) : null}
+          </div>
+
+          {result.data.status === "REVOKED" ? (
+            <div
+              role="status"
+              style={{
+                marginTop: "10px",
+                padding: "8px 10px",
+                borderRadius: "8px",
+                backgroundColor: isLight ? "#fef2f2" : "#450a0a",
+                color: isLight ? "#991b1b" : "#fecaca",
+                fontSize: "12px",
+              }}
+            >
+              <strong>Credential Revoked</strong>
+              {result.data.revokedAt ? ` on ${formatIsoDate(result.data.revokedAt)}` : ""}
+              {result.data.revocationReason ? ` — ${result.data.revocationReason}` : ""}
+            </div>
+          ) : null}
+
+          {!compact && showProofDetails && result.data.checks.length > 0 ? (
+            <div style={{ marginTop: "12px" }}>
+              <button
+                type="button"
+                aria-expanded={proofOpen}
+                onClick={() => setProofOpen((prev) => !prev)}
+                style={{
+                  background: "transparent",
+                  border: `1px solid ${borderColor}`,
+                  color: textColor,
+                  borderRadius: "6px",
+                  padding: "4px 10px",
+                  fontSize: "12px",
+                  cursor: "pointer",
+                }}
+              >
+                {proofOpen ? "Hide proof details" : `Proof details (${result.data.checks.length})`}
+              </button>
+              {proofOpen ? (
+                <ul
+                  style={{
+                    margin: "8px 0 0",
+                    padding: "0 0 0 16px",
+                    fontSize: "12px",
+                    color: mutedColor,
+                  }}
+                >
+                  {result.data.checks.map((check) => (
+                    <li key={check.name} style={{ marginBottom: "4px" }}>
+                      <strong>{check.passed ? "PASS" : "FAIL"}</strong> {check.name}: {check.detail}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+
+          {result.data.portalUrl ? (
+            <div style={{ marginTop: "12px" }}>
+              <a
+                href={result.data.portalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  fontSize: "12px",
+                  color: isLight ? "#2563eb" : "#60a5fa",
+                  textDecoration: "underline",
+                }}
+              >
+                View full verified credential
+              </a>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
   );
 }

@@ -7,6 +7,25 @@ export interface CredifyOpenApiDocument extends Omit<OpenAPIObject, "openapi"> {
 }
 
 type SchemaObject = NonNullable<NonNullable<OpenAPIObject["components"]>["schemas"]>[string];
+type ParameterObject = {
+  name: string;
+  in: "query" | "header" | "path";
+  required: boolean;
+  description?: string;
+  schema: SchemaObject;
+};
+
+const TEMPLATE_FORMATS = [
+  "CERTIFICATE_A4_LANDSCAPE",
+  "CERTIFICATE_LETTER_LANDSCAPE",
+  "BADGE_SQUARE",
+  "CUSTOM_SVG",
+  "CUSTOM_PNG",
+];
+
+const CREDENTIAL_STATUSES = ["PENDING", "PROCESSING", "ACTIVE", "REVOKED", "EXPIRED", "FAILED"];
+
+const BATCH_STATUSES = ["QUEUED", "PROCESSING", "COMPLETED", "PARTIAL_FAILURE", "FAILED"];
 
 const CREDENTIAL_EVIDENCE_ITEM_SCHEMA: SchemaObject = {
   type: "object",
@@ -21,6 +40,74 @@ const CUSTOM_FIELDS_SCHEMA: SchemaObject = {
   type: "object",
   additionalProperties: {
     oneOf: [{ type: "string" }, { type: "number" }, { type: "boolean" }],
+  },
+};
+
+const TEMPLATE_TEXT_ELEMENT_SCHEMA: SchemaObject = {
+  type: "object",
+  required: [
+    "id",
+    "type",
+    "binding",
+    "x",
+    "y",
+    "width",
+    "height",
+    "fontFamily",
+    "minFontSize",
+    "maxFontSize",
+    "fontWeight",
+    "color",
+    "align",
+  ],
+  properties: {
+    id: { type: "string", minLength: 1, maxLength: 100 },
+    type: { type: "string", enum: ["text"] },
+    binding: { type: "string", minLength: 1 },
+    x: { type: "number", minimum: 0, maximum: 4096 },
+    y: { type: "number", minimum: 0, maximum: 4096 },
+    width: { type: "number", minimum: 1, maximum: 4096 },
+    height: { type: "number", minimum: 1, maximum: 4096 },
+    fontFamily: {
+      type: "string",
+      enum: ["NotoSans", "NotoSansGeorgian", "NotoSansArabic", "NotoSansCJK"],
+    },
+    minFontSize: { type: "number", minimum: 4, maximum: 400 },
+    maxFontSize: { type: "number", minimum: 6, maximum: 400 },
+    fontWeight: { type: "integer", enum: [400, 500, 600, 700] },
+    color: { type: "string" },
+    align: { type: "string", enum: ["left", "center", "right"] },
+    direction: { type: "string", enum: ["ltr", "rtl", "auto"] },
+    maxLines: { type: "integer", minimum: 1, maximum: 20 },
+  },
+};
+
+const TEMPLATE_QR_ELEMENT_SCHEMA: SchemaObject = {
+  type: "object",
+  required: ["id", "type", "x", "y", "size"],
+  properties: {
+    id: { type: "string", minLength: 1, maxLength: 100 },
+    type: { type: "string", enum: ["qr"] },
+    x: { type: "number", minimum: 0, maximum: 4096 },
+    y: { type: "number", minimum: 0, maximum: 4096 },
+    size: { type: "number", minimum: 24, maximum: 2048 },
+    foregroundColor: { type: "string" },
+    backgroundColor: { type: "string" },
+  },
+};
+
+const TEMPLATE_IMAGE_ELEMENT_SCHEMA: SchemaObject = {
+  type: "object",
+  required: ["id", "type", "storageKey", "x", "y", "width", "height"],
+  properties: {
+    id: { type: "string", minLength: 1, maxLength: 100 },
+    type: { type: "string", enum: ["image"] },
+    storageKey: { type: "string", minLength: 1, maxLength: 512 },
+    x: { type: "number", minimum: 0, maximum: 4096 },
+    y: { type: "number", minimum: 0, maximum: 4096 },
+    width: { type: "number", minimum: 1, maximum: 4096 },
+    height: { type: "number", minimum: 1, maximum: 4096 },
+    objectFit: { type: "string", enum: ["contain", "cover"] },
   },
 };
 
@@ -42,6 +129,152 @@ const BATCH_CREDENTIAL_ITEM_SCHEMA: SchemaObject = {
 };
 
 const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
+  TemplateOverlayElementDto: {
+    oneOf: [
+      TEMPLATE_TEXT_ELEMENT_SCHEMA,
+      TEMPLATE_QR_ELEMENT_SCHEMA,
+      TEMPLATE_IMAGE_ELEMENT_SCHEMA,
+    ],
+  },
+  RenderWarningDto: {
+    type: "object",
+    required: ["elementId", "binding", "reason", "fittedFontSize"],
+    properties: {
+      elementId: { type: "string" },
+      binding: { type: "string" },
+      reason: { type: "string", enum: ["TEXT_OVERFLOW", "MIN_FONT_REACHED"] },
+      fittedFontSize: { type: "number" },
+    },
+  },
+  CreateTemplateDto: {
+    type: "object",
+    required: ["name", "defaultAchievementName", "defaultAchievementDescription"],
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: 160 },
+      description: { type: "string", maxLength: 1000 },
+      format: { type: "string", enum: TEMPLATE_FORMATS },
+      widthPx: { type: "integer", minimum: 256, maximum: 4096 },
+      heightPx: { type: "integer", minimum: 256, maximum: 4096 },
+      backgroundSvg: { type: "string" },
+      backgroundPngBase64: { type: "string" },
+      backgroundStorageKey: { type: "string", maxLength: 512 },
+      elements: {
+        type: "array",
+        maxItems: 50,
+        items: { $ref: "#/components/schemas/TemplateOverlayElementDto" },
+      },
+      defaultAchievementName: { type: "string", minLength: 1, maxLength: 200 },
+      defaultAchievementDescription: { type: "string", minLength: 1, maxLength: 4000 },
+      defaultCriteriaNarrative: { type: "string", maxLength: 4000 },
+    },
+  },
+  UpdateTemplateDto: {
+    type: "object",
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: 160 },
+      description: { type: "string", maxLength: 1000, nullable: true },
+      format: { type: "string", enum: TEMPLATE_FORMATS },
+      widthPx: { type: "integer", minimum: 256, maximum: 4096 },
+      heightPx: { type: "integer", minimum: 256, maximum: 4096 },
+      backgroundSvg: { type: "string" },
+      backgroundPngBase64: { type: "string" },
+      backgroundStorageKey: { type: "string", maxLength: 512, nullable: true },
+      elements: {
+        type: "array",
+        maxItems: 50,
+        items: { $ref: "#/components/schemas/TemplateOverlayElementDto" },
+      },
+      defaultAchievementName: { type: "string", minLength: 1, maxLength: 200 },
+      defaultAchievementDescription: { type: "string", minLength: 1, maxLength: 4000 },
+      defaultCriteriaNarrative: { type: "string", maxLength: 4000, nullable: true },
+    },
+  },
+  PreviewTemplateDto: {
+    type: "object",
+    properties: {
+      sampleData: {
+        type: "object",
+        additionalProperties: true,
+      },
+      format: { type: "string", enum: ["png", "svg", "pdf"] },
+      isTest: { type: "boolean" },
+    },
+  },
+  CredentialTemplateDto: {
+    type: "object",
+    required: [
+      "id",
+      "organizationId",
+      "workspaceId",
+      "name",
+      "description",
+      "format",
+      "widthPx",
+      "heightPx",
+      "backgroundStorageKey",
+      "backgroundContentType",
+      "backgroundUrl",
+      "elements",
+      "defaultAchievementName",
+      "defaultAchievementDescription",
+      "defaultCriteriaNarrative",
+      "defaultBadgeImageKey",
+      "createdAt",
+      "updatedAt",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      organizationId: { type: "string", format: "uuid" },
+      workspaceId: { type: "string", format: "uuid" },
+      name: { type: "string" },
+      description: { type: "string", nullable: true },
+      format: { type: "string", enum: TEMPLATE_FORMATS },
+      widthPx: { type: "integer" },
+      heightPx: { type: "integer" },
+      backgroundStorageKey: { type: "string", nullable: true },
+      backgroundContentType: { type: "string", nullable: true },
+      backgroundUrl: { type: "string", nullable: true },
+      elements: {
+        type: "array",
+        items: { $ref: "#/components/schemas/TemplateOverlayElementDto" },
+      },
+      defaultAchievementName: { type: "string" },
+      defaultAchievementDescription: { type: "string" },
+      defaultCriteriaNarrative: { type: "string", nullable: true },
+      defaultBadgeImageKey: { type: "string", nullable: true },
+      createdAt: { type: "string", format: "date-time" },
+      updatedAt: { type: "string", format: "date-time" },
+    },
+  },
+  ListTemplatesResponseDto: {
+    type: "object",
+    required: ["items"],
+    properties: {
+      items: {
+        type: "array",
+        items: { $ref: "#/components/schemas/CredentialTemplateDto" },
+      },
+    },
+  },
+  TemplatePreviewResponseDto: {
+    type: "object",
+    required: ["contentType", "dataUrlOrSvg", "warnings"],
+    properties: {
+      contentType: { type: "string" },
+      dataUrlOrSvg: { type: "string" },
+      warnings: {
+        type: "array",
+        items: { $ref: "#/components/schemas/RenderWarningDto" },
+      },
+    },
+  },
+  DeletedResponseDto: {
+    type: "object",
+    required: ["deleted"],
+    properties: {
+      deleted: { type: "boolean", enum: [true] },
+    },
+  },
   IssueV1CredentialDto: {
     type: "object",
     required: ["recipientName", "recipientEmail"],
@@ -61,6 +294,111 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       sendRecipientEmail: { type: "boolean" },
     },
   },
+  IssuedCredentialDto: {
+    type: "object",
+    required: [
+      "id",
+      "organizationId",
+      "workspaceId",
+      "standardType",
+      "status",
+      "effectiveStatus",
+      "revision",
+      "recipientName",
+      "recipientEmail",
+      "achievementName",
+      "achievementDescription",
+      "achievementCriteriaNarrative",
+      "achievementImageUrl",
+      "evidence",
+      "customFields",
+      "signedPayloadJson",
+      "proofSummaryJson",
+      "publicCredentialUrl",
+      "portalUrl",
+      "issuedAt",
+      "expiresAt",
+      "revokedAt",
+      "revocationReason",
+      "pdfKey",
+      "pngKey",
+      "svgKey",
+      "ogImageKey",
+      "createdAt",
+      "updatedAt",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      organizationId: { type: "string", format: "uuid" },
+      workspaceId: { type: "string", format: "uuid" },
+      standardType: { type: "string", enum: ["OBV3"] },
+      status: { type: "string", enum: CREDENTIAL_STATUSES },
+      effectiveStatus: { type: "string", enum: CREDENTIAL_STATUSES },
+      revision: { type: "integer" },
+      recipientName: { type: "string" },
+      recipientEmail: { type: "string", format: "email" },
+      achievementName: { type: "string" },
+      achievementDescription: { type: "string" },
+      achievementCriteriaNarrative: { type: "string", nullable: true },
+      achievementImageUrl: { type: "string", nullable: true },
+      evidence: { type: "array", items: CREDENTIAL_EVIDENCE_ITEM_SCHEMA, nullable: true },
+      customFields: { ...CUSTOM_FIELDS_SCHEMA, nullable: true },
+      signedPayloadJson: { type: "object", additionalProperties: true },
+      proofSummaryJson: { type: "object", additionalProperties: true },
+      publicCredentialUrl: { type: "string", format: "uri" },
+      portalUrl: { type: "string", format: "uri" },
+      issuedAt: { type: "string", format: "date-time" },
+      expiresAt: { type: "string", format: "date-time", nullable: true },
+      revokedAt: { type: "string", format: "date-time", nullable: true },
+      revocationReason: { type: "string", nullable: true },
+      pdfKey: { type: "string", nullable: true },
+      pngKey: { type: "string", nullable: true },
+      svgKey: { type: "string", nullable: true },
+      ogImageKey: { type: "string", nullable: true },
+      templateId: { type: "string", format: "uuid", nullable: true },
+      batchId: { type: "string", format: "uuid", nullable: true },
+      isTest: { type: "boolean" },
+      sendRecipientEmail: { type: "boolean" },
+      temporalWorkflowId: { type: "string", nullable: true },
+      firstViewedAt: { type: "string", format: "date-time", nullable: true },
+      claimedAt: { type: "string", format: "date-time", nullable: true },
+      createdAt: { type: "string", format: "date-time" },
+      updatedAt: { type: "string", format: "date-time" },
+    },
+  },
+  PaginatedCredentialsDto: {
+    type: "object",
+    required: ["items", "total", "page", "limit"],
+    properties: {
+      items: { type: "array", items: { $ref: "#/components/schemas/IssuedCredentialDto" } },
+      total: { type: "integer" },
+      page: { type: "integer" },
+      limit: { type: "integer" },
+    },
+  },
+  DryRunCredentialResponseDto: {
+    type: "object",
+    required: [
+      "dryRun",
+      "valid",
+      "isTest",
+      "standardType",
+      "issuerDid",
+      "templateId",
+      "warnings",
+      "previewPayloadJson",
+    ],
+    properties: {
+      dryRun: { type: "boolean", enum: [true] },
+      valid: { type: "boolean", enum: [true] },
+      isTest: { type: "boolean" },
+      standardType: { type: "string", enum: ["OBV3"] },
+      issuerDid: { type: "string" },
+      templateId: { type: "string", format: "uuid", nullable: true },
+      warnings: { type: "array", items: { $ref: "#/components/schemas/RenderWarningDto" } },
+      previewPayloadJson: { type: "object", additionalProperties: true },
+    },
+  },
   BatchIssueCredentialsDto: {
     type: "object",
     required: ["items"],
@@ -74,6 +412,72 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
         maxItems: 500,
         items: BATCH_CREDENTIAL_ITEM_SCHEMA,
       },
+    },
+  },
+  EnqueueBatchResponseDto: {
+    type: "object",
+    required: ["batchId", "status", "totalCount", "isTest"],
+    properties: {
+      batchId: { type: "string", format: "uuid" },
+      status: { type: "string", enum: ["QUEUED"] },
+      totalCount: { type: "integer" },
+      isTest: { type: "boolean" },
+    },
+  },
+  IssuanceBatchErrorItemDto: {
+    type: "object",
+    required: ["index", "reason"],
+    properties: {
+      index: { type: "integer" },
+      recipientEmail: { type: "string" },
+      reason: { type: "string" },
+    },
+  },
+  IssuanceBatchDto: {
+    type: "object",
+    required: [
+      "id",
+      "organizationId",
+      "workspaceId",
+      "templateId",
+      "status",
+      "isTest",
+      "totalCount",
+      "processedCount",
+      "failedCount",
+      "temporalWorkflowId",
+      "errors",
+      "createdAt",
+      "updatedAt",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      organizationId: { type: "string", format: "uuid" },
+      workspaceId: { type: "string", format: "uuid" },
+      templateId: { type: "string", format: "uuid", nullable: true },
+      status: { type: "string", enum: BATCH_STATUSES },
+      isTest: { type: "boolean" },
+      sourceFileName: { type: "string", nullable: true },
+      totalCount: { type: "integer" },
+      processedCount: { type: "integer" },
+      failedCount: { type: "integer" },
+      temporalWorkflowId: { type: "string", nullable: true },
+      errors: {
+        type: "array",
+        items: { $ref: "#/components/schemas/IssuanceBatchErrorItemDto" },
+      },
+      createdAt: { type: "string", format: "date-time" },
+      updatedAt: { type: "string", format: "date-time" },
+    },
+  },
+  PaginatedBatchesDto: {
+    type: "object",
+    required: ["items", "total", "page", "limit"],
+    properties: {
+      items: { type: "array", items: { $ref: "#/components/schemas/IssuanceBatchDto" } },
+      total: { type: "integer" },
+      page: { type: "integer" },
+      limit: { type: "integer" },
     },
   },
   PatchCredentialDto: {
@@ -124,6 +528,99 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       isActive: { type: "boolean" },
     },
   },
+  WebhookEndpointDto: {
+    type: "object",
+    required: [
+      "id",
+      "organizationId",
+      "workspaceId",
+      "url",
+      "description",
+      "events",
+      "isActive",
+      "createdAt",
+      "updatedAt",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      organizationId: { type: "string", format: "uuid" },
+      workspaceId: { type: "string", format: "uuid" },
+      url: { type: "string", format: "uri" },
+      description: { type: "string", nullable: true },
+      events: { type: "array", items: { type: "string", enum: [...ALL_WEBHOOK_EVENTS] } },
+      isActive: { type: "boolean" },
+      createdAt: { type: "string", format: "date-time" },
+      updatedAt: { type: "string", format: "date-time" },
+    },
+  },
+  ListWebhookEndpointsResponseDto: {
+    type: "object",
+    required: ["items"],
+    properties: {
+      items: { type: "array", items: { $ref: "#/components/schemas/WebhookEndpointDto" } },
+    },
+  },
+  CreateWebhookEndpointResponseDto: {
+    type: "object",
+    required: ["endpoint", "secret"],
+    properties: {
+      endpoint: { $ref: "#/components/schemas/WebhookEndpointDto" },
+      secret: { type: "string" },
+    },
+  },
+  WebhookDeliveryDto: {
+    type: "object",
+    required: [
+      "id",
+      "organizationId",
+      "workspaceId",
+      "webhookEndpointId",
+      "eventId",
+      "eventType",
+      "isTest",
+      "payloadJson",
+      "status",
+      "attemptCount",
+      "httpStatus",
+      "responseBodyPreview",
+      "errorMessage",
+      "replayedFromDeliveryId",
+      "nextAttemptAt",
+      "deliveredAt",
+      "createdAt",
+      "updatedAt",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      organizationId: { type: "string", format: "uuid" },
+      workspaceId: { type: "string", format: "uuid" },
+      webhookEndpointId: { type: "string", format: "uuid" },
+      eventId: { type: "string" },
+      eventType: { type: "string", enum: [...ALL_WEBHOOK_EVENTS] },
+      isTest: { type: "boolean" },
+      payloadJson: { type: "object", additionalProperties: true },
+      status: { type: "string", enum: ["PENDING", "SUCCEEDED", "FAILED"] },
+      attemptCount: { type: "integer" },
+      httpStatus: { type: "integer", nullable: true },
+      responseBodyPreview: { type: "string", nullable: true },
+      errorMessage: { type: "string", nullable: true },
+      replayedFromDeliveryId: { type: "string", nullable: true },
+      nextAttemptAt: { type: "string", format: "date-time", nullable: true },
+      deliveredAt: { type: "string", format: "date-time", nullable: true },
+      createdAt: { type: "string", format: "date-time" },
+      updatedAt: { type: "string", format: "date-time" },
+    },
+  },
+  PaginatedWebhookDeliveriesDto: {
+    type: "object",
+    required: ["items", "total", "page", "limit"],
+    properties: {
+      items: { type: "array", items: { $ref: "#/components/schemas/WebhookDeliveryDto" } },
+      total: { type: "integer" },
+      page: { type: "integer" },
+      limit: { type: "integer" },
+    },
+  },
   RosterMappingEntryDto: {
     type: "object",
     required: ["sourceHeader"],
@@ -131,6 +628,191 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       columnIndex: { type: "integer", minimum: 0 },
       sourceHeader: { type: "string", maxLength: 256 },
       targetField: { type: "string", maxLength: 128, nullable: true },
+    },
+  },
+  RosterColumnMappingDto: {
+    type: "object",
+    required: [
+      "columnIndex",
+      "sourceHeader",
+      "targetField",
+      "confidence",
+      "matchSource",
+      "sampleValues",
+    ],
+    properties: {
+      columnIndex: { type: "integer" },
+      sourceHeader: { type: "string" },
+      targetField: { type: "string", nullable: true },
+      confidence: { type: "number" },
+      matchSource: { type: "string", enum: ["exact", "synonym", "fuzzy", "manual", "unmapped"] },
+      sampleValues: { type: "array", items: { type: "string" } },
+    },
+  },
+  RosterRowIssueDto: {
+    type: "object",
+    required: ["code", "severity", "field", "message"],
+    properties: {
+      code: { type: "string" },
+      severity: { type: "string", enum: ["warning", "error"] },
+      field: { type: "string" },
+      message: { type: "string" },
+      rawValue: { type: "string" },
+    },
+  },
+  RosterNormalizedRowDto: {
+    type: "object",
+    required: [
+      "rowIndex",
+      "severity",
+      "recipientName",
+      "recipientEmail",
+      "achievementName",
+      "achievementDescription",
+      "issues",
+      "renderWarnings",
+      "hasInlineOverride",
+    ],
+    properties: {
+      rowIndex: { type: "integer" },
+      severity: { type: "string", enum: ["valid", "warning", "error"] },
+      recipientName: { type: "string" },
+      recipientEmail: { type: "string" },
+      achievementName: { type: "string" },
+      achievementDescription: { type: "string" },
+      achievementCriteriaNarrative: { type: "string" },
+      achievementImageUrl: { type: "string" },
+      expiresAt: { type: "string" },
+      rawExpiresAt: { type: "string" },
+      sendRecipientEmail: { type: "boolean" },
+      customFields: CUSTOM_FIELDS_SCHEMA,
+      issues: { type: "array", items: { $ref: "#/components/schemas/RosterRowIssueDto" } },
+      renderWarnings: { type: "array", items: { $ref: "#/components/schemas/RenderWarningDto" } },
+      hasInlineOverride: { type: "boolean" },
+    },
+  },
+  RosterOverflowPreviewDto: {
+    type: "object",
+    required: [
+      "rowIndex",
+      "recipientName",
+      "achievementName",
+      "warnings",
+      "contentType",
+      "previewDataUrl",
+    ],
+    properties: {
+      rowIndex: { type: "integer" },
+      recipientName: { type: "string" },
+      achievementName: { type: "string" },
+      warnings: { type: "array", items: { $ref: "#/components/schemas/RenderWarningDto" } },
+      contentType: { type: "string" },
+      previewDataUrl: { type: "string" },
+    },
+  },
+  RosterPreflightSummaryDto: {
+    type: "object",
+    required: [
+      "totalRows",
+      "validCount",
+      "warningCount",
+      "errorCount",
+      "duplicateEmailCount",
+      "overflowRowCount",
+    ],
+    properties: {
+      totalRows: { type: "integer" },
+      validCount: { type: "integer" },
+      warningCount: { type: "integer" },
+      errorCount: { type: "integer" },
+      duplicateEmailCount: { type: "integer" },
+      overflowRowCount: { type: "integer" },
+    },
+  },
+  RosterPreflightDto: {
+    type: "object",
+    required: [
+      "id",
+      "organizationId",
+      "workspaceId",
+      "templateId",
+      "status",
+      "isTest",
+      "fileName",
+      "fileFormat",
+      "sheetName",
+      "availableSheets",
+      "headers",
+      "mappings",
+      "summary",
+      "overflowPreviews",
+      "dispatchedBatchId",
+      "expiresAt",
+      "createdAt",
+      "updatedAt",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      organizationId: { type: "string", format: "uuid" },
+      workspaceId: { type: "string", format: "uuid" },
+      templateId: { type: "string", format: "uuid", nullable: true },
+      status: { type: "string", enum: ["STAGED", "DISPATCHED", "EXPIRED"] },
+      isTest: { type: "boolean" },
+      fileName: { type: "string" },
+      fileFormat: { type: "string", enum: ["csv", "xlsx"] },
+      sheetName: { type: "string", nullable: true },
+      availableSheets: { type: "array", items: { type: "string" }, nullable: true },
+      headers: { type: "array", items: { type: "string" } },
+      mappings: { type: "array", items: { $ref: "#/components/schemas/RosterColumnMappingDto" } },
+      summary: { $ref: "#/components/schemas/RosterPreflightSummaryDto" },
+      overflowPreviews: {
+        type: "array",
+        items: { $ref: "#/components/schemas/RosterOverflowPreviewDto" },
+      },
+      dispatchedBatchId: { type: "string", format: "uuid", nullable: true },
+      expiresAt: { type: "string", format: "date-time" },
+      createdAt: { type: "string", format: "date-time" },
+      updatedAt: { type: "string", format: "date-time" },
+    },
+  },
+  PaginatedRosterRowsDto: {
+    type: "object",
+    required: ["preflightId", "items", "total", "page", "limit"],
+    properties: {
+      preflightId: { type: "string", format: "uuid" },
+      items: { type: "array", items: { $ref: "#/components/schemas/RosterNormalizedRowDto" } },
+      total: { type: "integer" },
+      page: { type: "integer" },
+      limit: { type: "integer" },
+    },
+  },
+  PatchRosterRowResponseDto: {
+    type: "object",
+    required: ["row", "summary"],
+    properties: {
+      row: { $ref: "#/components/schemas/RosterNormalizedRowDto" },
+      summary: { $ref: "#/components/schemas/RosterPreflightSummaryDto" },
+    },
+  },
+  DispatchRosterResponseDto: {
+    type: "object",
+    required: [
+      "preflightId",
+      "batchId",
+      "status",
+      "totalCount",
+      "skippedErrorCount",
+      "skippedDuplicateCount",
+      "isTest",
+    ],
+    properties: {
+      preflightId: { type: "string", format: "uuid" },
+      batchId: { type: "string", format: "uuid" },
+      status: { type: "string", enum: ["QUEUED"] },
+      totalCount: { type: "integer" },
+      skippedErrorCount: { type: "integer" },
+      skippedDuplicateCount: { type: "integer" },
+      isTest: { type: "boolean" },
     },
   },
   CreateRosterPreflightDto: {
@@ -184,6 +866,307 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
 };
 
+interface OperationEnrichment {
+  queryParams?: ParameterObject[];
+  responses: Record<string, { description: string; schema?: SchemaObject; contentType?: string }>;
+}
+
+const PAGE_QUERY_PARAM: ParameterObject = {
+  name: "page",
+  in: "query",
+  required: false,
+  schema: { type: "integer", minimum: 1 },
+};
+
+const LIMIT_QUERY_PARAM: ParameterObject = {
+  name: "limit",
+  in: "query",
+  required: false,
+  schema: { type: "integer", minimum: 1, maximum: 100 },
+};
+
+const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
+  V1CredentialsController_list: {
+    queryParams: [
+      PAGE_QUERY_PARAM,
+      LIMIT_QUERY_PARAM,
+      {
+        name: "status",
+        in: "query",
+        required: false,
+        schema: { type: "string", enum: CREDENTIAL_STATUSES },
+      },
+      { name: "q", in: "query", required: false, schema: { type: "string" } },
+    ],
+    responses: {
+      "200": {
+        description: "Paginated workspace credentials.",
+        schema: { $ref: "#/components/schemas/PaginatedCredentialsDto" },
+      },
+    },
+  },
+  V1CredentialsController_issue: {
+    responses: {
+      "200": {
+        description: "Dry-run credential preflight result.",
+        schema: { $ref: "#/components/schemas/DryRunCredentialResponseDto" },
+      },
+      "201": {
+        description: "Issued signed OBv3 credential.",
+        schema: { $ref: "#/components/schemas/IssuedCredentialDto" },
+      },
+    },
+  },
+  V1CredentialsController_issueBatch: {
+    responses: {
+      "202": {
+        description: "Asynchronous batch queued.",
+        schema: { $ref: "#/components/schemas/EnqueueBatchResponseDto" },
+      },
+    },
+  },
+  V1CredentialsController_getById: {
+    responses: {
+      "200": {
+        description: "Issued credential record.",
+        schema: { $ref: "#/components/schemas/IssuedCredentialDto" },
+      },
+    },
+  },
+  V1CredentialsController_patch: {
+    responses: {
+      "200": {
+        description: "Updated issued credential record.",
+        schema: { $ref: "#/components/schemas/IssuedCredentialDto" },
+      },
+    },
+  },
+  V1CredentialsController_revoke: {
+    responses: {
+      "200": {
+        description: "Revoked credential record.",
+        schema: { $ref: "#/components/schemas/IssuedCredentialDto" },
+      },
+    },
+  },
+  V1BatchesController_list: {
+    queryParams: [
+      PAGE_QUERY_PARAM,
+      LIMIT_QUERY_PARAM,
+      {
+        name: "status",
+        in: "query",
+        required: false,
+        schema: { type: "string", enum: BATCH_STATUSES },
+      },
+    ],
+    responses: {
+      "200": {
+        description: "Paginated workspace issuance batches.",
+        schema: { $ref: "#/components/schemas/PaginatedBatchesDto" },
+      },
+    },
+  },
+  V1BatchesController_getById: {
+    responses: {
+      "200": {
+        description: "Issuance batch progress and failure summary.",
+        schema: { $ref: "#/components/schemas/IssuanceBatchDto" },
+      },
+    },
+  },
+  V1TemplatesController_list: {
+    responses: {
+      "200": {
+        description: "Active credential templates in workspace.",
+        schema: { $ref: "#/components/schemas/ListTemplatesResponseDto" },
+      },
+    },
+  },
+  V1TemplatesController_getById: {
+    responses: {
+      "200": {
+        description: "Credential template detail.",
+        schema: { $ref: "#/components/schemas/CredentialTemplateDto" },
+      },
+    },
+  },
+  V1TemplatesController_create: {
+    responses: {
+      "201": {
+        description: "Created credential template.",
+        schema: { $ref: "#/components/schemas/CredentialTemplateDto" },
+      },
+    },
+  },
+  V1TemplatesController_update: {
+    responses: {
+      "200": {
+        description: "Updated credential template.",
+        schema: { $ref: "#/components/schemas/CredentialTemplateDto" },
+      },
+    },
+  },
+  V1TemplatesController_remove: {
+    responses: {
+      "200": {
+        description: "Soft-deleted confirmation.",
+        schema: { $ref: "#/components/schemas/DeletedResponseDto" },
+      },
+    },
+  },
+  V1TemplatesController_preview: {
+    responses: {
+      "200": {
+        description: "Rendered template preview artifact.",
+        schema: { $ref: "#/components/schemas/TemplatePreviewResponseDto" },
+      },
+    },
+  },
+  V1RostersController_preflight: {
+    responses: {
+      "201": {
+        description: "Created staged roster preflight.",
+        schema: { $ref: "#/components/schemas/RosterPreflightDto" },
+      },
+    },
+  },
+  V1RostersController_getById: {
+    responses: {
+      "200": {
+        description: "Staged roster preflight summary and mappings.",
+        schema: { $ref: "#/components/schemas/RosterPreflightDto" },
+      },
+    },
+  },
+  V1RostersController_listRows: {
+    queryParams: [
+      PAGE_QUERY_PARAM,
+      LIMIT_QUERY_PARAM,
+      {
+        name: "severity",
+        in: "query",
+        required: false,
+        schema: { type: "string", enum: ["valid", "warning", "error"] },
+      },
+      { name: "search", in: "query", required: false, schema: { type: "string" } },
+    ],
+    responses: {
+      "200": {
+        description: "Paginated normalized roster rows.",
+        schema: { $ref: "#/components/schemas/PaginatedRosterRowsDto" },
+      },
+    },
+  },
+  V1RostersController_updateMapping: {
+    responses: {
+      "200": {
+        description: "Re-evaluated staged roster preflight.",
+        schema: { $ref: "#/components/schemas/RosterPreflightDto" },
+      },
+    },
+  },
+  V1RostersController_patchRow: {
+    responses: {
+      "200": {
+        description: "Updated staged roster row and summary.",
+        schema: { $ref: "#/components/schemas/PatchRosterRowResponseDto" },
+      },
+    },
+  },
+  V1RostersController_getRowPreview: {
+    queryParams: [
+      {
+        name: "format",
+        in: "query",
+        required: false,
+        schema: { type: "string", enum: ["png", "svg"] },
+      },
+    ],
+    responses: {
+      "200": {
+        description: "Rendered row preview.",
+        schema: { $ref: "#/components/schemas/TemplatePreviewResponseDto" },
+      },
+    },
+  },
+  V1RostersController_exportErrorsCsv: {
+    responses: {
+      "200": {
+        description: "Formula-injection-neutralized CSV of warning and error rows.",
+        contentType: "text/csv",
+        schema: { type: "string" },
+      },
+    },
+  },
+  V1RostersController_dispatch: {
+    responses: {
+      "202": {
+        description: "Dispatched roster batch summary.",
+        schema: { $ref: "#/components/schemas/DispatchRosterResponseDto" },
+      },
+    },
+  },
+  V1WebhooksController_list: {
+    responses: {
+      "200": {
+        description: "Workspace webhook endpoints.",
+        schema: { $ref: "#/components/schemas/ListWebhookEndpointsResponseDto" },
+      },
+    },
+  },
+  V1WebhooksController_create: {
+    responses: {
+      "201": {
+        description: "Created webhook endpoint with one-time signing secret.",
+        schema: { $ref: "#/components/schemas/CreateWebhookEndpointResponseDto" },
+      },
+    },
+  },
+  V1WebhooksController_update: {
+    responses: {
+      "200": {
+        description: "Updated webhook endpoint.",
+        schema: { $ref: "#/components/schemas/WebhookEndpointDto" },
+      },
+    },
+  },
+  V1WebhooksController_remove: {
+    responses: {
+      "200": {
+        description: "Soft-deleted confirmation.",
+        schema: { $ref: "#/components/schemas/DeletedResponseDto" },
+      },
+    },
+  },
+  V1WebhooksController_listDeliveries: {
+    queryParams: [
+      PAGE_QUERY_PARAM,
+      LIMIT_QUERY_PARAM,
+      {
+        name: "status",
+        in: "query",
+        required: false,
+        schema: { type: "string", enum: ["PENDING", "SUCCEEDED", "FAILED"] },
+      },
+    ],
+    responses: {
+      "200": {
+        description: "Paginated webhook delivery attempts.",
+        schema: { $ref: "#/components/schemas/PaginatedWebhookDeliveriesDto" },
+      },
+    },
+  },
+  V1WebhooksController_replayDelivery: {
+    responses: {
+      "202": {
+        description: "Replayed webhook delivery attempt.",
+        schema: { $ref: "#/components/schemas/WebhookDeliveryDto" },
+      },
+    },
+  },
+};
+
 let cachedDocument: CredifyOpenApiDocument | null = null;
 
 function collectSchemaRefs(node: unknown, out: Set<string>): void {
@@ -201,6 +1184,45 @@ function collectSchemaRefs(node: unknown, out: Set<string>): void {
       collectSchemaRefs(v, out);
     }
   }
+}
+
+function enrichOperation(op: Record<string, unknown>): void {
+  const operationId = typeof op.operationId === "string" ? op.operationId : "";
+  const spec = V1_OPERATION_ENRICHMENTS[operationId];
+  if (!spec) return;
+
+  if (spec.queryParams && spec.queryParams.length > 0) {
+    const existing = Array.isArray(op.parameters) ? (op.parameters as ParameterObject[]) : [];
+    const seen = new Set(existing.map((p) => `${p.in}:${p.name}`));
+    for (const qp of spec.queryParams) {
+      if (!seen.has(`${qp.in}:${qp.name}`)) {
+        existing.push(qp);
+        seen.add(`${qp.in}:${qp.name}`);
+      }
+    }
+    op.parameters = existing;
+  }
+
+  const responses =
+    op.responses && typeof op.responses === "object"
+      ? { ...(op.responses as Record<string, Record<string, unknown>>) }
+      : {};
+  for (const [code, respDef] of Object.entries(spec.responses)) {
+    const contentType = respDef.contentType ?? "application/json";
+    responses[code] = {
+      description: respDef.description,
+      ...(respDef.schema
+        ? {
+            content: {
+              [contentType]: {
+                schema: respDef.schema,
+              },
+            },
+          }
+        : {}),
+    };
+  }
+  op.responses = responses;
 }
 
 export function buildV1OpenApiDocument(app: INestApplication): CredifyOpenApiDocument {
@@ -226,7 +1248,13 @@ export function buildV1OpenApiDocument(app: INestApplication): CredifyOpenApiDoc
   const filteredPaths: OpenAPIObject["paths"] = {};
   for (const pathKey of Object.keys(rawDoc.paths).sort()) {
     if (pathKey.startsWith("/api/v1/") || pathKey.startsWith("/v1/")) {
-      filteredPaths[pathKey] = rawDoc.paths[pathKey];
+      const pathItem = rawDoc.paths[pathKey] as Record<string, unknown>;
+      for (const method of ["get", "post", "put", "patch", "delete"]) {
+        if (pathItem[method] && typeof pathItem[method] === "object") {
+          enrichOperation(pathItem[method] as Record<string, unknown>);
+        }
+      }
+      filteredPaths[pathKey] = pathItem as OpenAPIObject["paths"][string];
     }
   }
 

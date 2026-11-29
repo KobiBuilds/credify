@@ -55,6 +55,11 @@ export class CreateTemplateDto {
   backgroundPngBase64?: string;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  backgroundStorageKey?: string;
+
+  @IsOptional()
   @IsArray()
   elements?: TemplateOverlayElement[];
 

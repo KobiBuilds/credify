@@ -1,28 +1,66 @@
-export const SDK_VERSION = "0.1.0";
+export {
+  CredifyClient,
+  DEFAULT_API_VERSION,
+  DEFAULT_BASE_URL,
+  SDK_VERSION,
+  type BatchIssueCredentialsInput,
+  type CreateRosterPreflightInput,
+  type CreateTemplateInput,
+  type CreateWebhookEndpointInput,
+  type CreateWebhookEndpointResponse,
+  type CredifyClientOptions,
+  type CredentialTemplate,
+  type DeletedResponse,
+  type DispatchRosterInput,
+  type DispatchRosterResponse,
+  type DryRunCredentialResponse,
+  type EnqueueBatchResponse,
+  type IssuanceBatch,
+  type IssueCredentialInput,
+  type IssuedCredential,
+  type ListBatchesParams,
+  type ListCredentialsParams,
+  type ListRosterRowsParams,
+  type ListWebhookDeliveriesParams,
+  type PaginatedBatches,
+  type PaginatedCredentials,
+  type PaginatedRosterRows,
+  type PaginatedWebhookDeliveries,
+  type PatchCredentialInput,
+  type PatchRosterRowInput,
+  type PatchRosterRowResponse,
+  type PreviewTemplateInput,
+  type RosterPreflight,
+  type TemplatePreviewResponse,
+  type UpdateRosterMappingInput,
+  type UpdateTemplateInput,
+  type UpdateWebhookEndpointInput,
+  type VerificationResult,
+  type WaitForBatchOptions,
+  type WebhookDelivery,
+  type WebhookEndpoint,
+} from "./client.js";
 
-export interface CredifyClientOptions {
-  apiKey: string;
-  baseUrl?: string;
-}
+export {
+  CredifyApiError,
+  CredifyError,
+  CredifySignatureVerificationError,
+  CredifyTimeoutError,
+} from "./errors.js";
 
-export class CredifyClient {
-  public readonly baseUrl: string;
-  private readonly apiKey: string;
+export {
+  WEBHOOK_SIGNATURE_HEADER,
+  verifyWebhookSignature,
+  type VerifiedWebhookHeader,
+  type VerifyWebhookSignatureInput,
+} from "./webhooks.js";
 
-  constructor(options: CredifyClientOptions) {
-    if (!options.apiKey) {
-      throw new Error("CredifyClient requires an apiKey.");
-    }
-    this.apiKey = options.apiKey;
-    this.baseUrl = (options.baseUrl ?? "https://api.credify.dev/api/v1").replace(/\/+$/, "");
-  }
+export {
+  CertifierCompatClient,
+  type CertifierCompatClientOptions,
+  type CertifierCreateCredentialInput,
+  type CertifierListCredentialsInput,
+  type CertifierRecipientInput,
+} from "./compat/certifier.js";
 
-  getHeaders(idempotencyKey?: string): Record<string, string> {
-    return {
-      Authorization: `Bearer ${this.apiKey}`,
-      "Content-Type": "application/json",
-      "Credify-Version": "2026-11-01",
-      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
-    };
-  }
-}
+export type { components, operations, paths } from "./generated/v1-openapi.js";

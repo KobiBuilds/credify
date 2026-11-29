@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
 import type {
   CredentialTemplateDto,
   RenderWarningDto,
@@ -180,14 +185,57 @@ export class TemplatesService {
     return this.toDto(row);
   }
 
+  private async resolveOrgBackgroundStorageKey(
+    organizationId: string,
+    rawKey: string,
+  ): Promise<{ key: string; contentType: string }> {
+    const trimmed = rawKey.trim();
+    if (!trimmed) {
+      throw new BadRequestException("backgroundStorageKey must be a non-empty string.");
+    }
+    const normalizedKey = canonicalizeStorageKey(trimmed);
+    const allowedPrefix = `public/templates/${organizationId}/`;
+    if (!normalizedKey.startsWith(allowedPrefix)) {
+      if (normalizedKey.startsWith("public/templates/")) {
+        throw new ForbiddenException(
+          "backgroundStorageKey must reference an asset belonging to this organization.",
+        );
+      }
+      throw new BadRequestException(`backgroundStorageKey must start with "${allowedPrefix}".`);
+    }
+
+    const exists = await this.storageService.exists(normalizedKey);
+    if (!exists) {
+      throw new BadRequestException("Referenced backgroundStorageKey does not exist in storage.");
+    }
+
+    const lower = normalizedKey.toLowerCase();
+    const contentType = lower.endsWith(".svg")
+      ? "image/svg+xml"
+      : lower.endsWith(".png")
+        ? "image/png"
+        : lower.endsWith(".jpg") || lower.endsWith(".jpeg")
+          ? "image/jpeg"
+          : lower.endsWith(".webp")
+            ? "image/webp"
+            : "application/octet-stream";
+
+    return { key: normalizedKey, contentType };
+  }
+
   async createTemplate(
     organizationId: string,
     workspaceId: string,
     dto: CreateTemplateDto,
   ): Promise<CredentialTemplateDto> {
-    if (dto.backgroundSvg && dto.backgroundPngBase64) {
+    const bgSources = [
+      Boolean(dto.backgroundSvg),
+      Boolean(dto.backgroundPngBase64),
+      Boolean(dto.backgroundStorageKey),
+    ].filter(Boolean).length;
+    if (bgSources > 1) {
       throw new BadRequestException(
-        "Provide either backgroundSvg or backgroundPngBase64, not both.",
+        "Provide at most one of backgroundSvg, backgroundPngBase64, or backgroundStorageKey.",
       );
     }
 
@@ -202,6 +250,7 @@ export class TemplatesService {
       : preset.elements;
     let backgroundStorageKey: string | null = null;
     let backgroundContentType: string | null = null;
+    let uploadedNewBackgroundKey: string | null = null;
 
     if (dto.backgroundSvg) {
       const svgBuf = Buffer.from(dto.backgroundSvg, "utf8");
@@ -224,6 +273,7 @@ export class TemplatesService {
       });
       backgroundStorageKey = key;
       backgroundContentType = "image/svg+xml";
+      uploadedNewBackgroundKey = key;
     } else if (dto.backgroundPngBase64) {
       const cleanBase64 = dto.backgroundPngBase64.replace(/^data:image\/png;base64,/, "");
       const pngBuf = Buffer.from(cleanBase64, "base64");
@@ -243,6 +293,14 @@ export class TemplatesService {
       });
       backgroundStorageKey = key;
       backgroundContentType = "image/png";
+      uploadedNewBackgroundKey = key;
+    } else if (dto.backgroundStorageKey) {
+      const resolvedBg = await this.resolveOrgBackgroundStorageKey(
+        organizationId,
+        dto.backgroundStorageKey,
+      );
+      backgroundStorageKey = resolvedBg.key;
+      backgroundContentType = resolvedBg.contentType;
     }
 
     let created;
@@ -271,8 +329,8 @@ export class TemplatesService {
         );
       });
     } catch (err) {
-      if (backgroundStorageKey) {
-        await this.storageService.delete(backgroundStorageKey).catch(() => undefined);
+      if (uploadedNewBackgroundKey) {
+        await this.storageService.delete(uploadedNewBackgroundKey).catch(() => undefined);
       }
       throw err;
     }
@@ -286,9 +344,14 @@ export class TemplatesService {
     templateId: string,
     dto: UpdateTemplateDto,
   ): Promise<CredentialTemplateDto> {
-    if (dto.backgroundSvg && dto.backgroundPngBase64) {
+    const bgSources = [
+      Boolean(dto.backgroundSvg),
+      Boolean(dto.backgroundPngBase64),
+      Boolean(dto.backgroundStorageKey),
+    ].filter(Boolean).length;
+    if (bgSources > 1) {
       throw new BadRequestException(
-        "Provide either backgroundSvg or backgroundPngBase64, not both.",
+        "Provide at most one of backgroundSvg, backgroundPngBase64, or backgroundStorageKey.",
       );
     }
 
@@ -349,6 +412,16 @@ export class TemplatesService {
       });
       backgroundStorageKey = key;
       backgroundContentType = "image/png";
+    } else if (dto.backgroundStorageKey === null) {
+      backgroundStorageKey = null;
+      backgroundContentType = null;
+    } else if (dto.backgroundStorageKey !== undefined) {
+      const resolvedBg = await this.resolveOrgBackgroundStorageKey(
+        organizationId,
+        dto.backgroundStorageKey,
+      );
+      backgroundStorageKey = resolvedBg.key;
+      backgroundContentType = resolvedBg.contentType;
     }
 
     const updated = await this.templateRepository.update(existing.id, {
