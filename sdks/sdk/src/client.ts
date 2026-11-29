@@ -66,6 +66,9 @@ export interface ListCredentialsParams {
   status?: IssuedCredential["status"];
   q?: string;
   isTest?: boolean | "true" | "false";
+  batchId?: string;
+  externalId?: string;
+  hasExternalId?: boolean | "true" | "false";
 }
 
 export interface ListBatchesParams {

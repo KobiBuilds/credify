@@ -30,6 +30,7 @@
     "rxjs": "^7.8.2"
   },
   "devDependencies": {
+    "@credify/cli": "workspace:*",
     "@credify/react-certificate": "workspace:*",
     "@credify/react-verify": "workspace:*",
     "@credify/sdk": "workspace:*",

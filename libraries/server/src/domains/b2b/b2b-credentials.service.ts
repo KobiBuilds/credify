@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -58,6 +59,13 @@ export interface StoredBatchItem {
   customFields?: Record<string, string | number | boolean>;
   evidence?: Array<{ id?: string; name?: string; narrative?: string }>;
   sendRecipientEmail: boolean;
+}
+
+export interface StoredBatchItemV2 extends StoredBatchItem {
+  externalId?: string;
+  issuedAt?: string;
+  revokedAt?: string;
+  revocationReason?: string;
 }
 
 @Injectable()
@@ -224,16 +232,17 @@ export class B2bCredentialsService {
       throw new NotFoundException("Organization not found.");
     }
 
-    if (dto.expiresAt) {
-      const parsed = new Date(dto.expiresAt);
-      if (Number.isNaN(parsed.getTime())) {
-        throw new BadRequestException("expiresAt must be a valid ISO-8601 date.");
-      }
-    }
+    const historical = this.credentialsService.parseHistoricalImportFields({
+      externalId: dto.externalId,
+      issuedAt: dto.issuedAt,
+      expiresAt: dto.expiresAt,
+      revokedAt: dto.revokedAt,
+      revocationReason: dto.revocationReason,
+    });
 
     const resolved = await this.resolveTemplateAndAchievement(organizationId, workspaceId, dto);
     const previewId = `dry-run-${randomUUID()}`;
-    const issuedAt = new Date();
+    const issuedAt = historical.issuedAt;
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
     const issuerDid = await this.didService.resolveActiveIssuerDid(organizationId);
     const dryRunPortalUrl = this.portalUrlService
@@ -266,7 +275,7 @@ export class B2bCredentialsService {
         url: baseOrigin,
       },
       validFrom: issuedAt.toISOString(),
-      ...(dto.expiresAt ? { validUntil: new Date(dto.expiresAt).toISOString() } : {}),
+      ...(historical.expiresAt ? { validUntil: historical.expiresAt.toISOString() } : {}),
       credentialSubject: {
         type: ["AchievementSubject"],
         name: dto.recipientName.trim(),
@@ -303,31 +312,58 @@ export class B2bCredentialsService {
     dto: IssueV1CredentialDto,
     apiKeyMode?: ApiKeyModeValue,
   ): Promise<IssuedCredentialDto> {
-    const isTest = this.resolveIsTestFlag(dto.isTest, apiKeyMode);
-    const resolved = await this.resolveTemplateAndAchievement(organizationId, workspaceId, dto);
-    const sendRecipientEmail = isTest ? false : (dto.sendRecipientEmail ?? true);
-
-    const issued = await this.credentialsService.issueDirectCredential(
+    const result = await this.issueCredentialV1WithMeta(
       organizationId,
       workspaceId,
-      {
-        standardType: dto.standardType ?? "OBV3",
-        recipientName: dto.recipientName,
-        recipientEmail: dto.recipientEmail,
-        achievementName: resolved.achievementName,
-        achievementDescription: resolved.achievementDescription,
-        achievementCriteriaNarrative: resolved.achievementCriteriaNarrative,
-        achievementImageUrl: dto.achievementImageUrl,
-        expiresAt: dto.expiresAt,
-        customFields: dto.customFields,
-        evidence: dto.evidence,
-      },
-      {
-        templateId: resolved.templateId,
-        isTest,
-        sendRecipientEmail,
-      },
+      dto,
+      apiKeyMode,
     );
+    return result.credential;
+  }
+
+  async issueCredentialV1WithMeta(
+    organizationId: string,
+    workspaceId: string,
+    dto: IssueV1CredentialDto,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<{ credential: IssuedCredentialDto; deduplicated: boolean }> {
+    const isTest = this.resolveIsTestFlag(dto.isTest, apiKeyMode);
+    const resolved = await this.resolveTemplateAndAchievement(organizationId, workspaceId, dto);
+    const isPreRevoked = dto.revokedAt !== undefined || dto.revocationReason !== undefined;
+    const sendRecipientEmail = isTest || isPreRevoked ? false : (dto.sendRecipientEmail ?? true);
+
+    const { credential: issued, deduplicated } =
+      await this.credentialsService.issueDirectCredentialWithMeta(
+        organizationId,
+        workspaceId,
+        {
+          standardType: dto.standardType ?? "OBV3",
+          recipientName: dto.recipientName,
+          recipientEmail: dto.recipientEmail,
+          achievementName: resolved.achievementName,
+          achievementDescription: resolved.achievementDescription,
+          achievementCriteriaNarrative: resolved.achievementCriteriaNarrative,
+          achievementImageUrl: dto.achievementImageUrl,
+          expiresAt: dto.expiresAt,
+          customFields: dto.customFields,
+          evidence: dto.evidence,
+        },
+        {
+          templateId: resolved.templateId,
+          externalId: dto.externalId,
+          issuedAt: dto.issuedAt,
+          revokedAt: dto.revokedAt,
+          revocationReason: dto.revocationReason,
+          isTest,
+          sendRecipientEmail,
+        },
+      );
+
+    // Deduplicated re-imports and historically pre-revoked imports skip issueCredentialWorkflowV1
+    // completely so zero duplicate emails or false credential.issued webhooks fire (F015 §4.1).
+    if (deduplicated || issued.status === "REVOKED") {
+      return { credential: issued, deduplicated };
+    }
 
     try {
       const { workflowId } = await this.temporalClient.startIssueCredentialWorkflow({
@@ -340,17 +376,18 @@ export class B2bCredentialsService {
         sendRecipientEmail,
       });
       await this.issuedCredentialRepository.updateTemporalWorkflowId(issued.id, workflowId);
-      return { ...issued, temporalWorkflowId: workflowId };
+      return { credential: { ...issued, temporalWorkflowId: workflowId }, deduplicated: false };
     } catch (err) {
       this.logger.warn(
         `Credential ${issued.id} issued synchronously, but Temporal workflow dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
-      return issued;
+      return { credential: issued, deduplicated: false };
     }
   }
 
   /**
-   * Atomic upfront batch quota reservation + StorageService items upload (<64KB Temporal rule) + 202 dispatch.
+   * Atomic upfront batch quota reservation (net-new externalId-aware) + StorageService items upload
+   * (<64KB Temporal rule) + 202 dispatch via immutable issueBatchWorkflowV3 (F015 §4.1).
    */
   async issueBatchV1(
     organizationId: string,
@@ -377,7 +414,8 @@ export class B2bCredentialsService {
     }
 
     const defaultSendEmail = isTest ? false : (dto.sendRecipientEmail ?? true);
-    const normalizedItems: StoredBatchItem[] = dto.items.map(
+    const seenExternalIds = new Set<string>();
+    const normalizedItems: StoredBatchItemV2[] = dto.items.map(
       (item: BatchCredentialItemDto, index: number) => {
         const achievementName = item.achievementName?.trim() || tpl?.defaultAchievementName;
         const achievementDescription =
@@ -387,6 +425,25 @@ export class B2bCredentialsService {
             `Batch item at index ${index} requires achievementName and achievementDescription when no template defaults are provided.`,
           );
         }
+
+        const historical = this.credentialsService.parseHistoricalImportFields({
+          externalId: item.externalId,
+          issuedAt: item.issuedAt,
+          expiresAt: item.expiresAt,
+          revokedAt: item.revokedAt,
+          revocationReason: item.revocationReason,
+        });
+
+        if (historical.externalId) {
+          if (seenExternalIds.has(historical.externalId)) {
+            throw new BadRequestException(
+              `Duplicate externalId "${historical.externalId}" found within batch items.`,
+            );
+          }
+          seenExternalIds.add(historical.externalId);
+        }
+
+        const isPreRevoked = historical.revokedAt !== null;
         return {
           index,
           recipientName: item.recipientName.trim(),
@@ -396,25 +453,41 @@ export class B2bCredentialsService {
           achievementCriteriaNarrative:
             item.achievementCriteriaNarrative?.trim() || tpl?.defaultCriteriaNarrative || undefined,
           achievementImageUrl: item.achievementImageUrl,
-          expiresAt: item.expiresAt,
+          issuedAt: item.issuedAt ? historical.issuedAt.toISOString() : undefined,
+          expiresAt: historical.expiresAt ? historical.expiresAt.toISOString() : undefined,
+          externalId: historical.externalId ?? undefined,
+          revokedAt: historical.revokedAt ? historical.revokedAt.toISOString() : undefined,
+          revocationReason: historical.revocationReason ?? undefined,
           customFields: item.customFields,
           evidence: item.evidence,
-          sendRecipientEmail: isTest ? false : (item.sendRecipientEmail ?? defaultSendEmail),
+          sendRecipientEmail:
+            isTest || isPreRevoked ? false : (item.sendRecipientEmail ?? defaultSendEmail),
         };
       },
     );
 
+    const existingMatches =
+      await this.issuedCredentialRepository.findExistingExternalIdsInWorkspace(
+        organizationId,
+        workspaceId,
+        Array.from(seenExternalIds),
+      );
+    for (const existing of existingMatches) {
+      if (existing.isTest !== isTest) {
+        throw new ConflictException(
+          `externalId "${existing.externalId}" already exists in this workspace with a different mode (isTest=${String(existing.isTest)}).`,
+        );
+      }
+    }
+    const netNewCount = Math.max(0, normalizedItems.length - existingMatches.length);
+
     const batchId = randomUUID();
     const itemsStorageKey = `batches/${organizationId}/${batchId}/items.json`;
 
-    // 1. Atomically reserve FULL batch quota upfront BEFORE writing storage or creating batch row (AC-6)
+    // 1. Atomically reserve net-new batch quota upfront ONLY when !isTest && netNewCount > 0 (F015 §4.1)
     await this.prisma.$transaction(async (tx) => {
-      if (!isTest) {
-        await this.billingService.reserveCredentialsQuota(
-          tx,
-          organizationId,
-          normalizedItems.length,
-        );
+      if (!isTest && netNewCount > 0) {
+        await this.billingService.reserveCredentialsQuota(tx, organizationId, netNewCount);
       }
 
       await this.batchRepository.create(
@@ -439,9 +512,9 @@ export class B2bCredentialsService {
       contentType: "application/json",
     });
 
-    // 3. Dispatch durable Temporal issueBatchWorkflowV1
+    // 3. Dispatch immutable versioned Temporal issueBatchWorkflowV3 (F015 Law #7)
     try {
-      const { workflowId } = await this.temporalClient.startIssueBatchWorkflow({
+      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV3({
         organizationId,
         workspaceId,
         batchId,
@@ -452,7 +525,7 @@ export class B2bCredentialsService {
       await this.batchRepository.setWorkflowId(batchId, workflowId);
     } catch (err) {
       this.logger.warn(
-        `Batch ${batchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Batch ${batchId} persisted, but Temporal V3 dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
 
@@ -747,6 +820,67 @@ export class B2bCredentialsService {
       credentialId: issued.id,
       revision: issued.revision,
       sendRecipientEmail: issued.sendRecipientEmail ?? false,
+    };
+  }
+
+  async loadBatchSliceV2(
+    itemsStorageKey: string,
+    offset: number,
+    limit: number,
+  ): Promise<StoredBatchItemV2[]> {
+    const obj = await this.storageService.get(itemsStorageKey);
+    const items = JSON.parse(obj.body.toString("utf8")) as StoredBatchItemV2[];
+    return items.slice(offset, offset + limit);
+  }
+
+  async signSingleBatchItemV2(input: {
+    organizationId: string;
+    workspaceId: string;
+    batchId: string;
+    templateId?: string | null;
+    isTest: boolean;
+    item: StoredBatchItemV2;
+  }): Promise<{
+    credentialId: string;
+    revision: number;
+    sendRecipientEmail: boolean;
+    skipChildWorkflow: boolean;
+  }> {
+    const { credential, deduplicated } =
+      await this.credentialsService.issueDirectCredentialWithMeta(
+        input.organizationId,
+        input.workspaceId,
+        {
+          standardType: "OBV3",
+          recipientName: input.item.recipientName,
+          recipientEmail: input.item.recipientEmail,
+          achievementName: input.item.achievementName,
+          achievementDescription: input.item.achievementDescription,
+          achievementCriteriaNarrative: input.item.achievementCriteriaNarrative,
+          achievementImageUrl: input.item.achievementImageUrl,
+          expiresAt: input.item.expiresAt,
+          customFields: input.item.customFields,
+          evidence: input.item.evidence,
+        },
+        {
+          templateId: input.templateId ?? null,
+          batchId: input.batchId,
+          externalId: input.item.externalId,
+          issuedAt: input.item.issuedAt,
+          revokedAt: input.item.revokedAt,
+          revocationReason: input.item.revocationReason,
+          isTest: input.isTest,
+          sendRecipientEmail: input.isTest ? false : input.item.sendRecipientEmail,
+          skipQuotaReservation: true,
+        },
+      );
+
+    const skipChildWorkflow = deduplicated || credential.status === "REVOKED";
+    return {
+      credentialId: credential.id,
+      revision: credential.revision,
+      sendRecipientEmail: skipChildWorkflow ? false : (credential.sendRecipientEmail ?? false),
+      skipChildWorkflow,
     };
   }
 

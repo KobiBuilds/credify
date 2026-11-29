@@ -5,6 +5,7 @@ import {
   RoleRepository,
   type QueueProbeReport,
   type StoredBatchItem,
+  type StoredBatchItemV2,
 } from "@credify/server";
 
 @Injectable()
@@ -50,6 +51,34 @@ export class MainQueueActivities {
     item: StoredBatchItem;
   }): Promise<{ credentialId: string; revision: number; sendRecipientEmail: boolean }> {
     return this.b2bCredentialsService.signSingleBatchItem(input);
+  }
+
+  async loadBatchSliceV2(input: {
+    itemsStorageKey: string;
+    offset: number;
+    limit: number;
+  }): Promise<StoredBatchItemV2[]> {
+    return this.b2bCredentialsService.loadBatchSliceV2(
+      input.itemsStorageKey,
+      input.offset,
+      input.limit,
+    );
+  }
+
+  async signSingleBatchItemV2(input: {
+    organizationId: string;
+    workspaceId: string;
+    batchId: string;
+    templateId?: string | null;
+    isTest: boolean;
+    item: StoredBatchItemV2;
+  }): Promise<{
+    credentialId: string;
+    revision: number;
+    sendRecipientEmail: boolean;
+    skipChildWorkflow: boolean;
+  }> {
+    return this.b2bCredentialsService.signSingleBatchItemV2(input);
   }
 
   async recordBatchProgressV1(input: {

@@ -415,10 +415,19 @@ export function Certificate({
 }
 Certificate.displayName = "CredifyCertificate";
 
+function matchesComponent(type: unknown, component: unknown, displayName: string): boolean {
+  if (type === component) {
+    return true;
+  }
+  return (
+    typeof type === "function" && (type as { displayName?: string }).displayName === displayName
+  );
+}
+
 function unwrapRootCertificate(element: ReactElement): ReactElement<CertificateProps> {
   let current: ReactElement = element;
   for (let depth = 0; depth < 10; depth += 1) {
-    if (current.type === Certificate) {
+    if (matchesComponent(current.type, Certificate, "CredifyCertificate")) {
       return current as ReactElement<CertificateProps>;
     }
     if (typeof current.type === "function") {
@@ -461,7 +470,7 @@ function collectElements(
       return;
     }
 
-    if (child.type === TextField) {
+    if (matchesComponent(child.type, TextField, "CredifyTextField")) {
       const p = child.props as TextFieldProps;
       const fontSize = p.fontSize ?? 32;
       const color = p.color ?? "#0f172a";
@@ -489,7 +498,7 @@ function collectElements(
       return;
     }
 
-    if (child.type === AutoShrinkText) {
+    if (matchesComponent(child.type, AutoShrinkText, "CredifyAutoShrinkText")) {
       const p = child.props as AutoShrinkTextProps;
       const minFontSize = p.minFontSize ?? 16;
       const maxFontSize = p.maxFontSize ?? 48;
@@ -518,7 +527,7 @@ function collectElements(
       return;
     }
 
-    if (child.type === QrCodeSlot) {
+    if (matchesComponent(child.type, QrCodeSlot, "CredifyQrCodeSlot")) {
       const p = child.props as QrCodeSlotProps;
       const size = p.size ?? 140;
       const fg = p.foregroundColor ?? "#0f172a";
@@ -541,7 +550,7 @@ function collectElements(
       return;
     }
 
-    if (child.type === ImageLayer) {
+    if (matchesComponent(child.type, ImageLayer, "CredifyImageLayer")) {
       const p = child.props as ImageLayerProps;
       validateCommonBounds(p.id, p.x, p.y, widthPx, heightPx, seenIds);
       assertBoxBounds(p.id, p.width, p.height);

@@ -56,7 +56,27 @@ export class IssueV1CredentialDto {
 
   @IsOptional()
   @IsISO8601()
+  issuedAt?: string;
+
+  @IsOptional()
+  @IsISO8601()
   expiresAt?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(255)
+  externalId?: string;
+
+  @IsOptional()
+  @IsISO8601()
+  revokedAt?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(500)
+  revocationReason?: string;
 
   @IsOptional()
   @IsObject()

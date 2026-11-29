@@ -9,6 +9,12 @@
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
   "files": [
     "dist",
     "LICENSE",
@@ -18,10 +24,19 @@
     "dev": "tsup --watch",
     "build": "tsup",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@credify/react-certificate": "workspace:*",
+    "@credify/sdk": "workspace:*",
+    "csv-parse": "^6.1.0",
+    "fflate": "^0.8.2",
+    "react": "^19.3.1",
+    "sucrase": "^3.35.1"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@types/react": "^19.3.0",
     "tsup": "^9.0.0",
     "typescript": "^5.9.3",
     "vitest": "^5.1.1"

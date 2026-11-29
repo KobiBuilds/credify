@@ -182,6 +182,35 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "batchId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "externalId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hasExternalId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
           }
         ],
         "responses": {
@@ -1638,9 +1667,27 @@
                   "format": "uri",
                   "maxLength": 2048
                 },
+                "issuedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
                 "expiresAt": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "externalId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "revokedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "revocationReason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
                 },
                 "customFields": {
                   "type": "object",
@@ -2231,9 +2278,27 @@
             "format": "uri",
             "maxLength": 2048
           },
+          "issuedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
           "expiresAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "externalId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "revokedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revocationReason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
           },
           "customFields": {
             "type": "object",
@@ -2469,6 +2534,10 @@
           "batchId": {
             "type": "string",
             "format": "uuid",
+            "nullable": true
+          },
+          "externalId": {
+            "type": "string",
             "nullable": true
           },
           "isTest": {

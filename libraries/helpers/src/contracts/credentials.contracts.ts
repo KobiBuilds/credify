@@ -80,6 +80,7 @@ export interface IssuedCredentialDto {
   ogImageKey: string | null;
   templateId?: string | null;
   batchId?: string | null;
+  externalId?: string | null;
   isTest?: boolean;
   sendRecipientEmail?: boolean;
   temporalWorkflowId?: string | null;

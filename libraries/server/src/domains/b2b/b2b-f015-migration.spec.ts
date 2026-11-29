@@ -1,0 +1,170 @@
+import { BadRequestException, ConflictException } from "@nestjs/common";
+import { describe, expect, it, vi } from "vitest";
+import { B2bCredentialsService } from "./b2b-credentials.service.js";
+import { CredentialsService } from "../credentials/credentials.service.js";
+
+describe("F015 historical import, externalId dedup & netNewCount batch quota", () => {
+  it("rejects revokedAt earlier than issuedAt and rejects future issuedAt beyond 5 minutes", async () => {
+    const svc = new CredentialsService(
+      {} as never,
+      {
+        findActiveById: vi.fn().mockResolvedValue({ id: "org-1", name: "Acme", slug: "acme" }),
+      } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+    await expect(
+      svc.issueDirectCredentialWithMeta(
+        "org-1",
+        "ws-1",
+        {
+          recipientName: "Ada",
+          recipientEmail: "ada@acme.edu",
+          achievementName: "CS",
+          achievementDescription: "Desc",
+        },
+        {
+          issuedAt: "2024-05-01T00:00:00Z",
+          revokedAt: "2024-04-01T00:00:00Z",
+        },
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    const futureIso = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    await expect(
+      svc.issueDirectCredentialWithMeta(
+        "org-1",
+        "ws-1",
+        {
+          recipientName: "Ada",
+          recipientEmail: "ada@acme.edu",
+          achievementName: "CS",
+          achievementDescription: "Desc",
+        },
+        {
+          issuedAt: futureIso,
+        },
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it("bypasses quota reservation when netNewCount === 0 on re-run and rejects duplicate externalId within the same batch", async () => {
+    const reserveQuota = vi.fn();
+    const putObject = vi.fn().mockResolvedValue(undefined);
+    const createBatch = vi.fn().mockResolvedValue({
+      id: "batch-1",
+      status: "QUEUED",
+      totalCount: 2,
+      processedCount: 0,
+      failedCount: 0,
+      isTest: false,
+      templateId: null,
+      sourceFileName: null,
+      createdAt: new Date(),
+    });
+    const startBatchV3 = vi.fn().mockResolvedValue({ workflowId: "wf-1" });
+
+    const credentialsSvc = new CredentialsService(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+    const b2b = new B2bCredentialsService(
+      {
+        $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
+      } as never,
+      {} as never,
+      {} as never,
+      {
+        findExistingExternalIdsInWorkspace: vi.fn().mockResolvedValue([
+          { externalId: "ext-1", isTest: false },
+          { externalId: "ext-2", isTest: false },
+        ]),
+      } as never,
+      { create: createBatch, setWorkflowId: vi.fn().mockResolvedValue(undefined) } as never,
+      credentialsSvc,
+      { reserveCredentialsQuota: reserveQuota } as never,
+      {} as never,
+      {} as never,
+      { upload: putObject } as never,
+      {} as never,
+      { startIssueBatchWorkflowV3: startBatchV3 } as never,
+    );
+
+    // Duplicate externalId inside one batch -> 400
+    await expect(
+      b2b.issueBatchV1("org-1", "ws-1", null, {
+        isTest: false,
+        items: [
+          {
+            recipientName: "A",
+            recipientEmail: "a@acme.edu",
+            achievementName: "X",
+            achievementDescription: "Y",
+            externalId: "dup-1",
+          },
+          {
+            recipientName: "B",
+            recipientEmail: "b@acme.edu",
+            achievementName: "X",
+            achievementDescription: "Y",
+            externalId: "dup-1",
+          },
+        ],
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    // All externalIds already exist -> netNewCount === 0 -> skips quota reservation and starts V3
+    const res = await b2b.issueBatchV1("org-1", "ws-1", null, {
+      isTest: false,
+      items: [
+        {
+          recipientName: "A",
+          recipientEmail: "a@acme.edu",
+          achievementName: "X",
+          achievementDescription: "Y",
+          externalId: "ext-1",
+        },
+        {
+          recipientName: "B",
+          recipientEmail: "b@acme.edu",
+          achievementName: "X",
+          achievementDescription: "Y",
+          externalId: "ext-2",
+        },
+      ],
+    });
+
+    expect(typeof res.batchId).toBe("string");
+    expect(res.batchId.length).toBeGreaterThan(10);
+    expect(reserveQuota).not.toHaveBeenCalled();
+    expect(startBatchV3).toHaveBeenCalledTimes(1);
+
+    // Mode mismatch (existing live vs requested test) -> 409 Conflict
+    await expect(
+      b2b.issueBatchV1("org-1", "ws-1", null, {
+        isTest: true,
+        items: [
+          {
+            recipientName: "A",
+            recipientEmail: "a@acme.edu",
+            achievementName: "X",
+            achievementDescription: "Y",
+            externalId: "ext-1",
+          },
+        ],
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+});

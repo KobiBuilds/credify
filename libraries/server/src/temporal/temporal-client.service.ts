@@ -5,6 +5,7 @@ import {
   DELIVER_WEBHOOK_WORKFLOW_V1,
   ISSUE_BATCH_WORKFLOW_V1,
   ISSUE_BATCH_WORKFLOW_V2,
+  ISSUE_BATCH_WORKFLOW_V3,
   ISSUE_CREDENTIAL_WORKFLOW_V1,
   MAX_TEMPORAL_PAYLOAD_BYTES,
   RE_RENDER_CREDENTIAL_WORKFLOW_V1,
@@ -13,6 +14,7 @@ import {
   type DeliverWebhookWorkflowInput,
   type IssueBatchWorkflowInput,
   type IssueBatchWorkflowV2Input,
+  type IssueBatchWorkflowV3Input,
   type IssueCredentialWorkflowInput,
   type ReRenderCredentialWorkflowInput,
   type SystemPingInput,
@@ -238,6 +240,20 @@ export class TemporalClientService implements OnModuleDestroy {
     const workflowId = `issue-batch-v2:${input.batchId}`;
     await this.startWorkflow<[IssueBatchWorkflowV2Input]>({
       workflowType: ISSUE_BATCH_WORKFLOW_V2,
+      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
+      workflowId,
+      args: [input],
+      workflowExecutionTimeout: "4h",
+    });
+    return { workflowId };
+  }
+
+  async startIssueBatchWorkflowV3(
+    input: IssueBatchWorkflowV3Input,
+  ): Promise<{ workflowId: string }> {
+    const workflowId = `issue-batch-v3:${input.batchId}`;
+    await this.startWorkflow<[IssueBatchWorkflowV3Input]>({
+      workflowType: ISSUE_BATCH_WORKFLOW_V3,
       taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
       workflowId,
       args: [input],

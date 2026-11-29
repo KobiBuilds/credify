@@ -1,17 +1,220 @@
+import { runMigrateCommand } from "./migrate-command.js";
+import { runTemplatePreview, runTemplatePush } from "./template-loader.js";
+import type { MigrationSource } from "./types.js";
+
 export const CLI_VERSION = "0.1.0";
 
-export function runCli(argv: string[] = process.argv.slice(2)): number {
-  if (argv.includes("--version") || argv.includes("-v")) {
+export { parseBadgrExport } from "./importers/badgr.js";
+export { fetchCertifierFromApi, parseCertifierCsv } from "./importers/certifier.js";
+export { parseCredlyCsv } from "./importers/credly.js";
+export {
+  runMigrateCommand,
+  type MigrateCommandOptions,
+  type MigrateCommandResult,
+} from "./migrate-command.js";
+export {
+  buildRedirectFiles,
+  escapeVercelSourcePath,
+  normalizeLegacyRedirectPath,
+  writeRedirectFiles,
+  type GeneratedRedirectFiles,
+} from "./redirects.js";
+export {
+  loadCompiledTemplateFile,
+  runTemplatePreview,
+  runTemplatePush,
+  type TemplatePreviewOptions,
+  type TemplatePushOptions,
+} from "./template-loader.js";
+export type {
+  MigrationInvalidRow,
+  MigrationParseResult,
+  MigrationSource,
+  MigrationStateFile,
+  NormalizedMigrationAssertion,
+  RedirectEntry,
+} from "./types.js";
+
+interface ParsedFlags {
+  positional: string[];
+  values: Record<string, string>;
+  booleans: Set<string>;
+}
+
+const BOOLEAN_FLAGS = new Set([
+  "version",
+  "v",
+  "help",
+  "h",
+  "json",
+  "push-temp",
+  "dry-run",
+  "offline-only",
+  "send-emails",
+  "from-api",
+]);
+
+function parseArgs(argv: string[]): ParsedFlags {
+  const positional: string[] = [];
+  const values: Record<string, string> = {};
+  const booleans = new Set<string>();
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    if (arg.startsWith("--")) {
+      const stripped = arg.slice(2);
+      const eqIdx = stripped.indexOf("=");
+      if (eqIdx !== -1) {
+        values[stripped.slice(0, eqIdx)] = stripped.slice(eqIdx + 1);
+      } else if (BOOLEAN_FLAGS.has(stripped)) {
+        booleans.add(stripped);
+      } else {
+        const next = argv[i + 1];
+        if (next !== undefined && !next.startsWith("--")) {
+          values[stripped] = next;
+          i += 1;
+        } else {
+          booleans.add(stripped);
+        }
+      }
+    } else if (arg.startsWith("-") && arg.length === 2) {
+      booleans.add(arg.slice(1));
+    } else {
+      positional.push(arg);
+    }
+  }
+
+  return { positional, values, booleans };
+}
+
+function printUsage(): void {
+  console.log(
+    [
+      `Credify CLI v${CLI_VERSION} — Template DX & Badgr/Certifier/Credly migrations`,
+      "",
+      "Commands:",
+      "  credify template preview <file> [--api-key <key>] [--template-id <id>] [--push-temp] [--format svg|png] [--out <path>]",
+      "  credify template push <file> --api-key <key> [--base-url <url>] [--template-id <id>] [--json]",
+      "  credify migrate --source <badgr|certifier|credly> [--input <path>] [--from-api] [--dry-run] [--send-emails] [--redirects-out <dir>]",
+    ].join("\n"),
+  );
+}
+
+export async function runCli(argv: string[] = process.argv.slice(2)): Promise<number> {
+  const parsed = parseArgs(argv);
+
+  if (parsed.booleans.has("version") || parsed.booleans.has("v")) {
     console.log(`@credify/cli v${CLI_VERSION}`);
     return 0;
   }
 
-  console.log(
-    `Credify CLI v${CLI_VERSION} — Template DX & Badgr/Certifier/Credly migrations (F015).`,
-  );
-  return 0;
+  if (parsed.positional.length === 0 || parsed.booleans.has("help") || parsed.booleans.has("h")) {
+    printUsage();
+    return 0;
+  }
+
+  const [cmd, subcmd, ...rest] = parsed.positional;
+  const apiKey = parsed.values["api-key"] ?? process.env.CREDIFY_API_KEY;
+  const baseUrl = parsed.values["base-url"] ?? process.env.CREDIFY_BASE_URL;
+
+  try {
+    if (cmd === "template" && subcmd === "preview") {
+      const inputPath = rest[0] ?? parsed.values["input"];
+      if (!inputPath) {
+        console.error("Missing template file path. Usage: credify template preview <file>");
+        return 1;
+      }
+      const res = await runTemplatePreview({
+        inputPath,
+        apiKey,
+        baseUrl,
+        templateId: parsed.values["template-id"],
+        pushTemp: parsed.booleans.has("push-temp"),
+        format: parsed.values["format"] === "png" ? "png" : "svg",
+        outPath: parsed.values["out"],
+      });
+      console.log(
+        JSON.stringify(
+          {
+            name: res.compiled.name,
+            widthPx: res.compiled.widthPx,
+            heightPx: res.compiled.heightPx,
+            elementsCount: res.compiled.elements.length,
+            ...(res.outPath ? { outPath: res.outPath } : {}),
+            ...(res.preview ? { contentType: res.preview.contentType } : {}),
+          },
+          null,
+          2,
+        ),
+      );
+      return 0;
+    }
+
+    if (cmd === "template" && subcmd === "push") {
+      const inputPath = rest[0] ?? parsed.values["input"];
+      if (!inputPath) {
+        console.error("Missing template file path. Usage: credify template push <file>");
+        return 1;
+      }
+      if (!apiKey) {
+        console.error("Missing --api-key (or CREDIFY_API_KEY).");
+        return 1;
+      }
+      const res = await runTemplatePush({
+        inputPath,
+        apiKey,
+        baseUrl,
+        templateId: parsed.values["template-id"],
+      });
+      if (parsed.booleans.has("json")) {
+        console.log(JSON.stringify(res.template, null, 2));
+      } else {
+        console.log(`Template ${res.action}: ${res.template.id} (${res.template.name})`);
+      }
+      return 0;
+    }
+
+    if (cmd === "migrate") {
+      const source = parsed.values["source"] as MigrationSource | undefined;
+      if (!source || !["badgr", "certifier", "credly"].includes(source)) {
+        console.error("Missing or invalid --source <badgr|certifier|credly>.");
+        return 1;
+      }
+      const res = await runMigrateCommand({
+        source,
+        inputPath: parsed.values["input"],
+        badgeClassesPath: parsed.values["badge-classes"],
+        rosterPath: parsed.values["roster"],
+        templatesPath: parsed.values["templates"],
+        fromApi: parsed.booleans.has("from-api"),
+        certifierApiKey: parsed.values["certifier-api-key"],
+        certifierBaseUrl: parsed.values["certifier-base-url"],
+        apiKey,
+        baseUrl,
+        templateId: parsed.values["template-id"],
+        dryRun: parsed.booleans.has("dry-run"),
+        offlineOnly: parsed.booleans.has("offline-only"),
+        sendEmails: parsed.booleans.has("send-emails"),
+        batchSize: parsed.values["batch-size"] ? Number(parsed.values["batch-size"]) : undefined,
+        stateFile: parsed.values["state-file"],
+        redirectsOutDir: parsed.values["redirects-out"],
+        legacyBaseUrl: parsed.values["legacy-base-url"],
+      });
+      console.log(JSON.stringify(res, null, 2));
+      return 0;
+    }
+
+    console.error(`Unknown command "${cmd}".`);
+    printUsage();
+    return 1;
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    return 1;
+  }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  process.exit(runCli());
+if (typeof process.argv[1] === "string" && import.meta.url === `file://${process.argv[1]}`) {
+  void runCli().then((code) => {
+    process.exit(code);
+  });
 }

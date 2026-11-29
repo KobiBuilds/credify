@@ -65,6 +65,8 @@ describe("TemporalWorkerService", () => {
     markBatchProcessingV1: vi.fn(),
     loadBatchSliceV1: vi.fn(),
     signSingleBatchItemV1: vi.fn(),
+    loadBatchSliceV2: vi.fn(),
+    signSingleBatchItemV2: vi.fn(),
     recordBatchProgressV1: vi.fn(),
     finalizeBatchV1: vi.fn(),
   } as unknown as MainQueueActivities;

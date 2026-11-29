@@ -452,6 +452,7 @@ export {
 export {
   B2bCredentialsService,
   type StoredBatchItem,
+  type StoredBatchItemV2,
 } from "./domains/b2b/b2b-credentials.service.js";
 export { TemporalCredentialAssetLifecycleAdapter } from "./domains/b2b/temporal-credential-asset-lifecycle.adapter.js";
 export { CreateApiKeyDto } from "./dtos/b2b/create-api-key.dto.js";
@@ -534,7 +535,9 @@ export { UpdateOrgBrandingDto } from "./dtos/organizations/update-org-branding.d
 // F010 — Fuzzy CSV/XLSX Roster Preflight & Batch Studio
 export {
   ISSUE_BATCH_WORKFLOW_V2,
+  ISSUE_BATCH_WORKFLOW_V3,
   type IssueBatchWorkflowV2Input,
+  type IssueBatchWorkflowV3Input,
 } from "./temporal/temporal.contracts.js";
 export { RosterPreflightRepository } from "./database/repositories/roster-preflight.repository.js";
 export { escapeCsvCell, serializeCsvRows } from "./domains/rosters/csv-escape.util.js";

@@ -404,7 +404,13 @@ export interface components {
                 /** Format: uri */
                 achievementImageUrl?: string;
                 /** Format: date-time */
+                issuedAt?: string;
+                /** Format: date-time */
                 expiresAt?: string;
+                externalId?: string;
+                /** Format: date-time */
+                revokedAt?: string;
+                revocationReason?: string;
                 customFields?: {
                     [key: string]: string | number | boolean;
                 };
@@ -566,7 +572,13 @@ export interface components {
             /** Format: uri */
             achievementImageUrl?: string;
             /** Format: date-time */
+            issuedAt?: string;
+            /** Format: date-time */
             expiresAt?: string;
+            externalId?: string;
+            /** Format: date-time */
+            revokedAt?: string;
+            revocationReason?: string;
             customFields?: {
                 [key: string]: string | number | boolean;
             };
@@ -634,6 +646,7 @@ export interface components {
             templateId?: string | null;
             /** Format: uuid */
             batchId?: string | null;
+            externalId?: string | null;
             isTest?: boolean;
             sendRecipientEmail?: boolean;
             temporalWorkflowId?: string | null;
@@ -1014,6 +1027,9 @@ export interface operations {
                 limit?: number;
                 status?: "PENDING" | "PROCESSING" | "ACTIVE" | "REVOKED" | "EXPIRED" | "FAILED";
                 q?: string;
+                batchId?: string;
+                externalId?: string;
+                hasExternalId?: "true" | "false";
             };
             header?: {
                 /** @description Pinned Credify B2B API version (default: 2026-11-01). */

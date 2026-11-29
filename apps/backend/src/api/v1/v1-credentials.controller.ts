@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -49,6 +50,44 @@ function isTestIssuanceRequest(req: AuthenticatedRequest): boolean {
   return req.authKind === "jwt" && body?.["isTest"] === true;
 }
 
+function hasSingleExternalId(req: AuthenticatedRequest): boolean {
+  const body = req.body as Record<string, unknown> | undefined;
+  return typeof body?.["externalId"] === "string" && body["externalId"].trim().length > 0;
+}
+
+function hasAnyBatchExternalId(req: AuthenticatedRequest): boolean {
+  const body = req.body as { items?: unknown } | undefined;
+  if (!Array.isArray(body?.items)) {
+    return false;
+  }
+  return body.items.some(
+    (item) =>
+      typeof item === "object" &&
+      item !== null &&
+      typeof (item as Record<string, unknown>)["externalId"] === "string" &&
+      ((item as Record<string, unknown>)["externalId"] as string).trim().length > 0,
+  );
+}
+
+function assertCanImportPreRevoked(req: AuthenticatedRequest): void {
+  if (req.authKind === "api-key") {
+    const scopes = new Set<string>(req.apiKey?.scopes ?? []);
+    if (!scopes.has("credentials:revoke")) {
+      throw new ForbiddenException(
+        'API key lacks required scope "credentials:revoke" to import pre-revoked credentials.',
+      );
+    }
+    return;
+  }
+
+  const perms = new Set<string>(req.workspaceContext?.permissions ?? []);
+  if (!perms.has("workspace:credentials:revoke")) {
+    throw new ForbiddenException(
+      'Missing required workspace permission "workspace:credentials:revoke" to import pre-revoked credentials.',
+    );
+  }
+}
+
 @ApiTags("Credentials")
 @ApiBearerAuth()
 @ApiHeader({
@@ -83,14 +122,14 @@ export class V1CredentialsController {
   }
 
   @Post()
-  @HttpCode(HttpStatus.CREATED)
   @UseGuards(CombinedAuthGuard, ScopesGuard, IdempotencyGuard, PlanGateGuard)
   @UseInterceptors(IdempotencyInterceptor)
   @RequireScopes("credentials:write")
   @RequiresPlanLimit(
     "credentials",
     () => 1,
-    (req) => req.query?.["dry_run"] === "true" || isTestIssuanceRequest(req),
+    (req) =>
+      req.query?.["dry_run"] === "true" || isTestIssuanceRequest(req) || hasSingleExternalId(req),
   )
   @ApiOperation({
     summary: "Issue a signed OBv3 credential (or preflight with ?dry_run=true)",
@@ -109,12 +148,31 @@ export class V1CredentialsController {
     @Req() req: AuthenticatedRequest,
     @Res({ passthrough: true }) res: Response,
   ): Promise<IssuedCredentialDto | DryRunCredentialResponseDto> {
+    if (dto.revokedAt !== undefined || dto.revocationReason !== undefined) {
+      assertCanImportPreRevoked(req);
+    }
+
     if (dryRun === "true") {
       res.status(HttpStatus.OK);
+      (res.locals as { credifyStatusCode?: number }).credifyStatusCode = HttpStatus.OK;
       return this.b2bCredentialsService.dryRunCredential(orgId, workspaceId, dto, req.apiKeyMode);
     }
 
-    return this.b2bCredentialsService.issueCredentialV1(orgId, workspaceId, dto, req.apiKeyMode);
+    const result = await this.b2bCredentialsService.issueCredentialV1WithMeta(
+      orgId,
+      workspaceId,
+      dto,
+      req.apiKeyMode,
+    );
+    if (result.deduplicated) {
+      res.setHeader("X-Credify-External-Deduplicated", "true");
+      res.status(HttpStatus.OK);
+      (res.locals as { credifyStatusCode?: number }).credifyStatusCode = HttpStatus.OK;
+    } else {
+      res.status(HttpStatus.CREATED);
+      (res.locals as { credifyStatusCode?: number }).credifyStatusCode = HttpStatus.CREATED;
+    }
+    return result.credential;
   }
 
   @Post("batch")
@@ -128,7 +186,7 @@ export class V1CredentialsController {
       const body = req.body as { items?: unknown } | undefined;
       return Array.isArray(body?.items) && body.items.length >= 1 ? body.items.length : 1;
     },
-    (req) => isTestIssuanceRequest(req),
+    (req) => isTestIssuanceRequest(req) || hasAnyBatchExternalId(req),
   )
   @ApiOperation({
     summary: "Enqueue an asynchronous batch of 1–500 credentials with upfront atomic quota check",
@@ -149,6 +207,13 @@ export class V1CredentialsController {
       throw new BadRequestException(
         "?dry_run=true is not supported on batch issuance; use POST /api/v1/credentials?dry_run=true.",
       );
+    }
+
+    if (
+      Array.isArray(dto.items) &&
+      dto.items.some((item) => item.revokedAt !== undefined || item.revocationReason !== undefined)
+    ) {
+      assertCanImportPreRevoked(req);
     }
 
     return this.b2bCredentialsService.issueBatchV1(
