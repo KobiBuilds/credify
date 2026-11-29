@@ -39,13 +39,15 @@ export const ISSUED_CREDENTIAL_ISSUER_SELECT = {
   isTest: true,
   sendRecipientEmail: true,
   temporalWorkflowId: true,
+  firstViewedAt: true,
+  claimedAt: true,
   createdAt: true,
   updatedAt: true,
 } as const;
 
 /**
  * Unauthenticated public verification projection.
- * Strictly omits `recipientEmail` and `identitySalt`.
+ * Strictly omits `recipientEmail`, `identitySalt`, `firstViewedAt`, and `claimedAt`.
  */
 export const ISSUED_CREDENTIAL_PUBLIC_SELECT = {
   id: true,
@@ -86,6 +88,100 @@ const ISSUED_CREDENTIAL_INTERNAL_SIGN_SELECT = {
   identitySalt: true,
 } as const;
 
+const ISSUED_CREDENTIAL_CLAIM_EMAIL_SELECT = {
+  id: true,
+  organizationId: true,
+  workspaceId: true,
+  recipientName: true,
+  recipientEmail: true,
+  achievementName: true,
+  identitySalt: true,
+  isTest: true,
+  sendRecipientEmail: true,
+} as const;
+
+const ISSUED_CREDENTIAL_ANALYTICS_INTERNAL_SELECT = {
+  id: true,
+  organizationId: true,
+  workspaceId: true,
+  templateId: true,
+  identitySalt: true,
+  status: true,
+  isTest: true,
+  deletedAt: true,
+  firstViewedAt: true,
+  claimedAt: true,
+} as const;
+
+export const ISSUED_CREDENTIAL_LEARNER_SELECT = {
+  id: true,
+  organizationId: true,
+  workspaceId: true,
+  recipientName: true,
+  recipientEmail: true,
+  achievementName: true,
+  achievementDescription: true,
+  status: true,
+  revision: true,
+  issuedAt: true,
+  expiresAt: true,
+  pngKey: true,
+  isTest: true,
+  organization: {
+    select: {
+      id: true,
+      name: true,
+      logoUrl: true,
+    },
+  },
+} as const;
+
+export interface IssuedCredentialClaimEmailRecord {
+  id: string;
+  organizationId: string;
+  workspaceId: string;
+  recipientName: string;
+  recipientEmail: string;
+  achievementName: string;
+  identitySalt: string;
+  isTest: boolean;
+  sendRecipientEmail: boolean;
+}
+
+export interface IssuedCredentialAnalyticsInternalRecord {
+  id: string;
+  organizationId: string;
+  workspaceId: string;
+  templateId: string | null;
+  identitySalt: string;
+  status: CredentialStatus;
+  isTest: boolean;
+  deletedAt: Date | null;
+  firstViewedAt: Date | null;
+  claimedAt: Date | null;
+}
+
+export interface IssuedCredentialLearnerRecord {
+  id: string;
+  organizationId: string;
+  workspaceId: string;
+  recipientName: string;
+  recipientEmail: string;
+  achievementName: string;
+  achievementDescription: string;
+  status: CredentialStatus;
+  revision: number;
+  issuedAt: Date;
+  expiresAt: Date | null;
+  pngKey: string | null;
+  isTest: boolean;
+  organization: {
+    id: string;
+    name: string;
+    logoUrl: string | null;
+  };
+}
+
 export interface IssuedCredentialIssuerRecord {
   id: string;
   organizationId: string;
@@ -119,6 +215,8 @@ export interface IssuedCredentialIssuerRecord {
   isTest: boolean;
   sendRecipientEmail: boolean;
   temporalWorkflowId: string | null;
+  firstViewedAt: Date | null;
+  claimedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -339,6 +437,7 @@ export class IssuedCredentialRepository {
       signedPayloadJson: Prisma.InputJsonValue;
       proofSummaryJson: Prisma.InputJsonValue;
       expiresAt: Date | null;
+      claimedAt?: Date | null;
     },
     db: DbClient = this.prisma,
   ): Promise<IssuedCredentialIssuerRecord> {
@@ -396,6 +495,153 @@ export class IssuedCredentialRepository {
       where: { id },
       data: { temporalWorkflowId },
       select: ISSUED_CREDENTIAL_ISSUER_SELECT,
+    });
+  }
+
+  async findInternalForClaimEmail(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+    db: DbClient = this.prisma,
+  ): Promise<IssuedCredentialClaimEmailRecord | null> {
+    return db.issuedCredential.findFirst({
+      where: {
+        id: credentialId,
+        organizationId,
+        workspaceId,
+        deletedAt: null,
+      },
+      select: ISSUED_CREDENTIAL_CLAIM_EMAIL_SELECT,
+    });
+  }
+
+  async findInternalForAnalytics(
+    credentialId: string,
+    db: DbClient = this.prisma,
+  ): Promise<IssuedCredentialAnalyticsInternalRecord | null> {
+    return db.issuedCredential.findFirst({
+      where: { id: credentialId },
+      select: ISSUED_CREDENTIAL_ANALYTICS_INTERNAL_SELECT,
+    });
+  }
+
+  async markFirstViewedIfUnset(
+    credentialId: string,
+    now: Date,
+    db: DbClient = this.prisma,
+  ): Promise<number> {
+    const res = await db.issuedCredential.updateMany({
+      where: { id: credentialId, firstViewedAt: null, deletedAt: null },
+      data: { firstViewedAt: now },
+    });
+    return res.count;
+  }
+
+  async markClaimedIfUnset(
+    credentialId: string,
+    now: Date,
+    db: DbClient = this.prisma,
+  ): Promise<number> {
+    const res = await db.issuedCredential.updateMany({
+      where: { id: credentialId, claimedAt: null, deletedAt: null },
+      data: { claimedAt: now },
+    });
+    return res.count;
+  }
+
+  async countCohortInWorkspace(input: {
+    organizationId: string;
+    workspaceId: string;
+    templateId?: string | null;
+    fromUtc: Date;
+    toUtc: Date;
+  }): Promise<{ totalIssued: number; totalClaimed: number }> {
+    const baseWhere: Prisma.IssuedCredentialWhereInput = {
+      organizationId: input.organizationId,
+      workspaceId: input.workspaceId,
+      deletedAt: null,
+      isTest: false,
+      issuedAt: {
+        gte: input.fromUtc,
+        lte: input.toUtc,
+      },
+      ...(input.templateId ? { templateId: input.templateId } : {}),
+    };
+
+    const [totalIssued, totalClaimed] = await Promise.all([
+      this.prisma.issuedCredential.count({ where: baseWhere }),
+      this.prisma.issuedCredential.count({
+        where: {
+          ...baseWhere,
+          claimedAt: { not: null },
+        },
+      }),
+    ]);
+
+    return { totalIssued, totalClaimed };
+  }
+
+  async hasNonTestForRecipientEmail(
+    normalizedEmail: string,
+    db: DbClient = this.prisma,
+  ): Promise<boolean> {
+    const row = await db.issuedCredential.findFirst({
+      where: {
+        recipientEmail: normalizedEmail,
+        deletedAt: null,
+        isTest: false,
+      },
+      select: { id: true },
+    });
+    return Boolean(row);
+  }
+
+  async findLatestRecipientNameForEmail(
+    normalizedEmail: string,
+    db: DbClient = this.prisma,
+  ): Promise<string | null> {
+    const row = await db.issuedCredential.findFirst({
+      where: {
+        recipientEmail: normalizedEmail,
+        deletedAt: null,
+        isTest: false,
+      },
+      orderBy: { issuedAt: "desc" },
+      select: { recipientName: true },
+    });
+    return row?.recipientName ?? null;
+  }
+
+  async listNonTestForRecipientEmail(
+    normalizedEmail: string,
+    db: DbClient = this.prisma,
+  ): Promise<IssuedCredentialLearnerRecord[]> {
+    return db.issuedCredential.findMany({
+      where: {
+        recipientEmail: normalizedEmail,
+        deletedAt: null,
+        isTest: false,
+        organization: { deletedAt: null },
+      },
+      orderBy: { issuedAt: "desc" },
+      select: ISSUED_CREDENTIAL_LEARNER_SELECT,
+    });
+  }
+
+  async findNonTestByIdForRecipientEmail(
+    credentialId: string,
+    normalizedEmail: string,
+    db: DbClient = this.prisma,
+  ): Promise<IssuedCredentialLearnerRecord | null> {
+    return db.issuedCredential.findFirst({
+      where: {
+        id: credentialId,
+        recipientEmail: normalizedEmail,
+        deletedAt: null,
+        isTest: false,
+        organization: { deletedAt: null },
+      },
+      select: ISSUED_CREDENTIAL_LEARNER_SELECT,
     });
   }
 }

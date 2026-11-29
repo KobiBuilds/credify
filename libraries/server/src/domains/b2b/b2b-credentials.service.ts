@@ -44,6 +44,7 @@ import { BillingService } from "../billing/billing.service.js";
 import { CredentialsService } from "../credentials/credentials.service.js";
 import { DidService } from "../keys/did.service.js";
 import { PortalUrlService } from "../portal/portal-url.service.js";
+import { generateCredentialClaimToken } from "../analytics/claim-token.util.js";
 
 export interface StoredBatchItem {
   index: number;
@@ -782,7 +783,7 @@ export class B2bCredentialsService {
   }): Promise<{ sent: boolean; messageId?: string }> {
     const [org, credential] = await Promise.all([
       this.organizationRepository.findPortalProfileById(input.organizationId),
-      this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+      this.issuedCredentialRepository.findInternalForClaimEmail(
         input.organizationId,
         input.workspaceId,
         input.credentialId,
@@ -797,9 +798,11 @@ export class B2bCredentialsService {
       return { sent: false };
     }
 
-    const portalUrl = this.portalUrlService
+    const basePortalUrl = this.portalUrlService
       ? await this.portalUrlService.buildCredentialPortalUrl(input.organizationId, credential.id)
       : `${this.didService.getConfiguredBaseOrigin()}/c/${encodeURIComponent(credential.id)}`;
+    const claimToken = generateCredentialClaimToken(credential.id, credential.identitySalt);
+    const portalUrl = `${basePortalUrl}?claim=${encodeURIComponent(claimToken)}`;
 
     const escapeHtml = (value: string): string =>
       value

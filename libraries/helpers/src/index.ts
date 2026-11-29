@@ -108,3 +108,24 @@ export {
   type WalletProviderId,
   type WalletShareActionDto,
 } from "./contracts/portal.contracts.js";
+
+export {
+  RESERVED_LEARNER_USERNAMES,
+  type AnalyticsClientDownloadFormat,
+  type AnalyticsDailyPointDto,
+  type AnalyticsDownloadFormat,
+  type AnalyticsDownloadsByFormatDto,
+  type AnalyticsEventType,
+  type AnalyticsShareChannel,
+  type AnalyticsSharesByChannelDto,
+  type AnalyticsSummaryKpisDto,
+  type AnalyticsTopCredentialDto,
+  type CredentialAnalyticsDetailDto,
+  type LearnerBackpackCredentialDto,
+  type LearnerBackpackResponseDto,
+  type LearnerProfileSelfDto,
+  type PublicLearnerCredentialCardDto,
+  type PublicLearnerProfileDto,
+  type RecordAnalyticsEventResponseDto,
+  type WorkspaceAnalyticsOverviewDto,
+} from "./contracts/analytics-backpack.contracts.js";

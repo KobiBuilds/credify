@@ -29,6 +29,9 @@ const SENSITIVE_PRISMA_MODELS = new Set([
   "apiKey",
   "webhookEndpoint",
   "smtpConfig",
+  "learnerProfile",
+  "learnerMagicLinkToken",
+  "learnerCredentialVisibility",
 ]);
 
 const RETURNING_PRISMA_METHODS = new Set([

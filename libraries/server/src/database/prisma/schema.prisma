@@ -168,6 +168,7 @@ model Organization {
   customDomains        CustomDomain[]
   smtpConfig           SmtpConfig?
   rosterPreflights     RosterPreflight[]
+  analyticsDaily       CredentialAnalyticsDaily[]
 
   @@index([deletedAt])
   @@map("organizations")
@@ -230,6 +231,7 @@ model Workspace {
   webhookDeliveries  WebhookDelivery[]
   idempotencyRecords IdempotencyRecord[]
   rosterPreflights   RosterPreflight[]
+  analyticsDaily     CredentialAnalyticsDaily[]
 
   @@unique([organizationId, slug])
   @@index([organizationId, deletedAt])
@@ -398,16 +400,20 @@ model IssuedCredential {
   isTest                       Boolean            @default(false) @map("is_test")
   sendRecipientEmail           Boolean            @default(true) @map("send_recipient_email")
   temporalWorkflowId           String?            @map("temporal_workflow_id")
+  firstViewedAt                DateTime?          @map("first_viewed_at")
+  claimedAt                    DateTime?          @map("claimed_at")
   deletedAt                    DateTime?          @map("deleted_at")
   createdAt                    DateTime           @default(now()) @map("created_at")
   updatedAt                    DateTime           @updatedAt @map("updated_at")
 
-  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  workspace    Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  signingKey   OrganizationKey?    @relation(fields: [signingKeyId], references: [id], onDelete: SetNull)
-  statusList   StatusList          @relation(fields: [statusListId], references: [id], onDelete: Restrict)
-  template     CredentialTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
-  batch        IssuanceBatch?      @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  organization        Organization                  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace           Workspace                     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  signingKey          OrganizationKey?              @relation(fields: [signingKeyId], references: [id], onDelete: SetNull)
+  statusList          StatusList                    @relation(fields: [statusListId], references: [id], onDelete: Restrict)
+  template            CredentialTemplate?           @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  batch               IssuanceBatch?                @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  analyticsDaily      CredentialAnalyticsDaily[]
+  learnerVisibilities LearnerCredentialVisibility[]
 
   @@unique([statusListId, statusListIndex])
   @@index([organizationId, workspaceId, deletedAt, createdAt])
@@ -448,11 +454,12 @@ model CredentialTemplate {
   createdAt                     DateTime       @default(now()) @map("created_at")
   updatedAt                     DateTime       @updatedAt @map("updated_at")
 
-  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  workspace         Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  organization      Organization               @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace         Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   issuanceBatches   IssuanceBatch[]
   issuedCredentials IssuedCredential[]
   rosterPreflights  RosterPreflight[]
+  analyticsDaily    CredentialAnalyticsDaily[]
 
   @@index([organizationId, workspaceId, deletedAt, createdAt])
   @@map("credential_templates")
@@ -732,6 +739,92 @@ model RosterPreflight {
   @@index([organizationId, workspaceId, createdAt])
   @@index([expiresAt, status])
   @@map("roster_preflights")
+}
+
+model CredentialAnalyticsDaily {
+  id                   String   @id @default(uuid())
+  organizationId       String   @map("organization_id")
+  workspaceId          String   @map("workspace_id")
+  templateId           String?  @map("template_id")
+  credentialId         String   @map("credential_id")
+  date                 DateTime @db.Date
+  viewsCount           Int      @default(0) @map("views_count")
+  uniqueViewsCount     Int      @default(0) @map("unique_views_count")
+  claimsCount          Int      @default(0) @map("claims_count")
+  downloadsPdfCount    Int      @default(0) @map("downloads_pdf_count")
+  downloadsPngCount    Int      @default(0) @map("downloads_png_count")
+  downloadsSvgCount    Int      @default(0) @map("downloads_svg_count")
+  downloadsJsonLdCount Int      @default(0) @map("downloads_jsonld_count")
+  sharesLinkedinCount  Int      @default(0) @map("shares_linkedin_count")
+  sharesCopyLinkCount  Int      @default(0) @map("shares_copy_link_count")
+  sharesOtherCount     Int      @default(0) @map("shares_other_count")
+  verifiesCount        Int      @default(0) @map("verifies_count")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace    Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  template     CredentialTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  credential   IssuedCredential    @relation(fields: [credentialId], references: [id], onDelete: Cascade)
+
+  @@unique([credentialId, date])
+  @@index([organizationId, workspaceId, date])
+  @@index([workspaceId, templateId, date])
+  @@map("credential_analytics_daily")
+}
+
+model LearnerProfile {
+  id              String    @id @default(uuid())
+  email           String
+  username        String?
+  displayName     String    @map("display_name")
+  headline        String?
+  bio             String?
+  avatarUrl       String?   @map("avatar_url")
+  linkedinUrl     String?   @map("linkedin_url")
+  websiteUrl      String?   @map("website_url")
+  isPublic        Boolean   @default(true) @map("is_public")
+  emailVerifiedAt DateTime  @map("email_verified_at")
+  deletedAt       DateTime? @map("deleted_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  credentialVisibilities LearnerCredentialVisibility[]
+
+  @@index([username, isPublic, deletedAt])
+  @@index([email, deletedAt])
+  @@map("learner_profiles")
+}
+
+model LearnerMagicLinkToken {
+  id                  String    @id @default(uuid())
+  email               String
+  tokenHash           String    @unique @map("token_hash")
+  contextCredentialId String?   @map("context_credential_id")
+  expiresAt           DateTime  @map("expires_at")
+  usedAt              DateTime? @map("used_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+
+  @@index([email, createdAt])
+  @@index([expiresAt])
+  @@map("learner_magic_link_tokens")
+}
+
+model LearnerCredentialVisibility {
+  id               String   @id @default(uuid())
+  learnerProfileId String   @map("learner_profile_id")
+  credentialId     String   @map("credential_id")
+  isVisible        Boolean  @default(false) @map("is_visible")
+  sortOrder        Int      @default(0) @map("sort_order")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  learnerProfile LearnerProfile   @relation(fields: [learnerProfileId], references: [id], onDelete: Cascade)
+  credential     IssuedCredential @relation(fields: [credentialId], references: [id], onDelete: Cascade)
+
+  @@unique([learnerProfileId, credentialId])
+  @@index([learnerProfileId, isVisible, sortOrder])
+  @@map("learner_credential_visibilities")
 }
 
 

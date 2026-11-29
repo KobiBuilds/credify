@@ -58,6 +58,7 @@ export class ConfigurationChecker {
     this.checkProviderRequirements();
     this.checkTemporal();
     this.checkBilling();
+    this.checkTrustProxy();
 
     return this.getIssues();
   }
@@ -802,6 +803,50 @@ export class ConfigurationChecker {
     const num = Number(raw);
     if (!Number.isInteger(num) || num < min || num > max) {
       this.addIssue(key, "error", `${key} must be an integer between ${min} and ${max}.`);
+    }
+  }
+
+  private checkTrustProxy(): void {
+    const raw = this.get("TRUST_PROXY");
+    if (!raw) {
+      return;
+    }
+
+    const lower = raw.toLowerCase();
+    if (lower === "true" || lower === "false") {
+      return;
+    }
+
+    if (/^\d+$/.test(raw)) {
+      const hops = Number(raw);
+      if (hops >= 0 && hops <= 10) {
+        return;
+      }
+      this.addIssue(
+        "TRUST_PROXY",
+        "error",
+        'TRUST_PROXY hop count must be an integer between 0 and 10 (or "true", "false", "loopback").',
+      );
+      return;
+    }
+
+    const allowedKeywords = new Set(["loopback", "linklocal", "uniquelocal"]);
+    const parts = raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const valid =
+      parts.length > 0 &&
+      parts.every(
+        (part) =>
+          allowedKeywords.has(part.toLowerCase()) || /^[0-9a-fA-F:.]+(?:\/\d{1,3})?$/.test(part),
+      );
+    if (!valid) {
+      this.addIssue(
+        "TRUST_PROXY",
+        "error",
+        'TRUST_PROXY must be "true", "false", a hop count (0..10), or a comma-separated list of Express trust-proxy subnets/IPs.',
+      );
     }
   }
 }

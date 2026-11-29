@@ -72,7 +72,8 @@
         "CLOUDFLARE_SAAS_FALLBACK_ORIGIN",
         "ALLOW_PRIVATE_SMTP_TARGETS",
         "AWS_SES_REGION",
-        "AWS_REGION"
+        "AWS_REGION",
+        "TRUST_PROXY"
       ]
     },
     "dev": {

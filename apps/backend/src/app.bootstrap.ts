@@ -33,7 +33,27 @@ function captureRawBody(req: Request, _res: Response, buf: Buffer): void {
   }
 }
 
+function parseTrustProxySetting(raw: string | undefined): boolean | number | string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower === "true") return true;
+  if (lower === "false") return false;
+  if (/^\d+$/.test(trimmed)) return Number(trimmed);
+  return trimmed;
+}
+
 export function configureBackendApp(app: INestApplication): void {
+  const trustProxy = parseTrustProxySetting(process.env.TRUST_PROXY);
+  if (trustProxy !== null) {
+    const expressInstance = app.getHttpAdapter().getInstance() as express.Express;
+    if (typeof expressInstance?.set === "function") {
+      expressInstance.set("trust proxy", trustProxy);
+    }
+  }
+
   // Route-scoped 10 MB JSON parser for roster preflight ahead of default 100 KB JSON parser,
   // preserving req.rawBody for Stripe webhook signature verification (F010 §4.4).
   app.use("/api/v1/rosters/preflight", express.json({ limit: "10mb", verify: captureRawBody }));

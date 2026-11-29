@@ -95,6 +95,13 @@ import { LinkedInDeepLinkProvider } from "./providers/wallets/linkedin-deeplink.
 import { WalletProviderManager } from "./providers/wallets/wallet-provider.manager.js";
 import { PortalUrlService } from "./domains/portal/portal-url.service.js";
 import { PublicPortalService } from "./domains/portal/public-portal.service.js";
+import { AnalyticsRepository } from "./database/repositories/analytics.repository.js";
+import { LearnerProfileRepository } from "./database/repositories/learner-profile.repository.js";
+import { LearnerMagicLinkRepository } from "./database/repositories/learner-magic-link.repository.js";
+import { LearnerVisibilityRepository } from "./database/repositories/learner-visibility.repository.js";
+import { AnalyticsService } from "./domains/analytics/analytics.service.js";
+import { LearnerJwtService } from "./domains/backpack/learner-jwt.service.js";
+import { LearnerBackpackService } from "./domains/backpack/learner-backpack.service.js";
 import { TemporalClientModule } from "./temporal/temporal-client.module.js";
 
 const REPOSITORIES = [
@@ -121,6 +128,10 @@ const REPOSITORIES = [
   CustomDomainRepository,
   OrgEmailConfigRepository,
   RosterPreflightRepository,
+  AnalyticsRepository,
+  LearnerProfileRepository,
+  LearnerMagicLinkRepository,
+  LearnerVisibilityRepository,
 ];
 
 const PROVIDERS = [
@@ -186,6 +197,7 @@ const PROVIDERS = [
 const SERVICES = [
   RolesService,
   JwtTokenService,
+  LearnerJwtService,
   RateLimiterService,
   BillingService,
   DomainsResolverAdapter,
@@ -218,6 +230,8 @@ const SERVICES = [
   CredentialsService,
   VerifierService,
   PublicPortalService,
+  AnalyticsService,
+  LearnerBackpackService,
   CredentialArtifactService,
   TemplatesService,
   B2bCredentialsService,

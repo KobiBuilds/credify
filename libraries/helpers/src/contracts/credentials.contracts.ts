@@ -83,6 +83,8 @@ export interface IssuedCredentialDto {
   isTest?: boolean;
   sendRecipientEmail?: boolean;
   temporalWorkflowId?: string | null;
+  firstViewedAt?: string | null;
+  claimedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

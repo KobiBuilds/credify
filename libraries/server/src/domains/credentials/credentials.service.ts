@@ -22,6 +22,7 @@ import {
   type IssuedCredentialIssuerRecord,
   type IssuedCredentialPublicRecord,
 } from "../../database/repositories/issued-credential.repository.js";
+import { LearnerVisibilityRepository } from "../../database/repositories/learner-visibility.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
 import type { CreateCredentialDto } from "../../dtos/credentials/create-credential.dto.js";
@@ -68,6 +69,8 @@ export class CredentialsService {
     private readonly credentialAssetLifecycle?: CredentialAssetLifecyclePort,
     @Optional()
     private readonly portalUrlService?: PortalUrlService,
+    @Optional()
+    private readonly learnerVisibilityRepository?: LearnerVisibilityRepository,
   ) {}
 
   buildPublicCredentialUrl(credentialId: string): string {
@@ -132,6 +135,8 @@ export class CredentialsService {
       isTest: row.isTest,
       sendRecipientEmail: row.sendRecipientEmail,
       temporalWorkflowId: row.temporalWorkflowId,
+      firstViewedAt: row.firstViewedAt ? row.firstViewedAt.toISOString() : null,
+      claimedAt: row.claimedAt ? row.claimedAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
@@ -464,6 +469,11 @@ export class CredentialsService {
         signingKey,
       });
 
+      const emailChanged = nextRecipientEmail !== existing.recipientEmail;
+      if (emailChanged && this.learnerVisibilityRepository) {
+        await this.learnerVisibilityRepository.deleteAllForCredential(existing.id, tx);
+      }
+
       return this.issuedCredentialRepository.updatePatched(
         existing.id,
         {
@@ -485,6 +495,7 @@ export class CredentialsService {
           signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
           proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
           expiresAt: nextExpiresAt,
+          ...(emailChanged ? { claimedAt: null } : {}),
         },
         tx,
       );

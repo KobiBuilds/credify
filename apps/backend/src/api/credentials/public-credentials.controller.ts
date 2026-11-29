@@ -1,6 +1,7 @@
-import { Controller, Get, Headers, Param, Query, Res, UseGuards } from "@nestjs/common";
+import { Controller, Get, Headers, Logger, Param, Query, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
 import {
+  AnalyticsService,
   CredentialArtifactService,
   CredentialsService,
   PublicPortalService,
@@ -11,10 +12,13 @@ import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js
 
 @Controller("public/credentials")
 export class PublicCredentialsController {
+  private readonly logger = new Logger(PublicCredentialsController.name);
+
   constructor(
     private readonly credentialsService: CredentialsService,
     private readonly credentialArtifactService: CredentialArtifactService,
     private readonly publicPortalService: PublicPortalService,
+    private readonly analyticsService: AnalyticsService,
   ) {}
 
   @Get(":id/preview")
@@ -76,6 +80,8 @@ export class PublicCredentialsController {
   }
 
   @Get(":id/download")
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "portal:download", limit: 120, windowSeconds: 60 })
   async downloadPublicCredential(
     @Param("id") id: string,
     @Query("format") format: string | undefined,
@@ -93,6 +99,16 @@ export class PublicCredentialsController {
       resolvedFormat,
       effectiveHost,
     );
+
+    try {
+      await this.analyticsService.recordDownload(artifact.credentialId, resolvedFormat);
+    } catch (err) {
+      this.logger.warn(
+        `Failed to record download analytics for credential ${artifact.credentialId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
 
     res
       .status(200)

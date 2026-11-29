@@ -1,6 +1,6 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ToastProvider,
   VariableContextComponent,
@@ -106,9 +106,21 @@ function makePortalFixture(
   };
 }
 
-describe("F011 RecipientPortalClient", () => {
+describe("F011/F012 RecipientPortalClient", () => {
   let container: HTMLDivElement | null = null;
   let root: Root | null = null;
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    globalThis.fetch = vi.fn().mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ accepted: true }), {
+          status: 202,
+          headers: { "content-type": "application/json" },
+        }),
+    ) as unknown as typeof fetch;
+    window.history.replaceState(null, "", "/c/cred-1");
+  });
 
   afterEach(async () => {
     if (root) {
@@ -119,6 +131,8 @@ describe("F011 RecipientPortalClient", () => {
     }
     container?.remove();
     container = null;
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
   });
 
   async function mountPortal(ui: ReactNode): Promise<HTMLDivElement> {
@@ -154,6 +168,8 @@ describe("F011 RecipientPortalClient", () => {
 
     expect(el.textContent).toContain("Ada Lovelace");
     expect(el.textContent).toContain("Distributed Systems");
+    // Hidden on custom domain when hideCredifyBranding is true (F012 §4.6)
+    expect(el.textContent).not.toContain("Save to Backpack");
 
     const linkedInLink = Array.from(el.querySelectorAll("a")).find((a) =>
       a.textContent?.includes("Add to LinkedIn Profile"),
@@ -173,6 +189,36 @@ describe("F011 RecipientPortalClient", () => {
     });
     expect(document.body.textContent).toContain("Ed25519 Signature");
     expect(document.body.textContent).toContain("Bitstring Status List");
+  });
+
+  it("strips ?claim=<token> from URL bar, fires CLAIM beacon, and shows Save to Backpack on platform host (F012 AC-2)", async () => {
+    window.history.replaceState(null, "", "/c/cred-1?claim=valid_claim_token_123&utm=test");
+    const el = await mountPortal(
+      <RecipientPortalClient portal={makePortalFixture({ isCustomDomain: false })} />,
+    );
+
+    expect(window.location.search).toBe("?utm=test");
+    expect(el.textContent).toContain("Credential claimed");
+
+    const backpackLink = Array.from(el.querySelectorAll("a")).find((a) =>
+      a.textContent?.includes("Save to Backpack"),
+    );
+    expect(backpackLink?.getAttribute("href")).toBe(
+      "https://app.credify.io/backpack?credentialId=cred-1",
+    );
+
+    const fetchCalls = vi.mocked(globalThis.fetch).mock.calls;
+    const payloads = fetchCalls.map((call) => JSON.parse(String(call[1]?.body ?? "{}")));
+    expect(payloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ credentialId: "cred-1", eventType: "VIEW" }),
+        expect.objectContaining({
+          credentialId: "cred-1",
+          eventType: "CLAIM",
+          claimToken: "valid_claim_token_123",
+        }),
+      ]),
+    );
   });
 
   it("renders REVOKED red alert, disables PDF/PNG/SVG & LinkedIn while keeping Raw OBv3 JSON-LD accessible (AC-6)", async () => {

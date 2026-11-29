@@ -1,9 +1,14 @@
 import type { Response } from "express";
-import { ACCESS_TOKEN_TTL_SECONDS, REFRESH_TOKEN_TTL_MS } from "@credify/server";
+import {
+  ACCESS_TOKEN_TTL_SECONDS,
+  LEARNER_TOKEN_TTL_SECONDS,
+  REFRESH_TOKEN_TTL_MS,
+} from "@credify/server";
 
 export const ACCESS_TOKEN_COOKIE = "access_token";
 export const REFRESH_TOKEN_COOKIE = "refresh_token";
 export const OAUTH_TX_COOKIE = "oauth_tx";
+export const LEARNER_SESSION_COOKIE = "credify_learner_session";
 
 const OAUTH_TX_TTL_MS = 10 * 60 * 1000;
 
@@ -70,5 +75,24 @@ export function clearOAuthTxCookie(res: Response): void {
     sameSite: "lax",
     secure: isSecureCookieEnvironment(),
     path: "/api/auth",
+  });
+}
+
+export function setLearnerSessionCookie(res: Response, token: string): void {
+  res.cookie(LEARNER_SESSION_COOKIE, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: isSecureCookieEnvironment(),
+    path: "/",
+    maxAge: LEARNER_TOKEN_TTL_SECONDS * 1000,
+  });
+}
+
+export function clearLearnerSessionCookie(res: Response): void {
+  res.clearCookie(LEARNER_SESSION_COOKIE, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: isSecureCookieEnvironment(),
+    path: "/",
   });
 }

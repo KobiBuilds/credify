@@ -1,0 +1,175 @@
+import { Injectable } from "@nestjs/common";
+import type { CredentialStatus, Prisma } from "../generated/prisma/client.js";
+import { PrismaService } from "../prisma.service.js";
+
+type DbClient = PrismaService | Prisma.TransactionClient;
+
+const LEARNER_VISIBILITY_SELECT = {
+  id: true,
+  learnerProfileId: true,
+  credentialId: true,
+  isVisible: true,
+  sortOrder: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+export interface LearnerVisibilityRecord {
+  id: string;
+  learnerProfileId: string;
+  credentialId: string;
+  isVisible: boolean;
+  sortOrder: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface PublicVisibleCredentialRow {
+  sortOrder: number;
+  credential: {
+    id: string;
+    organizationId: string;
+    achievementName: string;
+    achievementDescription: string;
+    status: CredentialStatus;
+    revision: number;
+    issuedAt: Date;
+    expiresAt: Date | null;
+    pngKey: string | null;
+    organization: {
+      id: string;
+      name: string;
+      logoUrl: string | null;
+    };
+  };
+}
+
+@Injectable()
+export class LearnerVisibilityRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async listByLearnerProfileId(
+    learnerProfileId: string,
+    db: DbClient = this.prisma,
+  ): Promise<LearnerVisibilityRecord[]> {
+    return db.learnerCredentialVisibility.findMany({
+      where: { learnerProfileId },
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+      select: LEARNER_VISIBILITY_SELECT,
+    });
+  }
+
+  async upsertVisibility(
+    input: {
+      learnerProfileId: string;
+      credentialId: string;
+      isVisible: boolean;
+      sortOrder?: number;
+    },
+    db: DbClient = this.prisma,
+  ): Promise<LearnerVisibilityRecord> {
+    return db.learnerCredentialVisibility.upsert({
+      where: {
+        learnerProfileId_credentialId: {
+          learnerProfileId: input.learnerProfileId,
+          credentialId: input.credentialId,
+        },
+      },
+      create: {
+        learnerProfileId: input.learnerProfileId,
+        credentialId: input.credentialId,
+        isVisible: input.isVisible,
+        sortOrder: input.sortOrder ?? 0,
+      },
+      update: {
+        isVisible: input.isVisible,
+        ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
+      },
+      select: LEARNER_VISIBILITY_SELECT,
+    });
+  }
+
+  async ensureVisibilityRow(
+    learnerProfileId: string,
+    credentialId: string,
+    db: DbClient = this.prisma,
+  ): Promise<void> {
+    await db.learnerCredentialVisibility.upsert({
+      where: {
+        learnerProfileId_credentialId: {
+          learnerProfileId,
+          credentialId,
+        },
+      },
+      create: {
+        learnerProfileId,
+        credentialId,
+        isVisible: false,
+        sortOrder: 0,
+      },
+      update: {},
+      select: { id: true },
+    });
+  }
+
+  async deleteAllForProfile(learnerProfileId: string, db: DbClient = this.prisma): Promise<void> {
+    await db.learnerCredentialVisibility.deleteMany({
+      where: { learnerProfileId },
+    });
+  }
+
+  async deleteAllForCredential(credentialId: string, db: DbClient = this.prisma): Promise<void> {
+    await db.learnerCredentialVisibility.deleteMany({
+      where: { credentialId },
+    });
+  }
+
+  /**
+   * Lists explicitly opted-in, non-deleted, non-test, non-revoked credentials for /p/[username]
+   * using strict nested explicit `select` projections (omitting recipientEmail & identitySalt).
+   */
+  async listPublicVisibleForProfile(input: {
+    learnerProfileId: string;
+    verifiedEmail: string;
+    scopedOrganizationId?: string | null;
+  }): Promise<PublicVisibleCredentialRow[]> {
+    return this.prisma.learnerCredentialVisibility.findMany({
+      where: {
+        learnerProfileId: input.learnerProfileId,
+        isVisible: true,
+        credential: {
+          recipientEmail: input.verifiedEmail,
+          deletedAt: null,
+          isTest: false,
+          status: { not: "REVOKED" },
+          organization: { deletedAt: null },
+          ...(input.scopedOrganizationId ? { organizationId: input.scopedOrganizationId } : {}),
+        },
+      },
+      orderBy: [{ sortOrder: "asc" }, { credential: { issuedAt: "desc" } }],
+      select: {
+        sortOrder: true,
+        credential: {
+          select: {
+            id: true,
+            organizationId: true,
+            achievementName: true,
+            achievementDescription: true,
+            status: true,
+            revision: true,
+            issuedAt: true,
+            expiresAt: true,
+            pngKey: true,
+            organization: {
+              select: {
+                id: true,
+                name: true,
+                logoUrl: true,
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+}

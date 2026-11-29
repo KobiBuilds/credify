@@ -576,3 +576,36 @@ export { LinkedInDeepLinkProvider } from "./providers/wallets/linkedin-deeplink.
 export { WalletProviderManager } from "./providers/wallets/wallet-provider.manager.js";
 export { PortalUrlService } from "./domains/portal/portal-url.service.js";
 export { PublicPortalService } from "./domains/portal/public-portal.service.js";
+
+// F012 — Privacy-Respecting Engagement Analytics & Optional Learner Backpack
+export { AnalyticsRepository } from "./database/repositories/analytics.repository.js";
+export {
+  LEARNER_PROFILE_PUBLIC_SELECT,
+  LEARNER_PROFILE_SELF_SELECT,
+  LearnerProfileRepository,
+  type LearnerProfileSelfRecord,
+} from "./database/repositories/learner-profile.repository.js";
+export { LearnerMagicLinkRepository } from "./database/repositories/learner-magic-link.repository.js";
+export { LearnerVisibilityRepository } from "./database/repositories/learner-visibility.repository.js";
+export {
+  generateCredentialClaimToken,
+  verifyCredentialClaimToken,
+} from "./domains/analytics/claim-token.util.js";
+export { AnalyticsService } from "./domains/analytics/analytics.service.js";
+export {
+  LEARNER_JWT_AUDIENCE,
+  LEARNER_TOKEN_TTL_SECONDS,
+  LearnerJwtService,
+  type LearnerTokenPayload,
+} from "./domains/backpack/learner-jwt.service.js";
+export { LearnerBackpackService } from "./domains/backpack/learner-backpack.service.js";
+export {
+  AnalyticsDateRangeQueryDto,
+  RecordAnalyticsEventDto,
+} from "./dtos/analytics/analytics.dto.js";
+export {
+  RequestLearnerMagicLinkDto,
+  SetLearnerCredentialVisibilityDto,
+  UpdateLearnerProfileDto,
+  VerifyLearnerMagicLinkDto,
+} from "./dtos/backpack/backpack.dto.js";

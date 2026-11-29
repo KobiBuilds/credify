@@ -140,4 +140,17 @@ describe("apiFetch", () => {
       workspaceId: undefined,
     });
   });
+
+  it("never triggers issuer /auth/refresh on /learner/* 401 responses (F012 AC-8)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse(401, { message: "Learner auth required" }));
+    globalThis.fetch = fetchMock;
+
+    await expect(apiFetch("/learner/backpack")).rejects.toMatchObject({
+      statusCode: 401,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/learner/backpack");
+  });
 });

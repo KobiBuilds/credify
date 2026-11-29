@@ -1033,3 +1033,142 @@ export async function downloadRosterErrorsCsv(
   const blob = await res.blob();
   return { blob, filename };
 }
+
+// --- F012: Privacy Analytics & Optional Learner Backpack ---
+
+export function recordPublicAnalyticsEvent(
+  input: {
+    credentialId: string;
+    eventType: import("./types.js").AnalyticsEventType;
+    format?: import("./types.js").AnalyticsClientDownloadFormat;
+    channel?: import("./types.js").AnalyticsShareChannel;
+    claimToken?: string;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").RecordAnalyticsEventResponseDto> {
+  return apiFetch<import("./types.js").RecordAnalyticsEventResponseDto>(
+    "/public/analytics/events",
+    {
+      method: "POST",
+      body: input,
+      skipAuthRefresh: true,
+      baseUrl,
+    },
+  );
+}
+
+export async function downloadAnalyticsCsv(
+  orgId: string,
+  workspaceId: string,
+  params: { from?: string; to?: string; templateId?: string },
+  baseUrl: string,
+): Promise<{ blob: Blob; filename: string }> {
+  const qs = new URLSearchParams();
+  if (params.from) qs.set("from", params.from);
+  if (params.to) qs.set("to", params.to);
+  if (params.templateId) qs.set("templateId", params.templateId);
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const normalizedBase = baseUrl.replace(/\/+$/, "");
+
+  const res = await fetch(`${normalizedBase}/analytics/export.csv${suffix}`, {
+    method: "GET",
+    credentials: "include",
+    headers: {
+      "x-credify-org": orgId,
+      "x-credify-workspace": workspaceId,
+      "Credify-Version": "2026-11-01",
+    },
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(text || `Failed to export analytics CSV (HTTP ${res.status}).`);
+  }
+
+  const disposition = res.headers.get("Content-Disposition") ?? "";
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || "credify-analytics.csv";
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
+export function requestLearnerMagicLink(
+  input: { email: string; credentialId?: string },
+  baseUrl?: string,
+): Promise<{ sent: true; message: string }> {
+  return apiFetch<{ sent: true; message: string }>("/learner/auth/magic-link", {
+    method: "POST",
+    body: input,
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function verifyLearnerMagicLink(
+  token: string,
+  baseUrl?: string,
+): Promise<{ profile: import("./types.js").LearnerProfileSelfDto }> {
+  return apiFetch<{ profile: import("./types.js").LearnerProfileSelfDto }>(
+    "/learner/auth/verify-magic-link",
+    {
+      method: "POST",
+      body: { token },
+      skipAuthRefresh: true,
+      baseUrl,
+    },
+  );
+}
+
+export function logoutLearner(baseUrl?: string): Promise<{ ok: true }> {
+  return apiFetch<{ ok: true }>("/learner/auth/logout", {
+    method: "POST",
+    body: {},
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function updateLearnerProfile(
+  input: {
+    username?: string | null;
+    displayName?: string;
+    headline?: string | null;
+    bio?: string | null;
+    avatarUrl?: string | null;
+    linkedinUrl?: string | null;
+    websiteUrl?: string | null;
+    isPublic?: boolean;
+  },
+  baseUrl?: string,
+): Promise<{ profile: import("./types.js").LearnerProfileSelfDto }> {
+  return apiFetch<{ profile: import("./types.js").LearnerProfileSelfDto }>("/learner/profile", {
+    method: "PATCH",
+    body: input,
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function setLearnerCredentialVisibility(
+  credentialId: string,
+  input: { isVisible: boolean; sortOrder?: number },
+  baseUrl?: string,
+): Promise<{ credentialId: string; isVisible: boolean; sortOrder: number }> {
+  return apiFetch<{ credentialId: string; isVisible: boolean; sortOrder: number }>(
+    `/learner/credentials/${encodeURIComponent(credentialId)}/visibility`,
+    {
+      method: "PATCH",
+      body: input,
+      skipAuthRefresh: true,
+      baseUrl,
+    },
+  );
+}
+
+export function deleteLearnerProfile(baseUrl?: string): Promise<{ deleted: true }> {
+  return apiFetch<{ deleted: true }>("/learner/profile", {
+    method: "DELETE",
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}

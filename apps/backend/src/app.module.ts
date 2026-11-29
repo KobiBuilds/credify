@@ -27,7 +27,12 @@ import { DomainsController } from "./api/domains/domains.controller.js";
 import { CaddyAskController } from "./api/domains/caddy-ask.controller.js";
 import { OrgEmailController } from "./api/domains/org-email.controller.js";
 import { PublicPortalController } from "./api/portal/public-portal.controller.js";
+import { PublicAnalyticsController } from "./api/analytics/public-analytics.controller.js";
+import { AnalyticsController } from "./api/analytics/analytics.controller.js";
+import { LearnerBackpackController } from "./api/backpack/learner-backpack.controller.js";
+import { PublicBackpackController } from "./api/backpack/public-backpack.controller.js";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard.js";
+import { LearnerJwtGuard } from "./common/guards/learner-jwt.guard.js";
 import { OrgContextGuard } from "./common/guards/org-context.guard.js";
 import { OrgRolesGuard } from "./common/guards/org-roles.guard.js";
 import { WorkspaceContextGuard } from "./common/guards/workspace-context.guard.js";
@@ -55,6 +60,10 @@ import { CredifyVersionInterceptor } from "./common/interceptors/credify-version
     StatusListsController,
     PublicCredentialsController,
     PublicPortalController,
+    PublicAnalyticsController,
+    AnalyticsController,
+    LearnerBackpackController,
+    PublicBackpackController,
     VerifyController,
     CredentialsController,
     TemplatesController,
@@ -72,6 +81,7 @@ import { CredifyVersionInterceptor } from "./common/interceptors/credify-version
   ],
   providers: [
     JwtAuthGuard,
+    LearnerJwtGuard,
     OrgContextGuard,
     OrgRolesGuard,
     WorkspaceContextGuard,

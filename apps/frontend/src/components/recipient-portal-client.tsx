@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   Award,
+  Bookmark,
   CheckCircle2,
   Copy,
   Download,
@@ -23,9 +24,11 @@ import {
   Badge,
   Button,
   Dialog,
+  recordPublicAnalyticsEvent,
   useToast,
   useVariables,
   verifyCredentialJson,
+  type AnalyticsShareChannel,
   type PublicPortalCredentialDto,
   type VerificationResultDto,
 } from "@credify/react-shared";
@@ -85,11 +88,13 @@ export function RecipientPortalClient({
   onVerify,
   extraActions,
 }: RecipientPortalClientProps) {
-  const { apiBaseUrl, mainUrl } = useVariables();
+  const { apiBaseUrl, frontendUrl, mainUrl } = useVariables();
   const { toast } = useToast();
   const [proofDrawerOpen, setProofDrawerOpen] = useState(false);
   const [verification, setVerification] = useState<VerificationResultDto>(portal.verification);
   const [reVerifying, setReVerifying] = useState(false);
+  const [claimedBanner, setClaimedBanner] = useState(false);
+  const didFireMountBeacons = useRef(false);
 
   const { credential, issuer, downloads, shareActions, canonicalPortalUrl } = portal;
   const isRevoked = credential.status === "REVOKED" || verification.status === "REVOKED";
@@ -100,11 +105,71 @@ export function RecipientPortalClient({
   const safeWebsiteUrl = isSafeClientHref(issuer.issuerWebsiteUrl, mainUrl);
   const safeLogoUrl = isSafeClientHref(issuer.logoUrl, mainUrl);
   const linkedInAction = shareActions.find((a) => a.provider === "linkedin") ?? null;
+  const showBackpackButton =
+    !isTest && !isRevoked && (!portal.isCustomDomain || !issuer.hideCredifyBranding);
+  const backpackHref = `${(frontendUrl || mainUrl).replace(/\/+$/, "")}/backpack?credentialId=${encodeURIComponent(credential.id)}`;
+
+  useEffect(() => {
+    if (didFireMountBeacons.current) {
+      return;
+    }
+    didFireMountBeacons.current = true;
+
+    // 1. Fire cookieless VIEW beacon
+    void recordPublicAnalyticsEvent(
+      { credentialId: credential.id, eventType: "VIEW" },
+      apiBaseUrl,
+    ).catch(() => undefined);
+
+    // 2. Process ?claim=<token> from email CTA & immediately strip it from the URL bar (F012 AC-2)
+    if (typeof window !== "undefined") {
+      const currentUrl = new URL(window.location.href);
+      const claimToken = currentUrl.searchParams.get("claim")?.trim();
+      if (claimToken) {
+        currentUrl.searchParams.delete("claim");
+        const nextRelative = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
+        window.history.replaceState(window.history.state, "", nextRelative);
+
+        if (!isRevoked && !isTest) {
+          void recordPublicAnalyticsEvent(
+            {
+              credentialId: credential.id,
+              eventType: "CLAIM",
+              claimToken,
+            },
+            apiBaseUrl,
+          )
+            .then((res) => {
+              if (res.accepted) {
+                setClaimedBanner(true);
+              }
+            })
+            .catch(() => undefined);
+        }
+      }
+    }
+  }, [apiBaseUrl, credential.id, isRevoked, isTest]);
+
+  function trackShare(channel: AnalyticsShareChannel) {
+    onShare?.(channel);
+    void recordPublicAnalyticsEvent(
+      { credentialId: credential.id, eventType: "SHARE", channel },
+      apiBaseUrl,
+    ).catch(() => undefined);
+  }
+
+  function trackJsonLdDownload() {
+    onDownload?.("jsonld");
+    void recordPublicAnalyticsEvent(
+      { credentialId: credential.id, eventType: "DOWNLOAD", format: "jsonld" },
+      apiBaseUrl,
+    ).catch(() => undefined);
+  }
 
   async function handleCopyLink() {
     try {
       await navigator.clipboard.writeText(canonicalPortalUrl);
-      onShare?.("copy_link");
+      trackShare("copy_link");
       toast({
         title: "Link copied",
         description: "Credential portal link copied to your clipboard.",
@@ -142,6 +207,10 @@ export function RecipientPortalClient({
       const liveResult = await verifyCredentialJson(credential.signedPayloadJson, apiBaseUrl);
       setVerification(liveResult);
       onVerify?.();
+      void recordPublicAnalyticsEvent(
+        { credentialId: credential.id, eventType: "VERIFY" },
+        apiBaseUrl,
+      ).catch(() => undefined);
       toast({
         title: liveResult.valid ? "Cryptographic proof verified" : `Status: ${liveResult.status}`,
         description: `Verified against ${liveResult.issuerDid ?? issuer.activeDidUri}.`,
@@ -161,6 +230,22 @@ export function RecipientPortalClient({
   return (
     <div className="space-y-6">
       {/* Status Banners */}
+      {claimedBanner ? (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-xl border border-success/40 bg-success/10 p-4 text-success"
+        >
+          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+          <div className="space-y-0.5 text-sm">
+            <p className="font-semibold">Credential claimed</p>
+            <p className="text-fg/90">
+              Receipt has been confirmed and your personal claim parameter was removed from the URL
+              so you can safely share this link.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
       {isRevoked ? (
         <div
           role="alert"
@@ -250,7 +335,7 @@ export function RecipientPortalClient({
                   href={linkedInAction.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={() => onShare?.("linkedin")}
+                  onClick={() => trackShare("linkedin")}
                   className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-sm font-medium text-white transition-colors hover:bg-brand-hover"
                 >
                   <Share2 className="h-4 w-4" aria-hidden="true" />
@@ -276,6 +361,16 @@ export function RecipientPortalClient({
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
                 Inspect Cryptographic Proof
               </Button>
+
+              {showBackpackButton ? (
+                <a
+                  href={backpackHref}
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border bg-surface-elevated px-3.5 text-sm font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                >
+                  <Bookmark className="h-4 w-4" aria-hidden="true" />
+                  Save to Backpack
+                </a>
+              ) : null}
 
               {extraActions}
             </div>
@@ -339,7 +434,7 @@ export function RecipientPortalClient({
                 <a
                   href={downloads.jsonLdUrl}
                   download={`credential-${credential.id}.json`}
-                  onClick={() => onDownload?.("jsonld")}
+                  onClick={trackJsonLdDownload}
                   className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
                 >
                   <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -592,7 +687,7 @@ export function RecipientPortalClient({
                 <a
                   href={downloads.jsonLdUrl}
                   download={`credential-${credential.id}.json`}
-                  onClick={() => onDownload?.("jsonld")}
+                  onClick={trackJsonLdDownload}
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-fg hover:border-brand hover:text-brand"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />

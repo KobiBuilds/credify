@@ -3,6 +3,7 @@ import {
   BRAND_HEX_COLOR_REGEX,
   normalizePortalHost,
   type PortalHostContextDto,
+  type PublicLearnerProfileDto,
   type PublicPortalCredentialDto,
 } from "@credify/helpers";
 
@@ -82,6 +83,35 @@ export const fetchPortalCredential = cache(
         return { status: "error", httpStatus: response.status };
       }
       const data = (await response.json()) as PublicPortalCredentialDto;
+      return { status: "ok", data };
+    } catch {
+      return { status: "error", httpStatus: 503 };
+    }
+  },
+);
+
+/**
+ * Deduplicates SSR public learner portfolio lookups across generateMetadata and page.tsx
+ * within a single Next.js request using React.cache() (F012 §4.6).
+ */
+export const fetchPublicLearnerProfile = cache(
+  async (
+    username: string,
+    rawHost: string | null | undefined,
+  ): Promise<PortalSsrResult<PublicLearnerProfileDto>> => {
+    const apiBase = resolveInternalApiBaseUrl();
+    try {
+      const response = await fetch(`${apiBase}/public/profiles/${encodeURIComponent(username)}`, {
+        headers: buildSsrHeaders(rawHost),
+        cache: "no-store",
+      });
+      if (response.status === 404) {
+        return { status: "not_found" };
+      }
+      if (!response.ok) {
+        return { status: "error", httpStatus: response.status };
+      }
+      const data = (await response.json()) as PublicLearnerProfileDto;
       return { status: "ok", data };
     } catch {
       return { status: "error", httpStatus: 503 };
