@@ -2,8 +2,11 @@ import { Injectable } from "@nestjs/common";
 import type { IssuanceBatchErrorItem } from "@credify/helpers";
 import {
   B2bCredentialsService,
+  BillingService,
   RoleRepository,
+  type FlushBillingMeterEventsResult,
   type QueueProbeReport,
+  type SnapshotActiveHostedMeterResult,
   type StoredBatchItem,
   type StoredBatchItemV2,
 } from "@credify/server";
@@ -13,6 +16,7 @@ export class MainQueueActivities {
   constructor(
     private readonly roleRepository: RoleRepository,
     private readonly b2bCredentialsService: B2bCredentialsService,
+    private readonly billingService: BillingService,
   ) {}
 
   async probeMainQueue(): Promise<QueueProbeReport> {
@@ -100,5 +104,17 @@ export class MainQueueActivities {
     errors: IssuanceBatchErrorItem[];
   }): Promise<{ status: string }> {
     return this.b2bCredentialsService.finalizeBatch(input);
+  }
+
+  async snapshotActiveHostedCredentialsMeterV1(input: {
+    snapshotBucketKey?: string;
+  }): Promise<SnapshotActiveHostedMeterResult> {
+    return this.billingService.snapshotActiveHostedCredentialsMeter(input.snapshotBucketKey);
+  }
+
+  async flushPendingBillingMeterEventsV1(input: {
+    batchSize?: number;
+  }): Promise<FlushBillingMeterEventsResult> {
+    return this.billingService.flushPendingBillingMeterEvents(input.batchSize);
   }
 }

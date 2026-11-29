@@ -13,6 +13,14 @@ describe("BillingService", () => {
 
   let prisma: {
     $transaction: ReturnType<typeof vi.fn>;
+    issuedCredential: { count: ReturnType<typeof vi.fn> };
+    issuanceBatch: { findMany: ReturnType<typeof vi.fn> };
+    billingMeterDelivery: {
+      findMany: ReturnType<typeof vi.fn>;
+      update: ReturnType<typeof vi.fn>;
+      createMany: ReturnType<typeof vi.fn>;
+    };
+    organization: { findMany: ReturnType<typeof vi.fn> };
   };
   let txMock: {
     organization: {
@@ -20,6 +28,9 @@ describe("BillingService", () => {
       update: ReturnType<typeof vi.fn>;
       updateMany: ReturnType<typeof vi.fn>;
     };
+    issuedCredential: { count: ReturnType<typeof vi.fn> };
+    issuanceBatch: { findMany: ReturnType<typeof vi.fn> };
+    billingMeterDelivery: { create: ReturnType<typeof vi.fn> };
     workspace: {
       count: ReturnType<typeof vi.fn>;
     };
@@ -61,11 +72,14 @@ describe("BillingService", () => {
     planTier: "FREE" as const,
     extraCredits: 0,
     periodCredentialsIssued: 0,
+    annualCredentialsIssued: 0,
+    annualPeriodStart: null as Date | null,
+    annualPeriodEnd: null as Date | null,
     activeTemplatesCount: 0,
-    billingPeriodStart: null,
-    billingPeriodEnd: null,
-    stripeCustomerId: null,
-    stripeSubscriptionId: null,
+    billingPeriodStart: null as Date | null,
+    billingPeriodEnd: null as Date | null,
+    stripeCustomerId: null as string | null,
+    stripeSubscriptionId: null as string | null,
   };
 
   beforeEach(() => {
@@ -86,6 +100,15 @@ describe("BillingService", () => {
         update: vi.fn().mockResolvedValue(baseOrg),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
+      issuedCredential: {
+        count: vi.fn().mockResolvedValue(0),
+      },
+      issuanceBatch: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      billingMeterDelivery: {
+        create: vi.fn().mockResolvedValue({ id: "meter-1" }),
+      },
       workspace: {
         count: vi.fn().mockResolvedValue(1),
       },
@@ -102,6 +125,14 @@ describe("BillingService", () => {
     };
     prisma = {
       $transaction: vi.fn(async (fn: (tx: typeof txMock) => Promise<unknown>) => fn(txMock)),
+      issuedCredential: { count: vi.fn().mockResolvedValue(0) },
+      issuanceBatch: { findMany: vi.fn().mockResolvedValue([]) },
+      billingMeterDelivery: {
+        findMany: vi.fn().mockResolvedValue([]),
+        update: vi.fn().mockResolvedValue({ id: "meter-1" }),
+        createMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+      organization: { findMany: vi.fn().mockResolvedValue([]) },
     };
     orgRepo = {
       findBillingById: vi.fn().mockResolvedValue(baseOrg),
@@ -140,11 +171,11 @@ describe("BillingService", () => {
     vi.restoreAllMocks();
   });
 
-  it("bypasses all plan limits with zero DB queries in self-host mode (AC-5)", async () => {
+  it("bypasses all plan limits with zero DB queries in self-host mode (AC-5, F018 AC-1)", async () => {
     await expect(service.assertPlanLimit(orgId, "credentials", 50_000)).resolves.toBeUndefined();
-    await expect(
-      service.reserveCredentialsQuota(txMock as never, orgId, 50_000),
-    ).resolves.toBeUndefined();
+    await expect(service.reserveCredentialsQuota(txMock as never, orgId, 50_000)).resolves.toBe(
+      false,
+    );
     await expect(
       service.assertWorkspaceCreationQuotaTx(txMock as never, orgId),
     ).resolves.toBeUndefined();
@@ -152,13 +183,17 @@ describe("BillingService", () => {
 
     expect(orgRepo.findBillingById).not.toHaveBeenCalled();
     expect(txMock.organization.findFirst).not.toHaveBeenCalled();
-    expect(txMock.organization.updateMany).not.toHaveBeenCalled();
+    expect(txMock.organization.update).not.toHaveBeenCalled();
+    expect(txMock.billingMeterDelivery.create).not.toHaveBeenCalled();
 
     const summary = await service.getBillingSummary(orgId);
     expect(summary.billingEnabled).toBe(false);
+    expect(summary.meteredOverageEnabled).toBe(false);
     expect(summary.mode).toBe("self-hosted");
     expect(summary.limits).toEqual({
       credentials: null,
+      annualCredentials: null,
+      activeHostedCredentials: null,
       workspaces: null,
       members: null,
       templates: null,
@@ -174,10 +209,10 @@ describe("BillingService", () => {
     );
   });
 
-  it("enforces FREE batch quotas atomically and honors STARTER/GROWTH/SCALE + extraCredits in Cloud mode (AC-6)", async () => {
+  it("enforces FREE batch quotas atomically across 3 credential axes and honors STARTER + extraCredits in Cloud mode (AC-6, F018 AC-2, AC-3)", async () => {
     process.env.BILLING_ENABLED = "true";
 
-    // Batch of 300 credentials on FREE (cap 250) -> 402 PlanLimitExceededException before creating rows
+    // Batch of 300 credentials on FREE (period cap 250) -> 402 PlanLimitExceededException
     await expect(service.assertPlanLimit(orgId, "credentials", 300)).rejects.toThrowError(
       PlanLimitExceededException,
     );
@@ -197,36 +232,55 @@ describe("BillingService", () => {
       });
     }
 
-    // Concurrent race inside reserveCredentialsQuota when updateMany matches 0 rows -> 402
-    txMock.organization.updateMany.mockResolvedValueOnce({ count: 0 });
-    await expect(
-      service.reserveCredentialsQuota(txMock as never, orgId, 10),
-    ).rejects.toBeInstanceOf(PlanLimitExceededException);
+    // Active hosted + in-flight batch cap on FREE (cap 1000) -> 402 naming activeHostedCredentials
+    prisma.issuedCredential.count.mockResolvedValueOnce(950);
+    prisma.issuanceBatch.findMany.mockResolvedValueOnce([
+      { totalCount: 100, processedCount: 40, failedCount: 10 }, // 50 in-flight -> total 1000
+    ]);
+    await expect(service.assertPlanLimit(orgId, "credentials", 1)).rejects.toMatchObject({
+      response: expect.objectContaining({
+        metric: "activeHostedCredentials",
+        currentUsage: 1000,
+        effectiveLimit: 1000,
+      }),
+    });
 
-    //extraCredits extend effective cap on STARTER (2500 + 500 = 3000)
+    // Annual rollover read helper returns 0 when annualPeriodEnd has elapsed
+    const rolledOrg = {
+      ...baseOrg,
+      annualCredentialsIssued: 999,
+      annualPeriodStart: new Date("2025-01-01T00:00:00.000Z"),
+      annualPeriodEnd: new Date("2026-01-01T00:00:00.000Z"),
+    };
+    expect(service.getEffectiveAnnualIssued(rolledOrg, new Date("2026-06-01T00:00:00.000Z"))).toBe(
+      0,
+    );
+
+    // extraCredits extend effective cap on STARTER (2500 + 500 = 3000)
     const starterWithCredits = {
       ...baseOrg,
       planTier: "STARTER" as const,
       extraCredits: 500,
       periodCredentialsIssued: 2600,
+      annualCredentialsIssued: 2600,
+      annualPeriodStart: new Date("2026-01-01T00:00:00.000Z"),
+      annualPeriodEnd: new Date("2027-01-01T00:00:00.000Z"),
       stripeCustomerId: "cus_123",
       stripeSubscriptionId: "sub_123",
     };
-    txMock.organization.findFirst.mockResolvedValueOnce(starterWithCredits);
-    txMock.organization.updateMany.mockResolvedValueOnce({ count: 1 });
+    txMock.organization.update.mockResolvedValueOnce(starterWithCredits);
     await expect(
-      service.reserveCredentialsQuota(txMock as never, orgId, 400),
-    ).resolves.toBeUndefined();
-    expect(txMock.organization.updateMany).toHaveBeenLastCalledWith({
-      where: {
-        id: orgId,
-        deletedAt: null,
-        periodCredentialsIssued: { lte: 3000 - 400 },
-      },
-      data: {
-        periodCredentialsIssued: { increment: 400 },
-      },
-    });
+      service.reserveCredentialsQuota(txMock as never, orgId, 400, "batch:b-1"),
+    ).resolves.toBe(false);
+    expect(txMock.organization.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: { id: orgId },
+        data: expect.objectContaining({
+          periodCredentialsIssued: 3000,
+          annualCredentialsIssued: 3000,
+        }),
+      }),
+    );
 
     orgRepo.findBillingById.mockResolvedValueOnce(starterWithCredits);
     const summary = await service.getBillingSummary(orgId);
@@ -236,9 +290,95 @@ describe("BillingService", () => {
     expect(summary.hasActiveSubscription).toBe(true);
     expect(summary.limits).toEqual({
       credentials: 3000,
+      annualCredentials: 25_500,
+      activeHostedCredentials: 25_500,
       workspaces: null,
       members: null,
       templates: null,
+    });
+  });
+
+  it("allows paid burst overage when STRIPE_METER_OVERAGE_ENABLED=true, inserts 1 BillingMeterDelivery, and flushes/snapshots cleanly (F018 AC-3)", async () => {
+    process.env.BILLING_ENABLED = "true";
+    process.env.STRIPE_METER_OVERAGE_ENABLED = "true";
+    process.env.STRIPE_METER_EVENT_ISSUED = "credify.credentials_issued";
+    process.env.STRIPE_METER_EVENT_ACTIVE_HOSTED = "credify.active_hosted_credentials";
+
+    const paidBurstOrg = {
+      ...baseOrg,
+      planTier: "STARTER" as const,
+      periodCredentialsIssued: 2500,
+      annualCredentialsIssued: 25_000,
+      annualPeriodStart: new Date("2026-01-01T00:00:00.000Z"),
+      annualPeriodEnd: new Date("2027-01-01T00:00:00.000Z"),
+      stripeCustomerId: "cus_burst_1",
+      stripeSubscriptionId: "sub_burst_1",
+    };
+    orgRepo.findBillingById.mockResolvedValueOnce(paidBurstOrg);
+    await expect(service.assertPlanLimit(orgId, "credentials", 50)).resolves.toBeUndefined();
+
+    txMock.organization.update.mockResolvedValueOnce(paidBurstOrg);
+    await expect(
+      service.reserveCredentialsQuota(txMock as never, orgId, 50, "batch:grad-2026"),
+    ).resolves.toBe(true);
+    expect(txMock.billingMeterDelivery.create).toHaveBeenCalledTimes(1);
+    expect(txMock.billingMeterDelivery.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          organizationId: orgId,
+          meterEventName: "credify.credentials_issued",
+          idempotencyIdentifier: "batch:grad-2026",
+          value: 50,
+          status: "PENDING",
+        }),
+      }),
+    );
+
+    // Snapshot supports value: 0 gauge when active count drops to 0
+    prisma.organization.findMany.mockResolvedValueOnce([{ id: orgId }]);
+    prisma.issuedCredential.count.mockResolvedValueOnce(0);
+    prisma.billingMeterDelivery.createMany.mockResolvedValueOnce({ count: 1 });
+    const snapRes = await service.snapshotActiveHostedCredentialsMeter("2026-11-29T21");
+    expect(snapRes).toEqual({ billingEnabled: true, snapshotsQueued: 1 });
+    expect(prisma.billingMeterDelivery.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skipDuplicates: true,
+        data: [
+          expect.objectContaining({
+            organizationId: orgId,
+            meterEventName: "credify.active_hosted_credentials",
+            idempotencyIdentifier: `active:${orgId}:2026-11-29T21`,
+            value: 0,
+          }),
+        ],
+      }),
+    );
+
+    // Flush calls Stripe billing.meterEvents.create and marks REPORTED
+    const meterCreateMock = vi.fn().mockResolvedValue({ identifier: "batch:grad-2026" });
+    stripeProvider.setClientForTesting({
+      billing: { meterEvents: { create: meterCreateMock } },
+    } as never);
+    prisma.billingMeterDelivery.findMany.mockResolvedValueOnce([
+      {
+        id: "del-1",
+        meterEventName: "credify.credentials_issued",
+        idempotencyIdentifier: "batch:grad-2026",
+        value: 50,
+        eventTimestamp: new Date("2026-11-29T21:00:00.000Z"),
+        organization: { id: orgId, stripeCustomerId: "cus_burst_1", deletedAt: null },
+      },
+    ]);
+    const flushRes = await service.flushPendingBillingMeterEvents(50);
+    expect(flushRes).toEqual({ billingEnabled: true, reportedCount: 1, failedCount: 0 });
+    expect(meterCreateMock).toHaveBeenCalledWith({
+      event_name: "credify.credentials_issued",
+      identifier: "batch:grad-2026",
+      timestamp: Math.floor(new Date("2026-11-29T21:00:00.000Z").getTime() / 1000),
+      payload: {
+        stripe_customer_id: "cus_burst_1",
+        value: "50",
+      },
     });
   });
 

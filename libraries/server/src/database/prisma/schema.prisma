@@ -148,6 +148,9 @@ model Organization {
   stripeSubscriptionId    String?   @unique @map("stripe_subscription_id")
   extraCredits            Int       @default(0) @map("extra_credits")
   periodCredentialsIssued Int       @default(0) @map("period_credentials_issued")
+  annualCredentialsIssued Int       @default(0) @map("annual_credentials_issued")
+  annualPeriodStart       DateTime? @map("annual_period_start")
+  annualPeriodEnd         DateTime? @map("annual_period_end")
   activeTemplatesCount    Int       @default(0) @map("active_templates_count")
   billingPeriodStart      DateTime? @map("billing_period_start")
   billingPeriodEnd        DateTime? @map("billing_period_end")
@@ -155,10 +158,11 @@ model Organization {
   createdAt               DateTime  @default(now()) @map("created_at")
   updatedAt               DateTime  @updatedAt @map("updated_at")
 
-  members              OrgMember[]
-  workspaces           Workspace[]
-  invites              OrgInvite[]
-  billingWebhookEvents BillingWebhookEvent[]
+  members                OrgMember[]
+  workspaces             Workspace[]
+  invites                OrgInvite[]
+  billingWebhookEvents   BillingWebhookEvent[]
+  billingMeterDeliveries BillingMeterDelivery[]
   keys                 OrganizationKey[]
   statusLists          StatusList[]
   issuedCredentials    IssuedCredential[]
@@ -435,6 +439,7 @@ model IssuedCredential {
   @@index([workspaceId, status, deletedAt])
   @@index([workspaceId, isTest, deletedAt])
   @@index([workspaceId, externalId])
+  @@index([organizationId, isTest, status, deletedAt, expiresAt])
   @@index([batchId])
   @@index([recipientEmail])
   @@map("issued_credentials")
@@ -1055,6 +1060,36 @@ model AppleWalletDeviceRegistration {
   @@index([deviceLibraryIdentifier, passTypeIdentifier])
   @@index([credentialId])
   @@map("apple_wallet_device_registrations")
+}
+
+enum BillingMeterDeliveryStatus {
+  PENDING
+  REPORTED
+  SKIPPED
+  FAILED
+
+  @@map("billing_meter_delivery_status")
+}
+
+model BillingMeterDelivery {
+  id                    String                     @id @default(uuid())
+  organizationId        String                     @map("organization_id")
+  meterEventName        String                     @map("meter_event_name")
+  idempotencyIdentifier String                     @unique @map("idempotency_identifier")
+  value                 Int
+  status                BillingMeterDeliveryStatus @default(PENDING)
+  attemptCount          Int                        @default(0) @map("attempt_count")
+  errorMessage          String?                    @map("error_message")
+  eventTimestamp        DateTime                   @default(now()) @map("event_timestamp")
+  reportedAt            DateTime?                  @map("reported_at")
+  createdAt             DateTime                   @default(now()) @map("created_at")
+  updatedAt             DateTime                   @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@index([status, createdAt])
+  @@map("billing_meter_deliveries")
 }
 
 

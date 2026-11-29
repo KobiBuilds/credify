@@ -219,6 +219,10 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
             this.mainActivities,
           ),
           finalizeBatchV1: this.mainActivities.finalizeBatchV1.bind(this.mainActivities),
+          snapshotActiveHostedCredentialsMeterV1:
+            this.mainActivities.snapshotActiveHostedCredentialsMeterV1.bind(this.mainActivities),
+          flushPendingBillingMeterEventsV1:
+            this.mainActivities.flushPendingBillingMeterEventsV1.bind(this.mainActivities),
         },
         maxConcurrentWorkflowTaskExecutions: 20,
         maxConcurrentActivityTaskExecutions: mainMaxConcurrent,

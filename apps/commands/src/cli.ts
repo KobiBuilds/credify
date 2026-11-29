@@ -43,6 +43,37 @@ export async function runTemporalPing(correlationId?: string): Promise<number> {
   }
 }
 
+export async function runBillingSyncMeters(
+  env: Record<string, string | undefined> = process.env,
+  snapshotBucketKey?: string,
+): Promise<number> {
+  if (env.BILLING_ENABLED?.trim() !== "true") {
+    console.log("Billing is disabled (self-hosted mode); 0 meter events reported.");
+    return 0;
+  }
+
+  const appCtx = await NestFactory.createApplicationContext(TemporalClientModule, {
+    logger: ["error", "warn"],
+  });
+
+  try {
+    const temporalClient = appCtx.get(TemporalClientService);
+    const result = await temporalClient.executeFlushBillingMeters({
+      includeActiveHostedSnapshot: true,
+      ...(snapshotBucketKey ? { snapshotBucketKey } : {}),
+    });
+    console.log(JSON.stringify(result, null, 2));
+    return 0;
+  } catch (err) {
+    console.error(
+      `[credify-commands v${SERVER_VERSION}] billing:sync-meters failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  } finally {
+    await appCtx.close();
+  }
+}
+
 export async function runCli(argv: string[] = process.argv): Promise<number> {
   const [, , command = "config:check", arg] = argv;
 
@@ -51,9 +82,11 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
       return runConfigCheck();
     case "temporal:ping":
       return runTemporalPing(arg);
+    case "billing:sync-meters":
+      return runBillingSyncMeters(process.env, arg);
     default:
       console.error(
-        `Unknown command "${command}". Available commands: config:check, temporal:ping`,
+        `Unknown command "${command}". Available commands: config:check, temporal:ping, billing:sync-meters`,
       );
       return 1;
   }

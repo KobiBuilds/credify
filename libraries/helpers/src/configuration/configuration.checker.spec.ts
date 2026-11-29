@@ -449,4 +449,44 @@ describe("ConfigurationChecker", () => {
     });
     expect(validWallets.check()).toEqual([]);
   });
+
+  it("validates STRIPE_METER_* overage config and URL-safe CADDY_ASK_SECRET (F018 §4.1)", () => {
+    const unsafeAsk = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      DOMAIN_PROVIDER: "caddy",
+      CADDY_ASK_SECRET: "has&query?break=chars1234",
+    });
+    unsafeAsk.check();
+    expect(unsafeAsk.hasErrors()).toBe(true);
+    expect(unsafeAsk.getIssues().map((i) => i.key)).toContain("CADDY_ASK_SECRET");
+
+    const missingIssuedMeter = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      BILLING_ENABLED: "true",
+      STRIPE_SECRET_KEY: "stripe-unit-secret-key",
+      STRIPE_WEBHOOK_SECRET: "stripe-unit-webhook-secret",
+      STRIPE_PRICE_STARTER: "price_1",
+      STRIPE_PRICE_GROWTH: "price_2",
+      STRIPE_PRICE_SCALE: "price_3",
+      STRIPE_METER_OVERAGE_ENABLED: "true",
+    });
+    missingIssuedMeter.check();
+    expect(missingIssuedMeter.hasErrors()).toBe(true);
+    expect(missingIssuedMeter.getIssues().map((i) => i.key)).toContain("STRIPE_METER_EVENT_ISSUED");
+
+    const validMeterConfig = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      BILLING_ENABLED: "true",
+      STRIPE_SECRET_KEY: "stripe-unit-secret-key",
+      STRIPE_WEBHOOK_SECRET: "stripe-unit-webhook-secret",
+      STRIPE_PRICE_STARTER: "price_1",
+      STRIPE_PRICE_GROWTH: "price_2",
+      STRIPE_PRICE_SCALE: "price_3",
+      STRIPE_METER_OVERAGE_ENABLED: "true",
+      STRIPE_METER_EVENT_ISSUED: "credify.credentials_issued",
+      STRIPE_METER_EVENT_ACTIVE_HOSTED: "credify.active_hosted_credentials",
+      CADDY_ASK_SECRET: "Safe_Url-Token.1234567890",
+    });
+    expect(validMeterConfig.check()).toEqual([]);
+  });
 });

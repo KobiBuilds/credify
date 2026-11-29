@@ -119,6 +119,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     mockTenant = makeTenant("OWNER");
     const summary: BillingSummaryDto = {
       billingEnabled: false,
+      meteredOverageEnabled: false,
       mode: "self-hosted",
       planTier: "FREE",
       extraCredits: 0,
@@ -126,8 +127,24 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
       hasActiveSubscription: false,
       billingPeriodStart: null,
       billingPeriodEnd: null,
-      limits: { credentials: null, workspaces: null, members: null, templates: null },
-      usage: { credentials: 12, workspaces: 3, members: 4, templates: 2 },
+      annualPeriodStart: null,
+      annualPeriodEnd: null,
+      limits: {
+        credentials: null,
+        annualCredentials: null,
+        activeHostedCredentials: null,
+        workspaces: null,
+        members: null,
+        templates: null,
+      },
+      usage: {
+        credentials: 12,
+        annualCredentials: 12,
+        activeHostedCredentials: 10,
+        workspaces: 3,
+        members: 4,
+        templates: 2,
+      },
     };
     globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse(summary));
 
@@ -137,6 +154,8 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     });
 
     expect(container!.textContent).toContain("Unlimited");
+    expect(container!.textContent).toContain("Active Hosted Credentials");
+    expect(container!.textContent).toContain("Annual Issuance");
     expect(container!.textContent).not.toContain("Upgrade to Starter");
     expect(container!.textContent).not.toContain("Manage Subscription");
   });
@@ -145,6 +164,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     mockTenant = makeTenant("OWNER");
     const summary: BillingSummaryDto = {
       billingEnabled: true,
+      meteredOverageEnabled: true,
       mode: "cloud",
       planTier: "FREE",
       extraCredits: 50,
@@ -152,12 +172,33 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
       hasActiveSubscription: false,
       billingPeriodStart: "2026-11-01T00:00:00.000Z",
       billingPeriodEnd: "2026-12-01T00:00:00.000Z",
-      limits: { credentials: 300, workspaces: 2, members: 5, templates: 5 },
-      usage: { credentials: 42, workspaces: 1, members: 2, templates: 1 },
+      annualPeriodStart: "2026-01-01T00:00:00.000Z",
+      annualPeriodEnd: "2027-01-01T00:00:00.000Z",
+      limits: {
+        credentials: 300,
+        annualCredentials: 1050,
+        activeHostedCredentials: 1050,
+        workspaces: 2,
+        members: 5,
+        templates: 5,
+      },
+      usage: {
+        credentials: 42,
+        annualCredentials: 120,
+        activeHostedCredentials: 88,
+        workspaces: 1,
+        members: 2,
+        templates: 1,
+      },
     };
     globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse(summary));
 
     await renderUI(<BillingPage />, true);
+    await vi.waitFor(() => {
+      expect(container!.textContent).toContain("Burst Overage Protection Enabled");
+    });
+    expect(container!.textContent).toContain("Active Hosted Credentials");
+    expect(container!.textContent).toContain("Annual Issuance");
     await vi.waitFor(() => {
       expect(container!.textContent).toContain("Upgrade to Starter");
     });

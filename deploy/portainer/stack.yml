@@ -1,0 +1,109 @@
+# Credify Self-Hosted All-in-One Stack for Portainer (F018)
+# Paste directly into Portainer Stacks UI: zero host bind-mounts, zero hardcoded secrets.
+
+services:
+  credify:
+    image: ghcr.io/kobibuilds/credify:latest
+    restart: unless-stopped
+    ports:
+      - "${CREDIFY_PORT:-5000}:5000"
+    environment:
+      NODE_ENV: production
+      MAIN_URL: ${MAIN_URL:?Set MAIN_URL e.g. https://credentials.example.com}
+      FRONTEND_URL: ${FRONTEND_URL:?Set FRONTEND_URL e.g. https://credentials.example.com}
+      API_BASE_URL: ${API_BASE_URL:?Set API_BASE_URL e.g. https://credentials.example.com/api}
+      INTERNAL_API_URL: http://127.0.0.1:4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-credify}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-credify}?schema=public
+      REDIS_URL: redis://redis:6379
+      TEMPORAL_ADDRESS: temporal:7233
+      JWT_SECRET: ${JWT_SECRET:?Generate 32+ char secret via openssl rand -hex 32}
+      ENCRYPTION_PROVIDER: local
+      ENCRYPTION_LOCAL_KEY: ${ENCRYPTION_LOCAL_KEY:?Generate 64-char hex key via openssl rand -hex 32}
+      STORAGE_PROVIDER: local
+      UPLOAD_DIRECTORY: /uploads
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
+      BILLING_ENABLED: "false"
+      TRUST_PROXY: "1"
+    volumes:
+      - credify_uploads:/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      temporal:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "/app/var/docker/healthcheck-allinone.sh"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  postgres:
+    image: postgres:18.7-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-credify}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-credify}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-credify} -d ${POSTGRES_DB:-credify}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  temporal-db-init:
+    image: temporalio/admin-tools:1.28.1-tctl-1.18.4-cli-1.4.1
+    environment:
+      SQL_PLUGIN: postgres12
+      SQL_HOST: postgres
+      SQL_PORT: "5432"
+      SQL_USER: ${POSTGRES_USER:-credify}
+      SQL_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - >-
+        temporal-sql-tool --database temporal create-database || true;
+        temporal-sql-tool --database temporal setup-schema -v 0.0 || true;
+        temporal-sql-tool --database temporal update-schema -d /etc/temporal/schema/postgresql/v12/temporal/versioned;
+        temporal-sql-tool --database temporal_visibility create-database || true;
+        temporal-sql-tool --database temporal_visibility setup-schema -v 0.0 || true;
+        temporal-sql-tool --database temporal_visibility update-schema -d /etc/temporal/schema/postgresql/v12/visibility/versioned
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  temporal:
+    image: temporalio/auto-setup:1.28.1
+    restart: unless-stopped
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-credify}
+      POSTGRES_PWD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_SEEDS: postgres
+      SKIP_SCHEMA_SETUP: "true"
+      BIND_ON_IP: 0.0.0.0
+    depends_on:
+      temporal-db-init:
+        condition: service_completed_successfully
+
+volumes:
+  credify_uploads:
+  postgres_data:
+  redis_data:

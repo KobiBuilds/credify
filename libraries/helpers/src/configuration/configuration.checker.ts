@@ -519,11 +519,11 @@ export class ConfigurationChecker {
           "error",
           "CADDY_ASK_SECRET must not use a known placeholder value.",
         );
-      } else if (askSecret.length < 16) {
+      } else if (!/^[A-Za-z0-9._~-]{16,256}$/.test(askSecret)) {
         this.addIssue(
           "CADDY_ASK_SECRET",
           "error",
-          "CADDY_ASK_SECRET must be at least 16 characters long when configured.",
+          "CADDY_ASK_SECRET must be 16-256 URL-safe characters matching /^[A-Za-z0-9._~-]{16,256}$/.",
         );
       }
     } else {
@@ -664,6 +664,34 @@ export class ConfigurationChecker {
         "STRIPE_PRICE_STARTER",
         "error",
         "STRIPE_PRICE_STARTER, STRIPE_PRICE_GROWTH, and STRIPE_PRICE_SCALE must be distinct.",
+      );
+    }
+
+    this.checkEnum("STRIPE_METER_OVERAGE_ENABLED", VALID_BOOLEAN_STRINGS, false);
+    const overageEnabled = this.get("STRIPE_METER_OVERAGE_ENABLED") === "true";
+    const issuedEvent = this.get("STRIPE_METER_EVENT_ISSUED");
+    const activeHostedEvent = this.get("STRIPE_METER_EVENT_ACTIVE_HOSTED");
+    const meterEventRegex = /^[a-zA-Z0-9._-]{1,100}$/;
+
+    if (overageEnabled && !issuedEvent) {
+      this.addIssue(
+        "STRIPE_METER_EVENT_ISSUED",
+        "error",
+        "STRIPE_METER_EVENT_ISSUED is required when BILLING_ENABLED=true and STRIPE_METER_OVERAGE_ENABLED=true.",
+      );
+    }
+    if (issuedEvent && !meterEventRegex.test(issuedEvent)) {
+      this.addIssue(
+        "STRIPE_METER_EVENT_ISSUED",
+        "error",
+        "STRIPE_METER_EVENT_ISSUED must match /^[a-zA-Z0-9._-]{1,100}$/.",
+      );
+    }
+    if (activeHostedEvent && !meterEventRegex.test(activeHostedEvent)) {
+      this.addIssue(
+        "STRIPE_METER_EVENT_ACTIVE_HOSTED",
+        "error",
+        "STRIPE_METER_EVENT_ACTIVE_HOSTED must match /^[a-zA-Z0-9._-]{1,100}$/.",
       );
     }
   }

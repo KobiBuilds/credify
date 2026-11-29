@@ -3,6 +3,7 @@ import Stripe from "stripe";
 import {
   CLOUD_PLAN_LIMITS,
   type BillingCheckoutInput,
+  type BillingMeterEventInput,
   type BillingPortalInput,
   type BillingProvider,
   type PaidPlanTierKey,
@@ -24,6 +25,20 @@ export class StripeMeteredProvider implements BillingProvider {
 
   isBillingEnabled(): boolean {
     return true;
+  }
+
+  isMeteredOverageEnabled(): boolean {
+    return process.env.STRIPE_METER_OVERAGE_ENABLED?.trim() === "true";
+  }
+
+  getIssuedMeterEventName(): string | null {
+    const val = process.env.STRIPE_METER_EVENT_ISSUED?.trim();
+    return val ? val : null;
+  }
+
+  getActiveHostedMeterEventName(): string | null {
+    const val = process.env.STRIPE_METER_EVENT_ACTIVE_HOSTED?.trim();
+    return val ? val : null;
   }
 
   getBaseLimits(planTier: PlanTierKey): PlanLimitsMap {
@@ -109,6 +124,22 @@ export class StripeMeteredProvider implements BillingProvider {
       type: event.type,
       dataObject: event.data.object as unknown as Record<string, unknown>,
     };
+  }
+
+  async reportMeterEvent(input: BillingMeterEventInput): Promise<void> {
+    if (!Number.isInteger(input.value) || input.value < 0) {
+      throw new BadRequestException("Billing meter event value must be a non-negative integer.");
+    }
+    const stripe = this.resolveStripeClient();
+    await stripe.billing.meterEvents.create({
+      event_name: input.eventName,
+      identifier: input.identifier,
+      timestamp: Math.floor(input.timestamp.getTime() / 1000),
+      payload: {
+        stripe_customer_id: input.stripeCustomerId,
+        value: String(input.value),
+      },
+    });
   }
 
   private getRequiredPriceId(planTier: PaidPlanTierKey): string {

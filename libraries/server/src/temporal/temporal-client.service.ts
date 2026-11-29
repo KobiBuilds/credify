@@ -3,6 +3,7 @@ import { BadRequestException, Injectable, Logger, OnModuleDestroy } from "@nestj
 import { Client, Connection, type WorkflowHandleWithFirstExecutionRunId } from "@temporalio/client";
 import {
   DELIVER_WEBHOOK_WORKFLOW_V1,
+  FLUSH_BILLING_METERS_WORKFLOW_V1,
   ISSUE_BATCH_WORKFLOW_V1,
   ISSUE_BATCH_WORKFLOW_V2,
   ISSUE_BATCH_WORKFLOW_V3,
@@ -12,6 +13,8 @@ import {
   SYSTEM_PING_WORKFLOW_V1,
   TEMPORAL_TASK_QUEUES,
   type DeliverWebhookWorkflowInput,
+  type FlushBillingMetersWorkflowInput,
+  type FlushBillingMetersWorkflowResult,
   type IssueBatchWorkflowInput,
   type IssueBatchWorkflowV2Input,
   type IssueBatchWorkflowV3Input,
@@ -274,6 +277,48 @@ export class TemporalClientService implements OnModuleDestroy {
       workflowExecutionTimeout: "30m",
     });
     return { workflowId };
+  }
+
+  async executeFlushBillingMeters(
+    input: FlushBillingMetersWorkflowInput = {},
+  ): Promise<FlushBillingMetersWorkflowResult> {
+    const workflowId = `flush-billing-meters:sync:${randomUUID()}`;
+    return this.executeWorkflow<
+      FlushBillingMetersWorkflowResult,
+      [FlushBillingMetersWorkflowInput]
+    >({
+      workflowType: FLUSH_BILLING_METERS_WORKFLOW_V1,
+      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
+      workflowId,
+      args: [input],
+      workflowExecutionTimeout: "15m",
+    });
+  }
+
+  async startFlushBillingMetersBestEffort(
+    input: FlushBillingMetersWorkflowInput = {},
+  ): Promise<void> {
+    const minuteBucket = new Date().toISOString().slice(0, 16);
+    const workflowId = `flush-billing-meters:${minuteBucket}`;
+    try {
+      await this.startWorkflow<[FlushBillingMetersWorkflowInput]>({
+        workflowType: FLUSH_BILLING_METERS_WORKFLOW_V1,
+        taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
+        workflowId,
+        args: [input],
+        workflowExecutionTimeout: "15m",
+      });
+    } catch (err) {
+      const name = err instanceof Error ? err.name : "";
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        name === "WorkflowExecutionAlreadyStartedError" ||
+        msg.includes("Workflow execution already started")
+      ) {
+        return;
+      }
+      this.logger.warn(`Best-effort startFlushBillingMeters failed (${workflowId}): ${msg}`);
+    }
   }
 
   async checkHealth(): Promise<TemporalHealthStatus> {

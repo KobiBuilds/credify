@@ -1,0 +1,28 @@
+# Version control & editor metadata
+.git
+.gitignore
+.github
+.vscode
+.idea
+
+# Dependencies & build caches (never copy host platform node_modules into multi-arch builds)
+node_modules
+**/node_modules
+**/.next
+**/dist
+**/coverage
+**/.turbo
+
+# Secrets & local environment files (CONSTITUTION.md Law #10)
+.env
+.env.*
+!.env.example
+
+# Runtime uploads, test outputs & logs
+uploads
+**/uploads
+playwright-report
+test-results
+*.log
+npm-debug.log*
+pnpm-debug.log*

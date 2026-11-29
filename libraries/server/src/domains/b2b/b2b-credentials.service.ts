@@ -484,10 +484,18 @@ export class B2bCredentialsService {
     const batchId = randomUUID();
     const itemsStorageKey = `batches/${organizationId}/${batchId}/items.json`;
 
-    // 1. Atomically reserve net-new batch quota upfront ONLY when !isTest && netNewCount > 0 (F015 §4.1)
+    // 1. Atomically reserve net-new batch quota upfront ONLY when !isTest && netNewCount > 0 (F015 §4.1, F018 §4.1)
+    let v1MeterQueued = false;
     await this.prisma.$transaction(async (tx) => {
       if (!isTest && netNewCount > 0) {
-        await this.billingService.reserveCredentialsQuota(tx, organizationId, netNewCount);
+        v1MeterQueued = Boolean(
+          await this.billingService.reserveCredentialsQuota(
+            tx,
+            organizationId,
+            netNewCount,
+            `batch:${batchId}`,
+          ),
+        );
       }
 
       await this.batchRepository.create(
@@ -504,6 +512,10 @@ export class B2bCredentialsService {
         tx,
       );
     });
+
+    if (v1MeterQueued && typeof this.billingService.triggerMeterFlushBestEffort === "function") {
+      this.billingService.triggerMeterFlushBestEffort();
+    }
 
     // 2. Persist normalized batch payload to StorageService so Temporal payload stays < 1 KB
     await this.storageService.upload({
@@ -579,6 +591,7 @@ export class B2bCredentialsService {
     });
 
     // 3. Atomic Prisma transaction with best-effort storage cleanup on rollback
+    let v2MeterQueued = false;
     try {
       await this.prisma.$transaction(async (tx) => {
         if (input.beforeCommitTx) {
@@ -586,10 +599,13 @@ export class B2bCredentialsService {
         }
 
         if (!input.isTest) {
-          await this.billingService.reserveCredentialsQuota(
-            tx,
-            input.organizationId,
-            input.items.length,
+          v2MeterQueued = Boolean(
+            await this.billingService.reserveCredentialsQuota(
+              tx,
+              input.organizationId,
+              input.items.length,
+              `batch:${batchId}`,
+            ),
           );
         }
 
@@ -615,6 +631,10 @@ export class B2bCredentialsService {
     } catch (err) {
       await this.storageService.delete(itemsStorageKey).catch(() => undefined);
       throw err;
+    }
+
+    if (v2MeterQueued && typeof this.billingService.triggerMeterFlushBestEffort === "function") {
+      this.billingService.triggerMeterFlushBestEffort();
     }
 
     // 4. Dispatch durable Temporal issueBatchWorkflowV2

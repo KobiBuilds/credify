@@ -1,4 +1,11 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from "@nestjs/common";
 import type { Prisma } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
 import {
@@ -14,6 +21,7 @@ import {
   sanitizeWebhookErrorMessage,
 } from "../../database/repositories/billing-webhook-event.repository.js";
 import {
+  type BillingProvider,
   type PaidPlanTierKey,
   type PlanLimitKey,
   type PlanLimitsMap,
@@ -21,12 +29,23 @@ import {
   type PlanUsageMap,
 } from "../../providers/billing/billing-provider.interface.js";
 import { BillingProviderManager } from "../../providers/billing/billing-provider.manager.js";
+import { TemporalClientService } from "../../temporal/temporal-client.service.js";
 import type { CreateBillingCheckoutDto } from "../../dtos/billing/create-billing-checkout.dto.js";
 import type { CreateBillingPortalDto } from "../../dtos/billing/create-billing-portal.dto.js";
 import { PlanLimitExceededException } from "./plan-limit-exceeded.exception.js";
 
+const ANNUAL_WINDOW_MS = 365 * 24 * 60 * 60 * 1000;
+const CREDENTIAL_QUOTA_AXES: readonly PlanLimitKey[] = [
+  "credentials",
+  "annualCredentials",
+  "activeHostedCredentials",
+];
+
+type DbClient = PrismaService | Prisma.TransactionClient;
+
 export interface BillingSummaryResponse {
   billingEnabled: boolean;
+  meteredOverageEnabled: boolean;
   mode: "self-hosted" | "cloud";
   planTier: PlanTierKey;
   extraCredits: number;
@@ -34,8 +53,21 @@ export interface BillingSummaryResponse {
   hasActiveSubscription: boolean;
   billingPeriodStart: Date | null;
   billingPeriodEnd: Date | null;
+  annualPeriodStart: Date | null;
+  annualPeriodEnd: Date | null;
   limits: PlanLimitsMap;
   usage: PlanUsageMap;
+}
+
+export interface FlushBillingMeterEventsResult {
+  billingEnabled: boolean;
+  reportedCount: number;
+  failedCount: number;
+}
+
+export interface SnapshotActiveHostedMeterResult {
+  billingEnabled: boolean;
+  snapshotsQueued: number;
 }
 
 export interface StripeWebhookResult {
@@ -97,15 +129,93 @@ export class BillingService {
     private readonly orgMemberRepository: OrgMemberRepository,
     private readonly orgInviteRepository: OrgInviteRepository,
     private readonly webhookEventRepository: BillingWebhookEventRepository,
+    @Optional() private readonly temporalClient?: TemporalClientService,
   ) {}
 
   isBillingEnabled(): boolean {
     return this.providerManager.getActiveProvider().isBillingEnabled();
   }
 
+  /**
+   * Counts strictly live (`isTest: false`, `deletedAt: null`, `status: "ACTIVE"`)
+   * non-expired credentials for an organization (F018 §4.1, Law #5).
+   * Revoked and expired credentials are 100% free and never count.
+   */
+  async countActiveHostedCredentials(
+    organizationId: string,
+    db: DbClient = this.prisma,
+    now = new Date(),
+  ): Promise<number> {
+    if (!db?.issuedCredential || typeof db.issuedCredential.count !== "function") {
+      return 0;
+    }
+    return db.issuedCredential.count({
+      where: {
+        organizationId,
+        isTest: false,
+        deletedAt: null,
+        status: "ACTIVE",
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+    });
+  }
+
+  async loadReservedAndActiveHostedCredentials(
+    organizationId: string,
+    db: DbClient = this.prisma,
+    now = new Date(),
+  ): Promise<number> {
+    const activeCount = await this.countActiveHostedCredentials(organizationId, db, now);
+    if (!db?.issuanceBatch || typeof db.issuanceBatch.findMany !== "function") {
+      return activeCount;
+    }
+
+    const inFlightBatches = await db.issuanceBatch.findMany({
+      where: {
+        organizationId,
+        isTest: false,
+        status: { in: ["QUEUED", "PROCESSING"] },
+      },
+      select: {
+        totalCount: true,
+        processedCount: true,
+        failedCount: true,
+      },
+    });
+
+    let reservedInFlight = 0;
+    for (const batch of inFlightBatches) {
+      reservedInFlight += Math.max(0, batch.totalCount - batch.processedCount - batch.failedCount);
+    }
+    return activeCount + reservedInFlight;
+  }
+
+  getEffectiveAnnualIssued(
+    org: Pick<OrganizationBillingRecord, "annualCredentialsIssued" | "annualPeriodEnd">,
+    now = new Date(),
+  ): number {
+    if (org.annualPeriodEnd !== null && now.getTime() >= org.annualPeriodEnd.getTime()) {
+      return 0;
+    }
+    return org.annualCredentialsIssued;
+  }
+
+  private isPaidMeteredOverageEligible(
+    org: Pick<OrganizationBillingRecord, "planTier" | "stripeCustomerId" | "stripeSubscriptionId">,
+    provider: BillingProvider,
+  ): boolean {
+    return (
+      org.planTier !== "FREE" &&
+      Boolean(org.stripeCustomerId) &&
+      Boolean(org.stripeSubscriptionId) &&
+      provider.isMeteredOverageEnabled()
+    );
+  }
+
   async getBillingSummary(organizationId: string): Promise<BillingSummaryResponse> {
     const provider = this.providerManager.getActiveProvider();
     const billingEnabled = provider.isBillingEnabled();
+    const now = new Date();
 
     const org = await this.organizationRepository.findBillingById(organizationId);
     if (!org) {
@@ -117,16 +227,27 @@ export class BillingService {
       ...baseLimits,
       credentials:
         baseLimits.credentials === null ? null : baseLimits.credentials + org.extraCredits,
+      annualCredentials:
+        baseLimits.annualCredentials === null
+          ? null
+          : baseLimits.annualCredentials + org.extraCredits,
+      activeHostedCredentials:
+        baseLimits.activeHostedCredentials === null
+          ? null
+          : baseLimits.activeHostedCredentials + org.extraCredits,
     };
 
-    const [workspacesCount, activeMembersCount, pendingInvitesCount] = await Promise.all([
-      this.workspaceRepository.countActiveInOrg(organizationId),
-      this.orgMemberRepository.countActiveByOrganization(organizationId),
-      this.orgInviteRepository.countPendingUnexpiredByOrganization(organizationId),
-    ]);
+    const [activeHostedCount, workspacesCount, activeMembersCount, pendingInvitesCount] =
+      await Promise.all([
+        this.countActiveHostedCredentials(organizationId, this.prisma, now),
+        this.workspaceRepository.countActiveInOrg(organizationId),
+        this.orgMemberRepository.countActiveByOrganization(organizationId),
+        this.orgInviteRepository.countPendingUnexpiredByOrganization(organizationId),
+      ]);
 
     return {
       billingEnabled,
+      meteredOverageEnabled: billingEnabled && provider.isMeteredOverageEnabled(),
       mode: billingEnabled ? "cloud" : "self-hosted",
       planTier: org.planTier,
       extraCredits: org.extraCredits,
@@ -134,9 +255,13 @@ export class BillingService {
       hasActiveSubscription: Boolean(org.stripeSubscriptionId),
       billingPeriodStart: org.billingPeriodStart,
       billingPeriodEnd: org.billingPeriodEnd,
+      annualPeriodStart: org.annualPeriodStart,
+      annualPeriodEnd: org.annualPeriodEnd,
       limits: effectiveLimits,
       usage: {
         credentials: org.periodCredentialsIssued,
+        annualCredentials: this.getEffectiveAnnualIssued(org, now),
+        activeHostedCredentials: activeHostedCount,
         workspaces: workspacesCount,
         members: activeMembersCount + pendingInvitesCount,
         templates: org.activeTemplatesCount,
@@ -163,11 +288,41 @@ export class BillingService {
       throw new NotFoundException("Organization not found.");
     }
 
-    const effectiveLimit = this.getEffectiveLimit(
-      provider.getBaseLimits(org.planTier),
-      org,
-      metric,
-    );
+    const baseLimits = provider.getBaseLimits(org.planTier);
+    const overageEligible = this.isPaidMeteredOverageEligible(org, provider);
+
+    if (metric === "credentials") {
+      if (overageEligible) {
+        return;
+      }
+
+      for (const axis of CREDENTIAL_QUOTA_AXES) {
+        const effectiveLimit = this.getEffectiveLimit(baseLimits, org, axis);
+        if (effectiveLimit === null) {
+          continue;
+        }
+        const currentUsage = await this.loadCurrentUsage(organizationId, org, axis);
+        if (currentUsage + requestedDelta > effectiveLimit) {
+          throw new PlanLimitExceededException({
+            metric: axis,
+            planTier: org.planTier,
+            currentUsage,
+            requestedDelta,
+            effectiveLimit,
+          });
+        }
+      }
+      return;
+    }
+
+    if (
+      (metric === "annualCredentials" || metric === "activeHostedCredentials") &&
+      overageEligible
+    ) {
+      return;
+    }
+
+    const effectiveLimit = this.getEffectiveLimit(baseLimits, org, metric);
     if (effectiveLimit === null) {
       return;
     }
@@ -188,73 +343,261 @@ export class BillingService {
     tx: Prisma.TransactionClient,
     organizationId: string,
     count: number,
-  ): Promise<void> {
+    meterIdempotencyKey = `reserve:${randomUUID()}`,
+  ): Promise<boolean> {
     if (!Number.isInteger(count) || count < 1) {
       throw new BadRequestException("Credential reservation count must be a positive integer.");
     }
 
     const provider = this.providerManager.getActiveProvider();
     if (!provider.isBillingEnabled()) {
-      return;
+      return false;
     }
 
-    const org = await tx.organization.findFirst({
-      where: { id: organizationId, deletedAt: null },
-      select: ORGANIZATION_BILLING_SELECT,
-    });
-    if (!org) {
-      throw new NotFoundException("Organization not found.");
+    // Acquire row lock first to serialize concurrent activeHostedCredentials checks & annualPeriodEnd rollovers (F018 §4.1)
+    const org = await this.lockActiveOrganizationTx(tx, organizationId);
+    const now = new Date();
+    const baseLimits = provider.getBaseLimits(org.planTier);
+    const overageEligible = this.isPaidMeteredOverageEligible(org, provider);
+
+    const needsAnnualRoll =
+      org.annualPeriodStart === null ||
+      org.annualPeriodEnd === null ||
+      now.getTime() >= org.annualPeriodEnd.getTime();
+    const nextAnnualStart = needsAnnualRoll ? now : org.annualPeriodStart!;
+    const nextAnnualEnd = needsAnnualRoll
+      ? new Date(now.getTime() + ANNUAL_WINDOW_MS)
+      : org.annualPeriodEnd!;
+    const effectiveAnnualIssued = needsAnnualRoll ? 0 : org.annualCredentialsIssued;
+
+    if (!overageEligible) {
+      const periodLimit = this.getEffectiveLimit(baseLimits, org, "credentials");
+      if (periodLimit !== null && org.periodCredentialsIssued + count > periodLimit) {
+        throw new PlanLimitExceededException({
+          metric: "credentials",
+          planTier: org.planTier,
+          currentUsage: org.periodCredentialsIssued,
+          requestedDelta: count,
+          effectiveLimit: periodLimit,
+        });
+      }
+
+      const annualLimit = this.getEffectiveLimit(baseLimits, org, "annualCredentials");
+      if (annualLimit !== null && effectiveAnnualIssued + count > annualLimit) {
+        throw new PlanLimitExceededException({
+          metric: "annualCredentials",
+          planTier: org.planTier,
+          currentUsage: effectiveAnnualIssued,
+          requestedDelta: count,
+          effectiveLimit: annualLimit,
+        });
+      }
+
+      const activeHostedLimit = this.getEffectiveLimit(baseLimits, org, "activeHostedCredentials");
+      if (activeHostedLimit !== null) {
+        const currentActiveAndReserved = await this.loadReservedAndActiveHostedCredentials(
+          organizationId,
+          tx,
+          now,
+        );
+        if (currentActiveAndReserved + count > activeHostedLimit) {
+          throw new PlanLimitExceededException({
+            metric: "activeHostedCredentials",
+            planTier: org.planTier,
+            currentUsage: currentActiveAndReserved,
+            requestedDelta: count,
+            effectiveLimit: activeHostedLimit,
+          });
+        }
+      }
     }
 
-    const effectiveLimit = this.getEffectiveLimit(
-      provider.getBaseLimits(org.planTier),
-      org,
-      "credentials",
-    );
-    if (effectiveLimit === null) {
-      return;
-    }
-
-    if (count > effectiveLimit) {
-      throw new PlanLimitExceededException({
-        metric: "credentials",
-        planTier: org.planTier,
-        currentUsage: org.periodCredentialsIssued,
-        requestedDelta: count,
-        effectiveLimit,
-      });
-    }
-
-    const updated = await tx.organization.updateMany({
-      where: {
-        id: organizationId,
-        deletedAt: null,
-        periodCredentialsIssued: { lte: effectiveLimit - count },
-      },
+    await tx.organization.update({
+      where: { id: organizationId },
       data: {
-        periodCredentialsIssued: { increment: count },
+        periodCredentialsIssued: org.periodCredentialsIssued + count,
+        annualCredentialsIssued: effectiveAnnualIssued + count,
+        annualPeriodStart: nextAnnualStart,
+        annualPeriodEnd: nextAnnualEnd,
+      },
+      select: { id: true },
+    });
+
+    // Single deterministic BillingMeterDelivery outbox row whenever stripeCustomerId & issued meter event exist
+    const issuedEventName = provider.getIssuedMeterEventName();
+    if (org.stripeCustomerId && issuedEventName && tx.billingMeterDelivery) {
+      await tx.billingMeterDelivery.create({
+        data: {
+          organizationId,
+          meterEventName: issuedEventName,
+          idempotencyIdentifier: meterIdempotencyKey.slice(0, 100),
+          value: count,
+          status: "PENDING",
+          eventTimestamp: now,
+        },
+        select: { id: true },
+      });
+      return true;
+    }
+
+    return false;
+  }
+
+  triggerMeterFlushBestEffort(): void {
+    if (!this.temporalClient || !this.isBillingEnabled()) {
+      return;
+    }
+    void this.temporalClient.startFlushBillingMetersBestEffort().catch(() => undefined);
+  }
+
+  async flushPendingBillingMeterEvents(batchSize = 100): Promise<FlushBillingMeterEventsResult> {
+    const provider = this.providerManager.getActiveProvider();
+    if (!provider.isBillingEnabled()) {
+      return { billingEnabled: false, reportedCount: 0, failedCount: 0 };
+    }
+
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(batchSize)));
+    const rows = await this.prisma.billingMeterDelivery.findMany({
+      where: {
+        status: { in: ["PENDING", "FAILED"] },
+        attemptCount: { lt: 10 },
+      },
+      orderBy: { createdAt: "asc" },
+      take: safeLimit,
+      select: {
+        id: true,
+        meterEventName: true,
+        idempotencyIdentifier: true,
+        value: true,
+        eventTimestamp: true,
+        organization: {
+          select: {
+            id: true,
+            stripeCustomerId: true,
+            deletedAt: true,
+          },
+        },
       },
     });
 
-    if (updated.count === 0) {
-      const latest = await tx.organization.findFirst({
-        where: { id: organizationId, deletedAt: null },
-        select: ORGANIZATION_BILLING_SELECT,
-      });
-      throw new PlanLimitExceededException({
-        metric: "credentials",
-        planTier: latest?.planTier ?? org.planTier,
-        currentUsage: latest?.periodCredentialsIssued ?? org.periodCredentialsIssued,
-        requestedDelta: count,
-        effectiveLimit: latest
-          ? (this.getEffectiveLimit(
-              provider.getBaseLimits(latest.planTier),
-              latest,
-              "credentials",
-            ) ?? effectiveLimit)
-          : effectiveLimit,
+    let reportedCount = 0;
+    let failedCount = 0;
+
+    for (const row of rows) {
+      if (
+        !row.organization ||
+        row.organization.deletedAt !== null ||
+        !row.organization.stripeCustomerId
+      ) {
+        await this.prisma.billingMeterDelivery.update({
+          where: { id: row.id },
+          data: {
+            status: "SKIPPED",
+            errorMessage: "Organization deleted or missing Stripe customer ID.",
+          },
+          select: { id: true },
+        });
+        continue;
+      }
+
+      try {
+        await provider.reportMeterEvent({
+          stripeCustomerId: row.organization.stripeCustomerId,
+          eventName: row.meterEventName,
+          value: row.value,
+          identifier: row.idempotencyIdentifier,
+          timestamp: row.eventTimestamp,
+        });
+        await this.prisma.billingMeterDelivery.update({
+          where: { id: row.id },
+          data: {
+            status: "REPORTED",
+            attemptCount: { increment: 1 },
+            reportedAt: new Date(),
+            errorMessage: null,
+          },
+          select: { id: true },
+        });
+        reportedCount += 1;
+      } catch (err) {
+        const sanitized = sanitizeWebhookErrorMessage(err).slice(0, 500);
+        await this.prisma.billingMeterDelivery.update({
+          where: { id: row.id },
+          data: {
+            status: "FAILED",
+            attemptCount: { increment: 1 },
+            errorMessage: sanitized,
+          },
+          select: { id: true },
+        });
+        failedCount += 1;
+      }
+    }
+
+    return {
+      billingEnabled: true,
+      reportedCount,
+      failedCount,
+    };
+  }
+
+  async snapshotActiveHostedCredentialsMeter(
+    snapshotBucketKey?: string,
+    now = new Date(),
+  ): Promise<SnapshotActiveHostedMeterResult> {
+    const provider = this.providerManager.getActiveProvider();
+    if (!provider.isBillingEnabled()) {
+      return { billingEnabled: false, snapshotsQueued: 0 };
+    }
+
+    const activeHostedEventName = provider.getActiveHostedMeterEventName();
+    if (!activeHostedEventName) {
+      return { billingEnabled: true, snapshotsQueued: 0 };
+    }
+
+    const bucket = snapshotBucketKey?.trim() || now.toISOString().slice(0, 13);
+    const orgs = await this.prisma.organization.findMany({
+      where: {
+        deletedAt: null,
+        stripeCustomerId: { not: null },
+      },
+      select: { id: true },
+    });
+
+    if (orgs.length === 0) {
+      return { billingEnabled: true, snapshotsQueued: 0 };
+    }
+
+    const entries: Array<{
+      organizationId: string;
+      meterEventName: string;
+      idempotencyIdentifier: string;
+      value: number;
+      status: "PENDING";
+      eventTimestamp: Date;
+    }> = [];
+
+    for (const org of orgs) {
+      const activeCount = await this.countActiveHostedCredentials(org.id, this.prisma, now);
+      entries.push({
+        organizationId: org.id,
+        meterEventName: activeHostedEventName,
+        idempotencyIdentifier: `active:${org.id}:${bucket}`.slice(0, 100),
+        value: activeCount, // Allows 0 so Stripe "last" gauge reflects full revocation/expiration
+        status: "PENDING",
+        eventTimestamp: now,
       });
     }
+
+    const created = await this.prisma.billingMeterDelivery.createMany({
+      data: entries,
+      skipDuplicates: true,
+    });
+
+    return {
+      billingEnabled: true,
+      snapshotsQueued: created.count,
+    };
   }
 
   async reserveTemplatesQuota(
@@ -962,7 +1305,11 @@ export class BillingService {
     if (base === null) {
       return null;
     }
-    if (metric === "credentials") {
+    if (
+      metric === "credentials" ||
+      metric === "annualCredentials" ||
+      metric === "activeHostedCredentials"
+    ) {
       return base + org.extraCredits;
     }
     return base;
@@ -976,6 +1323,10 @@ export class BillingService {
     switch (metric) {
       case "credentials":
         return org.periodCredentialsIssued;
+      case "annualCredentials":
+        return this.getEffectiveAnnualIssued(org);
+      case "activeHostedCredentials":
+        return this.loadReservedAndActiveHostedCredentials(organizationId);
       case "templates":
         return org.activeTemplatesCount;
       case "workspaces":

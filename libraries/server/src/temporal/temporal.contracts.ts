@@ -16,6 +16,7 @@ export const ISSUE_BATCH_WORKFLOW_V1 = "issueBatchWorkflowV1" as const;
 export const ISSUE_BATCH_WORKFLOW_V2 = "issueBatchWorkflowV2" as const;
 export const ISSUE_BATCH_WORKFLOW_V3 = "issueBatchWorkflowV3" as const;
 export const DELIVER_WEBHOOK_WORKFLOW_V1 = "deliverWebhookWorkflowV1" as const;
+export const FLUSH_BILLING_METERS_WORKFLOW_V1 = "flushBillingMetersWorkflowV1" as const;
 
 export const MAX_TEMPORAL_PAYLOAD_BYTES = 65_536;
 
@@ -92,4 +93,17 @@ export interface EnqueueWebhookDeliveriesInput {
   eventType: WebhookEventType;
   isTest: boolean;
   payload: Record<string, unknown>;
+}
+
+export interface FlushBillingMetersWorkflowInput {
+  includeActiveHostedSnapshot?: boolean;
+  snapshotBucketKey?: string;
+  batchSize?: number;
+}
+
+export interface FlushBillingMetersWorkflowResult {
+  billingEnabled: boolean;
+  reportedCount: number;
+  failedCount: number;
+  snapshotsQueued: number;
 }

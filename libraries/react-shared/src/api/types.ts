@@ -127,7 +127,13 @@ export type AuthProviderId = "local" | "google" | "github" | "generic-oidc";
 
 export type PlanTierKey = "FREE" | "STARTER" | "GROWTH" | "SCALE";
 export type PaidPlanTierKey = Exclude<PlanTierKey, "FREE">;
-export type PlanLimitKey = "credentials" | "workspaces" | "members" | "templates";
+export type PlanLimitKey =
+  | "credentials"
+  | "annualCredentials"
+  | "activeHostedCredentials"
+  | "workspaces"
+  | "members"
+  | "templates";
 export type PlanLimitsMap = Record<PlanLimitKey, number | null>;
 export type PlanUsageMap = Record<PlanLimitKey, number>;
 
@@ -295,6 +301,7 @@ export interface WorkspaceMemberDto {
 
 export interface BillingSummaryDto {
   billingEnabled: boolean;
+  meteredOverageEnabled?: boolean;
   mode: "self-hosted" | "cloud";
   planTier: PlanTierKey;
   extraCredits: number;
@@ -302,6 +309,8 @@ export interface BillingSummaryDto {
   hasActiveSubscription: boolean;
   billingPeriodStart: string | null;
   billingPeriodEnd: string | null;
+  annualPeriodStart?: string | null;
+  annualPeriodEnd?: string | null;
   limits: PlanLimitsMap;
   usage: PlanUsageMap;
 }

@@ -347,10 +347,18 @@ export class CredentialsService {
     const identitySalt = randomBytes(16).toString("hex");
 
     let created;
+    let meterQueued = false;
     try {
       created = await this.prisma.$transaction(async (tx) => {
         if (!isTest && !options?.skipQuotaReservation) {
-          await this.billingService.reserveCredentialsQuota(tx, organizationId, 1);
+          meterQueued = Boolean(
+            await this.billingService.reserveCredentialsQuota(
+              tx,
+              organizationId,
+              1,
+              `issue:${credentialId}`,
+            ),
+          );
         }
 
         const slot = await this.statusListService.allocateIndex(tx, organizationId);
@@ -460,6 +468,10 @@ export class CredentialsService {
         }
       }
       throw err;
+    }
+
+    if (meterQueued && typeof this.billingService.triggerMeterFlushBestEffort === "function") {
+      this.billingService.triggerMeterFlushBestEffort();
     }
 
     const portalOrigin = await this.resolvePortalOrigin(organizationId);
