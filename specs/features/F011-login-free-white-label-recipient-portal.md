@@ -4,7 +4,7 @@ title: Login-Free White-Label Recipient Portal (/c/[id], Host-Aware SSR OpenGrap
 milestone: M2
 wedge: W1 / W2
 license_zone: AGPL-3.0
-status: in-progress
+status: verified
 depends_on: [F006, F007, F009]
 ---
 
