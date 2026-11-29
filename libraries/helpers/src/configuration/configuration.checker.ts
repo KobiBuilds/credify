@@ -1,4 +1,5 @@
 import { SLUG_REGEX } from "../contracts/credentials.contracts.js";
+import { DOMAIN_HOSTNAME_REGEX } from "../contracts/domains.contracts.js";
 
 export type ConfigSeverity = "error" | "warning";
 
@@ -253,6 +254,7 @@ export class ConfigurationChecker {
     this.checkStorageProvider();
     this.checkEncryptionProvider();
     this.checkEmailProvider();
+    this.checkDomainProvider();
   }
 
   private checkStorageProvider(): void {
@@ -455,6 +457,93 @@ export class ConfigurationChecker {
           "AWS_SES_REGION",
           "error",
           "AWS_SES_REGION or AWS_REGION is required for EMAIL_PROVIDER=ses.",
+        );
+      }
+    }
+
+    this.checkEnum("ALLOW_PRIVATE_SMTP_TARGETS", VALID_BOOLEAN_STRINGS, false);
+  }
+
+  private checkDomainProvider(): void {
+    const provider = this.get("DOMAIN_PROVIDER") ?? "caddy";
+
+    if (provider === "cloudflare") {
+      if (!this.get("CLOUDFLARE_API_TOKEN")) {
+        this.addIssue(
+          "CLOUDFLARE_API_TOKEN",
+          "error",
+          "CLOUDFLARE_API_TOKEN is required when DOMAIN_PROVIDER=cloudflare.",
+        );
+      }
+      if (!this.get("CLOUDFLARE_ZONE_ID")) {
+        this.addIssue(
+          "CLOUDFLARE_ZONE_ID",
+          "error",
+          "CLOUDFLARE_ZONE_ID is required when DOMAIN_PROVIDER=cloudflare.",
+        );
+      }
+      const fallbackOrigin = this.get("CLOUDFLARE_SAAS_FALLBACK_ORIGIN");
+      if (!fallbackOrigin) {
+        this.addIssue(
+          "CLOUDFLARE_SAAS_FALLBACK_ORIGIN",
+          "error",
+          "CLOUDFLARE_SAAS_FALLBACK_ORIGIN is required when DOMAIN_PROVIDER=cloudflare.",
+        );
+      } else if (!DOMAIN_HOSTNAME_REGEX.test(fallbackOrigin.toLowerCase())) {
+        this.addIssue(
+          "CLOUDFLARE_SAAS_FALLBACK_ORIGIN",
+          "error",
+          "CLOUDFLARE_SAAS_FALLBACK_ORIGIN must be a valid FQDN hostname.",
+        );
+      }
+      return;
+    }
+
+    const caddyTarget = this.get("CADDY_CNAME_TARGET");
+    if (caddyTarget && !DOMAIN_HOSTNAME_REGEX.test(caddyTarget.toLowerCase())) {
+      this.addIssue(
+        "CADDY_CNAME_TARGET",
+        "error",
+        "CADDY_CNAME_TARGET must be a valid FQDN hostname.",
+      );
+    }
+
+    const askSecret = this.get("CADDY_ASK_SECRET");
+    if (askSecret) {
+      if (KNOWN_PLACEHOLDER_SECRETS.has(askSecret)) {
+        this.addIssue(
+          "CADDY_ASK_SECRET",
+          "error",
+          "CADDY_ASK_SECRET must not use a known placeholder value.",
+        );
+      } else if (askSecret.length < 16) {
+        this.addIssue(
+          "CADDY_ASK_SECRET",
+          "error",
+          "CADDY_ASK_SECRET must be at least 16 characters long when configured.",
+        );
+      }
+    } else {
+      const nodeEnv = this.get("NODE_ENV");
+      const mainUrl = this.get("MAIN_URL");
+      let isNonLocalHttpsMain = false;
+      if (mainUrl) {
+        try {
+          const parsed = new URL(mainUrl);
+          isNonLocalHttpsMain =
+            parsed.protocol === "https:" &&
+            parsed.hostname !== "localhost" &&
+            parsed.hostname !== "127.0.0.1" &&
+            parsed.hostname !== "[::1]";
+        } catch {
+          isNonLocalHttpsMain = false;
+        }
+      }
+      if (nodeEnv === "production" || Boolean(caddyTarget) || isNonLocalHttpsMain) {
+        this.addIssue(
+          "CADDY_ASK_SECRET",
+          "warning",
+          "CADDY_ASK_SECRET is not configured; set a shared secret to protect /api/domains/caddy/ask in production.",
         );
       }
     }

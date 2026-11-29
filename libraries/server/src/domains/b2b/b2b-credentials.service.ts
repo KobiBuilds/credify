@@ -649,7 +649,7 @@ export class B2bCredentialsService {
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#39;");
 
-    const result = await this.emailService.send({
+    const result = await this.emailService.sendForOrganization(input.organizationId, {
       to: credential.recipientEmail,
       subject: `You earned "${credential.achievementName}" from ${org.name}`,
       text: `Hello ${credential.recipientName},\n\n${org.name} has issued you the digital credential "${credential.achievementName}".\n\nVerify and view your credential: ${verifyUrl}`,

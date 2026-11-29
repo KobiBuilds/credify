@@ -11,6 +11,10 @@ export type Permission =
   | "org:billing:manage"
   | "org:keys:read"
   | "org:keys:manage"
+  | "org:domains:read"
+  | "org:domains:manage"
+  | "org:email:read"
+  | "org:email:manage"
   | "workspace:create"
   | "workspace:read"
   | "workspace:update"
@@ -57,6 +61,10 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "org:billing:manage",
       "org:keys:read",
       "org:keys:manage",
+      "org:domains:read",
+      "org:domains:manage",
+      "org:email:read",
+      "org:email:manage",
       "workspace:create",
       "workspace:read",
       "workspace:update",
@@ -89,6 +97,10 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "org:billing:manage",
       "org:keys:read",
       "org:keys:manage",
+      "org:domains:read",
+      "org:domains:manage",
+      "org:email:read",
+      "org:email:manage",
       "workspace:create",
       "workspace:read",
       "workspace:update",
@@ -114,6 +126,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "org:read",
       "org:members:read",
       "org:keys:read",
+      "org:domains:read",
+      "org:email:read",
       "workspace:read",
       "workspace:credentials:read",
       "workspace:credentials:write",
@@ -131,6 +145,7 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
     description: "Read-only access to assigned workspaces.",
     permissions: [
       "org:read",
+      "org:domains:read",
       "workspace:read",
       "workspace:credentials:read",
       "workspace:templates:read",

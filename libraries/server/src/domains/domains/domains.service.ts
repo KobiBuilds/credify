@@ -1,0 +1,235 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+import type {
+  CustomDomainDto,
+  DnsInstructionRecord,
+  ListOrgDomainsResponseDto,
+} from "@credify/helpers";
+import {
+  CustomDomainRepository,
+  type CustomDomainRecord,
+} from "../../database/repositories/custom-domain.repository.js";
+import type { CreateCustomDomainDto } from "../../dtos/domains/create-custom-domain.dto.js";
+import { DomainProviderManager } from "../../providers/domains/domain-provider.manager.js";
+import { DomainsResolverAdapter } from "./domains-resolver.adapter.js";
+import {
+  getConfiguredPlatformHostnames,
+  normalizeAndValidateCustomDomainHostname,
+  normalizeIncomingHostname,
+} from "./hostname.util.js";
+
+function isUniqueConstraintError(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as { code?: unknown }).code === "P2002"
+  );
+}
+
+function toDomainDto(row: CustomDomainRecord): CustomDomainDto {
+  const dnsRecords = Array.isArray(row.dnsRecordsJson)
+    ? (row.dnsRecordsJson as unknown as DnsInstructionRecord[])
+    : [];
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    hostname: row.hostname,
+    isPrimary: row.isPrimary,
+    provider: row.provider,
+    status: row.status,
+    cnameTarget: row.cnameTarget,
+    dnsRecords,
+    lastCheckedAt: row.lastCheckedAt ? row.lastCheckedAt.toISOString() : null,
+    verifiedAt: row.verifiedAt ? row.verifiedAt.toISOString() : null,
+    lastError: row.lastError,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+function sha256Buffer(value: string): Buffer {
+  return createHash("sha256").update(value, "utf8").digest();
+}
+
+@Injectable()
+export class DomainsService {
+  constructor(
+    private readonly customDomainRepository: CustomDomainRepository,
+    private readonly domainProviderManager: DomainProviderManager,
+    private readonly domainsResolverAdapter: DomainsResolverAdapter,
+  ) {}
+
+  async listDomains(organizationId: string): Promise<ListOrgDomainsResponseDto> {
+    const provider = this.domainProviderManager.getActiveProvider();
+    const rows = await this.customDomainRepository.listByOrganization(organizationId);
+    return {
+      domains: rows.map(toDomainDto),
+      activeProvider: provider.id,
+      cnameTarget: provider.getCnameTarget(),
+    };
+  }
+
+  async createDomain(
+    organizationId: string,
+    dto: CreateCustomDomainDto,
+  ): Promise<{ domain: CustomDomainDto }> {
+    const hostname = normalizeAndValidateCustomDomainHostname(dto.hostname, {
+      rejectPlatformHosts: true,
+    });
+
+    const existing = await this.customDomainRepository.findLiveByHostname(hostname);
+    if (existing) {
+      throw new ConflictException({
+        code: "DOMAIN_ALREADY_CLAIMED",
+        message: `Hostname "${hostname}" is already registered.`,
+      });
+    }
+
+    const provider = this.domainProviderManager.getActiveProvider();
+    const verificationToken = `credify-verify=${randomBytes(16).toString("hex")}`;
+    const provisioned = await provider.provision({ hostname, verificationToken });
+
+    try {
+      const created = await this.customDomainRepository.create({
+        organizationId,
+        hostname,
+        provider: provider.id,
+        providerExternalId: provisioned.providerExternalId,
+        status: provisioned.status,
+        verificationToken,
+        cnameTarget: provisioned.cnameTarget,
+        dnsRecords: provisioned.dnsRecords,
+      });
+
+      return { domain: toDomainDto(created) };
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        await provider
+          .deprovision({
+            hostname,
+            providerExternalId: provisioned.providerExternalId,
+          })
+          .catch(() => undefined);
+        throw new ConflictException({
+          code: "DOMAIN_ALREADY_CLAIMED",
+          message: `Hostname "${hostname}" is already registered.`,
+        });
+      }
+      throw err;
+    }
+  }
+
+  async verifyDomain(
+    organizationId: string,
+    domainId: string,
+  ): Promise<{ domain: CustomDomainDto }> {
+    const domain = await this.customDomainRepository.findActiveByIdInOrg(organizationId, domainId);
+    if (!domain) {
+      throw new NotFoundException("Custom domain not found.");
+    }
+
+    const provider = this.domainProviderManager.getProvider(domain.provider);
+    const result = await provider.verify({
+      hostname: domain.hostname,
+      verificationToken: domain.verificationToken,
+      cnameTarget: domain.cnameTarget,
+      providerExternalId: domain.providerExternalId,
+    });
+
+    const updated = await this.customDomainRepository.applyVerificationResult({
+      organizationId,
+      id: domain.id,
+      status: result.status,
+      dnsRecords: result.dnsRecords,
+      verifiedAt: result.verifiedAt,
+      lastError: result.errorMessage,
+    });
+
+    await this.domainsResolverAdapter.invalidateDomainCache(organizationId, [domain.hostname]);
+
+    return { domain: toDomainDto(updated) };
+  }
+
+  async setPrimaryDomain(
+    organizationId: string,
+    domainId: string,
+  ): Promise<{ domain: CustomDomainDto }> {
+    const domain = await this.customDomainRepository.findActiveByIdInOrg(organizationId, domainId);
+    if (!domain) {
+      throw new NotFoundException("Custom domain not found.");
+    }
+
+    if (domain.status !== "ACTIVE") {
+      throw new ConflictException({
+        code: "DOMAIN_NOT_ACTIVE",
+        message: "Only verified ACTIVE domains can be set as the primary domain.",
+      });
+    }
+
+    const allOrgDomains = await this.customDomainRepository.listByOrganization(organizationId);
+    const updated = await this.customDomainRepository.setPrimaryAtomic(organizationId, domain.id);
+    await this.domainsResolverAdapter.invalidateDomainCache(
+      organizationId,
+      allOrgDomains.map((d) => d.hostname),
+    );
+
+    return { domain: toDomainDto(updated) };
+  }
+
+  async deleteDomain(organizationId: string, domainId: string): Promise<{ deleted: true }> {
+    const domain = await this.customDomainRepository.findActiveByIdInOrg(organizationId, domainId);
+    if (!domain) {
+      throw new NotFoundException("Custom domain not found.");
+    }
+
+    const provider = this.domainProviderManager.getProvider(domain.provider);
+    await provider.deprovision({
+      hostname: domain.hostname,
+      providerExternalId: domain.providerExternalId,
+    });
+
+    await this.customDomainRepository.softDelete(organizationId, domain.id);
+    await this.domainsResolverAdapter.invalidateDomainCache(organizationId, [domain.hostname]);
+
+    return { deleted: true };
+  }
+
+  async checkCaddyAsk(
+    rawDomain: string | undefined,
+    providedSecret: string | undefined,
+  ): Promise<{ allowed: true }> {
+    const expectedSecret = process.env.CADDY_ASK_SECRET?.trim();
+    if (expectedSecret) {
+      const provided = providedSecret?.trim() ?? "";
+      const expectedDigest = sha256Buffer(expectedSecret);
+      const providedDigest = sha256Buffer(provided);
+      if (!provided || !timingSafeEqual(expectedDigest, providedDigest)) {
+        throw new ForbiddenException({ allowed: false });
+      }
+    }
+
+    const normalized = normalizeIncomingHostname(rawDomain);
+    if (!normalized) {
+      throw new BadRequestException("A valid domain query parameter is required.");
+    }
+
+    const platformHosts = getConfiguredPlatformHostnames();
+    if (platformHosts.has(normalized)) {
+      return { allowed: true };
+    }
+
+    const allowed = await this.customDomainRepository.isAllowedForCaddyTls(normalized);
+    if (!allowed) {
+      throw new ForbiddenException({ allowed: false });
+    }
+
+    return { allowed: true };
+  }
+}

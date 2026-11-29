@@ -714,3 +714,169 @@ export function dryRunV1Credential(
     },
   );
 }
+
+// --- F009: Custom Domains, Org Branding & Per-Org Email ---
+
+export function createOrgDomain(
+  orgId: string,
+  input: { hostname: string },
+  baseUrl?: string,
+): Promise<{ domain: import("./types.js").CustomDomainDto }> {
+  return apiFetch<{ domain: import("./types.js").CustomDomainDto }>("/orgs/current/domains", {
+    method: "POST",
+    orgId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function verifyOrgDomain(
+  orgId: string,
+  domainId: string,
+  baseUrl?: string,
+): Promise<{ domain: import("./types.js").CustomDomainDto }> {
+  return apiFetch<{ domain: import("./types.js").CustomDomainDto }>(
+    `/orgs/current/domains/${encodeURIComponent(domainId)}/verify`,
+    {
+      method: "POST",
+      orgId,
+      baseUrl,
+    },
+  );
+}
+
+export function setPrimaryOrgDomain(
+  orgId: string,
+  domainId: string,
+  baseUrl?: string,
+): Promise<{ domain: import("./types.js").CustomDomainDto }> {
+  return apiFetch<{ domain: import("./types.js").CustomDomainDto }>(
+    `/orgs/current/domains/${encodeURIComponent(domainId)}/primary`,
+    {
+      method: "PATCH",
+      orgId,
+      baseUrl,
+    },
+  );
+}
+
+export function deleteOrgDomain(
+  orgId: string,
+  domainId: string,
+  baseUrl?: string,
+): Promise<{ deleted: true }> {
+  return apiFetch<{ deleted: true }>(`/orgs/current/domains/${encodeURIComponent(domainId)}`, {
+    method: "DELETE",
+    orgId,
+    baseUrl,
+  });
+}
+
+export function updateOrgBranding(
+  orgId: string,
+  input: Partial<import("./types.js").OrganizationBrandingDto>,
+  baseUrl?: string,
+): Promise<{ branding: import("./types.js").OrganizationBrandingDto }> {
+  return apiFetch<{ branding: import("./types.js").OrganizationBrandingDto }>(
+    "/orgs/current/branding",
+    {
+      method: "PATCH",
+      orgId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function upsertOrgSmtpConfig(
+  orgId: string,
+  input: {
+    smtpHost: string;
+    smtpPort: number;
+    smtpSecure: boolean;
+    smtpUsername?: string | null;
+    smtpPassword?: string | null;
+    clearSmtpPassword?: boolean;
+    fromName: string;
+    fromAddress: string;
+    replyTo?: string | null;
+  },
+  baseUrl?: string,
+): Promise<{ config: import("./types.js").OrgEmailConfigDto }> {
+  return apiFetch<{ config: import("./types.js").OrgEmailConfigDto }>(
+    "/orgs/current/email-config/smtp",
+    {
+      method: "PUT",
+      orgId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function testOrgSmtpConfig(
+  orgId: string,
+  input: { testRecipientEmail: string; activateOnSuccess?: boolean },
+  baseUrl?: string,
+): Promise<import("./types.js").TestOrgSmtpResponseDto> {
+  return apiFetch<import("./types.js").TestOrgSmtpResponseDto>(
+    "/orgs/current/email-config/smtp/test",
+    {
+      method: "POST",
+      orgId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function initOrgSesDkim(
+  orgId: string,
+  input: {
+    sesDomain: string;
+    fromName: string;
+    fromAddress: string;
+    replyTo?: string | null;
+  },
+  baseUrl?: string,
+): Promise<{ config: import("./types.js").OrgEmailConfigDto }> {
+  return apiFetch<{ config: import("./types.js").OrgEmailConfigDto }>(
+    "/orgs/current/email-config/ses/init",
+    {
+      method: "POST",
+      orgId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function verifyOrgSesDkim(
+  orgId: string,
+  baseUrl?: string,
+): Promise<{ config: import("./types.js").OrgEmailConfigDto }> {
+  return apiFetch<{ config: import("./types.js").OrgEmailConfigDto }>(
+    "/orgs/current/email-config/ses/verify",
+    {
+      method: "POST",
+      orgId,
+      baseUrl,
+    },
+  );
+}
+
+export function revertOrgEmailToDefault(
+  orgId: string,
+  input: { clearSavedConfig?: boolean } = {},
+  baseUrl?: string,
+): Promise<{ config: import("./types.js").OrgEmailConfigDto }> {
+  return apiFetch<{ config: import("./types.js").OrgEmailConfigDto }>(
+    "/orgs/current/email-config/revert-default",
+    {
+      method: "POST",
+      orgId,
+      body: input,
+      baseUrl,
+    },
+  );
+}

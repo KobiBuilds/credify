@@ -22,11 +22,15 @@ export class AwsSesV2DkimProvider implements EmailProvider {
     this.customClient = client;
   }
 
-  async send(message: ResolvedEmailMessage): Promise<EmailDeliveryResult> {
-    const client = this.resolveClient();
+  async send(
+    message: ResolvedEmailMessage,
+    options?: { regionOverride?: string },
+  ): Promise<EmailDeliveryResult> {
+    const client = this.resolveClient(options?.regionOverride);
     const hasAttachments = Boolean(message.attachments && message.attachments.length > 0);
     const hasHeaders = Boolean(message.headers && Object.keys(message.headers).length > 0);
-    const fromHeader = `${message.fromName} <${message.fromAddress}>`;
+    const escapedFromName = message.fromName.replace(/["\\]/g, "\\$&");
+    const fromHeader = `"${escapedFromName}" <${message.fromAddress}>`;
 
     let command: SendEmailCommand;
     if (!hasAttachments && !hasHeaders) {
@@ -132,9 +136,12 @@ export class AwsSesV2DkimProvider implements EmailProvider {
     return b64.replace(/(.{76})/g, "$1\r\n");
   }
 
-  private resolveClient(): SesV2ClientLike {
-    const region = process.env.AWS_SES_REGION?.trim() || process.env.AWS_REGION?.trim();
-    if (!region) {
+  private resolveClient(regionOverride?: string): SesV2ClientLike {
+    const region =
+      regionOverride?.trim() ||
+      process.env.AWS_SES_REGION?.trim() ||
+      process.env.AWS_REGION?.trim();
+    if (!region && !this.customClient) {
       throw new Error("AWS_SES_REGION or AWS_REGION is required when EMAIL_PROVIDER=ses.");
     }
 
@@ -142,9 +149,10 @@ export class AwsSesV2DkimProvider implements EmailProvider {
       return this.customClient;
     }
 
-    if (!this.cachedClient || this.cachedRegion !== region) {
-      this.cachedClient = new SESv2Client({ region });
-      this.cachedRegion = region;
+    const effectiveRegion = region as string;
+    if (!this.cachedClient || this.cachedRegion !== effectiveRegion) {
+      this.cachedClient = new SESv2Client({ region: effectiveRegion });
+      this.cachedRegion = effectiveRegion;
     }
 
     return this.cachedClient;

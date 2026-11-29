@@ -133,6 +133,12 @@ model Organization {
   name                    String
   slug                    String    @unique
   logoUrl                 String?   @map("logo_url")
+  brandPrimaryColor       String?   @map("brand_primary_color")
+  faviconUrl              String?   @map("favicon_url")
+  hideCredifyBranding     Boolean   @default(false) @map("hide_credify_branding")
+  issuerWebsiteUrl        String?   @map("issuer_website_url")
+  portalSupportEmail      String?   @map("portal_support_email")
+  portalFooterText        String?   @map("portal_footer_text")
   planTier                PlanTier  @default(FREE) @map("plan_tier")
   stripeCustomerId        String?   @unique @map("stripe_customer_id")
   stripeSubscriptionId    String?   @unique @map("stripe_subscription_id")
@@ -157,6 +163,8 @@ model Organization {
   apiKeys              ApiKey[]
   webhookEndpoints     WebhookEndpoint[]
   webhookDeliveries    WebhookDelivery[]
+  customDomains        CustomDomain[]
+  smtpConfig           SmtpConfig?
 
   @@index([deletedAt])
   @@map("organizations")
@@ -590,4 +598,86 @@ model IdempotencyRecord {
   @@index([expiresAt])
   @@map("idempotency_records")
 }
+
+enum CustomDomainStatus {
+  PENDING_DNS
+  PENDING_TLS
+  ACTIVE
+  FAILED
+
+  @@map("custom_domain_status")
+}
+
+enum EmailConfigMode {
+  PLATFORM_DEFAULT
+  CUSTOM_SMTP
+  SES_DKIM
+
+  @@map("email_config_mode")
+}
+
+enum EmailVerificationStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+  FAILED
+
+  @@map("email_verification_status")
+}
+
+model CustomDomain {
+  id                 String             @id @default(uuid())
+  organizationId     String             @map("organization_id")
+  hostname           String
+  isPrimary          Boolean            @default(false) @map("is_primary")
+  provider           String
+  providerExternalId String?            @map("provider_external_id")
+  status             CustomDomainStatus @default(PENDING_DNS)
+  verificationToken  String             @map("verification_token")
+  cnameTarget        String             @map("cname_target")
+  dnsRecordsJson     Json               @map("dns_records_json")
+  lastCheckedAt      DateTime?          @map("last_checked_at")
+  verifiedAt         DateTime?          @map("verified_at")
+  lastError          String?            @map("last_error")
+  deletedAt          DateTime?          @map("deleted_at")
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, deletedAt])
+  @@index([hostname, status, deletedAt])
+  @@map("custom_domains")
+}
+
+model SmtpConfig {
+  id                 String                  @id @default(uuid())
+  organizationId     String                  @unique @map("organization_id")
+  activeMode         EmailConfigMode         @default(PLATFORM_DEFAULT) @map("active_mode")
+  configuredMode     EmailConfigMode         @default(PLATFORM_DEFAULT) @map("configured_mode")
+  verificationStatus EmailVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  fromName           String?                 @map("from_name")
+  fromAddress        String?                 @map("from_address")
+  replyTo            String?                 @map("reply_to")
+  smtpHost           String?                 @map("smtp_host")
+  smtpPort           Int?                    @map("smtp_port")
+  smtpSecure         Boolean                 @default(false) @map("smtp_secure")
+  smtpUsername       String?                 @map("smtp_username")
+  encryptedPassword  String?                 @map("encrypted_password")
+  sesDomain          String?                 @map("ses_domain")
+  sesOwnershipToken  String?                 @map("ses_ownership_token")
+  sesRegion          String?                 @map("ses_region")
+  sesDkimTokensJson  Json?                   @map("ses_dkim_tokens_json")
+  sesDkimRecordsJson Json?                   @map("ses_dkim_records_json")
+  verifiedAt         DateTime?               @map("verified_at")
+  lastTestedAt       DateTime?               @map("last_tested_at")
+  lastError          String?                 @map("last_error")
+  createdAt          DateTime                @default(now()) @map("created_at")
+  updatedAt          DateTime                @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("smtp_configs")
+}
+
 

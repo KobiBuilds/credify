@@ -113,9 +113,22 @@ export class DidService {
     }
 
     if (this.domainResolver) {
-      const customOrgSlug = await this.domainResolver.resolveOrganizationSlugByHost(candidate);
-      if (customOrgSlug) {
-        return { hostAuthority: candidate, customOrgSlug };
+      if (typeof this.domainResolver.resolveOrganizationByHost === "function") {
+        const resolved = await this.domainResolver.resolveOrganizationByHost(candidate);
+        if (resolved) {
+          return {
+            hostAuthority: resolved.hostname,
+            customOrgSlug: resolved.organizationSlug,
+          };
+        }
+      } else {
+        const customOrgSlug = await this.domainResolver.resolveOrganizationSlugByHost(candidate);
+        if (customOrgSlug) {
+          const hostWithoutPort = candidate.startsWith("[")
+            ? candidate.replace(/:\d+$/, "")
+            : candidate.split(":")[0];
+          return { hostAuthority: hostWithoutPort, customOrgSlug };
+        }
       }
     }
 
@@ -190,9 +203,30 @@ export class DidService {
 
     if (requestHost && this.domainResolver) {
       const normalizedHost = normalizeAuthority(requestHost);
-      const mappedSlug = await this.domainResolver.resolveOrganizationSlugByHost(normalizedHost);
-      if (mappedSlug && mappedSlug === org.slug) {
-        return this.buildDidWebFromAuthority(normalizedHost);
+      if (typeof this.domainResolver.resolveOrganizationByHost === "function") {
+        const resolved = await this.domainResolver.resolveOrganizationByHost(normalizedHost);
+        if (resolved && resolved.organizationSlug === org.slug) {
+          return this.buildDidWebFromAuthority(resolved.hostname);
+        }
+      } else {
+        const mappedSlug = await this.domainResolver.resolveOrganizationSlugByHost(normalizedHost);
+        if (mappedSlug && mappedSlug === org.slug) {
+          const hostWithoutPort = normalizedHost.startsWith("[")
+            ? normalizedHost.replace(/:\d+$/, "")
+            : normalizedHost.split(":")[0];
+          return this.buildDidWebFromAuthority(hostWithoutPort);
+        }
+      }
+    }
+
+    if (
+      this.domainResolver &&
+      typeof this.domainResolver.resolvePrimaryDomainByOrganizationId === "function"
+    ) {
+      const primaryDomain =
+        await this.domainResolver.resolvePrimaryDomainByOrganizationId(organizationId);
+      if (primaryDomain) {
+        return this.buildDidWebFromAuthority(primaryDomain);
       }
     }
 

@@ -17,6 +17,7 @@ import {
   InviteTokenDto,
   OrgInvitesService,
   OrganizationsService,
+  UpdateOrgBrandingDto,
   UpdateOrgMemberRoleDto,
   UpdateOrganizationDto,
   type OrganizationContext,
@@ -71,6 +72,23 @@ export class OrganizationsController {
     @Body() dto: UpdateOrganizationDto,
   ) {
     return this.organizationsService.updateOrganization(organizationId, dto);
+  }
+
+  @Get("current/branding")
+  @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
+  @RequireOrgPermissions("org:read")
+  async getCurrentOrganizationBranding(@GetOrgId() organizationId: string) {
+    return this.organizationsService.getBranding(organizationId);
+  }
+
+  @Patch("current/branding")
+  @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
+  @RequireOrgPermissions("org:update")
+  async updateCurrentOrganizationBranding(
+    @GetOrgId() organizationId: string,
+    @Body() dto: UpdateOrgBrandingDto,
+  ) {
+    return this.organizationsService.updateBranding(organizationId, dto);
   }
 
   @Delete("current")

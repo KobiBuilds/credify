@@ -98,6 +98,19 @@ export {
   type WorkspaceContextDto,
   type WorkspaceDto,
   type WorkspaceMemberDto,
+  BRAND_HEX_COLOR_REGEX,
+  DOMAIN_HOSTNAME_REGEX,
+  type CustomDomainDto,
+  type CustomDomainStatusValue,
+  type DnsInstructionRecord,
+  type DnsRecordPurpose,
+  type DomainProviderId,
+  type EmailConfigModeValue,
+  type EmailVerificationStatusValue,
+  type ListOrgDomainsResponseDto,
+  type OrgEmailConfigDto,
+  type OrganizationBrandingDto,
+  type TestOrgSmtpResponseDto,
 } from "./api/types.js";
 export {
   acceptInvite,
@@ -106,11 +119,13 @@ export {
   createBillingCheckout,
   createBillingPortal,
   createCredential,
+  createOrgDomain,
   createOrgInvite,
   createOrganization,
   createTemplate,
   createWebhookEndpoint,
   createWorkspace,
+  deleteOrgDomain,
   deleteOrganization,
   deleteTemplate,
   deleteWebhookEndpoint,
@@ -119,6 +134,7 @@ export {
   fetchPublicCredential,
   forgotPassword,
   importOrgSigningKey,
+  initOrgSesDkim,
   inspectInvite,
   issueV1Credential,
   login,
@@ -130,19 +146,26 @@ export {
   removeWorkspaceMember,
   replayWebhookDelivery,
   resetPassword,
+  revertOrgEmailToDefault,
   revokeApiKey,
   revokeCredential,
   revokeOrgInvite,
   revokeOrgSigningKey,
   rotateOrgSigningKey,
   rotateWebhookSecret,
+  setPrimaryOrgDomain,
+  testOrgSmtpConfig,
+  updateOrgBranding,
   updateOrgMemberRole,
   updateOrganization,
   updateTemplate,
   updateWebhookEndpoint,
   updateWorkspace,
+  upsertOrgSmtpConfig,
   verifyCredentialFile,
   verifyCredentialJson,
+  verifyOrgDomain,
+  verifyOrgSesDkim,
 } from "./api/mutations.js";
 
 // Strict 1-Endpoint-Per-Hook SWR Wrappers
@@ -172,6 +195,7 @@ export {
   useWebhookDeliveries,
   useWebhookEndpoints,
 } from "./hooks/b2b.hooks.js";
+export { useOrgBranding, useOrgDomains, useOrgEmailConfig } from "./hooks/domains.hooks.js";
 
 // Owned Native UI Primitives (Zero Third-Party UI Widget Libraries)
 export {

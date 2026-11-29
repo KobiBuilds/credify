@@ -28,6 +28,7 @@ import {
 import type { SigningKeyMaterial } from "../../providers/credentials/credential-standard-provider.interface.js";
 import type { ImportByokKeyDto } from "../../dtos/keys/import-byok-key.dto.js";
 import { DidService } from "./did.service.js";
+import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "./domain-resolver.port.js";
 import { KEY_LIFECYCLE_PORT, type KeyLifecyclePort } from "./key-lifecycle.port.js";
 
 function buildKeyAad(organizationId: string, keyId: string): string {
@@ -91,6 +92,9 @@ export class SigningKeyService {
     @Optional()
     @Inject(KEY_LIFECYCLE_PORT)
     private readonly keyLifecyclePort?: KeyLifecyclePort,
+    @Optional()
+    @Inject(DOMAIN_RESOLVER_PORT)
+    private readonly domainResolver?: DomainResolverPort,
   ) {}
 
   /**
@@ -103,10 +107,28 @@ export class SigningKeyService {
     }
 
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
-    const rootDidUri = this.didService.buildDidWebForHostAndPath(baseOrigin);
     const pathDidUri = this.didService.buildDidWebForHostAndPath(baseOrigin, ["orgs", org.slug]);
-    const useRoot = await this.didService.isRootDidActiveForOrganization(org);
-    const activeDidUri = useRoot ? rootDidUri : pathDidUri;
+
+    const primaryDomain =
+      this.domainResolver &&
+      typeof this.domainResolver.resolvePrimaryDomainByOrganizationId === "function"
+        ? await this.domainResolver.resolvePrimaryDomainByOrganizationId(organizationId)
+        : null;
+
+    let rootDidUri: string;
+    let activeDidUri: string;
+    let rootDidDocumentUrl: string | null;
+
+    if (primaryDomain) {
+      rootDidUri = this.didService.buildDidWebFromAuthority(primaryDomain);
+      activeDidUri = await this.didService.resolveActiveIssuerDid(organizationId);
+      rootDidDocumentUrl = `https://${primaryDomain}/.well-known/did.json`;
+    } else {
+      rootDidUri = this.didService.buildDidWebForHostAndPath(baseOrigin);
+      const useRoot = await this.didService.isRootDidActiveForOrganization(org);
+      activeDidUri = useRoot ? rootDidUri : pathDidUri;
+      rootDidDocumentUrl = useRoot ? `${baseOrigin}/.well-known/did.json` : null;
+    }
 
     const keys = await this.organizationKeyRepository.listByOrganization(organizationId);
     return {
@@ -116,7 +138,7 @@ export class SigningKeyService {
       pathDidUri,
       activeDidUri,
       pathDidDocumentUrl: `${baseOrigin}/orgs/${encodeURIComponent(org.slug)}/did.json`,
-      rootDidDocumentUrl: useRoot ? `${baseOrigin}/.well-known/did.json` : null,
+      rootDidDocumentUrl,
       keys: keys.map((row) => toPublicKeyDto(row, activeDidUri)),
     };
   }

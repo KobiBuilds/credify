@@ -22,6 +22,9 @@ import { V1BatchesController } from "./api/v1/v1-batches.controller.js";
 import { V1TemplatesController } from "./api/v1/v1-templates.controller.js";
 import { V1WebhooksController } from "./api/v1/v1-webhooks.controller.js";
 import { V1OpenApiController } from "./api/v1/v1-openapi.controller.js";
+import { DomainsController } from "./api/domains/domains.controller.js";
+import { CaddyAskController } from "./api/domains/caddy-ask.controller.js";
+import { OrgEmailController } from "./api/domains/org-email.controller.js";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "./common/guards/org-context.guard.js";
 import { OrgRolesGuard } from "./common/guards/org-roles.guard.js";
@@ -59,6 +62,9 @@ import { CredifyVersionInterceptor } from "./common/interceptors/credify-version
     V1TemplatesController,
     V1WebhooksController,
     V1OpenApiController,
+    DomainsController,
+    CaddyAskController,
+    OrgEmailController,
   ],
   providers: [
     JwtAuthGuard,

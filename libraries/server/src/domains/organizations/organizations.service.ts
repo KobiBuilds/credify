@@ -2,9 +2,12 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
+import { BRAND_HEX_COLOR_REGEX, type OrganizationBrandingDto } from "@credify/helpers";
 import {
   OrganizationRepository,
   type OrganizationRecord,
@@ -18,12 +21,48 @@ import type { RoleRecord } from "../../database/repositories/role.repository.js"
 import { RolesService } from "../rbac/roles.service.js";
 import type { SystemRoleKey } from "../rbac/rbac.constants.js";
 import type { CreateOrganizationDto } from "../../dtos/organizations/create-org.dto.js";
+import type { UpdateOrgBrandingDto } from "../../dtos/organizations/update-org-branding.dto.js";
 import type { UpdateOrganizationDto } from "../../dtos/organizations/update-org.dto.js";
+import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "../keys/domain-resolver.port.js";
 
 export interface OrganizationContext {
   organization: OrganizationRecord;
   role: RoleRecord;
   permissions: string[];
+}
+
+function validateBrandingUrl(
+  fieldName: string,
+  value: string,
+  allowInternalPublicStorage: boolean,
+): string {
+  const trimmed = value.trim();
+  if (trimmed.length > 2048) {
+    throw new BadRequestException(`${fieldName} must be at most 2048 characters.`);
+  }
+
+  if (allowInternalPublicStorage && trimmed.startsWith("/api/storage/public/")) {
+    if (trimmed.includes("..") || /[\r\n\0]/.test(trimmed)) {
+      throw new BadRequestException(`${fieldName} contains an invalid storage path.`);
+    }
+    return trimmed;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new BadRequestException(`${fieldName} must be a valid https:// URL.`);
+  }
+
+  const allowHttp = process.env.ALLOW_HTTP_DID_WEB?.trim() === "true";
+  if (parsed.protocol === "https:" || (allowHttp && parsed.protocol === "http:")) {
+    return trimmed;
+  }
+
+  throw new BadRequestException(
+    allowHttp ? `${fieldName} must use https:// or http://.` : `${fieldName} must use https://.`,
+  );
 }
 
 @Injectable()
@@ -32,6 +71,9 @@ export class OrganizationsService {
     private readonly organizationRepository: OrganizationRepository,
     private readonly orgMemberRepository: OrgMemberRepository,
     private readonly rolesService: RolesService,
+    @Optional()
+    @Inject(DOMAIN_RESOLVER_PORT)
+    private readonly domainResolver?: DomainResolverPort,
   ) {}
 
   async listUserOrganizations(userId: string): Promise<UserOrganizationSummary[]> {
@@ -106,8 +148,77 @@ export class OrganizationsService {
     });
   }
 
+  async getBranding(organizationId: string): Promise<{ branding: OrganizationBrandingDto }> {
+    const branding = await this.organizationRepository.findBrandingById(organizationId);
+    if (!branding) {
+      throw new NotFoundException("Organization not found.");
+    }
+    return { branding };
+  }
+
+  async updateBranding(
+    organizationId: string,
+    dto: UpdateOrgBrandingDto,
+  ): Promise<{ branding: OrganizationBrandingDto }> {
+    const existing = await this.organizationRepository.findBrandingById(organizationId);
+    if (!existing) {
+      throw new NotFoundException("Organization not found.");
+    }
+
+    const patch: Partial<OrganizationBrandingDto> = {};
+
+    if (dto.logoUrl !== undefined) {
+      patch.logoUrl =
+        dto.logoUrl === null ? null : validateBrandingUrl("logoUrl", dto.logoUrl, true);
+    }
+    if (dto.faviconUrl !== undefined) {
+      patch.faviconUrl =
+        dto.faviconUrl === null ? null : validateBrandingUrl("faviconUrl", dto.faviconUrl, true);
+    }
+    if (dto.issuerWebsiteUrl !== undefined) {
+      patch.issuerWebsiteUrl =
+        dto.issuerWebsiteUrl === null
+          ? null
+          : validateBrandingUrl("issuerWebsiteUrl", dto.issuerWebsiteUrl, false);
+    }
+    if (dto.brandPrimaryColor !== undefined) {
+      if (dto.brandPrimaryColor === null) {
+        patch.brandPrimaryColor = null;
+      } else {
+        const hex = dto.brandPrimaryColor.trim();
+        if (!BRAND_HEX_COLOR_REGEX.test(hex)) {
+          throw new BadRequestException("brandPrimaryColor must be a valid #RRGGBB hex color.");
+        }
+        patch.brandPrimaryColor = hex;
+      }
+    }
+    if (dto.hideCredifyBranding !== undefined) {
+      patch.hideCredifyBranding = dto.hideCredifyBranding;
+    }
+    if (dto.portalSupportEmail !== undefined) {
+      patch.portalSupportEmail =
+        dto.portalSupportEmail === null
+          ? null
+          : dto.portalSupportEmail
+              .replace(/[\r\n]+/g, "")
+              .trim()
+              .toLowerCase();
+    }
+    if (dto.portalFooterText !== undefined) {
+      patch.portalFooterText =
+        dto.portalFooterText === null ? null : dto.portalFooterText.trim().slice(0, 280);
+    }
+
+    const updated = await this.organizationRepository.updateBranding(organizationId, patch);
+    return { branding: updated };
+  }
+
   async softDeleteOrganization(organizationId: string): Promise<{ deleted: true }> {
-    await this.organizationRepository.softDeleteWithWorkspaces(organizationId);
+    const result = await this.organizationRepository.softDeleteWithWorkspaces(organizationId);
+    const releasedHostnames = result?.releasedHostnames ?? [];
+    if (this.domainResolver && typeof this.domainResolver.invalidateDomainCache === "function") {
+      await this.domainResolver.invalidateDomainCache(organizationId, releasedHostnames);
+    }
     return { deleted: true };
   }
 

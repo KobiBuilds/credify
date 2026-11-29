@@ -24,7 +24,7 @@
 
 | Spec | Title | Wedge | License Zone | Depends On | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [F009](./features/F009-white-label-domains-and-org-email.md) | Zero-Tax White-Labeling: `DomainProvider` (Caddy On-Demand TLS + Cloudflare for SaaS) + Per-Org SMTP / SESv2 DKIM Wizard | W2 | `AGPL-3.0` | `F003`, `F008` | `approved` |
+| [F009](./features/F009-white-label-domains-and-org-email.md) | Zero-Tax White-Labeling: `DomainProvider` (Caddy On-Demand TLS + Cloudflare for SaaS) + Per-Org SMTP / SESv2 DKIM Wizard | W2 | `AGPL-3.0` | `F003`, `F008` | `in-progress` |
 | [F010](./features/F010-fuzzy-roster-preflight-and-batch-studio.md) | Fuzzy CSV/XLSX Roster Preflight (`POST /v1/rosters/preflight`, `chrono-node`, Levenshtein headers, Overflow Previews) & Batch Studio UI | W2 | `AGPL-3.0` | `F007`, `F008` | `approved` |
 | [F011](./features/F011-login-free-white-label-recipient-portal.md) | Login-Free White-Label Recipient Portal (`/c/[id]`, Host-Aware SSR OpenGraph, 1-Click LinkedIn, Multi-Format Downloads, Proof Drawer) | W1 / W2 | `AGPL-3.0` | `F006`, `F007`, `F009` | `approved` |
 | [F012](./features/F012-privacy-analytics-and-learner-backpack.md) | Privacy-Respecting Engagement Analytics (Views, Claims, Downloads, Shares) & Optional Learner Backpack (`/p/[username]`) | W2 | `AGPL-3.0` | `F011` | `approved` |
