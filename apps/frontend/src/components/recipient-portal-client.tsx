@@ -35,6 +35,7 @@ import {
 
 export interface RecipientPortalClientProps {
   portal: PublicPortalCredentialDto;
+  embed?: boolean;
   onDownload?: (format: "pdf" | "png" | "svg" | "jsonld") => void;
   onShare?: (provider: string) => void;
   onVerify?: () => void;
@@ -83,6 +84,7 @@ function formatUtcDate(iso: string | null): string {
 
 export function RecipientPortalClient({
   portal,
+  embed = false,
   onDownload,
   onShare,
   onVerify,
@@ -229,6 +231,27 @@ export function RecipientPortalClient({
 
   return (
     <div className="space-y-6">
+      {embed ? (
+        <div
+          role="region"
+          aria-label="Embedded LMS credential toolbar"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand/30 bg-brand/5 px-4 py-3 text-sm"
+        >
+          <span className="font-medium text-fg">
+            Viewing embedded credential inside your learning platform.
+          </span>
+          <a
+            href={canonicalPortalUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-medium text-white transition-colors hover:bg-brand-hover"
+          >
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            Open Full Credential in New Tab
+          </a>
+        </div>
+      ) : null}
+
       {/* Status Banners */}
       {claimedBanner ? (
         <div

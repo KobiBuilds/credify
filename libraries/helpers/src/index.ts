@@ -140,3 +140,17 @@ export {
   type McpOAuthProtectedResourceMetadataDto,
   type McpTokenEndpointAuthMethod,
 } from "./contracts/mcp.contracts.js";
+
+export {
+  type CompleteLtiDeepLinkResponseDto,
+  type CreateLmsCourseRuleResponseDto,
+  type LmsCourseRuleDto,
+  type LmsIssuanceEventDto,
+  type LmsIssuanceStatusValue,
+  type LmsProviderId,
+  type LmsRegistrationDto,
+  type LmsTriggerSourceValue,
+  type LtiDeepLinkSessionDto,
+  type LtiDeepLinkTemplateSummaryDto,
+  type PaginatedLmsIssuanceEventsDto,
+} from "./contracts/lms.contracts.js";

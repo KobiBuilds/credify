@@ -108,6 +108,17 @@ export {
   type McpAuthorizeWorkspaceTargetDto,
   type McpConnectedGrantDto,
   type McpOAuthClientSummaryDto,
+  type CompleteLtiDeepLinkResponseDto,
+  type CreateLmsCourseRuleResponseDto,
+  type LmsCourseRuleDto,
+  type LmsIssuanceEventDto,
+  type LmsIssuanceStatusValue,
+  type LmsProviderId,
+  type LmsRegistrationDto,
+  type LmsTriggerSourceValue,
+  type LtiDeepLinkSessionDto,
+  type LtiDeepLinkTemplateSummaryDto,
+  type PaginatedLmsIssuanceEventsDto,
 } from "@credify/helpers";
 
 export type SystemRoleKey = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";

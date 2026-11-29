@@ -648,3 +648,47 @@ export {
   OAuthTokenRequestDto,
   RegisterMcpOAuthClientDto,
 } from "./dtos/mcp/mcp-oauth.dto.js";
+
+// F016 — Native LTI 1.3 LMS Connector (Canvas, Moodle, Open edX)
+export {
+  LMS_COURSE_RULE_INTERNAL_SELECT,
+  LMS_COURSE_RULE_PUBLIC_SELECT,
+  LMS_ISSUANCE_EVENT_SELECT,
+  LMS_REGISTRATION_INTERNAL_SELECT,
+  LMS_REGISTRATION_PUBLIC_SELECT,
+  LmsRepository,
+  type LmsCourseRuleInternalRecord,
+  type LmsCourseRulePublicRecord,
+  type LmsIssuanceEventRecord,
+  type LmsRegistrationInternalRecord,
+  type LmsRegistrationPublicRecord,
+} from "./database/repositories/lms.repository.js";
+export {
+  type LmsProvider,
+  type LmsScoreFetchInput,
+  type LmsWebhookVerifyInput,
+  type LtiDeepLinkContentItem,
+  type LtiDeepLinkSignInput,
+  type LtiOidcLoginInput,
+  type LtiVerifyLaunchInput,
+  type VerifiedLmsCompletionPayload,
+  type VerifiedLmsLaunchClaims,
+} from "./providers/lms/lms-provider.interface.js";
+export { Lti13Provider } from "./providers/lms/lti13.provider.js";
+export { LmsProviderManager } from "./providers/lms/lms-provider.manager.js";
+export {
+  LmsConnectorService,
+  buildLmsRegistrationKeyAad,
+  buildLmsRuleSecretAad,
+  type LmsWebhookOutcome,
+  type LtiDeepLinkTokenPayload,
+  type LtiLaunchOutcome,
+} from "./domains/lms/lms-connector.service.js";
+export {
+  CompleteLtiDeepLinkDto,
+  CreateLmsCourseRuleDto,
+  CreateLmsRegistrationDto,
+  ListLmsEventsQueryDto,
+  UpdateLmsCourseRuleDto,
+  UpdateLmsRegistrationDto,
+} from "./dtos/lms/lms.dto.js";

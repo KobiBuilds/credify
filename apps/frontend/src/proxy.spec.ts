@@ -67,6 +67,9 @@ describe("F011 Next.js 16 Host-Aware proxy.ts (AC-3)", () => {
       "/analytics",
       "/backpack",
       "/settings",
+      "/integrations/lms",
+      "/lti/deep-link",
+      "/oauth/authorize",
     ]) {
       const res = proxy(
         new NextRequest(`https://certs.acme.edu${blockedPath}`, {

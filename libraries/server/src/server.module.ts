@@ -106,6 +106,10 @@ import { McpOAuthRepository } from "./database/repositories/mcp-oauth.repository
 import { McpSessionService } from "./domains/mcp/mcp-session.service.js";
 import { McpOAuthService } from "./domains/mcp/mcp-oauth.service.js";
 import { McpServerService } from "./domains/mcp/mcp-server.service.js";
+import { LmsRepository } from "./database/repositories/lms.repository.js";
+import { Lti13Provider } from "./providers/lms/lti13.provider.js";
+import { LmsProviderManager } from "./providers/lms/lms-provider.manager.js";
+import { LmsConnectorService } from "./domains/lms/lms-connector.service.js";
 import { TemporalClientModule } from "./temporal/temporal-client.module.js";
 
 const REPOSITORIES = [
@@ -137,6 +141,7 @@ const REPOSITORIES = [
   LearnerMagicLinkRepository,
   LearnerVisibilityRepository,
   McpOAuthRepository,
+  LmsRepository,
 ];
 
 const PROVIDERS = [
@@ -197,6 +202,8 @@ const PROVIDERS = [
   CredentialRenderService,
   LinkedInDeepLinkProvider,
   WalletProviderManager,
+  Lti13Provider,
+  LmsProviderManager,
 ];
 
 const SERVICES = [
@@ -244,6 +251,7 @@ const SERVICES = [
   McpSessionService,
   McpOAuthService,
   McpServerService,
+  LmsConnectorService,
 ];
 
 @Global()

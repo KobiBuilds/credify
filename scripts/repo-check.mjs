@@ -35,6 +35,9 @@ const SENSITIVE_PRISMA_MODELS = new Set([
   "mcpOAuthClient",
   "mcpOAuthAuthorizationCode",
   "mcpOAuthToken",
+  "lmsRegistration",
+  "lmsCourseRule",
+  "lmsIssuanceEvent",
 ]);
 
 const RETURNING_PRISMA_METHODS = new Set([

@@ -35,6 +35,10 @@ import { McpWellKnownController } from "./api/mcp/mcp-well-known.controller.js";
 import { McpOAuthController } from "./api/mcp/mcp-oauth.controller.js";
 import { McpGrantsController } from "./api/mcp/mcp-grants.controller.js";
 import { McpTransportController } from "./api/mcp/mcp-transport.controller.js";
+import { LtiWellKnownController } from "./api/lti/lti-well-known.controller.js";
+import { LtiController } from "./api/lti/lti.controller.js";
+import { LmsWebhooksController } from "./api/lms/lms-webhooks.controller.js";
+import { LmsIntegrationsController } from "./api/lms/lms-integrations.controller.js";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard.js";
 import { LearnerJwtGuard } from "./common/guards/learner-jwt.guard.js";
 import { OrgContextGuard } from "./common/guards/org-context.guard.js";
@@ -74,6 +78,10 @@ import { CredifyVersionInterceptor } from "./common/interceptors/credify-version
     McpOAuthController,
     McpGrantsController,
     McpTransportController,
+    LtiWellKnownController,
+    LtiController,
+    LmsWebhooksController,
+    LmsIntegrationsController,
     VerifyController,
     CredentialsController,
     TemplatesController,
