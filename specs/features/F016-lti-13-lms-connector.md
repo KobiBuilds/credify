@@ -4,7 +4,7 @@ title: Native LTI 1.3 LMS Connector (Canvas, Moodle, Open edX Auto-Issuance)
 milestone: M3
 wedge: W1
 license_zone: AGPL-3.0
-status: in-progress
+status: verified
 depends_on: [F008, F011]
 ---
 

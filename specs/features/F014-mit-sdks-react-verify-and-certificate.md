@@ -4,7 +4,7 @@ title: "MIT Public Ecosystem: @credify/sdk (+ CertifierCompatClient shim), @cred
 milestone: M3
 wedge: W3
 license_zone: AGPL-3.0 + MIT
-status: in-progress
+status: verified
 depends_on: [F007, F008, F011]
 ---
 

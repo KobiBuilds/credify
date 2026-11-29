@@ -33,9 +33,9 @@
 
 | Spec | Title | Wedge | License Zone | Depends On | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [F013](./features/F013-production-mcp-server-and-oauth2-dcr.md) | Production MCP Server (Streamable HTTP + SSE, API Key + OAuth2 DCR for Claude / ChatGPT / Cursor) | W3 | `AGPL-3.0` | `F008`, `F010`, `F012` | `in-progress` |
-| [F014](./features/F014-mit-sdks-react-verify-and-certificate.md) | MIT Public Ecosystem: `@credify/sdk` (+ `CertifierCompatClient` shim), `@credify/react-verify`, `@credify/react-certificate` | W3 | `AGPL-3.0` + `MIT` | `F007`, `F008`, `F011` | `in-progress` |
-| [F015](./features/F015-migration-cli-and-redirect-maps.md) | 1-Click Migration CLI (`@credify/cli migrate` for Badgr/Canvas JSON, Certifier API/CSV, Credly CSV + Redirect Map Generator) | W1 | `AGPL-3.0` + `MIT` | `F008`, `F014` | `in-progress` |
-| [F016](./features/F016-lti-13-lms-connector.md) | Native LTI 1.3 LMS Connector (Canvas, Moodle, Open edX Auto-Issuance) | W1 | `AGPL-3.0` | `F008`, `F011` | `in-progress` |
-| [F017](./features/F017-apple-and-google-wallet-passes.md) | Digital Wallet Passes (Apple `.pkpass` & Google Wallet JWT — Cloud Convenience Moat) | W1 / Cloud | `AGPL-3.0` | `F007`, `F011`, `F012` | `in-progress` |
-| [F018](./features/F018-allinone-container-and-cloud-metering.md) | All-in-One Multi-Arch Self-Host Container (Coolify/Railway/Portainer) & Cloud Metering (Active Hosted Credentials + Annual Issuance) | Cloud / OSS | `AGPL-3.0` | `F003`, `F009`, `F011`, `F013` | `in-progress` |
+| [F013](./features/F013-production-mcp-server-and-oauth2-dcr.md) | Production MCP Server (Streamable HTTP + SSE, API Key + OAuth2 DCR for Claude / ChatGPT / Cursor) | W3 | `AGPL-3.0` | `F008`, `F010`, `F012` | `verified` |
+| [F014](./features/F014-mit-sdks-react-verify-and-certificate.md) | MIT Public Ecosystem: `@credify/sdk` (+ `CertifierCompatClient` shim), `@credify/react-verify`, `@credify/react-certificate` | W3 | `AGPL-3.0` + `MIT` | `F007`, `F008`, `F011` | `verified` |
+| [F015](./features/F015-migration-cli-and-redirect-maps.md) | 1-Click Migration CLI (`@credify/cli migrate` for Badgr/Canvas JSON, Certifier API/CSV, Credly CSV + Redirect Map Generator) | W1 | `AGPL-3.0` + `MIT` | `F008`, `F014` | `verified` |
+| [F016](./features/F016-lti-13-lms-connector.md) | Native LTI 1.3 LMS Connector (Canvas, Moodle, Open edX Auto-Issuance) | W1 | `AGPL-3.0` | `F008`, `F011` | `verified` |
+| [F017](./features/F017-apple-and-google-wallet-passes.md) | Digital Wallet Passes (Apple `.pkpass` & Google Wallet JWT — Cloud Convenience Moat) | W1 / Cloud | `AGPL-3.0` | `F007`, `F011`, `F012` | `verified` |
+| [F018](./features/F018-allinone-container-and-cloud-metering.md) | All-in-One Multi-Arch Self-Host Container (Coolify/Railway/Portainer) & Cloud Metering (Active Hosted Credentials + Annual Issuance) | Cloud / OSS | `AGPL-3.0` | `F003`, `F009`, `F011`, `F013` | `verified` |
