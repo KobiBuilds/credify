@@ -11,7 +11,7 @@ export const BACKEND_GLOBAL_PREFIX_EXCLUDES: string[] = [
 ];
 
 const COOKIE_FREE_CORS_ALLOWED_HEADERS =
-  "Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID";
+  "Authorization, Content-Type, Accept, Credify-Version, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID";
 const COOKIE_FREE_CORS_EXPOSED_HEADERS = "Mcp-Session-Id, WWW-Authenticate";
 
 const CREDENTIALED_CORS_ALLOWED_HEADERS = [

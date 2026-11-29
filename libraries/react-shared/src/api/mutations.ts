@@ -406,6 +406,7 @@ export function fetchPublicCredential(
     `/public/credentials/${encodeURIComponent(credentialId)}`,
     {
       method: "GET",
+      credentials: "omit",
       skipAuthRefresh: true,
       baseUrl,
     },
@@ -418,6 +419,7 @@ export function verifyCredentialJson(
 ): Promise<import("./types.js").VerificationResultDto> {
   return apiFetch<import("./types.js").VerificationResultDto>("/verify", {
     method: "POST",
+    credentials: "omit",
     body: { credential },
     skipAuthRefresh: true,
     baseUrl,
@@ -432,6 +434,7 @@ export function verifyCredentialFile(
   formData.append("file", file);
   return apiFetch<import("./types.js").VerificationResultDto>("/verify/file", {
     method: "POST",
+    credentials: "omit",
     body: formData,
     skipAuthRefresh: true,
     baseUrl,

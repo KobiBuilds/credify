@@ -156,7 +156,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
 
   const response = await fetch(buildUrl(resolvedBaseUrl, path), {
     ...init,
-    credentials: "include",
+    credentials: init.credentials ?? "include",
     headers,
     body: serializedBody,
   });
