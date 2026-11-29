@@ -22,7 +22,17 @@ import { V1BatchesController } from "./api/v1/v1-batches.controller.js";
 import { V1TemplatesController } from "./api/v1/v1-templates.controller.js";
 import { V1WebhooksController } from "./api/v1/v1-webhooks.controller.js";
 import { V1OpenApiController } from "./api/v1/v1-openapi.controller.js";
+import { V1RostersController } from "./api/v1/v1-rosters.controller.js";
+import { DomainsController } from "./api/domains/domains.controller.js";
+import { CaddyAskController } from "./api/domains/caddy-ask.controller.js";
+import { OrgEmailController } from "./api/domains/org-email.controller.js";
+import { PublicPortalController } from "./api/portal/public-portal.controller.js";
+import { PublicAnalyticsController } from "./api/analytics/public-analytics.controller.js";
+import { AnalyticsController } from "./api/analytics/analytics.controller.js";
+import { LearnerBackpackController } from "./api/backpack/learner-backpack.controller.js";
+import { PublicBackpackController } from "./api/backpack/public-backpack.controller.js";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard.js";
+import { LearnerJwtGuard } from "./common/guards/learner-jwt.guard.js";
 import { OrgContextGuard } from "./common/guards/org-context.guard.js";
 import { OrgRolesGuard } from "./common/guards/org-roles.guard.js";
 import { WorkspaceContextGuard } from "./common/guards/workspace-context.guard.js";
@@ -49,6 +59,11 @@ import { CredifyVersionInterceptor } from "./common/interceptors/credify-version
     OrgKeysController,
     StatusListsController,
     PublicCredentialsController,
+    PublicPortalController,
+    PublicAnalyticsController,
+    AnalyticsController,
+    LearnerBackpackController,
+    PublicBackpackController,
     VerifyController,
     CredentialsController,
     TemplatesController,
@@ -59,9 +74,14 @@ import { CredifyVersionInterceptor } from "./common/interceptors/credify-version
     V1TemplatesController,
     V1WebhooksController,
     V1OpenApiController,
+    V1RostersController,
+    DomainsController,
+    CaddyAskController,
+    OrgEmailController,
   ],
   providers: [
     JwtAuthGuard,
+    LearnerJwtGuard,
     OrgContextGuard,
     OrgRolesGuard,
     WorkspaceContextGuard,

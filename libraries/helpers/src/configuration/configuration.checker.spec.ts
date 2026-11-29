@@ -330,4 +330,61 @@ describe("ConfigurationChecker", () => {
     expect(keys).toContain("DEFAULT_ISSUER_ORG_SLUG");
     expect(keys).toContain("ALLOW_HTTP_DID_WEB");
   });
+
+  it("validates F009 DOMAIN_PROVIDER (caddy/cloudflare), CADDY_ASK_SECRET, and ALLOW_PRIVATE_SMTP_TARGETS", () => {
+    // Local dev defaults remain zero-warning
+    const localDefault = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      DOMAIN_PROVIDER: "caddy",
+    });
+    expect(localDefault.check()).toEqual([]);
+
+    // Production without CADDY_ASK_SECRET emits warning (not error)
+    const prodWarn = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      NODE_ENV: "production",
+      DOMAIN_PROVIDER: "caddy",
+    });
+    const prodIssues = prodWarn.check();
+    expect(prodWarn.hasErrors()).toBe(false);
+    expect(prodIssues.some((i) => i.key === "CADDY_ASK_SECRET" && i.severity === "warning")).toBe(
+      true,
+    );
+
+    // Short/placeholder CADDY_ASK_SECRET and bad ALLOW_PRIVATE_SMTP_TARGETS fail as errors
+    const badCaddy = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      DOMAIN_PROVIDER: "caddy",
+      CADDY_CNAME_TARGET: "not_a_domain",
+      CADDY_ASK_SECRET: "short",
+      ALLOW_PRIVATE_SMTP_TARGETS: "yes",
+    });
+    badCaddy.check();
+    expect(badCaddy.hasErrors()).toBe(true);
+    const badCaddyKeys = badCaddy.getIssues().map((i) => i.key);
+    expect(badCaddyKeys).toContain("CADDY_CNAME_TARGET");
+    expect(badCaddyKeys).toContain("CADDY_ASK_SECRET");
+    expect(badCaddyKeys).toContain("ALLOW_PRIVATE_SMTP_TARGETS");
+
+    // Cloudflare requires API token, zone ID, and fallback origin
+    const badCf = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      DOMAIN_PROVIDER: "cloudflare",
+    });
+    badCf.check();
+    expect(badCf.hasErrors()).toBe(true);
+    const cfKeys = badCf.getIssues().map((i) => i.key);
+    expect(cfKeys).toContain("CLOUDFLARE_API_TOKEN");
+    expect(cfKeys).toContain("CLOUDFLARE_ZONE_ID");
+    expect(cfKeys).toContain("CLOUDFLARE_SAAS_FALLBACK_ORIGIN");
+
+    const validCf = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      DOMAIN_PROVIDER: "cloudflare",
+      CLOUDFLARE_API_TOKEN: "cf-valid-token",
+      CLOUDFLARE_ZONE_ID: "zone-12345",
+      CLOUDFLARE_SAAS_FALLBACK_ORIGIN: "fallback.credify.dev",
+    });
+    expect(validCf.check()).toEqual([]);
+  });
 });

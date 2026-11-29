@@ -1,0 +1,194 @@
+import { Injectable } from "@nestjs/common";
+import type { Prisma } from "../generated/prisma/client.js";
+import { PrismaService } from "../prisma.service.js";
+
+export interface DailyAnalyticsIncrementInput {
+  organizationId: string;
+  workspaceId: string;
+  templateId: string | null;
+  credentialId: string;
+  dateUtc: Date;
+  viewsCount?: number;
+  uniqueViewsCount?: number;
+  claimsCount?: number;
+  downloadsPdfCount?: number;
+  downloadsPngCount?: number;
+  downloadsSvgCount?: number;
+  downloadsJsonLdCount?: number;
+  sharesLinkedinCount?: number;
+  sharesCopyLinkCount?: number;
+  sharesOtherCount?: number;
+  verifiesCount?: number;
+}
+
+export interface AnalyticsDailyRowWithCredential {
+  credentialId: string;
+  date: Date;
+  viewsCount: number;
+  uniqueViewsCount: number;
+  claimsCount: number;
+  downloadsPdfCount: number;
+  downloadsPngCount: number;
+  downloadsSvgCount: number;
+  downloadsJsonLdCount: number;
+  sharesLinkedinCount: number;
+  sharesCopyLinkCount: number;
+  sharesOtherCount: number;
+  verifiesCount: number;
+  credential: {
+    recipientName: string;
+    achievementName: string;
+    claimedAt: Date | null;
+  };
+}
+
+@Injectable()
+export class AnalyticsRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async incrementDailyCounters(input: DailyAnalyticsIncrementInput): Promise<void> {
+    const update: Prisma.CredentialAnalyticsDailyUpdateInput = {};
+    if (input.viewsCount) update.viewsCount = { increment: input.viewsCount };
+    if (input.uniqueViewsCount) update.uniqueViewsCount = { increment: input.uniqueViewsCount };
+    if (input.claimsCount) update.claimsCount = { increment: input.claimsCount };
+    if (input.downloadsPdfCount) update.downloadsPdfCount = { increment: input.downloadsPdfCount };
+    if (input.downloadsPngCount) update.downloadsPngCount = { increment: input.downloadsPngCount };
+    if (input.downloadsSvgCount) update.downloadsSvgCount = { increment: input.downloadsSvgCount };
+    if (input.downloadsJsonLdCount) {
+      update.downloadsJsonLdCount = { increment: input.downloadsJsonLdCount };
+    }
+    if (input.sharesLinkedinCount) {
+      update.sharesLinkedinCount = { increment: input.sharesLinkedinCount };
+    }
+    if (input.sharesCopyLinkCount) {
+      update.sharesCopyLinkCount = { increment: input.sharesCopyLinkCount };
+    }
+    if (input.sharesOtherCount) update.sharesOtherCount = { increment: input.sharesOtherCount };
+    if (input.verifiesCount) update.verifiesCount = { increment: input.verifiesCount };
+
+    await this.prisma.credentialAnalyticsDaily.upsert({
+      where: {
+        credentialId_date: {
+          credentialId: input.credentialId,
+          date: input.dateUtc,
+        },
+      },
+      create: {
+        organizationId: input.organizationId,
+        workspaceId: input.workspaceId,
+        templateId: input.templateId,
+        credentialId: input.credentialId,
+        date: input.dateUtc,
+        viewsCount: input.viewsCount ?? 0,
+        uniqueViewsCount: input.uniqueViewsCount ?? 0,
+        claimsCount: input.claimsCount ?? 0,
+        downloadsPdfCount: input.downloadsPdfCount ?? 0,
+        downloadsPngCount: input.downloadsPngCount ?? 0,
+        downloadsSvgCount: input.downloadsSvgCount ?? 0,
+        downloadsJsonLdCount: input.downloadsJsonLdCount ?? 0,
+        sharesLinkedinCount: input.sharesLinkedinCount ?? 0,
+        sharesCopyLinkCount: input.sharesCopyLinkCount ?? 0,
+        sharesOtherCount: input.sharesOtherCount ?? 0,
+        verifiesCount: input.verifiesCount ?? 0,
+      },
+      update,
+    });
+  }
+
+  async listWorkspaceDailyRows(input: {
+    organizationId: string;
+    workspaceId: string;
+    templateId?: string | null;
+    fromDateUtc: Date;
+    toDateUtc: Date;
+  }): Promise<AnalyticsDailyRowWithCredential[]> {
+    return this.prisma.credentialAnalyticsDaily.findMany({
+      where: {
+        organizationId: input.organizationId,
+        workspaceId: input.workspaceId,
+        ...(input.templateId ? { templateId: input.templateId } : {}),
+        date: {
+          gte: input.fromDateUtc,
+          lte: input.toDateUtc,
+        },
+        credential: {
+          deletedAt: null,
+          isTest: false,
+        },
+      },
+      orderBy: [{ date: "asc" }, { credentialId: "asc" }],
+      select: {
+        credentialId: true,
+        date: true,
+        viewsCount: true,
+        uniqueViewsCount: true,
+        claimsCount: true,
+        downloadsPdfCount: true,
+        downloadsPngCount: true,
+        downloadsSvgCount: true,
+        downloadsJsonLdCount: true,
+        sharesLinkedinCount: true,
+        sharesCopyLinkCount: true,
+        sharesOtherCount: true,
+        verifiesCount: true,
+        credential: {
+          select: {
+            recipientName: true,
+            achievementName: true,
+            claimedAt: true,
+          },
+        },
+      },
+    });
+  }
+
+  async listCredentialDailyRows(input: {
+    organizationId: string;
+    workspaceId: string;
+    credentialId: string;
+    fromDateUtc: Date;
+    toDateUtc: Date;
+  }): Promise<
+    Array<{
+      date: Date;
+      viewsCount: number;
+      uniqueViewsCount: number;
+      claimsCount: number;
+      downloadsPdfCount: number;
+      downloadsPngCount: number;
+      downloadsSvgCount: number;
+      downloadsJsonLdCount: number;
+      sharesLinkedinCount: number;
+      sharesCopyLinkCount: number;
+      sharesOtherCount: number;
+      verifiesCount: number;
+    }>
+  > {
+    return this.prisma.credentialAnalyticsDaily.findMany({
+      where: {
+        organizationId: input.organizationId,
+        workspaceId: input.workspaceId,
+        credentialId: input.credentialId,
+        date: {
+          gte: input.fromDateUtc,
+          lte: input.toDateUtc,
+        },
+      },
+      orderBy: { date: "asc" },
+      select: {
+        date: true,
+        viewsCount: true,
+        uniqueViewsCount: true,
+        claimsCount: true,
+        downloadsPdfCount: true,
+        downloadsPngCount: true,
+        downloadsSvgCount: true,
+        downloadsJsonLdCount: true,
+        sharesLinkedinCount: true,
+        sharesCopyLinkCount: true,
+        sharesOtherCount: true,
+        verifiesCount: true,
+      },
+    });
+  }
+}

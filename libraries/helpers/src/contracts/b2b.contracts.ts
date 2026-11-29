@@ -121,6 +121,7 @@ export interface IssuanceBatchDto {
   templateId: string | null;
   status: BatchStatusValue;
   isTest: boolean;
+  sourceFileName?: string | null;
   totalCount: number;
   processedCount: number;
   failedCount: number;

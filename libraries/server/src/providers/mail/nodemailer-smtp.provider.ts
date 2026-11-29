@@ -1,23 +1,98 @@
-import { Injectable } from "@nestjs/common";
+import { isIP } from "node:net";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import nodemailer, { type Transporter } from "nodemailer";
 import type SMTPTransport from "nodemailer/lib/smtp-transport/index.js";
+import { isPrivateOrReservedIp } from "../../domains/verifier/ssrf-safe-http.client.js";
+import {
+  DNS_LOOKUP_PORT,
+  NodeDnsLookupAdapter,
+  type DnsLookupPort,
+} from "../domains/dns-lookup.port.js";
 import type {
   EmailDeliveryResult,
   EmailProvider,
   ResolvedEmailMessage,
 } from "./email-provider.interface.js";
 
+export interface CustomSmtpTransportOptions {
+  host: string;
+  port: number;
+  secure: boolean;
+  username?: string | null;
+  password?: string | null;
+}
+
 export type NodemailerTransportFactory = (
   options: SMTPTransport.Options,
-) => Pick<Transporter, "sendMail">;
+) => Pick<Transporter, "sendMail"> & Partial<Pick<Transporter, "verify" | "close">>;
+
+const SMTP_CONNECTION_TIMEOUT_MS = 10_000;
+const SMTP_GREETING_TIMEOUT_MS = 10_000;
+const SMTP_SOCKET_TIMEOUT_MS = 15_000;
+
+function formatFromHeader(fromName: string, fromAddress: string): string {
+  const escapedName = fromName.replace(/["\\]/g, "\\$&");
+  return `"${escapedName}" <${fromAddress}>`;
+}
 
 @Injectable()
 export class NodemailerSmtpProvider implements EmailProvider {
   readonly id = "nodemailer" as const;
   private customFactory: NodemailerTransportFactory | null = null;
 
+  constructor(
+    @Optional()
+    @Inject(DNS_LOOKUP_PORT)
+    private readonly dnsLookup: DnsLookupPort = new NodeDnsLookupAdapter(),
+  ) {}
+
   setTransportFactoryForTesting(factory: NodemailerTransportFactory | null): void {
     this.customFactory = factory;
+  }
+
+  async resolveAndPinSmtpHost(rawHost: string): Promise<{
+    originalHost: string;
+    pinnedAddress: string;
+  }> {
+    const originalHost = rawHost.trim().toLowerCase().replace(/\.+$/, "");
+    if (!originalHost || /[\s/\\@:]/.test(originalHost.replace(/^\[|\]$/g, ""))) {
+      if (isIP(originalHost.replace(/^\[|\]$/g, "")) === 0) {
+        throw new Error("Invalid SMTP hostname.");
+      }
+    }
+
+    const allowPrivate = process.env.ALLOW_PRIVATE_SMTP_TARGETS?.trim() === "true";
+    const bareIp = originalHost.replace(/^\[|\]$/g, "");
+    if (isIP(bareIp) !== 0) {
+      if (!allowPrivate && isPrivateOrReservedIp(bareIp)) {
+        throw new Error("SMTP host resolves to a private or reserved IP address.");
+      }
+      return { originalHost: bareIp, pinnedAddress: bareIp };
+    }
+
+    if (!allowPrivate && (originalHost === "localhost" || originalHost.endsWith(".localhost"))) {
+      throw new Error("SMTP host resolves to a private or reserved IP address.");
+    }
+
+    const addresses = await this.dnsLookup.lookupAll(originalHost);
+    if (addresses.length === 0) {
+      throw new Error(`SMTP host "${originalHost}" could not be resolved.`);
+    }
+
+    if (!allowPrivate) {
+      for (const entry of addresses) {
+        if (isPrivateOrReservedIp(entry.address)) {
+          throw new Error(
+            `SMTP host "${originalHost}" resolves to a private or reserved IP address.`,
+          );
+        }
+      }
+    }
+
+    return {
+      originalHost,
+      pinnedAddress: addresses[0].address,
+    };
   }
 
   async send(message: ResolvedEmailMessage): Promise<EmailDeliveryResult> {
@@ -42,11 +117,84 @@ export class NodemailerSmtpProvider implements EmailProvider {
       host,
       port,
       secure,
+      connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
+      greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
+      socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
       ...(user && pass ? { auth: { user, pass } } : {}),
     });
 
+    return this.deliverWithTransporter(transporter, message);
+  }
+
+  async sendWithConfig(
+    message: ResolvedEmailMessage,
+    config: CustomSmtpTransportOptions,
+  ): Promise<EmailDeliveryResult> {
+    const transporter = await this.createPinnedTransport(config);
+    try {
+      return await this.deliverWithTransporter(transporter, message);
+    } finally {
+      transporter.close?.();
+    }
+  }
+
+  async verifyConnection(config: CustomSmtpTransportOptions): Promise<void> {
+    const transporter = await this.createPinnedTransport(config);
+    try {
+      if (transporter.verify) {
+        await transporter.verify();
+      }
+    } finally {
+      transporter.close?.();
+    }
+  }
+
+  private async createPinnedTransport(
+    config: CustomSmtpTransportOptions,
+  ): Promise<ReturnType<NodemailerTransportFactory>> {
+    if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) {
+      throw new Error("SMTP port must be a valid TCP port (1-65535).");
+    }
+
+    const { originalHost, pinnedAddress } = await this.resolveAndPinSmtpHost(config.host);
+
+    const factory =
+      this.customFactory ?? ((opts: SMTPTransport.Options) => nodemailer.createTransport(opts));
+
+    const hasAuth = Boolean(config.username && config.password);
+    const transportOpts: SMTPTransport.Options = {
+      host: pinnedAddress,
+      port: config.port,
+      secure: config.secure,
+      connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
+      greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
+      socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
+      ...(isIP(originalHost) === 0
+        ? {
+            tls: {
+              servername: originalHost,
+            },
+          }
+        : {}),
+      ...(hasAuth
+        ? {
+            auth: {
+              user: config.username as string,
+              pass: config.password as string,
+            },
+          }
+        : {}),
+    };
+
+    return factory(transportOpts);
+  }
+
+  private async deliverWithTransporter(
+    transporter: ReturnType<NodemailerTransportFactory>,
+    message: ResolvedEmailMessage,
+  ): Promise<EmailDeliveryResult> {
     const info = (await transporter.sendMail({
-      from: `"${message.fromName.replace(/"/g, '\\"')}" <${message.fromAddress}>`,
+      from: formatFromHeader(message.fromName, message.fromAddress),
       to: message.to,
       subject: message.subject,
       html: message.html,

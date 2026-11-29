@@ -191,8 +191,67 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     expect(container!.textContent).toContain("Organization directory restricted");
   });
 
-  it("renders honest milestone-badged EmptyStates for upcoming Milestone 2 surfaces", async () => {
+  it("renders live F009 /domains and F010 /batch surfaces without placeholder EmptyStates", async () => {
     mockTenant = makeTenant("OWNER");
+    globalThis.fetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("/orgs/current/domains")) {
+        return Promise.resolve(
+          jsonResponse({ domains: [], activeProvider: "caddy", cnameTarget: "localhost" }),
+        );
+      }
+      if (url.includes("/orgs/current/branding")) {
+        return Promise.resolve(
+          jsonResponse({
+            branding: {
+              logoUrl: null,
+              brandPrimaryColor: null,
+              faviconUrl: null,
+              hideCredifyBranding: false,
+              issuerWebsiteUrl: null,
+              portalSupportEmail: null,
+              portalFooterText: null,
+            },
+          }),
+        );
+      }
+      if (url.includes("/orgs/current/email-config")) {
+        return Promise.resolve(
+          jsonResponse({
+            config: {
+              id: null,
+              organizationId: "org-1",
+              activeMode: "PLATFORM_DEFAULT",
+              configuredMode: "PLATFORM_DEFAULT",
+              verificationStatus: "UNVERIFIED",
+              fromName: null,
+              fromAddress: null,
+              replyTo: null,
+              smtpHost: null,
+              smtpPort: null,
+              smtpSecure: false,
+              smtpUsername: null,
+              hasSmtpPassword: false,
+              sesDomain: null,
+              sesRegion: null,
+              dkimRecords: [],
+              sesDkimAvailable: false,
+              verifiedAt: null,
+              lastTestedAt: null,
+              lastError: null,
+              updatedAt: null,
+            },
+          }),
+        );
+      }
+      if (url.includes("/templates")) {
+        return Promise.resolve(jsonResponse({ items: [] }));
+      }
+      if (url.includes("/v1/batches")) {
+        return Promise.resolve(jsonResponse({ items: [], total: 0, page: 1, limit: 10 }));
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+
     await renderUI(
       <div>
         <BatchStudioPage />
@@ -200,8 +259,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
       </div>,
     );
 
-    expect(container!.textContent).toContain("Milestone 2 · F010");
-    expect(container!.textContent).toContain("Milestone 2 · F009");
-    expect(container!.querySelectorAll("table")).toHaveLength(0);
+    expect(container!.textContent).toContain("Batch Studio");
+    expect(container!.textContent).toContain("Domains & White-Label Delivery");
   });
 });

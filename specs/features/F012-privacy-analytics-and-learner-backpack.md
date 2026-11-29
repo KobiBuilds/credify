@@ -4,7 +4,7 @@ title: Privacy-Respecting Engagement Analytics (Views, Claims, Downloads, Shares
 milestone: M2
 wedge: W2
 license_zone: AGPL-3.0
-status: approved
+status: verified
 depends_on: [F011]
 ---
 

@@ -1,0 +1,108 @@
+import type { CSSProperties } from "react";
+import type { Metadata } from "next";
+import { headers } from "next/headers";
+import { notFound } from "next/navigation";
+import { BRAND_HEX_COLOR_REGEX } from "@credify/helpers";
+import { RecipientPortalClient } from "../../../../components/recipient-portal-client";
+import { computeBrandHoverHex, fetchPortalCredential } from "../../../../lib/portal-ssr";
+
+export const dynamic = "force-dynamic";
+
+interface CredentialPortalPageProps {
+  params: Promise<{ id: string }>;
+}
+
+export async function generateMetadata({ params }: CredentialPortalPageProps): Promise<Metadata> {
+  const { id } = await params;
+  const hdrs = await headers();
+  const requestHost = hdrs.get("x-forwarded-host") || hdrs.get("host");
+  const result = await fetchPortalCredential(id, requestHost);
+
+  if (result.status !== "ok") {
+    return {
+      title: "Credential Not Found",
+    };
+  }
+
+  const { credential, issuer, canonicalPortalUrl, ogImageUrl } = result.data;
+  const title = `${credential.achievementName} — ${credential.recipientName} | ${issuer.name}`;
+  const description =
+    credential.status === "REVOKED"
+      ? `Revoked credential record from ${issuer.name}.`
+      : `Verified digital credential "${credential.achievementName}" awarded to ${credential.recipientName} by ${issuer.name}.`;
+
+  return {
+    title,
+    description,
+    alternates: {
+      canonical: canonicalPortalUrl,
+    },
+    ...(issuer.faviconUrl ? { icons: { icon: issuer.faviconUrl } } : {}),
+    openGraph: {
+      title,
+      description,
+      url: canonicalPortalUrl,
+      type: "website",
+      siteName: issuer.name,
+      images: ogImageUrl
+        ? [
+            {
+              url: ogImageUrl,
+              width: 1200,
+              height: 630,
+              alt: `${credential.achievementName} — ${issuer.name}`,
+            },
+          ]
+        : [],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      ...(ogImageUrl ? { images: [ogImageUrl] } : {}),
+    },
+  };
+}
+
+export default async function CredentialPortalPage({ params }: CredentialPortalPageProps) {
+  const { id } = await params;
+  const hdrs = await headers();
+  const requestHost = hdrs.get("x-forwarded-host") || hdrs.get("host");
+  const result = await fetchPortalCredential(id, requestHost);
+
+  if (result.status === "not_found") {
+    notFound();
+  }
+
+  if (result.status === "error") {
+    return (
+      <div className="mx-auto max-w-lg rounded-xl border border-border bg-surface p-6 text-center shadow-sm">
+        <h1 className="text-lg font-semibold text-fg">Unable to Load Credential</h1>
+        <p className="mt-2 text-sm text-muted">
+          The verification service returned status {result.httpStatus}. Please try again shortly.
+        </p>
+      </div>
+    );
+  }
+
+  const rawBrand = result.data.issuer.brandPrimaryColor?.trim();
+  const brandColor =
+    !result.data.isCustomDomain && rawBrand && BRAND_HEX_COLOR_REGEX.test(rawBrand)
+      ? rawBrand
+      : null;
+  const brandHoverColor = computeBrandHoverHex(brandColor);
+
+  if (brandColor) {
+    const brandStyle = {
+      "--credify-brand": brandColor,
+      ...(brandHoverColor ? { "--credify-brand-hover": brandHoverColor } : {}),
+    } as CSSProperties;
+    return (
+      <div style={brandStyle}>
+        <RecipientPortalClient portal={result.data} />
+      </div>
+    );
+  }
+
+  return <RecipientPortalClient portal={result.data} />;
+}

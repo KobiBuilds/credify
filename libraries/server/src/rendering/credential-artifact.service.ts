@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import type {
   RenderWarningDto,
@@ -13,6 +14,8 @@ import { CredentialTemplateRepository } from "../database/repositories/credentia
 import { IssuedCredentialRepository } from "../database/repositories/issued-credential.repository.js";
 import { OrganizationRepository } from "../database/repositories/organization.repository.js";
 import { DidService } from "../domains/keys/did.service.js";
+import { PortalUrlService } from "../domains/portal/portal-url.service.js";
+import { PublicPortalService } from "../domains/portal/public-portal.service.js";
 import { StorageService } from "../providers/storage/storage.service.js";
 import { CredentialRenderService, type RenderTemplateConfig } from "./credential-render.service.js";
 
@@ -45,6 +48,10 @@ export class CredentialArtifactService {
     private readonly didService: DidService,
     private readonly renderService: CredentialRenderService,
     private readonly storageService: StorageService,
+    @Optional()
+    private readonly portalUrlService?: PortalUrlService,
+    @Optional()
+    private readonly publicPortalService?: PublicPortalService,
   ) {}
 
   /**
@@ -92,8 +99,9 @@ export class CredentialArtifactService {
       }
     }
 
-    const baseOrigin = this.didService.getConfiguredBaseOrigin();
-    const verificationUrl = `${baseOrigin}/verify?id=${encodeURIComponent(credential.id)}`;
+    const verificationUrl = this.portalUrlService
+      ? await this.portalUrlService.buildCredentialPortalUrl(input.organizationId, credential.id)
+      : `${this.didService.getConfiguredBaseOrigin()}/c/${encodeURIComponent(credential.id)}`;
 
     const rendered = await this.renderService.renderArtifacts({
       organizationId: input.organizationId,
@@ -113,13 +121,13 @@ export class CredentialArtifactService {
       isTest: effectiveIsTest,
     });
 
-    // Non-public keys for downloadable baked artifacts (prevents bypassing 409 REVOKED download gate)
+    // Non-public keys for all credential artifacts (including OG image, F011 §3.1)
+    // so StorageController never serves revoked assets unauthenticated via /api/storage/public/*.
     const revPrefix = `credentials/${input.organizationId}/${credential.id}/r${input.revision}`;
     const pdfKey = `${revPrefix}/certificate.pdf`;
     const pngKey = `${revPrefix}/badge.png`;
     const svgKey = `${revPrefix}/badge.svg`;
-    // Public social OpenGraph card (no private recipient email)
-    const ogImageKey = `public/credentials/${input.organizationId}/${credential.id}/r${input.revision}/og.png`;
+    const ogImageKey = `${revPrefix}/og.png`;
 
     await Promise.all([
       this.storageService.upload({
@@ -163,12 +171,16 @@ export class CredentialArtifactService {
 
   /**
    * Public download handler for GET /api/public/credentials/:id/download?format=pdf|png|svg.
-   * Enforces 409 Conflict when credential is REVOKED while public JSON-LD still returns 200.
+   * Enforces custom-domain tenant isolation (404) and 409 Conflict when credential is REVOKED.
    */
   async loadPublicDownloadArtifact(
     credentialId: string,
     format: DownloadArtifactFormat,
+    effectiveHost?: string | null,
   ): Promise<{
+    organizationId: string;
+    workspaceId: string;
+    credentialId: string;
     body: Buffer;
     contentType: string;
     fileName: string;
@@ -180,6 +192,13 @@ export class CredentialArtifactService {
     const credential = await this.issuedCredentialRepository.findPublicById(credentialId);
     if (!credential) {
       throw new NotFoundException("Credential not found.");
+    }
+
+    if (effectiveHost !== undefined && this.publicPortalService) {
+      await this.publicPortalService.assertHostAccessForCredential(
+        credential.organizationId,
+        effectiveHost,
+      );
     }
 
     if (credential.status === "REVOKED") {
@@ -217,9 +236,86 @@ export class CredentialArtifactService {
           : `credential-${credential.id}.svg`;
 
     return {
+      organizationId: credential.organizationId,
+      workspaceId: credential.workspaceId,
+      credentialId: credential.id,
       body: obj.body,
       contentType,
       fileName,
+    };
+  }
+
+  /**
+   * Revocation-gated inline PNG preview for GET /api/public/credentials/:id/preview (F011 §4.3).
+   */
+  async loadPublicPreviewArtifact(
+    credentialId: string,
+    effectiveHost?: string | null,
+  ): Promise<{ body: Buffer; contentType: string }> {
+    const credential = await this.issuedCredentialRepository.findPublicById(credentialId);
+    if (!credential) {
+      throw new NotFoundException("Credential not found.");
+    }
+
+    if (effectiveHost !== undefined && this.publicPortalService) {
+      await this.publicPortalService.assertHostAccessForCredential(
+        credential.organizationId,
+        effectiveHost,
+      );
+    }
+
+    if (credential.status === "REVOKED") {
+      throw new ConflictException({
+        code: "CREDENTIAL_REVOKED",
+        message: "Visual preview is disabled for revoked credentials.",
+      });
+    }
+
+    if (!credential.pngKey) {
+      throw new NotFoundException("Credential preview image has not been rendered yet.");
+    }
+
+    const obj = await this.storageService.get(credential.pngKey);
+    return {
+      body: obj.body,
+      contentType: "image/png",
+    };
+  }
+
+  /**
+   * Revocation-gated 1200x630 OpenGraph PNG for GET /api/public/credentials/:id/og-image (F011 §4.3).
+   */
+  async loadPublicOgImageArtifact(
+    credentialId: string,
+    effectiveHost?: string | null,
+  ): Promise<{ body: Buffer; contentType: string }> {
+    const credential = await this.issuedCredentialRepository.findPublicById(credentialId);
+    if (!credential) {
+      throw new NotFoundException("Credential not found.");
+    }
+
+    if (effectiveHost !== undefined && this.publicPortalService) {
+      await this.publicPortalService.assertHostAccessForCredential(
+        credential.organizationId,
+        effectiveHost,
+      );
+    }
+
+    if (credential.status === "REVOKED") {
+      throw new ConflictException({
+        code: "CREDENTIAL_REVOKED",
+        message: "OpenGraph image is disabled for revoked credentials.",
+      });
+    }
+
+    if (!credential.ogImageKey) {
+      throw new NotFoundException("Credential OpenGraph image has not been rendered yet.");
+    }
+
+    const obj = await this.storageService.get(credential.ogImageKey);
+    return {
+      body: obj.body,
+      contentType: "image/png",
     };
   }
 }

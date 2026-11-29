@@ -1,0 +1,248 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseIntPipe,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  Req,
+  Res,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
+import { ApiBearerAuth, ApiConsumes, ApiHeader, ApiOperation, ApiTags } from "@nestjs/swagger";
+import type { Response } from "express";
+import {
+  ROSTER_MAX_FILE_BYTES,
+  type DispatchRosterResponseDto,
+  type PaginatedRosterRowsDto,
+  type RosterNormalizedRowDto,
+  type RosterPreflightDto,
+  type RosterPreflightSummaryDto,
+  type TemplatePreviewResponseDto,
+} from "@credify/helpers";
+import {
+  CreateRosterPreflightDto,
+  DispatchRosterDto,
+  ListRosterRowsQueryDto,
+  PatchRosterRowDto,
+  RosterPreflightService,
+  UpdateRosterMappingDto,
+} from "@credify/server";
+import {
+  AuthRateLimit,
+  GetOrgId,
+  GetWorkspaceId,
+} from "../../common/decorators/auth.decorators.js";
+import { RequireScopes } from "../../common/decorators/scopes.decorator.js";
+import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
+import { CombinedAuthGuard } from "../../common/guards/combined-auth.guard.js";
+import { IdempotencyGuard } from "../../common/guards/idempotency.guard.js";
+import { ScopesGuard } from "../../common/guards/scopes.guard.js";
+import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
+import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.interceptor.js";
+import type { AuthenticatedRequest } from "../../common/types/request-context.js";
+
+@ApiTags("Rosters")
+@ApiBearerAuth()
+@ApiHeader({ name: "Credify-Version", required: false })
+@Controller("v1/rosters")
+@UseGuards(CombinedAuthGuard, ScopesGuard)
+@UseInterceptors(CredifyVersionInterceptor)
+export class V1RostersController {
+  constructor(private readonly rosterPreflightService: RosterPreflightService) {}
+
+  @Post("preflight")
+  @HttpCode(HttpStatus.CREATED)
+  @RequireScopes("credentials:write")
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "rosters:preflight", limit: 20, windowSeconds: 60 })
+  @UseInterceptors(
+    FileInterceptor("file", {
+      limits: { fileSize: ROSTER_MAX_FILE_BYTES },
+    }),
+  )
+  @ApiConsumes("multipart/form-data", "application/json")
+  @ApiOperation({
+    summary:
+      "Parse and validate a CSV/XLSX roster (up to 5,000 rows), suggest fuzzy column mappings, and precompute zero-Chromium overflow previews",
+  })
+  async preflight(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: CreateRosterPreflightDto,
+    @UploadedFile() file?: Express.Multer.File,
+  ): Promise<RosterPreflightDto> {
+    return this.rosterPreflightService.createPreflight({
+      organizationId: orgId,
+      workspaceId,
+      createdByUserId: req.user?.id ?? null,
+      dto,
+      file: file
+        ? {
+            originalname: file.originalname,
+            mimetype: file.mimetype,
+            buffer: file.buffer,
+          }
+        : undefined,
+      apiKeyMode: req.apiKeyMode,
+    });
+  }
+
+  @Get(":id")
+  @RequireScopes("credentials:read")
+  @ApiOperation({
+    summary: "Retrieve staged roster preflight summary, mappings, and cached overflow previews",
+  })
+  async getById(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<RosterPreflightDto> {
+    return this.rosterPreflightService.getPreflight(orgId, workspaceId, id, req.apiKeyMode);
+  }
+
+  @Get(":id/rows")
+  @RequireScopes("credentials:read")
+  @ApiOperation({ summary: "Paginate normalized roster rows with severity and search filters" })
+  async listRows(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Query() query: ListRosterRowsQueryDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<PaginatedRosterRowsDto> {
+    return this.rosterPreflightService.listRows(orgId, workspaceId, id, query, req.apiKeyMode);
+  }
+
+  @Patch(":id/mapping")
+  @RequireScopes("credentials:write")
+  @ApiOperation({
+    summary: "Override column mappings or template selection and re-evaluate staged roster",
+  })
+  async updateMapping(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: UpdateRosterMappingDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<RosterPreflightDto> {
+    return this.rosterPreflightService.updateMapping(orgId, workspaceId, id, dto, req.apiKeyMode);
+  }
+
+  @Patch(":id/rows/:rowIndex")
+  @RequireScopes("credentials:write")
+  @ApiOperation({
+    summary: "Fix or clear fields on an individual staged roster row inline without re-uploading",
+  })
+  async patchRow(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("rowIndex", ParseIntPipe) rowIndex: number,
+    @Body() dto: PatchRosterRowDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<{ row: RosterNormalizedRowDto; summary: RosterPreflightSummaryDto }> {
+    if (rowIndex < 0) {
+      throw new BadRequestException("rowIndex must be a non-negative integer.");
+    }
+    return this.rosterPreflightService.patchRow(
+      orgId,
+      workspaceId,
+      id,
+      rowIndex,
+      dto,
+      req.apiKeyMode,
+    );
+  }
+
+  @Get(":id/rows/:rowIndex/preview")
+  @RequireScopes("credentials:read")
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "rosters:row-preview", limit: 30, windowSeconds: 60 })
+  @ApiOperation({
+    summary:
+      "Render an on-demand lightweight zero-Chromium SVG or PNG preview for a staged roster row",
+  })
+  async getRowPreview(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("rowIndex", ParseIntPipe) rowIndex: number,
+    @Query("format") format: string | undefined,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<TemplatePreviewResponseDto> {
+    if (rowIndex < 0) {
+      throw new BadRequestException("rowIndex must be a non-negative integer.");
+    }
+    return this.rosterPreflightService.getRowPreview(
+      orgId,
+      workspaceId,
+      id,
+      rowIndex,
+      format,
+      req.apiKeyMode,
+    );
+  }
+
+  @Get(":id/errors.csv")
+  @RequireScopes("credentials:read")
+  @ApiOperation({
+    summary: "Export warning and error rows as a formula-injection-neutralized CSV file",
+  })
+  async exportErrorsCsv(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Req() req: AuthenticatedRequest,
+    @Res() res: Response,
+  ): Promise<void> {
+    const exported = await this.rosterPreflightService.exportErrorsCsv(
+      orgId,
+      workspaceId,
+      id,
+      req.apiKeyMode,
+    );
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${exported.filename}"`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.send(exported.csv);
+  }
+
+  @Post(":id/dispatch")
+  @HttpCode(HttpStatus.ACCEPTED)
+  @RequireScopes("credentials:write")
+  @UseGuards(IdempotencyGuard)
+  @UseInterceptors(IdempotencyInterceptor)
+  @ApiHeader({ name: "Idempotency-Key", required: false })
+  @ApiOperation({
+    summary:
+      "Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV2",
+  })
+  async dispatch(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: DispatchRosterDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<DispatchRosterResponseDto> {
+    return this.rosterPreflightService.dispatchPreflight({
+      organizationId: orgId,
+      workspaceId,
+      createdByUserId: req.user?.id ?? null,
+      preflightId: id,
+      dto,
+      apiKeyMode: req.apiKeyMode,
+    });
+  }
+}

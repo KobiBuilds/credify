@@ -69,6 +69,7 @@ export interface IssuedCredentialDto {
   signedPayloadJson: Record<string, unknown>;
   proofSummaryJson: Record<string, unknown>;
   publicCredentialUrl: string;
+  portalUrl: string;
   issuedAt: string;
   expiresAt: string | null;
   revokedAt: string | null;
@@ -82,6 +83,8 @@ export interface IssuedCredentialDto {
   isTest?: boolean;
   sendRecipientEmail?: boolean;
   temporalWorkflowId?: string | null;
+  firstViewedAt?: string | null;
+  claimedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -110,6 +113,7 @@ export interface PublicCredentialResponseDto {
   signedPayloadJson: Record<string, unknown>;
   proofSummaryJson: Record<string, unknown>;
   publicCredentialUrl: string;
+  portalUrl: string;
   issuedAt: string;
   expiresAt: string | null;
   revokedAt: string | null;

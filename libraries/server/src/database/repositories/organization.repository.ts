@@ -25,6 +25,48 @@ export const ORGANIZATION_BILLING_SELECT = {
   stripeSubscriptionId: true,
 } as const;
 
+export const ORGANIZATION_BRANDING_SELECT = {
+  logoUrl: true,
+  brandPrimaryColor: true,
+  faviconUrl: true,
+  hideCredifyBranding: true,
+  issuerWebsiteUrl: true,
+  portalSupportEmail: true,
+  portalFooterText: true,
+  linkedinOrganizationId: true,
+} as const;
+
+export const ORGANIZATION_PORTAL_SELECT = {
+  id: true,
+  name: true,
+  slug: true,
+  logoUrl: true,
+  brandPrimaryColor: true,
+  faviconUrl: true,
+  hideCredifyBranding: true,
+  issuerWebsiteUrl: true,
+  portalSupportEmail: true,
+  portalFooterText: true,
+  linkedinOrganizationId: true,
+} as const;
+
+export interface OrganizationBrandingRecord {
+  logoUrl: string | null;
+  brandPrimaryColor: string | null;
+  faviconUrl: string | null;
+  hideCredifyBranding: boolean;
+  issuerWebsiteUrl: string | null;
+  portalSupportEmail: string | null;
+  portalFooterText: string | null;
+  linkedinOrganizationId: string | null;
+}
+
+export interface OrganizationPortalRecord extends OrganizationBrandingRecord {
+  id: string;
+  name: string;
+  slug: string;
+}
+
 export interface OrganizationRecord {
   id: string;
   name: string;
@@ -66,6 +108,31 @@ export class OrganizationRepository {
     return this.prisma.organization.findFirst({
       where: { id, deletedAt: null },
       select: ORGANIZATION_PUBLIC_SELECT,
+    });
+  }
+
+  async findPortalProfileById(id: string): Promise<OrganizationPortalRecord | null> {
+    return this.prisma.organization.findFirst({
+      where: { id, deletedAt: null },
+      select: ORGANIZATION_PORTAL_SELECT,
+    });
+  }
+
+  async findBrandingById(id: string): Promise<OrganizationBrandingRecord | null> {
+    return this.prisma.organization.findFirst({
+      where: { id, deletedAt: null },
+      select: ORGANIZATION_BRANDING_SELECT,
+    });
+  }
+
+  async updateBranding(
+    organizationId: string,
+    data: Partial<OrganizationBrandingRecord>,
+  ): Promise<OrganizationBrandingRecord> {
+    return this.prisma.organization.update({
+      where: { id: organizationId },
+      data,
+      select: ORGANIZATION_BRANDING_SELECT,
     });
   }
 
@@ -195,9 +262,33 @@ export class OrganizationRepository {
     });
   }
 
-  async softDeleteWithWorkspaces(organizationId: string): Promise<void> {
+  async softDeleteWithWorkspaces(organizationId: string): Promise<{
+    releasedHostnames: string[];
+  }> {
     const now = new Date();
-    await this.prisma.$transaction(async (tx) => {
+    return this.prisma.$transaction(async (tx) => {
+      const activeDomains = await tx.customDomain.findMany({
+        where: { organizationId, deletedAt: null },
+        select: { hostname: true },
+      });
+
+      await tx.customDomain.updateMany({
+        where: { organizationId, deletedAt: null },
+        data: { deletedAt: now, isPrimary: false },
+      });
+
+      await tx.smtpConfig.updateMany({
+        where: { organizationId },
+        data: {
+          sesDomain: null,
+          sesOwnershipToken: null,
+          activeMode: "PLATFORM_DEFAULT",
+          configuredMode: "PLATFORM_DEFAULT",
+          verificationStatus: "UNVERIFIED",
+          verifiedAt: null,
+        },
+      });
+
       await tx.workspace.updateMany({
         where: { organizationId, deletedAt: null },
         data: { deletedAt: now },
@@ -208,6 +299,10 @@ export class OrganizationRepository {
         data: { deletedAt: now },
         select: { id: true },
       });
+
+      return {
+        releasedHostnames: activeDomains.map((d) => d.hostname),
+      };
     });
   }
 }

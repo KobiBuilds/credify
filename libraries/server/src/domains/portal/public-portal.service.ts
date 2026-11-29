@@ -1,0 +1,292 @@
+import { Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
+import {
+  BRAND_HEX_COLOR_REGEX,
+  isPlatformHost,
+  normalizePortalHost,
+  type CredentialEvidenceItem,
+  type CredentialStatusKey,
+  type PlatformHostEnv,
+  type PortalHostContextDto,
+  type PublicIssuerProfileDto,
+  type PublicPortalCredentialDto,
+} from "@credify/helpers";
+import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
+import {
+  OrganizationRepository,
+  type OrganizationPortalRecord,
+} from "../../database/repositories/organization.repository.js";
+import { WalletProviderManager } from "../../providers/wallets/wallet-provider.manager.js";
+import { CredentialsService } from "../credentials/credentials.service.js";
+import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "../keys/domain-resolver.port.js";
+import { DidService } from "../keys/did.service.js";
+import { VerifierService } from "../verifier/verifier.service.js";
+import { PortalUrlService } from "./portal-url.service.js";
+
+function readPlatformHostEnv(): PlatformHostEnv {
+  return {
+    mainUrl: process.env.MAIN_URL,
+    frontendUrl: process.env.FRONTEND_URL,
+    apiBaseUrl: process.env.API_BASE_URL,
+    internalApiUrl: process.env.INTERNAL_API_URL,
+    allowHttpDidWeb: process.env.ALLOW_HTTP_DID_WEB,
+    nodeEnv: process.env.NODE_ENV,
+  };
+}
+
+function getConfiguredApiBaseUrl(): string {
+  const raw = process.env.API_BASE_URL?.trim() || "http://localhost:4000/api";
+  return raw.replace(/\/+$/, "");
+}
+
+function sanitizePublicHref(raw: string | null | undefined): string | null {
+  if (!raw || !raw.trim()) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  const allowHttp = process.env.ALLOW_HTTP_DID_WEB?.trim() === "true";
+
+  // Allow relative API storage paths for org logo/favicon uploaded to local storage
+  if (trimmed.startsWith("/api/storage/public/")) {
+    return trimmed;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+    if (allowHttp && parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+@Injectable()
+export class PublicPortalService {
+  constructor(
+    private readonly organizationRepository: OrganizationRepository,
+    private readonly issuedCredentialRepository: IssuedCredentialRepository,
+    private readonly credentialsService: CredentialsService,
+    private readonly didService: DidService,
+    private readonly verifierService: VerifierService,
+    private readonly portalUrlService: PortalUrlService,
+    private readonly walletProviderManager: WalletProviderManager,
+    @Optional()
+    @Inject(DOMAIN_RESOLVER_PORT)
+    private readonly domainResolver?: DomainResolverPort,
+  ) {}
+
+  /**
+   * Trusted Host Resolution Rule (F011 §4.2):
+   * Honor `x-credify-portal-host` ONLY when the incoming HTTP `Host` header is itself
+   * a trusted platform/internal API host. If HTTP `Host` is already a custom domain
+   * (e.g. direct reverse proxy forwarding `Host: certs.acme.edu`), `Host` strictly wins
+   * and any spoofed `x-credify-portal-host` header is ignored.
+   */
+  resolveEffectivePortalHost(
+    reqHostHeader: string | undefined,
+    forwardedPortalHostHeader: string | undefined,
+  ): string | null {
+    const env = readPlatformHostEnv();
+    const normalizedReqHost = normalizePortalHost(reqHostHeader);
+    if (!normalizedReqHost) {
+      return null;
+    }
+
+    if (!isPlatformHost(normalizedReqHost, env)) {
+      return normalizedReqHost;
+    }
+
+    const normalizedForwarded = normalizePortalHost(forwardedPortalHostHeader);
+    if (normalizedForwarded) {
+      return normalizedForwarded;
+    }
+
+    return normalizedReqHost;
+  }
+
+  private async toPublicIssuerProfile(
+    org: OrganizationPortalRecord,
+    requestHost?: string | null,
+  ): Promise<PublicIssuerProfileDto> {
+    const activeDidUri = await this.didService.resolveActiveIssuerDid(
+      org.id,
+      requestHost ?? undefined,
+    );
+
+    const safeColor =
+      org.brandPrimaryColor && BRAND_HEX_COLOR_REGEX.test(org.brandPrimaryColor.trim())
+        ? org.brandPrimaryColor.trim()
+        : null;
+
+    return {
+      id: org.id,
+      name: org.name,
+      slug: org.slug,
+      logoUrl: sanitizePublicHref(org.logoUrl),
+      brandPrimaryColor: safeColor,
+      faviconUrl: sanitizePublicHref(org.faviconUrl),
+      hideCredifyBranding: org.hideCredifyBranding,
+      issuerWebsiteUrl: sanitizePublicHref(org.issuerWebsiteUrl),
+      portalSupportEmail: org.portalSupportEmail,
+      portalFooterText: org.portalFooterText,
+      linkedinOrganizationId: org.linkedinOrganizationId,
+      activeDidUri,
+    };
+  }
+
+  async resolveHostContext(effectiveHost: string | null): Promise<PortalHostContextDto> {
+    const env = readPlatformHostEnv();
+    const normalized = normalizePortalHost(effectiveHost);
+
+    if (!normalized || isPlatformHost(normalized, env)) {
+      const fallbackHost =
+        normalized ??
+        normalizePortalHost(new URL(this.portalUrlService.getPlatformFrontendOrigin()).host) ??
+        "localhost";
+      return {
+        isCustomDomain: false,
+        hostname: fallbackHost,
+        issuer: null,
+      };
+    }
+
+    const matched =
+      this.domainResolver && typeof this.domainResolver.resolveOrganizationByHost === "function"
+        ? await this.domainResolver.resolveOrganizationByHost(normalized)
+        : null;
+
+    if (!matched) {
+      throw new NotFoundException("Unrecognized custom domain.");
+    }
+
+    const org = await this.organizationRepository.findPortalProfileById(matched.organizationId);
+    if (!org) {
+      throw new NotFoundException("Unrecognized custom domain.");
+    }
+
+    const issuer = await this.toPublicIssuerProfile(org, matched.hostname);
+    return {
+      isCustomDomain: true,
+      hostname: matched.hostname,
+      issuer,
+    };
+  }
+
+  /**
+   * Uniform custom-domain tenant isolation guard (F011 §4.2, AC-2).
+   * Throws 404 when a credential from Organization B is requested via Organization A's custom domain.
+   */
+  async assertHostAccessForCredential(
+    credentialOrgId: string,
+    effectiveHost: string | null,
+  ): Promise<PortalHostContextDto> {
+    const hostContext = await this.resolveHostContext(effectiveHost);
+    if (hostContext.isCustomDomain && hostContext.issuer?.id !== credentialOrgId) {
+      throw new NotFoundException("Credential not found.");
+    }
+    return hostContext;
+  }
+
+  async getPortalCredential(
+    credentialId: string,
+    effectiveHost: string | null,
+  ): Promise<PublicPortalCredentialDto> {
+    const row = await this.issuedCredentialRepository.findPublicById(credentialId);
+    if (!row) {
+      throw new NotFoundException("Credential not found.");
+    }
+
+    const hostContext = await this.assertHostAccessForCredential(row.organizationId, effectiveHost);
+
+    const org = await this.organizationRepository.findPortalProfileById(row.organizationId);
+    if (!org) {
+      throw new NotFoundException("Credential not found.");
+    }
+
+    const verifiedCustomHost = hostContext.isCustomDomain ? hostContext.hostname : null;
+    const portalOrigin = await this.portalUrlService.resolvePortalOrigin(
+      org.id,
+      verifiedCustomHost,
+    );
+    const canonicalPortalUrl = this.portalUrlService.formatCredentialPortalUrl(
+      portalOrigin,
+      row.id,
+    );
+
+    const issuer =
+      hostContext.issuer ?? (await this.toPublicIssuerProfile(org, verifiedCustomHost));
+    const publicCredential = this.credentialsService.toPublicDto(row, portalOrigin);
+
+    // Sanitize evidence link URLs server-side (F011 §4.2 & §5)
+    if (Array.isArray(publicCredential.evidence)) {
+      publicCredential.evidence = publicCredential.evidence.map((item: CredentialEvidenceItem) => ({
+        ...item,
+        id: item.id ? (sanitizePublicHref(item.id) ?? undefined) : undefined,
+      }));
+    }
+
+    const verification = await this.verifierService.verifyJsonCredential(
+      row.signedPayloadJson as Record<string, unknown>,
+    );
+
+    const isRevoked = row.status === "REVOKED";
+    const apiBase = getConfiguredApiBaseUrl();
+    const encodedId = encodeURIComponent(row.id);
+
+    const previewImageUrl =
+      !isRevoked && row.pngKey
+        ? `${apiBase}/public/credentials/${encodedId}/preview?v=${row.revision}`
+        : null;
+    const ogImageUrl =
+      !isRevoked && row.ogImageKey
+        ? `${apiBase}/public/credentials/${encodedId}/og-image?v=${row.revision}`
+        : null;
+
+    const downloads = {
+      enabled: !isRevoked,
+      pdfUrl:
+        !isRevoked && row.pdfKey
+          ? `${apiBase}/public/credentials/${encodedId}/download?format=pdf`
+          : null,
+      pngUrl:
+        !isRevoked && row.pngKey
+          ? `${apiBase}/public/credentials/${encodedId}/download?format=png`
+          : null,
+      svgUrl:
+        !isRevoked && row.svgKey
+          ? `${apiBase}/public/credentials/${encodedId}/download?format=svg`
+          : null,
+      jsonLdUrl: `${apiBase}/public/credentials/${encodedId}?format=jsonld&download=1`,
+    };
+
+    const shareActions = await this.walletProviderManager.getShareActions({
+      organizationId: org.id,
+      credentialId: row.id,
+      recipientName: row.recipientName,
+      achievementName: row.achievementName,
+      issuerName: org.name,
+      linkedinOrganizationId: org.linkedinOrganizationId,
+      status: row.status as CredentialStatusKey,
+      isTest: row.isTest,
+      issuedAt: row.issuedAt,
+      expiresAt: row.expiresAt,
+      portalUrl: canonicalPortalUrl,
+    });
+
+    return {
+      credential: publicCredential,
+      issuer,
+      verification,
+      canonicalPortalUrl,
+      previewImageUrl,
+      ogImageUrl,
+      downloads,
+      shareActions,
+      isCustomDomain: hostContext.isCustomDomain,
+    };
+  }
+}

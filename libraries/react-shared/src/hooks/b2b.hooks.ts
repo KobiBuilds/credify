@@ -84,9 +84,24 @@ export function useBatchStatus(
   workspaceId: string | null | undefined,
   batchId: string | null | undefined,
   enabled = true,
-  refreshInterval?: number,
+  refreshInterval?: number | ((latestData?: IssuanceBatchDto) => number),
 ): SWRResponse<IssuanceBatchDto, ApiError> {
   const { apiBaseUrl } = useVariables();
+  const resolvedRefreshInterval =
+    typeof refreshInterval === "number"
+      ? (latestData?: IssuanceBatchDto) => {
+          if (
+            latestData &&
+            (latestData.status === "COMPLETED" ||
+              latestData.status === "PARTIAL_FAILURE" ||
+              latestData.status === "FAILED")
+          ) {
+            return 0;
+          }
+          return refreshInterval;
+        }
+      : refreshInterval;
+
   return useSWR<IssuanceBatchDto, ApiError>(
     orgId && workspaceId && batchId && enabled
       ? [`/v1/batches/${encodeURIComponent(batchId)}`, orgId, workspaceId, apiBaseUrl]
@@ -99,7 +114,9 @@ export function useBatchStatus(
       }),
     {
       shouldRetryOnError: false,
-      ...(refreshInterval !== undefined ? { refreshInterval } : {}),
+      ...(resolvedRefreshInterval !== undefined
+        ? { refreshInterval: resolvedRefreshInterval }
+        : {}),
     },
   );
 }

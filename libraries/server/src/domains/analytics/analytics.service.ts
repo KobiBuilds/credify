@@ -1,0 +1,779 @@
+import { createHash, randomBytes } from "node:crypto";
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  OnModuleDestroy,
+} from "@nestjs/common";
+import { Redis } from "ioredis";
+import type {
+  AnalyticsDailyPointDto,
+  AnalyticsDownloadFormat,
+  AnalyticsShareChannel,
+  AnalyticsTopCredentialDto,
+  CredentialAnalyticsDetailDto,
+  RecordAnalyticsEventResponseDto,
+  WorkspaceAnalyticsOverviewDto,
+} from "@credify/helpers";
+import { AnalyticsRepository } from "../../database/repositories/analytics.repository.js";
+import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
+import type { RecordAnalyticsEventDto } from "../../dtos/analytics/analytics.dto.js";
+import { serializeCsvRows } from "../rosters/csv-escape.util.js";
+import { verifyCredentialClaimToken } from "./claim-token.util.js";
+
+const DAILY_SALT_TTL_SECONDS = 36 * 60 * 60; // 129,600s (36 hours)
+const MAX_MEMORY_UV_ENTRIES = 10_000;
+const MAX_DATE_RANGE_DAYS = 365;
+const DATE_YYYY_MM_DD_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const BOT_UA_REGEX =
+  /bot|crawler|spider|slurp|facebookexternalhit|linkedinbot|slackbot|discordbot|twitterbot|whatsapp|curl|wget|python-requests|go-http-client/i;
+
+function formatUtcDateKey(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function parseStrictUtcDate(raw: string, label: string): Date {
+  if (!DATE_YYYY_MM_DD_REGEX.test(raw)) {
+    throw new BadRequestException(`${label} must be formatted as YYYY-MM-DD.`);
+  }
+  const [y, m, d] = raw.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0));
+  if (
+    Number.isNaN(dt.getTime()) ||
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== m - 1 ||
+    dt.getUTCDate() !== d
+  ) {
+    throw new BadRequestException(`${label} is not a valid calendar date.`);
+  }
+  return dt;
+}
+
+function enumerateUtcDateKeys(fromUtc: Date, toUtc: Date): string[] {
+  const keys: string[] = [];
+  const cursor = new Date(fromUtc.getTime());
+  while (cursor.getTime() <= toUtc.getTime()) {
+    keys.push(formatUtcDateKey(cursor));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return keys;
+}
+
+@Injectable()
+export class AnalyticsService implements OnModuleDestroy {
+  private readonly logger = new Logger(AnalyticsService.name);
+  private redis: Redis | null = null;
+  private redisReady = false;
+
+  // Bounded TTL-evicting in-memory fallback when Redis is unavailable (max 10,000 entries)
+  private readonly memorySalts = new Map<string, { salt: string; expiresAtMs: number }>();
+  private readonly memoryUniqueViews = new Map<string, number>();
+
+  constructor(
+    private readonly analyticsRepository: AnalyticsRepository,
+    private readonly issuedCredentialRepository: IssuedCredentialRepository,
+  ) {
+    const redisUrl = process.env.REDIS_URL?.trim();
+    const disableRedisInTests =
+      process.env.NODE_ENV === "test" && !process.env.FORCE_REDIS_IN_TESTS;
+
+    if (redisUrl && !disableRedisInTests) {
+      try {
+        const client = new Redis(redisUrl, {
+          lazyConnect: true,
+          enableOfflineQueue: false,
+          maxRetriesPerRequest: 1,
+          connectTimeout: 500,
+          retryStrategy: (times: number) => (times > 10 ? null : Math.min(times * 250, 2_000)),
+        });
+        client.on("ready", () => {
+          this.redisReady = true;
+        });
+        client.on("close", () => {
+          this.redisReady = false;
+        });
+        client.on("error", (err: Error) => {
+          this.redisReady = false;
+          this.logger.debug(`Redis analytics unavailable, using memory fallback: ${err.message}`);
+        });
+        this.redis = client;
+        void client.connect().catch(() => {
+          this.redisReady = false;
+        });
+      } catch {
+        this.redis = null;
+        this.redisReady = false;
+      }
+    }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    if (this.redis) {
+      try {
+        await this.redis.quit();
+      } catch {
+        this.redis.disconnect();
+      }
+      this.redis = null;
+      this.redisReady = false;
+    }
+  }
+
+  isBotOrPrefetch(headers: { userAgent?: string; purpose?: string; secPurpose?: string }): boolean {
+    const ua = headers.userAgent ?? "";
+    if (ua && BOT_UA_REGEX.test(ua)) {
+      return true;
+    }
+    const purpose = `${headers.purpose ?? ""} ${headers.secPurpose ?? ""}`.toLowerCase();
+    if (purpose.includes("prefetch")) {
+      return true;
+    }
+    return false;
+  }
+
+  private async getOrCreateDailySalt(dateKey: string): Promise<string> {
+    const nowMs = Date.now();
+    const redisKey = `credify:analytics:salt:${dateKey}`;
+
+    if (this.redis && this.redisReady) {
+      try {
+        const candidate = randomBytes(32).toString("hex");
+        // Atomic SET NX + GET read-back so concurrent workers at UTC midnight share the exact same winning salt
+        await this.redis.set(redisKey, candidate, "EX", DAILY_SALT_TTL_SECONDS, "NX");
+        const winningSalt = await this.redis.get(redisKey);
+        if (winningSalt) {
+          return winningSalt;
+        }
+      } catch {
+        this.redisReady = false;
+      }
+    }
+
+    const existing = this.memorySalts.get(dateKey);
+    if (existing && existing.expiresAtMs > nowMs) {
+      return existing.salt;
+    }
+
+    // Prune expired salts
+    for (const [k, v] of this.memorySalts.entries()) {
+      if (v.expiresAtMs <= nowMs) {
+        this.memorySalts.delete(k);
+      }
+    }
+
+    const freshSalt = randomBytes(32).toString("hex");
+    this.memorySalts.set(dateKey, {
+      salt: freshSalt,
+      expiresAtMs: nowMs + DAILY_SALT_TTL_SECONDS * 1000,
+    });
+    return freshSalt;
+  }
+
+  private async markUniqueViewVisitor(
+    dateKey: string,
+    credentialId: string,
+    clientIp: string,
+    userAgent: string,
+  ): Promise<boolean> {
+    const salt = await this.getOrCreateDailySalt(dateKey);
+    const truncatedUa = userAgent.slice(0, 128);
+    const visitorHash = createHash("sha256")
+      .update(`${salt}|${credentialId}|${clientIp}|${truncatedUa}`, "utf8")
+      .digest("hex");
+
+    if (this.redis && this.redisReady) {
+      try {
+        const uvKey = `credify:analytics:uv:${dateKey}:${visitorHash}`;
+        const setResult = await this.redis.set(uvKey, "1", "EX", DAILY_SALT_TTL_SECONDS, "NX");
+        return setResult === "OK";
+      } catch {
+        this.redisReady = false;
+      }
+    }
+
+    const nowMs = Date.now();
+    const memKey = `${dateKey}:${visitorHash}`;
+    const existingExpiry = this.memoryUniqueViews.get(memKey);
+    if (existingExpiry !== undefined && existingExpiry > nowMs) {
+      return false;
+    }
+
+    // Evict expired or oldest entries to strictly cap memory at 10,000 entries
+    if (this.memoryUniqueViews.size >= MAX_MEMORY_UV_ENTRIES) {
+      for (const [k, exp] of this.memoryUniqueViews.entries()) {
+        if (exp <= nowMs) {
+          this.memoryUniqueViews.delete(k);
+        }
+      }
+      while (this.memoryUniqueViews.size >= MAX_MEMORY_UV_ENTRIES) {
+        const oldestKey = this.memoryUniqueViews.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.memoryUniqueViews.delete(oldestKey);
+      }
+    }
+
+    this.memoryUniqueViews.set(memKey, nowMs + DAILY_SALT_TTL_SECONDS * 1000);
+    return true;
+  }
+
+  private resolveDateRange(
+    rawFrom?: string,
+    rawTo?: string,
+    now = new Date(),
+  ): {
+    fromKey: string;
+    toKey: string;
+    fromDateUtc: Date;
+    toDateUtc: Date;
+    toEndOfDayUtc: Date;
+  } {
+    const todayUtc = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0),
+    );
+    const defaultFromUtc = new Date(todayUtc.getTime());
+    defaultFromUtc.setUTCDate(defaultFromUtc.getUTCDate() - 29);
+
+    const fromDateUtc = rawFrom ? parseStrictUtcDate(rawFrom, "from") : defaultFromUtc;
+    const toDateUtc = rawTo ? parseStrictUtcDate(rawTo, "to") : todayUtc;
+
+    if (fromDateUtc.getTime() > toDateUtc.getTime()) {
+      throw new BadRequestException("from date must be less than or equal to to date.");
+    }
+
+    const diffDays = Math.round((toDateUtc.getTime() - fromDateUtc.getTime()) / 86_400_000) + 1;
+    if (diffDays > MAX_DATE_RANGE_DAYS) {
+      throw new BadRequestException(`Date range cannot exceed ${MAX_DATE_RANGE_DAYS} days.`);
+    }
+
+    const toEndOfDayUtc = new Date(toDateUtc.getTime() + 86_400_000 - 1);
+    return {
+      fromKey: formatUtcDateKey(fromDateUtc),
+      toKey: formatUtcDateKey(toDateUtc),
+      fromDateUtc,
+      toDateUtc,
+      toEndOfDayUtc,
+    };
+  }
+
+  /**
+   * Public cookieless analytics ingestion handler for POST /api/public/analytics/events (F012 §4.5).
+   */
+  async recordPublicEvent(
+    dto: RecordAnalyticsEventDto,
+    context: {
+      clientIp: string;
+      userAgent?: string;
+      purpose?: string;
+      secPurpose?: string;
+      now?: Date;
+    },
+  ): Promise<RecordAnalyticsEventResponseDto> {
+    const now = context.now ?? new Date();
+    const dateKey = formatUtcDateKey(now);
+    const dateUtc = parseStrictUtcDate(dateKey, "date");
+
+    // Validate event-type-specific parameters upfront
+    if (dto.eventType === "DOWNLOAD") {
+      if (dto.format !== "jsonld") {
+        throw new BadRequestException(
+          'Public analytics DOWNLOAD beacon only accepts format "jsonld" (pdf, png, and svg are recorded server-side).',
+        );
+      }
+    }
+
+    if (dto.eventType === "SHARE" && !dto.channel) {
+      throw new BadRequestException(
+        'channel is required for SHARE events ("linkedin", "copy_link", "x", or "email").',
+      );
+    }
+
+    if (dto.eventType === "CLAIM" && (!dto.claimToken || dto.claimToken.trim().length === 0)) {
+      throw new ForbiddenException({
+        code: "INVALID_CLAIM_TOKEN",
+        message: "A valid claimToken is required to claim a credential.",
+      });
+    }
+
+    const credential = await this.issuedCredentialRepository.findInternalForAnalytics(
+      dto.credentialId,
+    );
+
+    if (dto.eventType === "CLAIM") {
+      if (!credential || credential.deletedAt !== null) {
+        throw new ForbiddenException({
+          code: "INVALID_CLAIM_TOKEN",
+          message: "Invalid or expired claim token.",
+        });
+      }
+      if (!verifyCredentialClaimToken(dto.claimToken, credential.id, credential.identitySalt)) {
+        throw new ForbiddenException({
+          code: "INVALID_CLAIM_TOKEN",
+          message: "Invalid or expired claim token.",
+        });
+      }
+      if (credential.status === "REVOKED") {
+        throw new ConflictException({
+          code: "CREDENTIAL_REVOKED",
+          message: "Revoked credentials cannot be claimed.",
+        });
+      }
+      if (credential.isTest) {
+        return { accepted: false };
+      }
+
+      const claimedNow = await this.recordClaimForInternalCredential(credential, now);
+      return { accepted: true, claimed: claimedNow };
+    }
+
+    // Non-CLAIM events silently ignore unknown, deleted, or test credentials
+    if (!credential || credential.deletedAt !== null || credential.isTest) {
+      return { accepted: false };
+    }
+
+    if (dto.eventType === "VIEW") {
+      if (
+        this.isBotOrPrefetch({
+          userAgent: context.userAgent,
+          purpose: context.purpose,
+          secPurpose: context.secPurpose,
+        })
+      ) {
+        return { accepted: false };
+      }
+
+      const isUnique = await this.markUniqueViewVisitor(
+        dateKey,
+        credential.id,
+        context.clientIp || "unknown",
+        context.userAgent || "",
+      );
+
+      await Promise.all([
+        this.issuedCredentialRepository.markFirstViewedIfUnset(credential.id, now),
+        this.analyticsRepository.incrementDailyCounters({
+          organizationId: credential.organizationId,
+          workspaceId: credential.workspaceId,
+          templateId: credential.templateId,
+          credentialId: credential.id,
+          dateUtc,
+          viewsCount: 1,
+          uniqueViewsCount: isUnique ? 1 : 0,
+        }),
+      ]);
+
+      return { accepted: true };
+    }
+
+    if (dto.eventType === "DOWNLOAD") {
+      await this.analyticsRepository.incrementDailyCounters({
+        organizationId: credential.organizationId,
+        workspaceId: credential.workspaceId,
+        templateId: credential.templateId,
+        credentialId: credential.id,
+        dateUtc,
+        downloadsJsonLdCount: 1,
+      });
+      return { accepted: true };
+    }
+
+    if (dto.eventType === "SHARE") {
+      const channel = dto.channel as AnalyticsShareChannel;
+      await this.analyticsRepository.incrementDailyCounters({
+        organizationId: credential.organizationId,
+        workspaceId: credential.workspaceId,
+        templateId: credential.templateId,
+        credentialId: credential.id,
+        dateUtc,
+        sharesLinkedinCount: channel === "linkedin" ? 1 : 0,
+        sharesCopyLinkCount: channel === "copy_link" ? 1 : 0,
+        sharesOtherCount: channel === "x" || channel === "email" ? 1 : 0,
+      });
+      return { accepted: true };
+    }
+
+    if (dto.eventType === "VERIFY") {
+      await this.analyticsRepository.incrementDailyCounters({
+        organizationId: credential.organizationId,
+        workspaceId: credential.workspaceId,
+        templateId: credential.templateId,
+        credentialId: credential.id,
+        dateUtc,
+        verifiesCount: 1,
+      });
+      return { accepted: true };
+    }
+
+    return { accepted: false };
+  }
+
+  /**
+   * Authoritative server-side download counter called strictly AFTER
+   * `CredentialArtifactService.loadPublicDownloadArtifact` succeeds (F012 §4.2, AC-3).
+   */
+  async recordDownload(
+    credentialId: string,
+    format: AnalyticsDownloadFormat,
+    now = new Date(),
+  ): Promise<void> {
+    const credential = await this.issuedCredentialRepository.findInternalForAnalytics(credentialId);
+    if (!credential || credential.deletedAt !== null || credential.isTest) {
+      return;
+    }
+
+    const dateUtc = parseStrictUtcDate(formatUtcDateKey(now), "date");
+    await this.analyticsRepository.incrementDailyCounters({
+      organizationId: credential.organizationId,
+      workspaceId: credential.workspaceId,
+      templateId: credential.templateId,
+      credentialId: credential.id,
+      dateUtc,
+      downloadsPdfCount: format === "pdf" ? 1 : 0,
+      downloadsPngCount: format === "png" ? 1 : 0,
+      downloadsSvgCount: format === "svg" ? 1 : 0,
+      downloadsJsonLdCount: format === "jsonld" ? 1 : 0,
+    });
+  }
+
+  /**
+   * Idempotent claim helper used both by public `?claim=` beacon and verified Learner Backpack actions.
+   */
+  async recordClaim(credentialId: string, now = new Date()): Promise<boolean> {
+    const credential = await this.issuedCredentialRepository.findInternalForAnalytics(credentialId);
+    if (
+      !credential ||
+      credential.deletedAt !== null ||
+      credential.isTest ||
+      credential.status === "REVOKED"
+    ) {
+      return false;
+    }
+    return this.recordClaimForInternalCredential(credential, now);
+  }
+
+  private async recordClaimForInternalCredential(
+    credential: {
+      id: string;
+      organizationId: string;
+      workspaceId: string;
+      templateId: string | null;
+    },
+    now: Date,
+  ): Promise<boolean> {
+    const updatedCount = await this.issuedCredentialRepository.markClaimedIfUnset(
+      credential.id,
+      now,
+    );
+    if (updatedCount !== 1) {
+      return false;
+    }
+
+    const dateUtc = parseStrictUtcDate(formatUtcDateKey(now), "date");
+    await this.analyticsRepository.incrementDailyCounters({
+      organizationId: credential.organizationId,
+      workspaceId: credential.workspaceId,
+      templateId: credential.templateId,
+      credentialId: credential.id,
+      dateUtc,
+      claimsCount: 1,
+    });
+    return true;
+  }
+
+  async getWorkspaceOverview(
+    organizationId: string,
+    workspaceId: string,
+    query: { from?: string; to?: string; templateId?: string },
+  ): Promise<WorkspaceAnalyticsOverviewDto> {
+    const range = this.resolveDateRange(query.from, query.to);
+    const templateId = query.templateId?.trim() || null;
+
+    const [cohort, rows] = await Promise.all([
+      this.issuedCredentialRepository.countCohortInWorkspace({
+        organizationId,
+        workspaceId,
+        templateId,
+        fromUtc: range.fromDateUtc,
+        toUtc: range.toEndOfDayUtc,
+      }),
+      this.analyticsRepository.listWorkspaceDailyRows({
+        organizationId,
+        workspaceId,
+        templateId,
+        fromDateUtc: range.fromDateUtc,
+        toDateUtc: range.toDateUtc,
+      }),
+    ]);
+
+    const seriesMap = new Map<string, AnalyticsDailyPointDto>();
+    for (const key of enumerateUtcDateKeys(range.fromDateUtc, range.toDateUtc)) {
+      seriesMap.set(key, {
+        date: key,
+        views: 0,
+        uniqueViews: 0,
+        claims: 0,
+        downloads: 0,
+        shares: 0,
+        verifies: 0,
+      });
+    }
+
+    const downloadsByFormat = { pdf: 0, png: 0, svg: 0, jsonld: 0 };
+    const sharesByChannel = { linkedin: 0, copyLink: 0, other: 0 };
+    let totalViews = 0;
+    let totalUniqueViews = 0;
+    let totalDownloads = 0;
+    let totalShares = 0;
+    let totalVerifies = 0;
+
+    const perCredential = new Map<string, AnalyticsTopCredentialDto>();
+
+    for (const row of rows) {
+      const dateKey = formatUtcDateKey(row.date);
+      const rowDownloads =
+        row.downloadsPdfCount +
+        row.downloadsPngCount +
+        row.downloadsSvgCount +
+        row.downloadsJsonLdCount;
+      const rowShares = row.sharesLinkedinCount + row.sharesCopyLinkCount + row.sharesOtherCount;
+
+      totalViews += row.viewsCount;
+      totalUniqueViews += row.uniqueViewsCount;
+      totalDownloads += rowDownloads;
+      totalShares += rowShares;
+      totalVerifies += row.verifiesCount;
+
+      downloadsByFormat.pdf += row.downloadsPdfCount;
+      downloadsByFormat.png += row.downloadsPngCount;
+      downloadsByFormat.svg += row.downloadsSvgCount;
+      downloadsByFormat.jsonld += row.downloadsJsonLdCount;
+
+      sharesByChannel.linkedin += row.sharesLinkedinCount;
+      sharesByChannel.copyLink += row.sharesCopyLinkCount;
+      sharesByChannel.other += row.sharesOtherCount;
+
+      const day = seriesMap.get(dateKey);
+      if (day) {
+        day.views += row.viewsCount;
+        day.uniqueViews += row.uniqueViewsCount;
+        day.claims += row.claimsCount;
+        day.downloads += rowDownloads;
+        day.shares += rowShares;
+        day.verifies += row.verifiesCount;
+      }
+
+      const existingCred = perCredential.get(row.credentialId);
+      if (existingCred) {
+        existingCred.views += row.viewsCount;
+        existingCred.uniqueViews += row.uniqueViewsCount;
+        existingCred.downloads += rowDownloads;
+        existingCred.shares += rowShares;
+        existingCred.verifies += row.verifiesCount;
+      } else {
+        perCredential.set(row.credentialId, {
+          credentialId: row.credentialId,
+          recipientName: row.credential.recipientName,
+          achievementName: row.credential.achievementName,
+          claimedAt: row.credential.claimedAt ? row.credential.claimedAt.toISOString() : null,
+          views: row.viewsCount,
+          uniqueViews: row.uniqueViewsCount,
+          downloads: rowDownloads,
+          shares: rowShares,
+          verifies: row.verifiesCount,
+        });
+      }
+    }
+
+    const topCredentials = Array.from(perCredential.values())
+      .sort((a, b) => {
+        if (b.views !== a.views) return b.views - a.views;
+        if (b.downloads !== a.downloads) return b.downloads - a.downloads;
+        return a.credentialId.localeCompare(b.credentialId);
+      })
+      .slice(0, 20);
+
+    const claimRatePct =
+      cohort.totalIssued === 0
+        ? 0
+        : Number(((cohort.totalClaimed / cohort.totalIssued) * 100).toFixed(1));
+
+    return {
+      from: range.fromKey,
+      to: range.toKey,
+      templateId,
+      kpis: {
+        totalIssued: cohort.totalIssued,
+        totalClaimed: cohort.totalClaimed,
+        claimRatePct,
+        totalViews,
+        totalUniqueViews,
+        totalDownloads,
+        totalShares,
+        totalVerifies,
+        downloadsByFormat,
+        sharesByChannel,
+      },
+      series: Array.from(seriesMap.values()),
+      topCredentials,
+    };
+  }
+
+  async getCredentialAnalytics(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+    query: { from?: string; to?: string },
+  ): Promise<CredentialAnalyticsDetailDto> {
+    const range = this.resolveDateRange(query.from, query.to);
+    const credential = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      credentialId,
+    );
+    if (!credential) {
+      throw new NotFoundException("Credential not found in this workspace.");
+    }
+
+    const rows = await this.analyticsRepository.listCredentialDailyRows({
+      organizationId,
+      workspaceId,
+      credentialId,
+      fromDateUtc: range.fromDateUtc,
+      toDateUtc: range.toDateUtc,
+    });
+
+    const seriesMap = new Map<string, AnalyticsDailyPointDto>();
+    for (const key of enumerateUtcDateKeys(range.fromDateUtc, range.toDateUtc)) {
+      seriesMap.set(key, {
+        date: key,
+        views: 0,
+        uniqueViews: 0,
+        claims: 0,
+        downloads: 0,
+        shares: 0,
+        verifies: 0,
+      });
+    }
+
+    const downloadsByFormat = { pdf: 0, png: 0, svg: 0, jsonld: 0 };
+    const sharesByChannel = { linkedin: 0, copyLink: 0, other: 0 };
+    let totalViews = 0;
+    let totalUniqueViews = 0;
+    let totalDownloads = 0;
+    let totalShares = 0;
+    let totalVerifies = 0;
+
+    for (const row of rows) {
+      const dateKey = formatUtcDateKey(row.date);
+      const rowDownloads =
+        row.downloadsPdfCount +
+        row.downloadsPngCount +
+        row.downloadsSvgCount +
+        row.downloadsJsonLdCount;
+      const rowShares = row.sharesLinkedinCount + row.sharesCopyLinkCount + row.sharesOtherCount;
+
+      totalViews += row.viewsCount;
+      totalUniqueViews += row.uniqueViewsCount;
+      totalDownloads += rowDownloads;
+      totalShares += rowShares;
+      totalVerifies += row.verifiesCount;
+
+      downloadsByFormat.pdf += row.downloadsPdfCount;
+      downloadsByFormat.png += row.downloadsPngCount;
+      downloadsByFormat.svg += row.downloadsSvgCount;
+      downloadsByFormat.jsonld += row.downloadsJsonLdCount;
+
+      sharesByChannel.linkedin += row.sharesLinkedinCount;
+      sharesByChannel.copyLink += row.sharesCopyLinkCount;
+      sharesByChannel.other += row.sharesOtherCount;
+
+      const day = seriesMap.get(dateKey);
+      if (day) {
+        day.views += row.viewsCount;
+        day.uniqueViews += row.uniqueViewsCount;
+        day.claims += row.claimsCount;
+        day.downloads += rowDownloads;
+        day.shares += rowShares;
+        day.verifies += row.verifiesCount;
+      }
+    }
+
+    return {
+      credentialId: credential.id,
+      firstViewedAt: credential.firstViewedAt ? credential.firstViewedAt.toISOString() : null,
+      claimedAt: credential.claimedAt ? credential.claimedAt.toISOString() : null,
+      totals: {
+        totalViews,
+        totalUniqueViews,
+        totalDownloads,
+        totalShares,
+        totalVerifies,
+        downloadsByFormat,
+        sharesByChannel,
+      },
+      series: Array.from(seriesMap.values()),
+    };
+  }
+
+  async exportWorkspaceAnalyticsCsv(
+    organizationId: string,
+    workspaceId: string,
+    query: { from?: string; to?: string; templateId?: string },
+  ): Promise<{ filename: string; csv: string }> {
+    const range = this.resolveDateRange(query.from, query.to);
+    const templateId = query.templateId?.trim() || null;
+
+    const rows = await this.analyticsRepository.listWorkspaceDailyRows({
+      organizationId,
+      workspaceId,
+      templateId,
+      fromDateUtc: range.fromDateUtc,
+      toDateUtc: range.toDateUtc,
+    });
+
+    const header = [
+      "date",
+      "credentialId",
+      "recipientName",
+      "achievementName",
+      "claimedAt",
+      "views",
+      "uniqueViews",
+      "claims",
+      "downloadsPdf",
+      "downloadsPng",
+      "downloadsSvg",
+      "downloadsJsonLd",
+      "sharesLinkedin",
+      "sharesCopyLink",
+      "sharesOther",
+      "verifies",
+    ];
+
+    const dataRows = rows.map((row) => [
+      formatUtcDateKey(row.date),
+      row.credentialId,
+      row.credential.recipientName,
+      row.credential.achievementName,
+      row.credential.claimedAt ? row.credential.claimedAt.toISOString() : "",
+      row.viewsCount,
+      row.uniqueViewsCount,
+      row.claimsCount,
+      row.downloadsPdfCount,
+      row.downloadsPngCount,
+      row.downloadsSvgCount,
+      row.downloadsJsonLdCount,
+      row.sharesLinkedinCount,
+      row.sharesCopyLinkCount,
+      row.sharesOtherCount,
+      row.verifiesCount,
+    ]);
+
+    return {
+      filename: `credify-analytics-${range.fromKey}-to-${range.toKey}.csv`,
+      csv: serializeCsvRows(header, dataRows),
+    };
+  }
+}

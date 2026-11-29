@@ -129,7 +129,7 @@ export async function createLiveBackendApp(): Promise<LiveBackendApp> {
     imports: [AppModule],
   }).compile();
 
-  const app = moduleRef.createNestApplication({ rawBody: true });
+  const app = moduleRef.createNestApplication({ bodyParser: false });
   configureBackendApp(app);
 
   await app.listen(0, "127.0.0.1");

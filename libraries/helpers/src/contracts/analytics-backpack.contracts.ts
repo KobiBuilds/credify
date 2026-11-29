@@ -1,0 +1,175 @@
+import type { CredentialStatusKey } from "./credentials.contracts.js";
+import type { PublicIssuerProfileDto } from "./portal.contracts.js";
+
+export type AnalyticsEventType = "VIEW" | "CLAIM" | "DOWNLOAD" | "SHARE" | "VERIFY";
+
+export type AnalyticsDownloadFormat = "pdf" | "png" | "svg" | "jsonld";
+
+export type AnalyticsClientDownloadFormat = "jsonld";
+
+export type AnalyticsShareChannel = "linkedin" | "copy_link" | "x" | "email";
+
+export interface AnalyticsDailyPointDto {
+  date: string;
+  views: number;
+  uniqueViews: number;
+  claims: number;
+  downloads: number;
+  shares: number;
+  verifies: number;
+}
+
+export interface AnalyticsDownloadsByFormatDto {
+  pdf: number;
+  png: number;
+  svg: number;
+  jsonld: number;
+}
+
+export interface AnalyticsSharesByChannelDto {
+  linkedin: number;
+  copyLink: number;
+  other: number;
+}
+
+export interface AnalyticsSummaryKpisDto {
+  totalIssued: number;
+  totalClaimed: number;
+  claimRatePct: number;
+  totalViews: number;
+  totalUniqueViews: number;
+  totalDownloads: number;
+  totalShares: number;
+  totalVerifies: number;
+  downloadsByFormat: AnalyticsDownloadsByFormatDto;
+  sharesByChannel: AnalyticsSharesByChannelDto;
+}
+
+export interface AnalyticsTopCredentialDto {
+  credentialId: string;
+  recipientName: string;
+  achievementName: string;
+  claimedAt: string | null;
+  views: number;
+  uniqueViews: number;
+  downloads: number;
+  shares: number;
+  verifies: number;
+}
+
+export interface WorkspaceAnalyticsOverviewDto {
+  from: string;
+  to: string;
+  templateId: string | null;
+  kpis: AnalyticsSummaryKpisDto;
+  series: AnalyticsDailyPointDto[];
+  topCredentials: AnalyticsTopCredentialDto[];
+}
+
+export interface CredentialAnalyticsDetailDto {
+  credentialId: string;
+  firstViewedAt: string | null;
+  claimedAt: string | null;
+  totals: Omit<AnalyticsSummaryKpisDto, "totalIssued" | "totalClaimed" | "claimRatePct">;
+  series: AnalyticsDailyPointDto[];
+}
+
+export interface RecordAnalyticsEventResponseDto {
+  accepted: boolean;
+  claimed?: boolean;
+}
+
+export interface LearnerProfileSelfDto {
+  id: string;
+  email: string;
+  username: string | null;
+  displayName: string;
+  headline: string | null;
+  bio: string | null;
+  avatarUrl: string | null;
+  linkedinUrl: string | null;
+  websiteUrl: string | null;
+  isPublic: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LearnerBackpackCredentialDto {
+  id: string;
+  organizationId: string;
+  issuerName: string;
+  issuerLogoUrl: string | null;
+  achievementName: string;
+  achievementDescription: string;
+  status: CredentialStatusKey;
+  effectiveStatus: CredentialStatusKey;
+  issuedAt: string;
+  expiresAt: string | null;
+  portalUrl: string;
+  previewImageUrl: string | null;
+  isVisible: boolean;
+  sortOrder: number;
+}
+
+export interface LearnerBackpackResponseDto {
+  profile: LearnerProfileSelfDto;
+  credentials: LearnerBackpackCredentialDto[];
+}
+
+export interface PublicLearnerCredentialCardDto {
+  id: string;
+  organizationId: string;
+  issuerName: string;
+  issuerLogoUrl: string | null;
+  achievementName: string;
+  achievementDescription: string;
+  effectiveStatus: "ACTIVE" | "EXPIRED";
+  issuedAt: string;
+  expiresAt: string | null;
+  portalUrl: string;
+  previewImageUrl: string | null;
+}
+
+export interface PublicLearnerProfileDto {
+  username: string;
+  displayName: string;
+  headline: string | null;
+  bio: string | null;
+  avatarUrl: string | null;
+  linkedinUrl: string | null;
+  websiteUrl: string | null;
+  isCustomDomain: boolean;
+  scopedIssuer: PublicIssuerProfileDto | null;
+  credentials: PublicLearnerCredentialCardDto[];
+}
+
+export const RESERVED_LEARNER_USERNAMES: readonly string[] = [
+  "admin",
+  "analytics",
+  "api",
+  "api-keys",
+  "auth",
+  "backpack",
+  "batch",
+  "billing",
+  "c",
+  "credentials",
+  "domains",
+  "forgot-password",
+  "health",
+  "invites",
+  "login",
+  "logout",
+  "onboarding",
+  "orgs",
+  "p",
+  "portal-home",
+  "register",
+  "reset-password",
+  "settings",
+  "team",
+  "templates",
+  "verify",
+  "webhooks",
+  "well-known",
+] as const;

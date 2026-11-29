@@ -463,3 +463,149 @@ export {
   BatchCredentialItemDto,
   BatchIssueCredentialsDto,
 } from "./dtos/b2b/batch-issue-credentials.dto.js";
+
+// F009 — White-Label Domains, Org Branding & Per-Org SMTP / SESv2 DKIM
+export {
+  CUSTOM_DOMAIN_SELECT,
+  CustomDomainRepository,
+  type ActiveCustomHostMatch,
+  type CustomDomainRecord,
+} from "./database/repositories/custom-domain.repository.js";
+export {
+  SMTP_CONFIG_PUBLIC_SELECT,
+  OrgEmailConfigRepository,
+  type SafeOrgEmailConfigRecord,
+} from "./database/repositories/org-email-config.repository.js";
+export {
+  ORGANIZATION_BRANDING_SELECT,
+  type OrganizationBrandingRecord,
+} from "./database/repositories/organization.repository.js";
+export {
+  DNS_LOOKUP_PORT,
+  NodeDnsLookupAdapter,
+  type DnsLookupAddress,
+  type DnsLookupPort,
+} from "./providers/domains/dns-lookup.port.js";
+export type {
+  DomainProvider,
+  ProvisionDomainInput,
+  ProvisionDomainResult,
+  VerifyDomainInput,
+  VerifyDomainResult,
+} from "./providers/domains/domain-provider.interface.js";
+export { CaddyOnDemandProvider } from "./providers/domains/caddy-on-demand.provider.js";
+export {
+  CLOUDFLARE_API_CLIENT_PORT,
+  CloudflareSaasProvider,
+  FetchCloudflareApiClient,
+  type CloudflareApiClientPort,
+  type CloudflareCustomHostnameRecord,
+} from "./providers/domains/cloudflare-saas.provider.js";
+export { DomainProviderManager } from "./providers/domains/domain-provider.manager.js";
+export {
+  EMAIL_IDENTITY_PROVIDER,
+  type CheckDomainIdentityResult,
+  type CreateDomainIdentityResult,
+  type EmailIdentityProvider,
+} from "./providers/mail/email-identity-provider.interface.js";
+export {
+  AwsSesV2IdentityProvider,
+  type SesIdentityClientLike,
+} from "./providers/mail/aws-sesv2-identity.provider.js";
+export type { CustomSmtpTransportOptions } from "./providers/mail/nodemailer-smtp.provider.js";
+export type { ResolvedCustomHostOrg } from "./domains/keys/domain-resolver.port.js";
+export {
+  getConfiguredPlatformHostnames,
+  normalizeAndValidateCustomDomainHostname,
+  normalizeIncomingHostname,
+} from "./domains/domains/hostname.util.js";
+export { DomainsResolverAdapter } from "./domains/domains/domains-resolver.adapter.js";
+export { DomainsService } from "./domains/domains/domains.service.js";
+export { OrgEmailService, buildOrgSmtpAad } from "./domains/domains/org-email.service.js";
+export { CreateCustomDomainDto } from "./dtos/domains/create-custom-domain.dto.js";
+export {
+  InitOrgSesDkimDto,
+  RevertOrgEmailDto,
+  TestOrgSmtpDto,
+  UpsertOrgSmtpConfigDto,
+} from "./dtos/domains/org-email.dto.js";
+export { UpdateOrgBrandingDto } from "./dtos/organizations/update-org-branding.dto.js";
+
+// F010 — Fuzzy CSV/XLSX Roster Preflight & Batch Studio
+export {
+  ISSUE_BATCH_WORKFLOW_V2,
+  type IssueBatchWorkflowV2Input,
+} from "./temporal/temporal.contracts.js";
+export { RosterPreflightRepository } from "./database/repositories/roster-preflight.repository.js";
+export { escapeCsvCell, serializeCsvRows } from "./domains/rosters/csv-escape.util.js";
+export {
+  RosterFileParser,
+  detectRosterFormat,
+  type ParsedRosterTable,
+} from "./domains/rosters/roster-file.parser.js";
+export {
+  RosterHeaderMapper,
+  extractTemplateCustomFieldKeys,
+  levenshteinDistance,
+} from "./domains/rosters/roster-header.mapper.js";
+export {
+  RosterDateNormalizer,
+  type NormalizedDateResult,
+} from "./domains/rosters/roster-date.normalizer.js";
+export { RosterPreflightService } from "./domains/rosters/roster-preflight.service.js";
+export {
+  CreateRosterPreflightDto,
+  DispatchRosterDto,
+  ListBatchesQueryDto,
+  ListRosterRowsQueryDto,
+  PatchRosterRowDto,
+  RosterMappingEntryDto,
+  UpdateRosterMappingDto,
+} from "./dtos/rosters/roster-preflight.dto.js";
+
+// F011 — Login-Free White-Label Recipient Portal & Pluggable WalletProvider
+export {
+  ORGANIZATION_PORTAL_SELECT,
+  type OrganizationPortalRecord,
+} from "./database/repositories/organization.repository.js";
+export type {
+  WalletProvider,
+  WalletShareInput,
+} from "./providers/wallets/wallet-provider.interface.js";
+export { LinkedInDeepLinkProvider } from "./providers/wallets/linkedin-deeplink.provider.js";
+export { WalletProviderManager } from "./providers/wallets/wallet-provider.manager.js";
+export { PortalUrlService } from "./domains/portal/portal-url.service.js";
+export { PublicPortalService } from "./domains/portal/public-portal.service.js";
+
+// F012 — Privacy-Respecting Engagement Analytics & Optional Learner Backpack
+export { AnalyticsRepository } from "./database/repositories/analytics.repository.js";
+export {
+  LEARNER_PROFILE_PUBLIC_SELECT,
+  LEARNER_PROFILE_SELF_SELECT,
+  LearnerProfileRepository,
+  type LearnerProfileSelfRecord,
+} from "./database/repositories/learner-profile.repository.js";
+export { LearnerMagicLinkRepository } from "./database/repositories/learner-magic-link.repository.js";
+export { LearnerVisibilityRepository } from "./database/repositories/learner-visibility.repository.js";
+export {
+  generateCredentialClaimToken,
+  verifyCredentialClaimToken,
+} from "./domains/analytics/claim-token.util.js";
+export { AnalyticsService } from "./domains/analytics/analytics.service.js";
+export {
+  LEARNER_JWT_AUDIENCE,
+  LEARNER_TOKEN_TTL_SECONDS,
+  LearnerJwtService,
+  type LearnerTokenPayload,
+} from "./domains/backpack/learner-jwt.service.js";
+export { LearnerBackpackService } from "./domains/backpack/learner-backpack.service.js";
+export {
+  AnalyticsDateRangeQueryDto,
+  RecordAnalyticsEventDto,
+} from "./dtos/analytics/analytics.dto.js";
+export {
+  RequestLearnerMagicLinkDto,
+  SetLearnerCredentialVisibilityDto,
+  UpdateLearnerProfileDto,
+  VerifyLearnerMagicLinkDto,
+} from "./dtos/backpack/backpack.dto.js";

@@ -1,0 +1,706 @@
+"use client";
+
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  Award,
+  Bookmark,
+  CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
+  FileCode2,
+  FileImage,
+  FileText,
+  FlaskConical,
+  RefreshCw,
+  Share2,
+  ShieldAlert,
+  ShieldCheck,
+  XCircle,
+} from "lucide-react";
+import {
+  Badge,
+  Button,
+  Dialog,
+  recordPublicAnalyticsEvent,
+  useToast,
+  useVariables,
+  verifyCredentialJson,
+  type AnalyticsShareChannel,
+  type PublicPortalCredentialDto,
+  type VerificationResultDto,
+} from "@credify/react-shared";
+
+export interface RecipientPortalClientProps {
+  portal: PublicPortalCredentialDto;
+  onDownload?: (format: "pdf" | "png" | "svg" | "jsonld") => void;
+  onShare?: (provider: string) => void;
+  onVerify?: () => void;
+  extraActions?: ReactNode;
+}
+
+function isSafeClientHref(raw: string | null | undefined, mainUrl: string): string | null {
+  if (!raw || !raw.trim()) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("/api/storage/public/")) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+    const isLocalMain =
+      mainUrl.startsWith("http://localhost") || mainUrl.startsWith("http://127.0.0.1");
+    if (
+      isLocalMain &&
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+    ) {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function formatUtcDate(iso: string | null): string {
+  if (!iso) return "No expiration";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return dt.toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+export function RecipientPortalClient({
+  portal,
+  onDownload,
+  onShare,
+  onVerify,
+  extraActions,
+}: RecipientPortalClientProps) {
+  const { apiBaseUrl, frontendUrl, mainUrl } = useVariables();
+  const { toast } = useToast();
+  const [proofDrawerOpen, setProofDrawerOpen] = useState(false);
+  const [verification, setVerification] = useState<VerificationResultDto>(portal.verification);
+  const [reVerifying, setReVerifying] = useState(false);
+  const [claimedBanner, setClaimedBanner] = useState(false);
+  const didFireMountBeacons = useRef(false);
+
+  const { credential, issuer, downloads, shareActions, canonicalPortalUrl } = portal;
+  const isRevoked = credential.status === "REVOKED" || verification.status === "REVOKED";
+  const isExpired =
+    !isRevoked && (credential.effectiveStatus === "EXPIRED" || verification.status === "EXPIRED");
+  const isTest = Boolean(credential.isTest);
+
+  const safeWebsiteUrl = isSafeClientHref(issuer.issuerWebsiteUrl, mainUrl);
+  const safeLogoUrl = isSafeClientHref(issuer.logoUrl, mainUrl);
+  const linkedInAction = shareActions.find((a) => a.provider === "linkedin") ?? null;
+  const showBackpackButton =
+    !isTest && !isRevoked && (!portal.isCustomDomain || !issuer.hideCredifyBranding);
+  const backpackHref = `${(frontendUrl || mainUrl).replace(/\/+$/, "")}/backpack?credentialId=${encodeURIComponent(credential.id)}`;
+
+  useEffect(() => {
+    if (didFireMountBeacons.current) {
+      return;
+    }
+    didFireMountBeacons.current = true;
+
+    // 1. Fire cookieless VIEW beacon
+    void recordPublicAnalyticsEvent(
+      { credentialId: credential.id, eventType: "VIEW" },
+      apiBaseUrl,
+    ).catch(() => undefined);
+
+    // 2. Process ?claim=<token> from email CTA & immediately strip it from the URL bar (F012 AC-2)
+    if (typeof window !== "undefined") {
+      const currentUrl = new URL(window.location.href);
+      const claimToken = currentUrl.searchParams.get("claim")?.trim();
+      if (claimToken) {
+        currentUrl.searchParams.delete("claim");
+        const nextRelative = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
+        window.history.replaceState(window.history.state, "", nextRelative);
+
+        if (!isRevoked && !isTest) {
+          void recordPublicAnalyticsEvent(
+            {
+              credentialId: credential.id,
+              eventType: "CLAIM",
+              claimToken,
+            },
+            apiBaseUrl,
+          )
+            .then((res) => {
+              if (res.accepted) {
+                setClaimedBanner(true);
+              }
+            })
+            .catch(() => undefined);
+        }
+      }
+    }
+  }, [apiBaseUrl, credential.id, isRevoked, isTest]);
+
+  function trackShare(channel: AnalyticsShareChannel) {
+    onShare?.(channel);
+    void recordPublicAnalyticsEvent(
+      { credentialId: credential.id, eventType: "SHARE", channel },
+      apiBaseUrl,
+    ).catch(() => undefined);
+  }
+
+  function trackJsonLdDownload() {
+    onDownload?.("jsonld");
+    void recordPublicAnalyticsEvent(
+      { credentialId: credential.id, eventType: "DOWNLOAD", format: "jsonld" },
+      apiBaseUrl,
+    ).catch(() => undefined);
+  }
+
+  async function handleCopyLink() {
+    try {
+      await navigator.clipboard.writeText(canonicalPortalUrl);
+      trackShare("copy_link");
+      toast({
+        title: "Link copied",
+        description: "Credential portal link copied to your clipboard.",
+        variant: "success",
+      });
+    } catch {
+      toast({
+        title: "Copy failed",
+        description: "Unable to write to clipboard in this browser context.",
+        variant: "error",
+      });
+    }
+  }
+
+  async function handleCopyJsonLd() {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(credential.signedPayloadJson, null, 2));
+      toast({
+        title: "OBv3 JSON-LD copied",
+        description: "Signed Verifiable Credential JSON-LD copied to clipboard.",
+        variant: "success",
+      });
+    } catch {
+      toast({
+        title: "Copy failed",
+        description: "Unable to copy JSON-LD to clipboard.",
+        variant: "error",
+      });
+    }
+  }
+
+  async function handleLiveReverify() {
+    setReVerifying(true);
+    try {
+      const liveResult = await verifyCredentialJson(credential.signedPayloadJson, apiBaseUrl);
+      setVerification(liveResult);
+      onVerify?.();
+      void recordPublicAnalyticsEvent(
+        { credentialId: credential.id, eventType: "VERIFY" },
+        apiBaseUrl,
+      ).catch(() => undefined);
+      toast({
+        title: liveResult.valid ? "Cryptographic proof verified" : `Status: ${liveResult.status}`,
+        description: `Verified against ${liveResult.issuerDid ?? issuer.activeDidUri}.`,
+        variant: liveResult.valid ? "success" : "info",
+      });
+    } catch (err) {
+      toast({
+        title: "Live verification failed",
+        description: err instanceof Error ? err.message : "Could not reach verification endpoint.",
+        variant: "error",
+      });
+    } finally {
+      setReVerifying(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Status Banners */}
+      {claimedBanner ? (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-xl border border-success/40 bg-success/10 p-4 text-success"
+        >
+          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+          <div className="space-y-0.5 text-sm">
+            <p className="font-semibold">Credential claimed</p>
+            <p className="text-fg/90">
+              Receipt has been confirmed and your personal claim parameter was removed from the URL
+              so you can safely share this link.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {isRevoked ? (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-xl border border-danger/40 bg-danger/10 p-4 text-danger"
+        >
+          <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+          <div className="space-y-1 text-sm">
+            <p className="font-semibold">This credential has been REVOKED</p>
+            <p className="text-fg/90">
+              {credential.revocationReason || "The issuer revoked this credential."}
+              {credential.revokedAt ? ` (Revoked on ${formatUtcDate(credential.revokedAt)})` : ""}
+            </p>
+            <p className="text-xs text-muted">
+              Visual downloads and LinkedIn sharing are disabled, while the cryptographic proof and
+              OBv3 JSON-LD record remain transparently auditable.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {isExpired ? (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-xl border border-warning/40 bg-warning/10 p-4 text-warning"
+        >
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+          <div className="space-y-0.5 text-sm">
+            <p className="font-semibold">This credential has EXPIRED</p>
+            <p className="text-fg/90">Validity ended on {formatUtcDate(credential.expiresAt)}.</p>
+          </div>
+        </div>
+      ) : null}
+
+      {isTest ? (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-xl border border-warning/40 bg-warning/10 p-4 text-warning"
+        >
+          <FlaskConical className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+          <div className="space-y-0.5 text-sm">
+            <p className="font-semibold">TEST CREDENTIAL — NOT FOR OFFICIAL USE</p>
+            <p className="text-fg/90">
+              Issued in sandbox mode for verification and design testing. LinkedIn profile sharing
+              is disabled.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Main Split Grid */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Visual Preview Column */}
+        <section className="lg:col-span-7 space-y-4">
+          <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
+            {isRevoked ? (
+              <div className="flex aspect-[16/11] flex-col items-center justify-center bg-surface-elevated p-8 text-center">
+                <ShieldAlert className="h-12 w-12 text-danger" aria-hidden="true" />
+                <p className="mt-3 text-base font-semibold text-fg">Credential Revoked</p>
+                <p className="mt-1 max-w-sm text-xs text-muted">
+                  The rendered visual artifact is withheld because this credential was revoked by{" "}
+                  {issuer.name}.
+                </p>
+              </div>
+            ) : portal.previewImageUrl ? (
+              <img
+                src={portal.previewImageUrl}
+                alt={`${credential.achievementName} awarded to ${credential.recipientName}`}
+                className="w-full bg-white object-contain"
+              />
+            ) : (
+              <div className="flex aspect-[16/11] flex-col items-center justify-center bg-surface-elevated p-8 text-center">
+                <Award className="h-12 w-12 text-brand" aria-hidden="true" />
+                <p className="mt-3 text-sm font-medium text-fg">Generating visual preview…</p>
+                <p className="mt-1 text-xs text-muted">
+                  Your cryptographic credential is already signed and verifiable. Refresh shortly
+                  for the rendered image.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Action Bar */}
+          <div className="rounded-2xl border border-border bg-surface p-5 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {linkedInAction ? (
+                <a
+                  href={linkedInAction.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => trackShare("linkedin")}
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-sm font-medium text-white transition-colors hover:bg-brand-hover"
+                >
+                  <Share2 className="h-4 w-4" aria-hidden="true" />
+                  {linkedInAction.label}
+                </a>
+              ) : (
+                <Button
+                  variant="primary"
+                  disabled
+                  title="LinkedIn sharing unavailable for revoked or test credentials"
+                >
+                  <Share2 className="h-4 w-4" aria-hidden="true" />
+                  Add to LinkedIn Profile
+                </Button>
+              )}
+
+              <Button variant="secondary" onClick={handleCopyLink}>
+                <Copy className="h-4 w-4" aria-hidden="true" />
+                Copy Link
+              </Button>
+
+              <Button variant="secondary" onClick={() => setProofDrawerOpen(true)}>
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                Inspect Cryptographic Proof
+              </Button>
+
+              {showBackpackButton ? (
+                <a
+                  href={backpackHref}
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border bg-surface-elevated px-3.5 text-sm font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                >
+                  <Bookmark className="h-4 w-4" aria-hidden="true" />
+                  Save to Backpack
+                </a>
+              ) : null}
+
+              {extraActions}
+            </div>
+
+            <div className="border-t border-border pt-4">
+              <p className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-muted">
+                Downloads
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {downloads.enabled && downloads.pdfUrl ? (
+                  <a
+                    href={downloads.pdfUrl}
+                    download
+                    onClick={() => onDownload?.("pdf")}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                  >
+                    <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                    PDF Certificate
+                  </a>
+                ) : (
+                  <Button size="sm" variant="secondary" disabled>
+                    <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                    PDF Certificate
+                  </Button>
+                )}
+
+                {downloads.enabled && downloads.pngUrl ? (
+                  <a
+                    href={downloads.pngUrl}
+                    download
+                    onClick={() => onDownload?.("png")}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                  >
+                    <FileImage className="h-3.5 w-3.5" aria-hidden="true" />
+                    Baked PNG
+                  </a>
+                ) : (
+                  <Button size="sm" variant="secondary" disabled>
+                    <FileImage className="h-3.5 w-3.5" aria-hidden="true" />
+                    Baked PNG
+                  </Button>
+                )}
+
+                {downloads.enabled && downloads.svgUrl ? (
+                  <a
+                    href={downloads.svgUrl}
+                    download
+                    onClick={() => onDownload?.("svg")}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    Baked SVG
+                  </a>
+                ) : (
+                  <Button size="sm" variant="secondary" disabled>
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    Baked SVG
+                  </Button>
+                )}
+
+                <a
+                  href={downloads.jsonLdUrl}
+                  download={`credential-${credential.id}.json`}
+                  onClick={trackJsonLdDownload}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                >
+                  <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Raw OBv3 JSON-LD
+                </a>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Metadata & Issuer Column */}
+        <aside className="lg:col-span-5 space-y-4">
+          <div className="rounded-2xl border border-border bg-surface p-6 shadow-sm space-y-5">
+            <div className="flex items-center justify-between gap-2">
+              <Badge
+                variant={
+                  isRevoked
+                    ? "danger"
+                    : isExpired
+                      ? "warning"
+                      : verification.valid
+                        ? "success"
+                        : "danger"
+                }
+              >
+                {isRevoked
+                  ? "REVOKED"
+                  : isExpired
+                    ? "EXPIRED"
+                    : verification.valid
+                      ? "VERIFIED"
+                      : verification.status}
+              </Badge>
+              <span className="text-xs font-mono text-muted">
+                {credential.standardType} · Rev {credential.revision}
+              </span>
+            </div>
+
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                Awarded To
+              </p>
+              <h1 className="mt-1 text-2xl font-bold tracking-tight text-fg">
+                {credential.recipientName}
+              </h1>
+            </div>
+
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                Achievement
+              </p>
+              <h2 className="mt-1 text-lg font-semibold text-fg">{credential.achievementName}</h2>
+              <p className="mt-1.5 text-sm leading-relaxed text-muted">
+                {credential.achievementDescription}
+              </p>
+            </div>
+
+            {credential.achievementCriteriaNarrative ? (
+              <div className="rounded-xl border border-border bg-surface-elevated/60 p-4">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                  Earning Criteria
+                </p>
+                <p className="mt-1.5 text-sm leading-relaxed text-fg">
+                  {credential.achievementCriteriaNarrative}
+                </p>
+              </div>
+            ) : null}
+
+            <dl className="grid grid-cols-2 gap-4 border-t border-border pt-4 text-sm">
+              <div>
+                <dt className="text-xs text-muted">Issued Date</dt>
+                <dd className="mt-0.5 font-medium text-fg">{formatUtcDate(credential.issuedAt)}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">Expiration</dt>
+                <dd className="mt-0.5 font-medium text-fg">
+                  {formatUtcDate(credential.expiresAt)}
+                </dd>
+              </div>
+            </dl>
+
+            {/* Issuer Identity */}
+            <div className="border-t border-border pt-4">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted">Issued By</p>
+              <div className="mt-2.5 flex items-center gap-3">
+                {safeLogoUrl ? (
+                  <img
+                    src={safeLogoUrl}
+                    alt={issuer.name}
+                    className="h-9 max-w-[120px] rounded object-contain"
+                  />
+                ) : (
+                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand/10 text-brand">
+                    <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-fg">{issuer.name}</p>
+                  {safeWebsiteUrl ? (
+                    <a
+                      href={safeWebsiteUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs text-brand hover:underline"
+                    >
+                      {safeWebsiteUrl}
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    </a>
+                  ) : null}
+                </div>
+              </div>
+              <p className="mt-2 break-all font-mono text-[11px] text-muted">
+                DID: {issuer.activeDidUri}
+              </p>
+            </div>
+
+            {/* Evidence Links */}
+            {Array.isArray(credential.evidence) && credential.evidence.length > 0 ? (
+              <div className="border-t border-border pt-4">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                  Supporting Evidence
+                </p>
+                <ul className="mt-2 space-y-2">
+                  {credential.evidence.map((item, idx) => {
+                    const safeHref = isSafeClientHref(item.id, mainUrl);
+                    return (
+                      <li
+                        key={`${item.name ?? "evidence"}-${idx}`}
+                        className="rounded-lg border border-border bg-surface-elevated/60 p-3 text-sm"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-fg">
+                            {item.name || `Evidence #${idx + 1}`}
+                          </span>
+                          {safeHref ? (
+                            <a
+                              href={safeHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline"
+                            >
+                              View
+                              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                            </a>
+                          ) : null}
+                        </div>
+                        {item.narrative ? (
+                          <p className="mt-1 text-xs text-muted">{item.narrative}</p>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        </aside>
+      </div>
+
+      {/* Cryptographic Proof Drawer */}
+      <Dialog
+        open={proofDrawerOpen}
+        onClose={() => setProofDrawerOpen(false)}
+        title="Cryptographic Proof & OBv3 Verification"
+        maxWidthClass="max-w-3xl"
+      >
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-elevated p-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Badge
+                  variant={
+                    verification.status === "VALID"
+                      ? "success"
+                      : verification.status === "EXPIRED"
+                        ? "warning"
+                        : "danger"
+                  }
+                >
+                  {verification.status}
+                </Badge>
+                <span className="text-xs text-muted">
+                  {verification.standardType ?? credential.standardType}
+                </span>
+              </div>
+              <p className="break-all font-mono text-xs text-muted">
+                Issuer DID: {verification.issuerDid ?? issuer.activeDidUri}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="primary"
+                loading={reVerifying}
+                onClick={handleLiveReverify}
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Re-verify Live
+              </Button>
+              <Link
+                href={`/verify?id=${encodeURIComponent(credential.id)}`}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-fg hover:border-brand hover:text-brand"
+              >
+                Open Verifier
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+
+          {/* Checks List */}
+          <div>
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">
+              Verification Checks
+            </h3>
+            <ul className="space-y-2">
+              {verification.checks.map((chk) => (
+                <li
+                  key={chk.name}
+                  className="flex items-start gap-2.5 rounded-lg border border-border bg-surface p-3 text-sm"
+                >
+                  {chk.passed ? (
+                    <CheckCircle2
+                      className="mt-0.5 h-4 w-4 shrink-0 text-success"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden="true" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="font-medium text-fg">{chk.name}</p>
+                    <p className="text-xs text-muted">{chk.detail}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* Raw OBv3 JSON-LD */}
+          <div>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
+                Signed Open Badges 3.0 JSON-LD
+              </h3>
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="secondary" onClick={handleCopyJsonLd}>
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  Copy JSON-LD
+                </Button>
+                <a
+                  href={downloads.jsonLdUrl}
+                  download={`credential-${credential.id}.json`}
+                  onClick={trackJsonLdDownload}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-fg hover:border-brand hover:text-brand"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  Download .json
+                </a>
+              </div>
+            </div>
+            <pre className="max-h-72 overflow-auto rounded-xl border border-border bg-bg p-3.5 font-mono text-xs text-fg">
+              {JSON.stringify(credential.signedPayloadJson, null, 2)}
+            </pre>
+          </div>
+        </div>
+      </Dialog>
+    </div>
+  );
+}

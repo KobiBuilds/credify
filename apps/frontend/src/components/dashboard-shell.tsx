@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useSWRConfig } from "swr";
 import {
   Award,
+  BarChart3,
   CreditCard,
   FileSpreadsheet,
   Globe,
@@ -48,6 +49,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
   { href: "/templates", label: "Templates", icon: Layers },
   { href: "/credentials", label: "Credentials", icon: Award },
+  { href: "/analytics", label: "Analytics", icon: BarChart3 },
   { href: "/batch", label: "Batch Studio", icon: FileSpreadsheet },
   { href: "/domains", label: "Domains", icon: Globe },
   { href: "/webhooks", label: "Webhooks", icon: Webhook },

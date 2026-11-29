@@ -12,6 +12,8 @@ import {
   IdempotencyService,
   JwtTokenService,
   OrganizationsService,
+  RateLimiterService,
+  RosterPreflightService,
   TemplatesService,
   UserRepository,
   WebhooksService,
@@ -20,9 +22,11 @@ import {
 import { V1BatchesController } from "../api/v1/v1-batches.controller.js";
 import { V1CredentialsController } from "../api/v1/v1-credentials.controller.js";
 import { V1OpenApiController } from "../api/v1/v1-openapi.controller.js";
+import { V1RostersController } from "../api/v1/v1-rosters.controller.js";
 import { V1TemplatesController } from "../api/v1/v1-templates.controller.js";
 import { V1WebhooksController } from "../api/v1/v1-webhooks.controller.js";
 import { configureBackendApp } from "../app.bootstrap.js";
+import { AuthRateLimitGuard } from "../common/guards/auth-rate-limit.guard.js";
 import { CombinedAuthGuard } from "../common/guards/combined-auth.guard.js";
 import { IdempotencyGuard } from "../common/guards/idempotency.guard.js";
 import { JwtAuthGuard } from "../common/guards/jwt-auth.guard.js";
@@ -40,9 +44,11 @@ import { buildV1OpenApiDocument } from "./v1-openapi.builder.js";
     V1BatchesController,
     V1TemplatesController,
     V1WebhooksController,
+    V1RostersController,
     V1OpenApiController,
   ],
   providers: [
+    AuthRateLimitGuard,
     CombinedAuthGuard,
     JwtAuthGuard,
     OrgContextGuard,
@@ -62,6 +68,8 @@ import { buildV1OpenApiDocument } from "./v1-openapi.builder.js";
     { provide: B2bCredentialsService, useValue: {} },
     { provide: TemplatesService, useValue: {} },
     { provide: WebhooksService, useValue: {} },
+    { provide: RateLimiterService, useValue: {} },
+    { provide: RosterPreflightService, useValue: {} },
   ],
 })
 class V1OpenApiExportModule {}
@@ -73,7 +81,10 @@ async function main(): Promise<void> {
   const repoRoot = path.resolve(__dirname, "../../../..");
   const outPath = path.join(repoRoot, "specs", "openapi", "v1.openapi.json");
 
-  const app = await NestFactory.create(V1OpenApiExportModule, { logger: false });
+  const app = await NestFactory.create(V1OpenApiExportModule, {
+    logger: false,
+    abortOnError: false,
+  });
   configureBackendApp(app);
   const document = buildV1OpenApiDocument(app);
   await app.close();

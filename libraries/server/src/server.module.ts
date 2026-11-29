@@ -20,6 +20,8 @@ import { WebhookEndpointRepository } from "./database/repositories/webhook-endpo
 import { WebhookDeliveryRepository } from "./database/repositories/webhook-delivery.repository.js";
 import { IssuanceBatchRepository } from "./database/repositories/issuance-batch.repository.js";
 import { IdempotencyRecordRepository } from "./database/repositories/idempotency-record.repository.js";
+import { CustomDomainRepository } from "./database/repositories/custom-domain.repository.js";
+import { OrgEmailConfigRepository } from "./database/repositories/org-email-config.repository.js";
 import { LocalScryptProvider } from "./providers/auth/local-scrypt.provider.js";
 import { GoogleOidcProvider } from "./providers/auth/google-oidc.provider.js";
 import { GitHubOAuthProvider } from "./providers/auth/github-oauth.provider.js";
@@ -38,8 +40,18 @@ import { ConsoleEmailProvider } from "./providers/mail/console-email.provider.js
 import { NodemailerSmtpProvider } from "./providers/mail/nodemailer-smtp.provider.js";
 import { ResendEmailProvider } from "./providers/mail/resend-email.provider.js";
 import { AwsSesV2DkimProvider } from "./providers/mail/aws-sesv2-dkim.provider.js";
+import { EMAIL_IDENTITY_PROVIDER } from "./providers/mail/email-identity-provider.interface.js";
+import { AwsSesV2IdentityProvider } from "./providers/mail/aws-sesv2-identity.provider.js";
 import { EmailProviderManager } from "./providers/mail/email-provider.manager.js";
 import { EmailService } from "./providers/mail/email.service.js";
+import { DNS_LOOKUP_PORT, NodeDnsLookupAdapter } from "./providers/domains/dns-lookup.port.js";
+import { CaddyOnDemandProvider } from "./providers/domains/caddy-on-demand.provider.js";
+import {
+  CLOUDFLARE_API_CLIENT_PORT,
+  CloudflareSaasProvider,
+  FetchCloudflareApiClient,
+} from "./providers/domains/cloudflare-saas.provider.js";
+import { DomainProviderManager } from "./providers/domains/domain-provider.manager.js";
 import { UnlimitedSelfHostProvider } from "./providers/billing/unlimited-selfhost.provider.js";
 import { StripeMeteredProvider } from "./providers/billing/stripe-metered.provider.js";
 import { BillingProviderManager } from "./providers/billing/billing-provider.manager.js";
@@ -54,6 +66,7 @@ import { OrgInvitesService } from "./domains/organizations/org-invites.service.j
 import { OrganizationsService } from "./domains/organizations/organizations.service.js";
 import { WorkspacesService } from "./domains/workspaces/workspaces.service.js";
 import { AuthService } from "./domains/auth/auth.service.js";
+import { DOMAIN_RESOLVER_PORT } from "./domains/keys/domain-resolver.port.js";
 import { DidService } from "./domains/keys/did.service.js";
 import { KEY_LIFECYCLE_PORT } from "./domains/keys/key-lifecycle.port.js";
 import { SigningKeyService } from "./domains/keys/signing-key.service.js";
@@ -73,6 +86,22 @@ import { WebhooksService } from "./domains/b2b/webhooks.service.js";
 import { IdempotencyService } from "./domains/b2b/idempotency.service.js";
 import { B2bCredentialsService } from "./domains/b2b/b2b-credentials.service.js";
 import { TemporalCredentialAssetLifecycleAdapter } from "./domains/b2b/temporal-credential-asset-lifecycle.adapter.js";
+import { DomainsResolverAdapter } from "./domains/domains/domains-resolver.adapter.js";
+import { DomainsService } from "./domains/domains/domains.service.js";
+import { OrgEmailService } from "./domains/domains/org-email.service.js";
+import { RosterPreflightRepository } from "./database/repositories/roster-preflight.repository.js";
+import { RosterPreflightService } from "./domains/rosters/roster-preflight.service.js";
+import { LinkedInDeepLinkProvider } from "./providers/wallets/linkedin-deeplink.provider.js";
+import { WalletProviderManager } from "./providers/wallets/wallet-provider.manager.js";
+import { PortalUrlService } from "./domains/portal/portal-url.service.js";
+import { PublicPortalService } from "./domains/portal/public-portal.service.js";
+import { AnalyticsRepository } from "./database/repositories/analytics.repository.js";
+import { LearnerProfileRepository } from "./database/repositories/learner-profile.repository.js";
+import { LearnerMagicLinkRepository } from "./database/repositories/learner-magic-link.repository.js";
+import { LearnerVisibilityRepository } from "./database/repositories/learner-visibility.repository.js";
+import { AnalyticsService } from "./domains/analytics/analytics.service.js";
+import { LearnerJwtService } from "./domains/backpack/learner-jwt.service.js";
+import { LearnerBackpackService } from "./domains/backpack/learner-backpack.service.js";
 import { TemporalClientModule } from "./temporal/temporal-client.module.js";
 
 const REPOSITORIES = [
@@ -96,9 +125,29 @@ const REPOSITORIES = [
   WebhookDeliveryRepository,
   IssuanceBatchRepository,
   IdempotencyRecordRepository,
+  CustomDomainRepository,
+  OrgEmailConfigRepository,
+  RosterPreflightRepository,
+  AnalyticsRepository,
+  LearnerProfileRepository,
+  LearnerMagicLinkRepository,
+  LearnerVisibilityRepository,
 ];
 
 const PROVIDERS = [
+  NodeDnsLookupAdapter,
+  {
+    provide: DNS_LOOKUP_PORT,
+    useExisting: NodeDnsLookupAdapter,
+  },
+  FetchCloudflareApiClient,
+  {
+    provide: CLOUDFLARE_API_CLIENT_PORT,
+    useExisting: FetchCloudflareApiClient,
+  },
+  CaddyOnDemandProvider,
+  CloudflareSaasProvider,
+  DomainProviderManager,
   LocalScryptProvider,
   GoogleOidcProvider,
   GitHubOAuthProvider,
@@ -116,6 +165,11 @@ const PROVIDERS = [
   NodemailerSmtpProvider,
   ResendEmailProvider,
   AwsSesV2DkimProvider,
+  AwsSesV2IdentityProvider,
+  {
+    provide: EMAIL_IDENTITY_PROVIDER,
+    useExisting: AwsSesV2IdentityProvider,
+  },
   EmailProviderManager,
   EmailService,
   {
@@ -136,13 +190,23 @@ const PROVIDERS = [
     useExisting: CredentialBakingService,
   },
   CredentialRenderService,
+  LinkedInDeepLinkProvider,
+  WalletProviderManager,
 ];
 
 const SERVICES = [
   RolesService,
   JwtTokenService,
+  LearnerJwtService,
   RateLimiterService,
   BillingService,
+  DomainsResolverAdapter,
+  {
+    provide: DOMAIN_RESOLVER_PORT,
+    useExisting: DomainsResolverAdapter,
+  },
+  DomainsService,
+  OrgEmailService,
   OrgInvitesService,
   OrganizationsService,
   WorkspacesService,
@@ -162,11 +226,16 @@ const SERVICES = [
     provide: CREDENTIAL_ASSET_LIFECYCLE_PORT,
     useExisting: TemporalCredentialAssetLifecycleAdapter,
   },
+  PortalUrlService,
   CredentialsService,
   VerifierService,
+  PublicPortalService,
+  AnalyticsService,
+  LearnerBackpackService,
   CredentialArtifactService,
   TemplatesService,
   B2bCredentialsService,
+  RosterPreflightService,
 ];
 
 @Global()

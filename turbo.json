@@ -25,6 +25,7 @@
         "MAIN_URL",
         "FRONTEND_URL",
         "API_BASE_URL",
+        "INTERNAL_API_URL",
         "DISABLE_REGISTRATION",
         "GENERIC_OIDC_ENABLED",
         "GENERIC_OIDC_DISPLAY_NAME",
@@ -62,7 +63,17 @@
         "DEFAULT_ISSUER_ORG_SLUG",
         "ALLOW_HTTP_DID_WEB",
         "FONTS_DIRECTORY",
-        "ALLOW_PRIVATE_WEBHOOK_TARGETS"
+        "ALLOW_PRIVATE_WEBHOOK_TARGETS",
+        "DOMAIN_PROVIDER",
+        "CADDY_CNAME_TARGET",
+        "CADDY_ASK_SECRET",
+        "CLOUDFLARE_ZONE_ID",
+        "CLOUDFLARE_API_TOKEN",
+        "CLOUDFLARE_SAAS_FALLBACK_ORIGIN",
+        "ALLOW_PRIVATE_SMTP_TARGETS",
+        "AWS_SES_REGION",
+        "AWS_REGION",
+        "TRUST_PROXY"
       ]
     },
     "dev": {

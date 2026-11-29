@@ -416,14 +416,63 @@ export class CredentialRenderService {
     return warnings;
   }
 
-  async renderArtifacts(input: {
+  async renderPreview(input: {
     organizationId?: string;
-    template?: RenderTemplateConfig | null;
+    template: RenderTemplateConfig | null;
     data: CredentialRenderData;
-    signedPayloadJson?: Record<string, unknown>;
+    format?: "svg" | "png";
+    maxWidthPx?: number;
     isTest?: boolean;
-  }): Promise<RenderedCredentialArtifacts> {
+  }): Promise<{
+    format: "svg" | "png";
+    contentType: string;
+    dataUrl: string;
+    widthPx: number;
+    heightPx: number;
+    warnings: RenderWarningDto[];
+  }> {
     const template = input.template ?? buildDefaultTemplateConfig("CERTIFICATE_A4_LANDSCAPE");
+    const { rawSvg, warnings } = await this.renderBaseSvg({
+      organizationId: input.organizationId,
+      template,
+      data: input.data,
+      isTest: input.isTest === true,
+    });
+
+    const format = input.format ?? "svg";
+    if (format === "svg") {
+      return {
+        format: "svg",
+        contentType: "image/svg+xml",
+        dataUrl: `data:image/svg+xml;base64,${Buffer.from(rawSvg, "utf8").toString("base64")}`,
+        widthPx: template.widthPx,
+        heightPx: template.heightPx,
+        warnings,
+      };
+    }
+
+    const targetWidth = Math.min(template.widthPx, Math.max(120, input.maxWidthPx ?? 640));
+    const pngResvg = new Resvg(rawSvg, {
+      fitTo: { mode: "width", value: targetWidth },
+    });
+    const pngBuf = Buffer.from(pngResvg.render().asPng());
+    return {
+      format: "png",
+      contentType: "image/png",
+      dataUrl: `data:image/png;base64,${pngBuf.toString("base64")}`,
+      widthPx: template.widthPx,
+      heightPx: template.heightPx,
+      warnings,
+    };
+  }
+
+  private async renderBaseSvg(input: {
+    organizationId?: string;
+    template: RenderTemplateConfig;
+    data: CredentialRenderData;
+    isTest: boolean;
+  }): Promise<{ rawSvg: string; warnings: RenderWarningDto[] }> {
+    const template = input.template;
     const fonts = this.fontRegistry.getFonts();
     const warnings: RenderWarningDto[] = [];
     const requiredTemplatePrefix = input.organizationId
@@ -648,6 +697,24 @@ export class CredentialRenderService {
         weight: f.weight,
         style: f.style,
       })),
+    });
+
+    return { rawSvg, warnings };
+  }
+
+  async renderArtifacts(input: {
+    organizationId?: string;
+    template?: RenderTemplateConfig | null;
+    data: CredentialRenderData;
+    signedPayloadJson?: Record<string, unknown>;
+    isTest?: boolean;
+  }): Promise<RenderedCredentialArtifacts> {
+    const template = input.template ?? buildDefaultTemplateConfig("CERTIFICATE_A4_LANDSCAPE");
+    const { rawSvg, warnings } = await this.renderBaseSvg({
+      organizationId: input.organizationId,
+      template,
+      data: input.data,
+      isTest: input.isTest === true,
     });
 
     const pngResvg = new Resvg(rawSvg, {

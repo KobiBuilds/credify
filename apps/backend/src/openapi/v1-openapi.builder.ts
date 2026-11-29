@@ -124,6 +124,64 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       isActive: { type: "boolean" },
     },
   },
+  RosterMappingEntryDto: {
+    type: "object",
+    required: ["sourceHeader"],
+    properties: {
+      columnIndex: { type: "integer", minimum: 0 },
+      sourceHeader: { type: "string", maxLength: 256 },
+      targetField: { type: "string", maxLength: 128, nullable: true },
+    },
+  },
+  CreateRosterPreflightDto: {
+    type: "object",
+    properties: {
+      fileName: { type: "string", maxLength: 255 },
+      csvText: { type: "string" },
+      templateId: { type: "string", format: "uuid" },
+      isTest: { type: "boolean" },
+      sheetName: { type: "string", maxLength: 128 },
+      mappingJson: { type: "string" },
+      mapping: {
+        type: "array",
+        items: { $ref: "#/components/schemas/RosterMappingEntryDto" },
+      },
+    },
+  },
+  UpdateRosterMappingDto: {
+    type: "object",
+    required: ["mappings"],
+    properties: {
+      templateId: { type: "string", format: "uuid", nullable: true },
+      isTest: { type: "boolean" },
+      mappings: {
+        type: "array",
+        items: { $ref: "#/components/schemas/RosterMappingEntryDto" },
+      },
+    },
+  },
+  PatchRosterRowDto: {
+    type: "object",
+    properties: {
+      recipientName: { type: "string", maxLength: 200 },
+      recipientEmail: { type: "string", maxLength: 320 },
+      achievementName: { type: "string", maxLength: 200 },
+      achievementDescription: { type: "string", maxLength: 4000 },
+      achievementCriteriaNarrative: { type: "string", maxLength: 4000, nullable: true },
+      achievementImageUrl: { type: "string", format: "uri", maxLength: 2048, nullable: true },
+      expiresAt: { type: "string", maxLength: 128, nullable: true },
+      sendRecipientEmail: { type: "boolean", nullable: true },
+      customFields: { ...CUSTOM_FIELDS_SCHEMA, nullable: true },
+    },
+  },
+  DispatchRosterDto: {
+    type: "object",
+    properties: {
+      skipInvalidRows: { type: "boolean" },
+      deduplicateEmails: { type: "boolean" },
+      sendRecipientEmail: { type: "boolean" },
+    },
+  },
 };
 
 let cachedDocument: CredifyOpenApiDocument | null = null;

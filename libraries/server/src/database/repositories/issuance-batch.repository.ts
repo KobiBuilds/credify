@@ -15,6 +15,7 @@ export class IssuanceBatchRepository {
       workspaceId: string;
       templateId: string | null;
       isTest: boolean;
+      sourceFileName?: string | null;
       totalCount: number;
       itemsStorageKey: string;
       createdByUserId: string | null;
@@ -44,6 +45,35 @@ export class IssuanceBatchRepository {
         ...(isTest !== undefined ? { isTest } : {}),
       },
     });
+  }
+
+  async listInWorkspace(
+    input: {
+      organizationId: string;
+      workspaceId: string;
+      isTest?: boolean;
+      page: number;
+      limit: number;
+    },
+    db: DbClient = this.prisma,
+  ): Promise<{ items: IssuanceBatch[]; total: number }> {
+    const where: Prisma.IssuanceBatchWhereInput = {
+      organizationId: input.organizationId,
+      workspaceId: input.workspaceId,
+      ...(input.isTest !== undefined ? { isTest: input.isTest } : {}),
+    };
+
+    const [items, total] = await Promise.all([
+      db.issuanceBatch.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        skip: (input.page - 1) * input.limit,
+        take: input.limit,
+      }),
+      db.issuanceBatch.count({ where }),
+    ]);
+
+    return { items, total };
   }
 
   async findById(id: string, db: DbClient = this.prisma): Promise<IssuanceBatch | null> {

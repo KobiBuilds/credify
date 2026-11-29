@@ -1,0 +1,85 @@
+export type CustomDomainStatusValue = "PENDING_DNS" | "PENDING_TLS" | "ACTIVE" | "FAILED";
+
+export type DomainProviderId = "caddy" | "cloudflare";
+
+export type DnsRecordPurpose = "routing" | "ownership" | "dkim" | "spf" | "dmarc";
+
+export interface DnsInstructionRecord {
+  type: "CNAME" | "TXT";
+  name: string;
+  value: string;
+  purpose: DnsRecordPurpose;
+  required: boolean;
+}
+
+export interface CustomDomainDto {
+  id: string;
+  organizationId: string;
+  hostname: string;
+  isPrimary: boolean;
+  provider: DomainProviderId;
+  status: CustomDomainStatusValue;
+  cnameTarget: string;
+  dnsRecords: DnsInstructionRecord[];
+  lastCheckedAt: string | null;
+  verifiedAt: string | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ListOrgDomainsResponseDto {
+  domains: CustomDomainDto[];
+  activeProvider: DomainProviderId;
+  cnameTarget: string;
+}
+
+export interface OrganizationBrandingDto {
+  logoUrl: string | null;
+  brandPrimaryColor: string | null;
+  faviconUrl: string | null;
+  hideCredifyBranding: boolean;
+  issuerWebsiteUrl: string | null;
+  portalSupportEmail: string | null;
+  portalFooterText: string | null;
+  linkedinOrganizationId: string | null;
+}
+
+export type EmailConfigModeValue = "PLATFORM_DEFAULT" | "CUSTOM_SMTP" | "SES_DKIM";
+
+export type EmailVerificationStatusValue = "UNVERIFIED" | "PENDING" | "VERIFIED" | "FAILED";
+
+export interface OrgEmailConfigDto {
+  id: string | null;
+  organizationId: string;
+  activeMode: EmailConfigModeValue;
+  configuredMode: EmailConfigModeValue;
+  verificationStatus: EmailVerificationStatusValue;
+  fromName: string | null;
+  fromAddress: string | null;
+  replyTo: string | null;
+  smtpHost: string | null;
+  smtpPort: number | null;
+  smtpSecure: boolean;
+  smtpUsername: string | null;
+  hasSmtpPassword: boolean;
+  sesDomain: string | null;
+  sesRegion: string | null;
+  dkimRecords: DnsInstructionRecord[];
+  sesDkimAvailable: boolean;
+  verifiedAt: string | null;
+  lastTestedAt: string | null;
+  lastError: string | null;
+  updatedAt: string | null;
+}
+
+export interface TestOrgSmtpResponseDto {
+  ok: true;
+  messageId: string;
+  config: OrgEmailConfigDto;
+}
+
+export const DOMAIN_HOSTNAME_REGEX =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+export const BRAND_HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;

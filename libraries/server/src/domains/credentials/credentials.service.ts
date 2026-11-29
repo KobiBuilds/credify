@@ -22,6 +22,7 @@ import {
   type IssuedCredentialIssuerRecord,
   type IssuedCredentialPublicRecord,
 } from "../../database/repositories/issued-credential.repository.js";
+import { LearnerVisibilityRepository } from "../../database/repositories/learner-visibility.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
 import type { CreateCredentialDto } from "../../dtos/credentials/create-credential.dto.js";
@@ -31,6 +32,7 @@ import { normalizeEmail } from "../auth/auth.crypto.js";
 import { BillingService } from "../billing/billing.service.js";
 import { DidService } from "../keys/did.service.js";
 import { SigningKeyService } from "../keys/signing-key.service.js";
+import { PortalUrlService } from "../portal/portal-url.service.js";
 import {
   CREDENTIAL_ASSET_LIFECYCLE_PORT,
   type CredentialAssetLifecyclePort,
@@ -65,6 +67,10 @@ export class CredentialsService {
     @Optional()
     @Inject(CREDENTIAL_ASSET_LIFECYCLE_PORT)
     private readonly credentialAssetLifecycle?: CredentialAssetLifecyclePort,
+    @Optional()
+    private readonly portalUrlService?: PortalUrlService,
+    @Optional()
+    private readonly learnerVisibilityRepository?: LearnerVisibilityRepository,
   ) {}
 
   buildPublicCredentialUrl(credentialId: string): string {
@@ -72,7 +78,28 @@ export class CredentialsService {
     return `${baseOrigin}/api/public/credentials/${encodeURIComponent(credentialId)}`;
   }
 
-  toIssuerDto(row: IssuedCredentialIssuerRecord): IssuedCredentialDto {
+  private getFallbackPortalOrigin(): string {
+    const raw =
+      process.env.FRONTEND_URL?.trim() || process.env.MAIN_URL?.trim() || "http://localhost:3000";
+    return raw.replace(/\/+$/, "");
+  }
+
+  private async resolvePortalOrigin(organizationId: string): Promise<string> {
+    if (this.portalUrlService) {
+      return this.portalUrlService.resolvePortalOrigin(organizationId);
+    }
+    return this.getFallbackPortalOrigin();
+  }
+
+  private formatPortalUrl(credentialId: string, portalOrigin?: string): string {
+    const origin = (portalOrigin ?? this.getFallbackPortalOrigin()).replace(/\/+$/, "");
+    if (this.portalUrlService) {
+      return this.portalUrlService.formatCredentialPortalUrl(origin, credentialId);
+    }
+    return `${origin}/c/${encodeURIComponent(credentialId)}`;
+  }
+
+  toIssuerDto(row: IssuedCredentialIssuerRecord, portalOrigin?: string): IssuedCredentialDto {
     const status = row.status as CredentialStatusKey;
     return {
       id: row.id,
@@ -94,6 +121,7 @@ export class CredentialsService {
       signedPayloadJson: row.signedPayloadJson as Record<string, unknown>,
       proofSummaryJson: row.proofSummaryJson as Record<string, unknown>,
       publicCredentialUrl: this.buildPublicCredentialUrl(row.id),
+      portalUrl: this.formatPortalUrl(row.id, portalOrigin),
       issuedAt: row.issuedAt.toISOString(),
       expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
       revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
@@ -107,12 +135,17 @@ export class CredentialsService {
       isTest: row.isTest,
       sendRecipientEmail: row.sendRecipientEmail,
       temporalWorkflowId: row.temporalWorkflowId,
+      firstViewedAt: row.firstViewedAt ? row.firstViewedAt.toISOString() : null,
+      claimedAt: row.claimedAt ? row.claimedAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
   }
 
-  toPublicDto(row: IssuedCredentialPublicRecord): PublicCredentialResponseDto {
+  toPublicDto(
+    row: IssuedCredentialPublicRecord,
+    portalOrigin?: string,
+  ): PublicCredentialResponseDto {
     const status = row.status as CredentialStatusKey;
     return {
       id: row.id,
@@ -131,6 +164,7 @@ export class CredentialsService {
       signedPayloadJson: row.signedPayloadJson as Record<string, unknown>,
       proofSummaryJson: row.proofSummaryJson as Record<string, unknown>,
       publicCredentialUrl: this.buildPublicCredentialUrl(row.id),
+      portalUrl: this.formatPortalUrl(row.id, portalOrigin),
       issuedAt: row.issuedAt.toISOString(),
       expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
       revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
@@ -138,7 +172,8 @@ export class CredentialsService {
       pdfKey: row.pdfKey,
       pngKey: row.pngKey,
       svgKey: row.svgKey,
-      ogImageKey: row.ogImageKey,
+      // Never leak ogImageKey (including legacy pre-F011 public/ keys) once REVOKED (F011 §4.1)
+      ogImageKey: status === "REVOKED" ? null : row.ogImageKey,
       isTest: row.isTest,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
@@ -254,7 +289,8 @@ export class CredentialsService {
       );
     });
 
-    return this.toIssuerDto(created);
+    const portalOrigin = await this.resolvePortalOrigin(organizationId);
+    return this.toIssuerDto(created, portalOrigin);
   }
 
   async listCredentials(
@@ -266,18 +302,21 @@ export class CredentialsService {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
 
-    const { items, total } = await this.issuedCredentialRepository.listInWorkspace({
-      organizationId,
-      workspaceId,
-      page,
-      limit,
-      status: query.status,
-      q: query.q,
-      isTest: isTestFilter,
-    });
+    const [{ items, total }, portalOrigin] = await Promise.all([
+      this.issuedCredentialRepository.listInWorkspace({
+        organizationId,
+        workspaceId,
+        page,
+        limit,
+        status: query.status,
+        q: query.q,
+        isTest: isTestFilter,
+      }),
+      this.resolvePortalOrigin(organizationId),
+    ]);
 
     return {
-      items: items.map((row) => this.toIssuerDto(row)),
+      items: items.map((row) => this.toIssuerDto(row, portalOrigin)),
       total,
       page,
       limit,
@@ -290,25 +329,34 @@ export class CredentialsService {
     credentialId: string,
     isTestFilter?: boolean,
   ): Promise<IssuedCredentialDto> {
-    const row = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
-      organizationId,
-      workspaceId,
-      credentialId,
-      this.prisma,
-      isTestFilter,
-    );
+    const [row, portalOrigin] = await Promise.all([
+      this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+        organizationId,
+        workspaceId,
+        credentialId,
+        this.prisma,
+        isTestFilter,
+      ),
+      this.resolvePortalOrigin(organizationId),
+    ]);
     if (!row) {
       throw new NotFoundException("Credential not found.");
     }
-    return this.toIssuerDto(row);
+    return this.toIssuerDto(row, portalOrigin);
   }
 
-  async getPublicCredential(credentialId: string): Promise<PublicCredentialResponseDto> {
+  async getPublicCredential(
+    credentialId: string,
+    verifiedCustomHost?: string | null,
+  ): Promise<PublicCredentialResponseDto> {
     const row = await this.issuedCredentialRepository.findPublicById(credentialId);
     if (!row) {
       throw new NotFoundException("Credential not found.");
     }
-    return this.toPublicDto(row);
+    const portalOrigin = this.portalUrlService
+      ? await this.portalUrlService.resolvePortalOrigin(row.organizationId, verifiedCustomHost)
+      : this.getFallbackPortalOrigin();
+    return this.toPublicDto(row, portalOrigin);
   }
 
   async patchCredential(
@@ -421,6 +469,11 @@ export class CredentialsService {
         signingKey,
       });
 
+      const emailChanged = nextRecipientEmail !== existing.recipientEmail;
+      if (emailChanged && this.learnerVisibilityRepository) {
+        await this.learnerVisibilityRepository.deleteAllForCredential(existing.id, tx);
+      }
+
       return this.issuedCredentialRepository.updatePatched(
         existing.id,
         {
@@ -442,6 +495,7 @@ export class CredentialsService {
           signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
           proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
           expiresAt: nextExpiresAt,
+          ...(emailChanged ? { claimedAt: null } : {}),
         },
         tx,
       );
@@ -456,7 +510,8 @@ export class CredentialsService {
       });
     }
 
-    return this.toIssuerDto(updated);
+    const portalOrigin = await this.resolvePortalOrigin(organizationId);
+    return this.toIssuerDto(updated, portalOrigin);
   }
 
   /**
@@ -517,6 +572,7 @@ export class CredentialsService {
       });
     }
 
-    return this.toIssuerDto(revoked);
+    const portalOrigin = await this.resolvePortalOrigin(organizationId);
+    return this.toIssuerDto(revoked, portalOrigin);
   }
 }
