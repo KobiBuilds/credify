@@ -1,6 +1,6 @@
 import { type INestApplication, ValidationPipe } from "@nestjs/common";
 import cookieParser from "cookie-parser";
-import express, { type Request, type Response } from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "@credify/server";
 import { buildV1OpenApiDocument } from "./openapi/v1-openapi.builder.js";
 
@@ -9,6 +9,48 @@ export const BACKEND_GLOBAL_PREFIX_EXCLUDES: string[] = [
   "/orgs/:slug/did.json",
   "/orgs/:slug/status-lists/:listId",
 ];
+
+const COOKIE_FREE_CORS_ALLOWED_HEADERS =
+  "Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID";
+const COOKIE_FREE_CORS_EXPOSED_HEADERS = "Mcp-Session-Id, WWW-Authenticate";
+
+const CREDENTIALED_CORS_ALLOWED_HEADERS = [
+  "Authorization",
+  "Content-Type",
+  "x-credify-org",
+  "x-credify-workspace",
+  "Credify-Version",
+  "Idempotency-Key",
+].join(", ");
+const CREDENTIALED_CORS_EXPOSED_HEADERS = [
+  "Credify-Version",
+  "Idempotency-Replayed",
+  "Content-Disposition",
+  "X-Credify-External-Deduplicated",
+].join(", ");
+
+export function isCookieFreePublicCorsPath(rawPath: string): boolean {
+  const path = rawPath.split("?")[0] ?? "";
+  if (path.startsWith("/.well-known/oauth-")) return true;
+  if (
+    path === "/api/oauth/register" ||
+    path === "/api/oauth/token" ||
+    path === "/api/oauth/revoke"
+  ) {
+    return true;
+  }
+  if (path === "/api/mcp" || path.startsWith("/api/mcp/")) {
+    // Keep issuer dashboard grant management (/api/mcp/grants) on credentialed CORS!
+    if (path === "/api/mcp/grants" || path.startsWith("/api/mcp/grants/")) {
+      return false;
+    }
+    return true;
+  }
+  if (path === "/api/verify" || path === "/api/verify/file") return true;
+  if (path.startsWith("/api/public/portal/credentials/")) return true;
+  if (/^\/api\/public\/credentials\/[^/]+$/.test(path)) return true;
+  return false;
+}
 
 function collectStaticAllowedOrigins(): Set<string> {
   const origins = new Set<string>();
@@ -45,6 +87,37 @@ function parseTrustProxySetting(raw: string | undefined): boolean | number | str
   return trimmed;
 }
 
+async function isAllowedCredentialedOrigin(
+  requestOrigin: string,
+  domainResolver: DomainResolverPort | null,
+): Promise<boolean> {
+  const staticOrigins = collectStaticAllowedOrigins();
+  let parsed: URL;
+  try {
+    parsed = new URL(requestOrigin);
+  } catch {
+    return false;
+  }
+
+  if (staticOrigins.has(parsed.origin.toLowerCase())) {
+    return true;
+  }
+
+  const allowHttp = process.env.ALLOW_HTTP_DID_WEB?.trim() === "true";
+  const protocolAllowed =
+    parsed.protocol === "https:" || (allowHttp && parsed.protocol === "http:");
+  if (!protocolAllowed || !domainResolver) {
+    return false;
+  }
+
+  try {
+    const matched = await domainResolver.resolveOrganizationByHost(parsed.hostname);
+    return Boolean(matched);
+  } catch {
+    return false;
+  }
+}
+
 export function configureBackendApp(app: INestApplication): void {
   const trustProxy = parseTrustProxySetting(process.env.TRUST_PROXY);
   if (trustProxy !== null) {
@@ -54,9 +127,16 @@ export function configureBackendApp(app: INestApplication): void {
     }
   }
 
-  // Route-scoped 10 MB JSON parser for roster preflight ahead of default 100 KB JSON parser,
-  // preserving req.rawBody for Stripe webhook signature verification (F010 §4.4).
-  app.use("/api/v1/rosters/preflight", express.json({ limit: "10mb", verify: captureRawBody }));
+  // Route-scoped elevated JSON limits ahead of the default 100 KB JSON parser,
+  // preserving req.rawBody for HMAC webhook signature verification (F010/F013/F014).
+  const json10mb = express.json({ limit: "10mb", verify: captureRawBody });
+  const json8mb = express.json({ limit: "8mb", verify: captureRawBody });
+  app.use("/api/v1/rosters/preflight", json10mb);
+  app.use("/api/mcp/messages", json10mb);
+  app.use("/api/mcp", json10mb);
+  app.use("/api/v1/templates", json8mb);
+  app.use("/api/templates", json8mb);
+
   app.use(express.json({ limit: "100kb", verify: captureRawBody }));
   app.use(express.urlencoded({ extended: true, limit: "100kb", verify: captureRawBody }));
 
@@ -69,57 +149,53 @@ export function configureBackendApp(app: INestApplication): void {
     domainResolver = null;
   }
 
-  app.enableCors({
-    origin: (
-      requestOrigin: string | undefined,
-      callback: (err: Error | null, allow?: boolean) => void,
-    ) => {
-      if (!requestOrigin) {
-        callback(null, true);
+  // Path-dispatched CORS wrapper (F013 §5 & F014 §4.1):
+  // - Cookie-free wildcard CORS on OAuth 2.1, MCP, and public embed/verify endpoints
+  //   (strictly omitting Access-Control-Allow-Credentials, returning 204 on OPTIONS).
+  // - Credentialed dynamic CORS on first-party dashboard & custom-domain portal routes.
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const requestPath = req.originalUrl || req.url || "";
+    if (isCookieFreePublicCorsPath(requestPath)) {
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", COOKIE_FREE_CORS_ALLOWED_HEADERS);
+      res.setHeader("Access-Control-Expose-Headers", COOKIE_FREE_CORS_EXPOSED_HEADERS);
+      res.removeHeader("Access-Control-Allow-Credentials");
+      if (req.method.toUpperCase() === "OPTIONS") {
+        res.status(204).end();
         return;
       }
+      next();
+      return;
+    }
 
-      const staticOrigins = collectStaticAllowedOrigins();
-      let parsed: URL;
-      try {
-        parsed = new URL(requestOrigin);
-      } catch {
-        callback(null, false);
-        return;
-      }
+    const requestOrigin = req.headers.origin;
+    if (!requestOrigin) {
+      next();
+      return;
+    }
 
-      if (staticOrigins.has(parsed.origin.toLowerCase())) {
-        callback(null, true);
-        return;
-      }
-
-      const allowHttp = process.env.ALLOW_HTTP_DID_WEB?.trim() === "true";
-      const protocolAllowed =
-        parsed.protocol === "https:" || (allowHttp && parsed.protocol === "http:");
-      if (!protocolAllowed || !domainResolver) {
-        callback(null, false);
-        return;
-      }
-
-      void (async () => {
-        try {
-          const matched = await domainResolver.resolveOrganizationByHost(parsed.hostname);
-          callback(null, Boolean(matched));
-        } catch {
-          callback(null, false);
+    void isAllowedCredentialedOrigin(requestOrigin, domainResolver).then((allowed) => {
+      res.vary("Origin");
+      if (allowed) {
+        res.setHeader("Access-Control-Allow-Origin", requestOrigin);
+        res.setHeader("Access-Control-Allow-Credentials", "true");
+        res.setHeader("Access-Control-Expose-Headers", CREDENTIALED_CORS_EXPOSED_HEADERS);
+        if (req.method.toUpperCase() === "OPTIONS") {
+          res.setHeader(
+            "Access-Control-Allow-Methods",
+            "GET, HEAD, PUT, PATCH, POST, DELETE, OPTIONS",
+          );
+          res.setHeader("Access-Control-Allow-Headers", CREDENTIALED_CORS_ALLOWED_HEADERS);
+          res.status(204).end();
+          return;
         }
-      })();
-    },
-    credentials: true,
-    allowedHeaders: [
-      "Authorization",
-      "Content-Type",
-      "x-credify-org",
-      "x-credify-workspace",
-      "Credify-Version",
-      "Idempotency-Key",
-    ],
-    exposedHeaders: ["Credify-Version", "Idempotency-Replayed", "Content-Disposition"],
+      } else if (req.method.toUpperCase() === "OPTIONS") {
+        res.status(204).end();
+        return;
+      }
+      next();
+    });
   });
 
   app.setGlobalPrefix("api", {

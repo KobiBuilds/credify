@@ -73,6 +73,41 @@ export class WebhookDeliveryRepository {
     return { items, total };
   }
 
+  async listInWorkspace(
+    input: {
+      organizationId: string;
+      workspaceId: string;
+      webhookEndpointId?: string;
+      status?: WebhookDeliveryStatus;
+      eventType?: string;
+      isTest?: boolean;
+      page: number;
+      limit: number;
+    },
+    db: DbClient = this.prisma,
+  ): Promise<{ items: WebhookDelivery[]; total: number }> {
+    const where: Prisma.WebhookDeliveryWhereInput = {
+      organizationId: input.organizationId,
+      workspaceId: input.workspaceId,
+      ...(input.webhookEndpointId ? { webhookEndpointId: input.webhookEndpointId } : {}),
+      ...(input.status ? { status: input.status } : {}),
+      ...(input.eventType ? { eventType: input.eventType } : {}),
+      ...(input.isTest !== undefined ? { isTest: input.isTest } : {}),
+    };
+
+    const [items, total] = await Promise.all([
+      db.webhookDelivery.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        skip: (input.page - 1) * input.limit,
+        take: input.limit,
+      }),
+      db.webhookDelivery.count({ where }),
+    ]);
+
+    return { items, total };
+  }
+
   async recordAttemptOutcome(
     id: string,
     data: {

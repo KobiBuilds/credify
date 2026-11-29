@@ -103,6 +103,11 @@ export {
   type PublicLearnerProfileDto,
   type RecordAnalyticsEventResponseDto,
   type WorkspaceAnalyticsOverviewDto,
+  type McpAuthorizeContextDto,
+  type McpAuthorizeOrgTargetDto,
+  type McpAuthorizeWorkspaceTargetDto,
+  type McpConnectedGrantDto,
+  type McpOAuthClientSummaryDto,
 } from "@credify/helpers";
 
 export type SystemRoleKey = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";

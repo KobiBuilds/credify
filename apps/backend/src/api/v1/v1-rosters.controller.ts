@@ -62,7 +62,7 @@ export class V1RostersController {
 
   @Post("preflight")
   @HttpCode(HttpStatus.CREATED)
-  @RequireScopes("credentials:write")
+  @RequireScopes(["rosters:write", "credentials:write"])
   @UseGuards(AuthRateLimitGuard)
   @AuthRateLimit({ bucket: "rosters:preflight", limit: 20, windowSeconds: 60 })
   @UseInterceptors(
@@ -126,7 +126,7 @@ export class V1RostersController {
   }
 
   @Patch(":id/mapping")
-  @RequireScopes("credentials:write")
+  @RequireScopes(["rosters:write", "credentials:write"])
   @ApiOperation({
     summary: "Override column mappings or template selection and re-evaluate staged roster",
   })
@@ -141,7 +141,7 @@ export class V1RostersController {
   }
 
   @Patch(":id/rows/:rowIndex")
-  @RequireScopes("credentials:write")
+  @RequireScopes(["rosters:write", "credentials:write"])
   @ApiOperation({
     summary: "Fix or clear fields on an individual staged roster row inline without re-uploading",
   })
@@ -221,7 +221,7 @@ export class V1RostersController {
 
   @Post(":id/dispatch")
   @HttpCode(HttpStatus.ACCEPTED)
-  @RequireScopes("credentials:write")
+  @RequireScopes(["rosters:write", "credentials:write"])
   @UseGuards(IdempotencyGuard)
   @UseInterceptors(IdempotencyInterceptor)
   @ApiHeader({ name: "Idempotency-Key", required: false })

@@ -1,6 +1,11 @@
 import type { Request } from "express";
 import type { ApiKeyDto, ApiKeyModeValue } from "@credify/helpers";
-import type { OrganizationContext, PublicUser, WorkspaceContext } from "@credify/server";
+import type {
+  AuthenticatedMcpPrincipal,
+  OrganizationContext,
+  PublicUser,
+  WorkspaceContext,
+} from "@credify/server";
 
 export interface IdempotencyRequestContext {
   idempotencyKey: string;
@@ -22,6 +27,7 @@ export interface AuthenticatedRequest extends Request {
   apiKeyMode?: ApiKeyModeValue;
   orgContext?: OrganizationContext;
   workspaceContext?: WorkspaceContext;
+  mcpPrincipal?: AuthenticatedMcpPrincipal;
   idempotencyContext?: IdempotencyRequestContext;
   idempotencyReplay?: IdempotencyReplayPayload;
   resolvedCredifyVersion?: string;

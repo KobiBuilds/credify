@@ -54,6 +54,8 @@ model User {
   issuanceBatches     IssuanceBatch[]
   createdApiKeys      ApiKey[]
   rosterPreflights    RosterPreflight[]
+  mcpOAuthCodes       McpOAuthAuthorizationCode[]
+  mcpOAuthTokens      McpOAuthToken[]
 
   @@map("users")
 }
@@ -169,6 +171,8 @@ model Organization {
   smtpConfig           SmtpConfig?
   rosterPreflights     RosterPreflight[]
   analyticsDaily       CredentialAnalyticsDaily[]
+  mcpOAuthCodes        McpOAuthAuthorizationCode[]
+  mcpOAuthTokens       McpOAuthToken[]
 
   @@index([deletedAt])
   @@map("organizations")
@@ -232,6 +236,8 @@ model Workspace {
   idempotencyRecords IdempotencyRecord[]
   rosterPreflights   RosterPreflight[]
   analyticsDaily     CredentialAnalyticsDaily[]
+  mcpOAuthCodes      McpOAuthAuthorizationCode[]
+  mcpOAuthTokens     McpOAuthToken[]
 
   @@unique([organizationId, slug])
   @@index([organizationId, deletedAt])
@@ -826,6 +832,94 @@ model LearnerCredentialVisibility {
   @@index([learnerProfileId, isVisible, sortOrder])
   @@map("learner_credential_visibilities")
 }
+
+model McpOAuthClient {
+  id                      String    @id @default(uuid())
+  clientId                String    @unique @map("client_id")
+  clientSecretHash        String?   @map("client_secret_hash")
+  clientName              String    @map("client_name")
+  clientUri               String?   @map("client_uri")
+  logoUri                 String?   @map("logo_uri")
+  redirectUris            String[]  @map("redirect_uris")
+  grantTypes              String[]  @map("grant_types")
+  responseTypes           String[]  @map("response_types")
+  tokenEndpointAuthMethod String    @default("none") @map("token_endpoint_auth_method")
+  scope                   String?
+  registrationIpHash      String?   @map("registration_ip_hash")
+  revokedAt               DateTime? @map("revoked_at")
+  createdAt               DateTime  @default(now()) @map("created_at")
+  updatedAt               DateTime  @updatedAt @map("updated_at")
+
+  authorizationCodes McpOAuthAuthorizationCode[]
+  tokens             McpOAuthToken[]
+
+  @@index([createdAt])
+  @@index([revokedAt])
+  @@map("mcp_oauth_clients")
+}
+
+model McpOAuthAuthorizationCode {
+  id                  String     @id @default(uuid())
+  codeHash            String     @unique @map("code_hash")
+  clientId            String     @map("client_id")
+  userId              String     @map("user_id")
+  organizationId      String     @map("organization_id")
+  workspaceId         String     @map("workspace_id")
+  mode                ApiKeyMode @default(TEST)
+  scopes              String[]
+  redirectUri         String     @map("redirect_uri")
+  codeChallenge       String     @map("code_challenge")
+  codeChallengeMethod String     @default("S256") @map("code_challenge_method")
+  resource            String?
+  tokenFamilyId       String?    @map("token_family_id")
+  expiresAt           DateTime   @map("expires_at")
+  usedAt              DateTime?  @map("used_at")
+  createdAt           DateTime   @default(now()) @map("created_at")
+
+  client       McpOAuthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace    Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([clientId, createdAt])
+  @@index([userId, organizationId])
+  @@index([tokenFamilyId])
+  @@index([expiresAt])
+  @@map("mcp_oauth_authorization_codes")
+}
+
+model McpOAuthToken {
+  id                String     @id @default(uuid())
+  familyId          String     @map("family_id")
+  clientId          String     @map("client_id")
+  userId            String     @map("user_id")
+  organizationId    String     @map("organization_id")
+  workspaceId       String     @map("workspace_id")
+  mode              ApiKeyMode
+  scopes            String[]
+  accessTokenPrefix String     @map("access_token_prefix")
+  accessTokenHash   String     @unique @map("access_token_hash")
+  refreshTokenHash  String     @unique @map("refresh_token_hash")
+  accessExpiresAt   DateTime   @map("access_expires_at")
+  refreshExpiresAt  DateTime   @map("refresh_expires_at")
+  lastUsedAt        DateTime?  @map("last_used_at")
+  revokedAt         DateTime?  @map("revoked_at")
+  replacedByTokenId String?    @map("replaced_by_token_id")
+  createdAt         DateTime   @default(now()) @map("created_at")
+  updatedAt         DateTime   @updatedAt @map("updated_at")
+
+  client       McpOAuthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace    Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, workspaceId, revokedAt, replacedByTokenId])
+  @@index([userId, revokedAt])
+  @@index([familyId])
+  @@index([refreshExpiresAt])
+  @@map("mcp_oauth_tokens")
+}
+
 
 
 

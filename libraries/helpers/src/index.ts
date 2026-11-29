@@ -129,3 +129,14 @@ export {
   type RecordAnalyticsEventResponseDto,
   type WorkspaceAnalyticsOverviewDto,
 } from "./contracts/analytics-backpack.contracts.js";
+
+export {
+  type McpAuthorizeContextDto,
+  type McpAuthorizeOrgTargetDto,
+  type McpAuthorizeWorkspaceTargetDto,
+  type McpConnectedGrantDto,
+  type McpOAuthAuthorizationServerMetadataDto,
+  type McpOAuthClientSummaryDto,
+  type McpOAuthProtectedResourceMetadataDto,
+  type McpTokenEndpointAuthMethod,
+} from "./contracts/mcp.contracts.js";

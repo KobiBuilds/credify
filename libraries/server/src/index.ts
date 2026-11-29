@@ -609,3 +609,39 @@ export {
   UpdateLearnerProfileDto,
   VerifyLearnerMagicLinkDto,
 } from "./dtos/backpack/backpack.dto.js";
+
+// F013 — Production MCP Server & OAuth 2.1 DCR
+export {
+  MCP_OAUTH_CLIENT_PUBLIC_SELECT,
+  MCP_OAUTH_GRANT_ISSUER_SELECT,
+  McpOAuthRepository,
+  type McpOAuthClientPublicRecord,
+  type McpOAuthGrantIssuerRecord,
+} from "./database/repositories/mcp-oauth.repository.js";
+export { McpOAuthProtocolException } from "./domains/mcp/mcp-oauth.exception.js";
+export { McpSessionService, type McpSessionMetadata } from "./domains/mcp/mcp-session.service.js";
+export {
+  McpOAuthService,
+  extractBasicAuthCredentials,
+  hashMcpToken,
+  isMcpOAuthAccessToken,
+  validateOAuthRedirectUri,
+  type AuthenticatedMcpPrincipal,
+  type OAuthTokenResponse,
+  type RegisteredMcpOAuthClientResponse,
+} from "./domains/mcp/mcp-oauth.service.js";
+export {
+  DEFAULT_MCP_PROTOCOL_VERSION,
+  McpServerService,
+  SUPPORTED_MCP_PROTOCOL_VERSIONS,
+  type JsonRpcRequest,
+  type JsonRpcResponse,
+  type McpToolAnnotations,
+  type McpToolDefinition,
+} from "./domains/mcp/mcp-server.service.js";
+export {
+  AuthorizeDecisionDto,
+  OAuthRevokeRequestDto,
+  OAuthTokenRequestDto,
+  RegisterMcpOAuthClientDto,
+} from "./dtos/mcp/mcp-oauth.dto.js";

@@ -102,6 +102,10 @@ import { LearnerVisibilityRepository } from "./database/repositories/learner-vis
 import { AnalyticsService } from "./domains/analytics/analytics.service.js";
 import { LearnerJwtService } from "./domains/backpack/learner-jwt.service.js";
 import { LearnerBackpackService } from "./domains/backpack/learner-backpack.service.js";
+import { McpOAuthRepository } from "./database/repositories/mcp-oauth.repository.js";
+import { McpSessionService } from "./domains/mcp/mcp-session.service.js";
+import { McpOAuthService } from "./domains/mcp/mcp-oauth.service.js";
+import { McpServerService } from "./domains/mcp/mcp-server.service.js";
 import { TemporalClientModule } from "./temporal/temporal-client.module.js";
 
 const REPOSITORIES = [
@@ -132,6 +136,7 @@ const REPOSITORIES = [
   LearnerProfileRepository,
   LearnerMagicLinkRepository,
   LearnerVisibilityRepository,
+  McpOAuthRepository,
 ];
 
 const PROVIDERS = [
@@ -236,6 +241,9 @@ const SERVICES = [
   TemplatesService,
   B2bCredentialsService,
   RosterPreflightService,
+  McpSessionService,
+  McpOAuthService,
+  McpServerService,
 ];
 
 @Global()

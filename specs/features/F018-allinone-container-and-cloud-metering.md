@@ -4,7 +4,7 @@ title: All-in-One Multi-Arch Self-Host Container (Coolify/Railway/Portainer) & C
 milestone: M3
 wedge: Cloud / OSS
 license_zone: AGPL-3.0
-status: approved
+status: in-progress
 depends_on: [F003, F009, F011, F013]
 ---
 

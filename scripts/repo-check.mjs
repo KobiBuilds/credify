@@ -32,6 +32,9 @@ const SENSITIVE_PRISMA_MODELS = new Set([
   "learnerProfile",
   "learnerMagicLinkToken",
   "learnerCredentialVisibility",
+  "mcpOAuthClient",
+  "mcpOAuthAuthorizationCode",
+  "mcpOAuthToken",
 ]);
 
 const RETURNING_PRISMA_METHODS = new Set([

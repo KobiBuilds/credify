@@ -31,6 +31,10 @@ import { PublicAnalyticsController } from "./api/analytics/public-analytics.cont
 import { AnalyticsController } from "./api/analytics/analytics.controller.js";
 import { LearnerBackpackController } from "./api/backpack/learner-backpack.controller.js";
 import { PublicBackpackController } from "./api/backpack/public-backpack.controller.js";
+import { McpWellKnownController } from "./api/mcp/mcp-well-known.controller.js";
+import { McpOAuthController } from "./api/mcp/mcp-oauth.controller.js";
+import { McpGrantsController } from "./api/mcp/mcp-grants.controller.js";
+import { McpTransportController } from "./api/mcp/mcp-transport.controller.js";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard.js";
 import { LearnerJwtGuard } from "./common/guards/learner-jwt.guard.js";
 import { OrgContextGuard } from "./common/guards/org-context.guard.js";
@@ -42,6 +46,8 @@ import { PlanGateGuard } from "./common/guards/plan-gate.guard.js";
 import { CombinedAuthGuard } from "./common/guards/combined-auth.guard.js";
 import { ScopesGuard } from "./common/guards/scopes.guard.js";
 import { IdempotencyGuard } from "./common/guards/idempotency.guard.js";
+import { McpAuthGuard } from "./common/guards/mcp-auth.guard.js";
+import { McpOriginGuard } from "./common/guards/mcp-origin.guard.js";
 import { IdempotencyInterceptor } from "./common/interceptors/idempotency.interceptor.js";
 import { CredifyVersionInterceptor } from "./common/interceptors/credify-version.interceptor.js";
 
@@ -64,6 +70,10 @@ import { CredifyVersionInterceptor } from "./common/interceptors/credify-version
     AnalyticsController,
     LearnerBackpackController,
     PublicBackpackController,
+    McpWellKnownController,
+    McpOAuthController,
+    McpGrantsController,
+    McpTransportController,
     VerifyController,
     CredentialsController,
     TemplatesController,
@@ -91,6 +101,8 @@ import { CredifyVersionInterceptor } from "./common/interceptors/credify-version
     CombinedAuthGuard,
     ScopesGuard,
     IdempotencyGuard,
+    McpAuthGuard,
+    McpOriginGuard,
     IdempotencyInterceptor,
     CredifyVersionInterceptor,
   ],
