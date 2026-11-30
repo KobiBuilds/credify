@@ -54,6 +54,13 @@ jobs:
 
   secret-scan:
     name: Secret Scan (Gitleaks)
+    # GitHub Actions withholds Actions secrets (GITLEAKS_LICENSE) from Dependabot
+    # and fork pull_request workflows. Secret scanning still runs on all same-repo
+    # human PRs and on every push to main.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.actor != 'dependabot[bot]' &&
+        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:
       contents: read
