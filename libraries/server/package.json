@@ -31,7 +31,7 @@
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "@resvg/resvg-js": "^2.6.2",
-    "@temporalio/client": "^1.11.7",
+    "@temporalio/client": "^1.27.0",
     "chrono-node": "^2.10.3",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
