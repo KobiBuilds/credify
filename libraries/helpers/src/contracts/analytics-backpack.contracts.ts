@@ -7,7 +7,8 @@ export type AnalyticsDownloadFormat = "pdf" | "png" | "svg" | "jsonld";
 
 export type AnalyticsClientDownloadFormat = "jsonld";
 
-export type AnalyticsShareChannel = "linkedin" | "copy_link" | "x" | "email";
+export type AnalyticsShareChannel =
+  "linkedin" | "copy_link" | "x" | "email" | "apple_wallet" | "google_wallet";
 
 export interface AnalyticsDailyPointDto {
   date: string;

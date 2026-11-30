@@ -18,6 +18,9 @@ export const ORGANIZATION_BILLING_SELECT = {
   planTier: true,
   extraCredits: true,
   periodCredentialsIssued: true,
+  annualCredentialsIssued: true,
+  annualPeriodStart: true,
+  annualPeriodEnd: true,
   activeTemplatesCount: true,
   billingPeriodStart: true,
   billingPeriodEnd: true,
@@ -82,6 +85,9 @@ export interface OrganizationBillingRecord {
   planTier: PlanTierKey;
   extraCredits: number;
   periodCredentialsIssued: number;
+  annualCredentialsIssued: number;
+  annualPeriodStart: Date | null;
+  annualPeriodEnd: Date | null;
   activeTemplatesCount: number;
   billingPeriodStart: Date | null;
   billingPeriodEnd: Date | null;

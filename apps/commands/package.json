@@ -10,7 +10,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests",
     "config:check": "pnpm run build && node dist/cli.js config:check",
-    "temporal:ping": "pnpm run build && node dist/cli.js temporal:ping"
+    "temporal:ping": "pnpm run build && node dist/cli.js temporal:ping",
+    "billing:sync-meters": "pnpm run build && node dist/cli.js billing:sync-meters"
   },
   "dependencies": {
     "@credify/helpers": "workspace:*",

@@ -132,6 +132,7 @@ export class CredentialsService {
       ogImageKey: row.ogImageKey,
       templateId: row.templateId,
       batchId: row.batchId,
+      externalId: row.externalId,
       isTest: row.isTest,
       sendRecipientEmail: row.sendRecipientEmail,
       temporalWorkflowId: row.temporalWorkflowId,
@@ -180,6 +181,90 @@ export class CredentialsService {
     };
   }
 
+  parseHistoricalImportFields(input: {
+    externalId?: string;
+    issuedAt?: string;
+    expiresAt?: string;
+    revokedAt?: string;
+    revocationReason?: string;
+    now?: Date;
+  }): {
+    externalId: string | null;
+    issuedAt: Date;
+    expiresAt: Date | null;
+    revokedAt: Date | null;
+    revocationReason: string | null;
+  } {
+    const now = input.now ?? new Date();
+    const maxFutureMs = now.getTime() + 5 * 60 * 1000;
+
+    let externalId: string | null = null;
+    if (input.externalId !== undefined) {
+      const trimmed = input.externalId.trim();
+      if (trimmed.length === 0 || trimmed.length > 255) {
+        throw new BadRequestException("externalId must be between 1 and 255 non-whitespace chars.");
+      }
+      externalId = trimmed;
+    }
+
+    let issuedAt = now;
+    if (input.issuedAt !== undefined) {
+      const parsed = new Date(input.issuedAt);
+      if (Number.isNaN(parsed.getTime())) {
+        throw new BadRequestException("issuedAt must be a valid ISO-8601 date-time.");
+      }
+      if (parsed.getTime() > maxFutureMs) {
+        throw new BadRequestException("issuedAt cannot be more than 5 minutes in the future.");
+      }
+      issuedAt = parsed;
+    }
+
+    let expiresAt: Date | null = null;
+    if (input.expiresAt !== undefined) {
+      const parsed = new Date(input.expiresAt);
+      if (Number.isNaN(parsed.getTime())) {
+        throw new BadRequestException("expiresAt must be a valid ISO-8601 date.");
+      }
+      if (input.issuedAt !== undefined && parsed.getTime() <= issuedAt.getTime()) {
+        throw new BadRequestException("expiresAt must be strictly after issuedAt.");
+      }
+      expiresAt = parsed;
+    }
+
+    const hasRevokedAt = input.revokedAt !== undefined;
+    const hasRevocationReason = input.revocationReason !== undefined;
+    if (hasRevokedAt !== hasRevocationReason) {
+      throw new BadRequestException(
+        "revokedAt and revocationReason must both be provided together for pre-revoked imports.",
+      );
+    }
+
+    let revokedAt: Date | null = null;
+    let revocationReason: string | null = null;
+    if (hasRevokedAt && hasRevocationReason) {
+      const parsedRevoked = new Date(input.revokedAt!);
+      if (Number.isNaN(parsedRevoked.getTime())) {
+        throw new BadRequestException("revokedAt must be a valid ISO-8601 date-time.");
+      }
+      if (parsedRevoked.getTime() < issuedAt.getTime()) {
+        throw new BadRequestException("revokedAt cannot precede issuedAt.");
+      }
+      if (parsedRevoked.getTime() > maxFutureMs) {
+        throw new BadRequestException("revokedAt cannot be more than 5 minutes in the future.");
+      }
+      const trimmedReason = input.revocationReason!.trim();
+      if (trimmedReason.length === 0 || trimmedReason.length > 500) {
+        throw new BadRequestException(
+          "revocationReason must be between 1 and 500 non-whitespace characters.",
+        );
+      }
+      revokedAt = parsedRevoked;
+      revocationReason = trimmedReason;
+    }
+
+    return { externalId, issuedAt, expiresAt, revokedAt, revocationReason };
+  }
+
   async issueDirectCredential(
     organizationId: string,
     workspaceId: string,
@@ -187,110 +272,210 @@ export class CredentialsService {
     options?: {
       templateId?: string | null;
       batchId?: string | null;
+      externalId?: string;
+      issuedAt?: string;
+      revokedAt?: string;
+      revocationReason?: string;
       isTest?: boolean;
       sendRecipientEmail?: boolean;
       skipQuotaReservation?: boolean;
     },
   ): Promise<IssuedCredentialDto> {
+    const result = await this.issueDirectCredentialWithMeta(
+      organizationId,
+      workspaceId,
+      dto,
+      options,
+    );
+    return result.credential;
+  }
+
+  async issueDirectCredentialWithMeta(
+    organizationId: string,
+    workspaceId: string,
+    dto: CreateCredentialDto,
+    options?: {
+      templateId?: string | null;
+      batchId?: string | null;
+      externalId?: string;
+      issuedAt?: string;
+      revokedAt?: string;
+      revocationReason?: string;
+      isTest?: boolean;
+      sendRecipientEmail?: boolean;
+      skipQuotaReservation?: boolean;
+    },
+  ): Promise<{ credential: IssuedCredentialDto; deduplicated: boolean }> {
     const org = await this.organizationRepository.findActiveById(organizationId);
     if (!org) {
       throw new NotFoundException("Organization not found.");
     }
 
     const isTest = options?.isTest === true;
-    const sendRecipientEmail = options?.sendRecipientEmail ?? !isTest;
+    const historical = this.parseHistoricalImportFields({
+      externalId: options?.externalId,
+      issuedAt: options?.issuedAt,
+      expiresAt: dto.expiresAt,
+      revokedAt: options?.revokedAt,
+      revocationReason: options?.revocationReason,
+    });
+    const isPreRevoked = historical.revokedAt !== null && historical.revocationReason !== null;
+    const sendRecipientEmail = isPreRevoked ? false : (options?.sendRecipientEmail ?? !isTest);
+
+    if (historical.externalId) {
+      const existing = await this.issuedCredentialRepository.findActiveByExternalIdInWorkspace(
+        organizationId,
+        workspaceId,
+        historical.externalId,
+      );
+      if (existing) {
+        if (existing.isTest !== isTest) {
+          throw new ConflictException(
+            `externalId "${historical.externalId}" already exists in this workspace with a different mode (isTest=${String(existing.isTest)}).`,
+          );
+        }
+        const portalOrigin = await this.resolvePortalOrigin(organizationId);
+        return { credential: this.toIssuerDto(existing, portalOrigin), deduplicated: true };
+      }
+    }
+
     const standardType: CredentialStandardKey = dto.standardType ?? "OBV3";
     const provider = this.credentialStandardManager.getProvider(standardType);
     const credentialId = randomUUID();
     const credentialUri = this.buildPublicCredentialUrl(credentialId);
-    const issuedAt = new Date();
-    const expiresAt = dto.expiresAt ? new Date(dto.expiresAt) : null;
-    if (expiresAt && Number.isNaN(expiresAt.getTime())) {
-      throw new BadRequestException("expiresAt must be a valid ISO-8601 date.");
-    }
     const normalizedEmail = normalizeEmail(dto.recipientEmail);
     const identitySalt = randomBytes(16).toString("hex");
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      if (!isTest && !options?.skipQuotaReservation) {
-        await this.billingService.reserveCredentialsQuota(tx, organizationId, 1);
-      }
+    let created;
+    let meterQueued = false;
+    try {
+      created = await this.prisma.$transaction(async (tx) => {
+        if (!isTest && !options?.skipQuotaReservation) {
+          meterQueued = Boolean(
+            await this.billingService.reserveCredentialsQuota(
+              tx,
+              organizationId,
+              1,
+              `issue:${credentialId}`,
+            ),
+          );
+        }
 
-      const slot = await this.statusListService.allocateIndex(tx, organizationId);
-      const signingKey = await this.signingKeyService.getActiveSigningMaterial(organizationId, tx);
+        const slot = await this.statusListService.allocateIndex(tx, organizationId);
+        const signingKey = await this.signingKeyService.getActiveSigningMaterial(
+          organizationId,
+          tx,
+        );
 
-      const envelope = await provider.sign({
-        credentialId,
-        credentialUri,
-        issuer: {
-          did: signingKey.issuerDid,
-          name: org.name,
-          url: this.didService.getConfiguredBaseOrigin(),
-          ...(org.logoUrl ? { imageUrl: org.logoUrl } : {}),
-        },
-        subject: {
-          recipientName: dto.recipientName.trim(),
-          recipientEmail: normalizedEmail,
-          identitySalt,
-          achievementName: dto.achievementName.trim(),
-          achievementDescription: dto.achievementDescription.trim(),
-          ...(dto.achievementCriteriaNarrative
-            ? { achievementCriteriaNarrative: dto.achievementCriteriaNarrative.trim() }
-            : {}),
-          ...(dto.achievementImageUrl ? { achievementImageUrl: dto.achievementImageUrl } : {}),
-          issuedAt,
-          ...(expiresAt ? { expiresAt } : {}),
-          statusListEntry: {
-            id: `${slot.statusListUrl}#${slot.statusListIndex}`,
-            statusListCredential: slot.statusListUrl,
-            statusListIndex: String(slot.statusListIndex),
-            statusPurpose: "revocation",
+        const envelope = await provider.sign({
+          credentialId,
+          credentialUri,
+          issuer: {
+            did: signingKey.issuerDid,
+            name: org.name,
+            url: this.didService.getConfiguredBaseOrigin(),
+            ...(org.logoUrl ? { imageUrl: org.logoUrl } : {}),
           },
-          ...(dto.customFields ? { customFields: dto.customFields } : {}),
-          ...(dto.evidence ? { evidence: dto.evidence } : {}),
-        },
-        signingKey,
-      });
+          subject: {
+            recipientName: dto.recipientName.trim(),
+            recipientEmail: normalizedEmail,
+            identitySalt,
+            achievementName: dto.achievementName.trim(),
+            achievementDescription: dto.achievementDescription.trim(),
+            ...(dto.achievementCriteriaNarrative
+              ? { achievementCriteriaNarrative: dto.achievementCriteriaNarrative.trim() }
+              : {}),
+            ...(dto.achievementImageUrl ? { achievementImageUrl: dto.achievementImageUrl } : {}),
+            issuedAt: historical.issuedAt,
+            ...(historical.expiresAt ? { expiresAt: historical.expiresAt } : {}),
+            statusListEntry: {
+              id: `${slot.statusListUrl}#${slot.statusListIndex}`,
+              statusListCredential: slot.statusListUrl,
+              statusListIndex: String(slot.statusListIndex),
+              statusPurpose: "revocation",
+            },
+            ...(dto.customFields ? { customFields: dto.customFields } : {}),
+            ...(dto.evidence ? { evidence: dto.evidence } : {}),
+          },
+          signingKey,
+        });
 
-      return this.issuedCredentialRepository.create(
-        {
-          id: credentialId,
+        if (isPreRevoked) {
+          await this.statusListService.setBit(tx, slot.statusListId, slot.statusListIndex, true);
+        }
+
+        return this.issuedCredentialRepository.create(
+          {
+            id: credentialId,
+            organizationId,
+            workspaceId,
+            signingKeyId: signingKey.keyId,
+            standardType,
+            status: isPreRevoked ? "REVOKED" : "ACTIVE",
+            revision: 1,
+            recipientName: dto.recipientName.trim(),
+            recipientEmail: normalizedEmail,
+            identitySalt: envelope.identitySalt,
+            achievementName: dto.achievementName.trim(),
+            achievementDescription: dto.achievementDescription.trim(),
+            achievementCriteriaNarrative: dto.achievementCriteriaNarrative?.trim() ?? null,
+            achievementImageUrl: dto.achievementImageUrl ?? null,
+            evidenceJson: dto.evidence
+              ? (dto.evidence as unknown as Prisma.InputJsonValue)
+              : Prisma.JsonNull,
+            customFieldsJson: dto.customFields
+              ? (dto.customFields as Prisma.InputJsonValue)
+              : Prisma.JsonNull,
+            signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
+            proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
+            statusListId: slot.statusListId,
+            statusListIndex: slot.statusListIndex,
+            issuedAt: historical.issuedAt,
+            expiresAt: historical.expiresAt,
+            revokedAt: historical.revokedAt,
+            revocationReason: historical.revocationReason,
+            templateId: options?.templateId ?? null,
+            batchId: options?.batchId ?? null,
+            externalId: historical.externalId,
+            isTest,
+            sendRecipientEmail,
+          },
+          tx,
+        );
+      });
+    } catch (err) {
+      // Concurrent P2002 unique violation on issued_credentials_active_workspace_external_id_uidx
+      if (
+        historical.externalId &&
+        typeof err === "object" &&
+        err !== null &&
+        "code" in err &&
+        (err as { code?: string }).code === "P2002"
+      ) {
+        const winning = await this.issuedCredentialRepository.findActiveByExternalIdInWorkspace(
           organizationId,
           workspaceId,
-          signingKeyId: signingKey.keyId,
-          standardType,
-          status: "ACTIVE",
-          revision: 1,
-          recipientName: dto.recipientName.trim(),
-          recipientEmail: normalizedEmail,
-          identitySalt: envelope.identitySalt,
-          achievementName: dto.achievementName.trim(),
-          achievementDescription: dto.achievementDescription.trim(),
-          achievementCriteriaNarrative: dto.achievementCriteriaNarrative?.trim() ?? null,
-          achievementImageUrl: dto.achievementImageUrl ?? null,
-          evidenceJson: dto.evidence
-            ? (dto.evidence as unknown as Prisma.InputJsonValue)
-            : Prisma.JsonNull,
-          customFieldsJson: dto.customFields
-            ? (dto.customFields as Prisma.InputJsonValue)
-            : Prisma.JsonNull,
-          signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
-          proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
-          statusListId: slot.statusListId,
-          statusListIndex: slot.statusListIndex,
-          issuedAt,
-          expiresAt,
-          templateId: options?.templateId ?? null,
-          batchId: options?.batchId ?? null,
-          isTest,
-          sendRecipientEmail,
-        },
-        tx,
-      );
-    });
+          historical.externalId,
+        );
+        if (winning) {
+          if (winning.isTest !== isTest) {
+            throw new ConflictException(
+              `externalId "${historical.externalId}" already exists in this workspace with a different mode (isTest=${String(winning.isTest)}).`,
+            );
+          }
+          const portalOrigin = await this.resolvePortalOrigin(organizationId);
+          return { credential: this.toIssuerDto(winning, portalOrigin), deduplicated: true };
+        }
+      }
+      throw err;
+    }
+
+    if (meterQueued && typeof this.billingService.triggerMeterFlushBestEffort === "function") {
+      this.billingService.triggerMeterFlushBestEffort();
+    }
 
     const portalOrigin = await this.resolvePortalOrigin(organizationId);
-    return this.toIssuerDto(created, portalOrigin);
+    return { credential: this.toIssuerDto(created, portalOrigin), deduplicated: false };
   }
 
   async listCredentials(
@@ -301,6 +486,8 @@ export class CredentialsService {
   ): Promise<PaginatedCredentialsDto> {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
+    const hasExternalId =
+      query.hasExternalId === "true" ? true : query.hasExternalId === "false" ? false : undefined;
 
     const [{ items, total }, portalOrigin] = await Promise.all([
       this.issuedCredentialRepository.listInWorkspace({
@@ -311,6 +498,9 @@ export class CredentialsService {
         status: query.status,
         q: query.q,
         isTest: isTestFilter,
+        batchId: query.batchId,
+        externalId: query.externalId,
+        hasExternalId,
       }),
       this.resolvePortalOrigin(organizationId),
     ]);

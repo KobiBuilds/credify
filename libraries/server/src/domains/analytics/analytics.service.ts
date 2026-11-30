@@ -389,7 +389,13 @@ export class AnalyticsService implements OnModuleDestroy {
         dateUtc,
         sharesLinkedinCount: channel === "linkedin" ? 1 : 0,
         sharesCopyLinkCount: channel === "copy_link" ? 1 : 0,
-        sharesOtherCount: channel === "x" || channel === "email" ? 1 : 0,
+        sharesOtherCount:
+          channel === "x" ||
+          channel === "email" ||
+          channel === "apple_wallet" ||
+          channel === "google_wallet"
+            ? 1
+            : 0,
       });
       return { accepted: true };
     }
@@ -434,6 +440,39 @@ export class AnalyticsService implements OnModuleDestroy {
       downloadsPngCount: format === "png" ? 1 : 0,
       downloadsSvgCount: format === "svg" ? 1 : 0,
       downloadsJsonLdCount: format === "jsonld" ? 1 : 0,
+    });
+  }
+
+  /**
+   * Authoritative server-side share counter called strictly AFTER
+   * wallet pass generation/redirect succeeds (F017 §4.3, AC-3).
+   */
+  async recordShare(
+    credentialId: string,
+    channel: AnalyticsShareChannel,
+    now = new Date(),
+  ): Promise<void> {
+    const credential = await this.issuedCredentialRepository.findInternalForAnalytics(credentialId);
+    if (!credential || credential.deletedAt !== null || credential.isTest) {
+      return;
+    }
+
+    const dateUtc = parseStrictUtcDate(formatUtcDateKey(now), "date");
+    await this.analyticsRepository.incrementDailyCounters({
+      organizationId: credential.organizationId,
+      workspaceId: credential.workspaceId,
+      templateId: credential.templateId,
+      credentialId: credential.id,
+      dateUtc,
+      sharesLinkedinCount: channel === "linkedin" ? 1 : 0,
+      sharesCopyLinkCount: channel === "copy_link" ? 1 : 0,
+      sharesOtherCount:
+        channel === "x" ||
+        channel === "email" ||
+        channel === "apple_wallet" ||
+        channel === "google_wallet"
+          ? 1
+          : 0,
     });
   }
 

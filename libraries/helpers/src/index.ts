@@ -129,3 +129,28 @@ export {
   type RecordAnalyticsEventResponseDto,
   type WorkspaceAnalyticsOverviewDto,
 } from "./contracts/analytics-backpack.contracts.js";
+
+export {
+  type McpAuthorizeContextDto,
+  type McpAuthorizeOrgTargetDto,
+  type McpAuthorizeWorkspaceTargetDto,
+  type McpConnectedGrantDto,
+  type McpOAuthAuthorizationServerMetadataDto,
+  type McpOAuthClientSummaryDto,
+  type McpOAuthProtectedResourceMetadataDto,
+  type McpTokenEndpointAuthMethod,
+} from "./contracts/mcp.contracts.js";
+
+export {
+  type CompleteLtiDeepLinkResponseDto,
+  type CreateLmsCourseRuleResponseDto,
+  type LmsCourseRuleDto,
+  type LmsIssuanceEventDto,
+  type LmsIssuanceStatusValue,
+  type LmsProviderId,
+  type LmsRegistrationDto,
+  type LmsTriggerSourceValue,
+  type LtiDeepLinkSessionDto,
+  type LtiDeepLinkTemplateSummaryDto,
+  type PaginatedLmsIssuanceEventsDto,
+} from "./contracts/lms.contracts.js";

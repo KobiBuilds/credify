@@ -1,0 +1,392 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnauthorizedException,
+} from "@nestjs/common";
+import type { CredentialStatusKey } from "@credify/helpers";
+import { AppleWalletRegistrationRepository } from "../../database/repositories/apple-wallet-registration.repository.js";
+import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
+import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
+import { EncryptionService } from "../../providers/encryption/encryption.service.js";
+import { ApplePassKitProvider } from "../../providers/wallets/apple-passkit.provider.js";
+import { GoogleWalletProvider } from "../../providers/wallets/google-wallet.provider.js";
+import type { WalletPassRenderInput } from "../../providers/wallets/wallet-provider.interface.js";
+import { AnalyticsService } from "../analytics/analytics.service.js";
+import { PortalUrlService } from "./portal-url.service.js";
+import { PublicPortalService } from "./public-portal.service.js";
+
+function getConfiguredApiBaseUrl(): string {
+  const raw = process.env.API_BASE_URL?.trim() || "http://localhost:4000/api";
+  return raw.replace(/\/+$/, "");
+}
+
+function parsePassesUpdatedSince(raw: string | undefined): Date | null {
+  if (!raw || raw.trim().length === 0) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const num = Number(trimmed);
+    if (!Number.isFinite(num) || num < 0) {
+      throw new BadRequestException("Invalid passesUpdatedSince tag.");
+    }
+    // Support both epoch-ms (>= 1e12) and epoch-s (< 1e12)
+    const ms = num >= 1e12 ? num : num * 1000;
+    const dt = new Date(ms);
+    if (Number.isNaN(dt.getTime())) {
+      throw new BadRequestException("Invalid passesUpdatedSince tag.");
+    }
+    return dt;
+  }
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new BadRequestException("Invalid passesUpdatedSince tag.");
+  }
+  return parsed;
+}
+
+function extractApplePassToken(authHeader: string | undefined): string | null {
+  if (!authHeader) {
+    return null;
+  }
+  const match = /^ApplePass\s+(.+)$/i.exec(authHeader.trim());
+  return match?.[1]?.trim() || null;
+}
+
+export interface ApplePassDownloadResult {
+  buffer: Buffer;
+  updatedAt: Date;
+  filename: string;
+}
+
+export type ApplePassRefreshResult =
+  { notModified: true; updatedAt: Date } | { notModified: false; buffer: Buffer; updatedAt: Date };
+
+@Injectable()
+export class WalletPassService {
+  private readonly logger = new Logger(WalletPassService.name);
+
+  constructor(
+    private readonly issuedCredentialRepository: IssuedCredentialRepository,
+    private readonly organizationRepository: OrganizationRepository,
+    private readonly appleWalletRegistrationRepository: AppleWalletRegistrationRepository,
+    private readonly publicPortalService: PublicPortalService,
+    private readonly portalUrlService: PortalUrlService,
+    private readonly applePassKitProvider: ApplePassKitProvider,
+    private readonly googleWalletProvider: GoogleWalletProvider,
+    private readonly encryptionService: EncryptionService,
+    private readonly analyticsService: AnalyticsService,
+  ) {}
+
+  private assertApplePassTypeMatch(passTypeIdentifier: string): void {
+    const config = this.applePassKitProvider.getConfig();
+    if (!config || config.passTypeIdentifier !== passTypeIdentifier) {
+      throw new NotFoundException("Unknown Apple Wallet pass type identifier.");
+    }
+  }
+
+  private assertApplePassAuthorization(
+    serialNumber: string,
+    authorizationHeader: string | undefined,
+  ): void {
+    const token = extractApplePassToken(authorizationHeader);
+    if (!token || !this.applePassKitProvider.verifyPassAuthToken(serialNumber, token)) {
+      throw new UnauthorizedException("Invalid ApplePass authentication token.");
+    }
+  }
+
+  private async loadAndValidatePortalPassContext(
+    credentialId: string,
+    hostHeader: string | undefined,
+    forwardedPortalHostHeader: string | undefined,
+  ): Promise<{ renderInput: WalletPassRenderInput; updatedAt: Date }> {
+    const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
+      hostHeader,
+      forwardedPortalHostHeader,
+    );
+    const row = await this.issuedCredentialRepository.findPublicById(credentialId);
+    if (!row) {
+      throw new NotFoundException("Credential not found.");
+    }
+
+    const hostContext = await this.publicPortalService.assertHostAccessForCredential(
+      row.organizationId,
+      effectiveHost,
+    );
+
+    if (row.isTest) {
+      throw new BadRequestException({
+        code: "TEST_CREDENTIAL_WALLET_UNSUPPORTED",
+        message: "Test credentials cannot be added to Apple Wallet or Google Wallet.",
+      });
+    }
+
+    if (row.status === "REVOKED") {
+      throw new ConflictException({
+        code: "CREDENTIAL_REVOKED",
+        message: "Revoked credentials cannot be added to digital wallets.",
+      });
+    }
+
+    const now = Date.now();
+    if (row.expiresAt !== null && row.expiresAt.getTime() <= now) {
+      throw new ConflictException({
+        code: "CREDENTIAL_EXPIRED",
+        message: "Expired credentials cannot be added to digital wallets.",
+      });
+    }
+
+    const org = await this.organizationRepository.findPortalProfileById(row.organizationId);
+    if (!org) {
+      throw new NotFoundException("Credential not found.");
+    }
+
+    const verifiedCustomHost = hostContext.isCustomDomain ? hostContext.hostname : null;
+    const portalOrigin = await this.portalUrlService.resolvePortalOrigin(
+      org.id,
+      verifiedCustomHost,
+    );
+    const canonicalPortalUrl = this.portalUrlService.formatCredentialPortalUrl(
+      portalOrigin,
+      row.id,
+    );
+
+    return {
+      updatedAt: row.updatedAt,
+      renderInput: {
+        organizationId: org.id,
+        credentialId: row.id,
+        recipientName: row.recipientName,
+        achievementName: row.achievementName,
+        achievementDescription: row.achievementDescription,
+        issuerName: org.name,
+        brandPrimaryColor: org.brandPrimaryColor,
+        issuerLogoUrl: org.logoUrl,
+        apiBaseUrl: getConfiguredApiBaseUrl(),
+        canonicalPortalUrl,
+        status: row.status as CredentialStatusKey,
+        effectiveStatus: "ACTIVE",
+        issuedAt: row.issuedAt,
+        expiresAt: row.expiresAt,
+        revokedAt: row.revokedAt,
+        revocationReason: row.revocationReason,
+      },
+    };
+  }
+
+  async downloadApplePass(
+    credentialId: string,
+    hostHeader: string | undefined,
+    forwardedPortalHostHeader: string | undefined,
+  ): Promise<ApplePassDownloadResult> {
+    if (!this.applePassKitProvider.isConfigured()) {
+      throw new NotFoundException("Apple Wallet passes are not enabled on this deployment.");
+    }
+
+    const { renderInput, updatedAt } = await this.loadAndValidatePortalPassContext(
+      credentialId,
+      hostHeader,
+      forwardedPortalHostHeader,
+    );
+
+    const buffer = await this.applePassKitProvider.generatePkpassBuffer(renderInput);
+
+    // Authoritative server-side analytics recording strictly after generation succeeds (F017 §4.3)
+    await this.analyticsService.recordShare(credentialId, "apple_wallet").catch(() => undefined);
+
+    return {
+      buffer,
+      updatedAt,
+      filename: `credential-${renderInput.credentialId}.pkpass`,
+    };
+  }
+
+  async buildGoogleWalletRedirect(
+    credentialId: string,
+    hostHeader: string | undefined,
+    forwardedPortalHostHeader: string | undefined,
+  ): Promise<{ redirectUrl: string }> {
+    if (!this.googleWalletProvider.isConfigured()) {
+      throw new NotFoundException("Google Wallet passes are not enabled on this deployment.");
+    }
+
+    const { renderInput } = await this.loadAndValidatePortalPassContext(
+      credentialId,
+      hostHeader,
+      forwardedPortalHostHeader,
+    );
+
+    const redirectUrl = await this.googleWalletProvider.buildSaveToWalletUrl(renderInput);
+
+    // Authoritative server-side analytics recording strictly after JWT generation succeeds (F017 §4.3)
+    await this.analyticsService.recordShare(credentialId, "google_wallet").catch(() => undefined);
+
+    return { redirectUrl };
+  }
+
+  async registerAppleDevice(input: {
+    deviceLibraryIdentifier: string;
+    passTypeIdentifier: string;
+    serialNumber: string;
+    authorizationHeader: string | undefined;
+    pushToken: string;
+  }): Promise<{ created: boolean }> {
+    this.assertApplePassTypeMatch(input.passTypeIdentifier);
+    this.assertApplePassAuthorization(input.serialNumber, input.authorizationHeader);
+
+    const deviceId = input.deviceLibraryIdentifier.trim();
+    if (deviceId.length < 1 || deviceId.length > 128) {
+      throw new BadRequestException(
+        "deviceLibraryIdentifier must be between 1 and 128 characters.",
+      );
+    }
+
+    const row = await this.issuedCredentialRepository.findPublicById(input.serialNumber);
+    if (!row || row.isTest) {
+      throw new NotFoundException("Credential pass not found.");
+    }
+
+    const encryptedPushToken = await this.encryptionService.encrypt(
+      input.pushToken,
+      `apple-wallet:${row.id}`,
+    );
+
+    const { created } = await this.appleWalletRegistrationRepository.upsertRegistration({
+      credentialId: row.id,
+      deviceLibraryIdentifier: deviceId,
+      passTypeIdentifier: input.passTypeIdentifier,
+      encryptedPushToken,
+    });
+
+    return { created };
+  }
+
+  async unregisterAppleDevice(input: {
+    deviceLibraryIdentifier: string;
+    passTypeIdentifier: string;
+    serialNumber: string;
+    authorizationHeader: string | undefined;
+  }): Promise<void> {
+    this.assertApplePassTypeMatch(input.passTypeIdentifier);
+    this.assertApplePassAuthorization(input.serialNumber, input.authorizationHeader);
+
+    const deleted = await this.appleWalletRegistrationRepository.deleteRegistration({
+      deviceLibraryIdentifier: input.deviceLibraryIdentifier.trim(),
+      passTypeIdentifier: input.passTypeIdentifier,
+      credentialId: input.serialNumber,
+    });
+
+    if (!deleted) {
+      throw new NotFoundException("Device registration not found.");
+    }
+  }
+
+  async listUpdatedApplePasses(input: {
+    deviceLibraryIdentifier: string;
+    passTypeIdentifier: string;
+    passesUpdatedSince?: string;
+  }): Promise<{ serialNumbers: string[]; lastUpdated: string } | null> {
+    this.assertApplePassTypeMatch(input.passTypeIdentifier);
+
+    const updatedAfter = parsePassesUpdatedSince(input.passesUpdatedSince);
+    const updatedPasses = await this.appleWalletRegistrationRepository.findUpdatedPassesForDevice({
+      deviceLibraryIdentifier: input.deviceLibraryIdentifier.trim(),
+      passTypeIdentifier: input.passTypeIdentifier,
+      updatedAfter,
+    });
+
+    if (updatedPasses.length === 0) {
+      return null;
+    }
+
+    let maxUpdatedAt = updatedPasses[0]!.updatedAt;
+    for (const entry of updatedPasses) {
+      if (entry.updatedAt.getTime() > maxUpdatedAt.getTime()) {
+        maxUpdatedAt = entry.updatedAt;
+      }
+    }
+
+    return {
+      serialNumbers: updatedPasses.map((entry) => entry.credentialId),
+      lastUpdated: maxUpdatedAt.toISOString(),
+    };
+  }
+
+  async getLatestApplePass(input: {
+    passTypeIdentifier: string;
+    serialNumber: string;
+    authorizationHeader: string | undefined;
+    ifModifiedSinceHeader?: string;
+  }): Promise<ApplePassRefreshResult> {
+    this.assertApplePassTypeMatch(input.passTypeIdentifier);
+    this.assertApplePassAuthorization(input.serialNumber, input.authorizationHeader);
+
+    const row = await this.issuedCredentialRepository.findPublicById(input.serialNumber);
+    if (!row || row.isTest) {
+      throw new NotFoundException("Credential pass not found.");
+    }
+
+    // Whole-second comparison per RFC 7231 / F017 §4.3 to prevent millisecond truncation loops
+    if (input.ifModifiedSinceHeader) {
+      const imsDate = new Date(input.ifModifiedSinceHeader);
+      if (!Number.isNaN(imsDate.getTime())) {
+        const updatedWholeSec = Math.floor(row.updatedAt.getTime() / 1000);
+        const imsWholeSec = Math.floor(imsDate.getTime() / 1000);
+        if (updatedWholeSec <= imsWholeSec) {
+          return { notModified: true, updatedAt: row.updatedAt };
+        }
+      }
+    }
+
+    const org = await this.organizationRepository.findPortalProfileById(row.organizationId);
+    if (!org) {
+      throw new NotFoundException("Credential pass not found.");
+    }
+
+    const portalOrigin = await this.portalUrlService.resolvePortalOrigin(org.id, null);
+    const canonicalPortalUrl = this.portalUrlService.formatCredentialPortalUrl(
+      portalOrigin,
+      row.id,
+    );
+
+    const effectiveStatus: CredentialStatusKey =
+      row.status === "REVOKED"
+        ? "REVOKED"
+        : row.expiresAt !== null && row.expiresAt.getTime() <= Date.now()
+          ? "EXPIRED"
+          : (row.status as CredentialStatusKey);
+
+    const buffer = await this.applePassKitProvider.generatePkpassBuffer({
+      organizationId: org.id,
+      credentialId: row.id,
+      recipientName: row.recipientName,
+      achievementName: row.achievementName,
+      achievementDescription: row.achievementDescription,
+      issuerName: org.name,
+      brandPrimaryColor: org.brandPrimaryColor,
+      issuerLogoUrl: org.logoUrl,
+      apiBaseUrl: getConfiguredApiBaseUrl(),
+      canonicalPortalUrl,
+      status: row.status as CredentialStatusKey,
+      effectiveStatus,
+      issuedAt: row.issuedAt,
+      expiresAt: row.expiresAt,
+      revokedAt: row.revokedAt,
+      revocationReason: row.revocationReason,
+    });
+
+    return {
+      notModified: false,
+      buffer,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  recordAppleWalletDiagnostics(logs?: string[]): void {
+    const count = Array.isArray(logs) ? logs.length : 0;
+    this.logger.log(`Received Apple PassKit Web Service diagnostic batch (count=${count}).`);
+  }
+}

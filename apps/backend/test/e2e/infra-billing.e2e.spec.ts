@@ -268,6 +268,8 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
     expect(summary.json.mode).toBe("self-hosted");
     expect(summary.json.limits).toEqual({
       credentials: null,
+      annualCredentials: null,
+      activeHostedCredentials: null,
       workspaces: null,
       members: null,
       templates: null,

@@ -10,6 +10,7 @@ coverage/
 playwright-report/
 test-results/
 libraries/server/src/database/generated/
+sdks/sdk/src/generated/
 specs/openapi/v1.openapi.json
 uploads/
 *.md

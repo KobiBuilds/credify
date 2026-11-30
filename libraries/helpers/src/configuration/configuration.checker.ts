@@ -58,6 +58,7 @@ export class ConfigurationChecker {
     this.checkProviderRequirements();
     this.checkTemporal();
     this.checkBilling();
+    this.checkDigitalWallets();
     this.checkTrustProxy();
 
     return this.getIssues();
@@ -518,11 +519,11 @@ export class ConfigurationChecker {
           "error",
           "CADDY_ASK_SECRET must not use a known placeholder value.",
         );
-      } else if (askSecret.length < 16) {
+      } else if (!/^[A-Za-z0-9._~-]{16,256}$/.test(askSecret)) {
         this.addIssue(
           "CADDY_ASK_SECRET",
           "error",
-          "CADDY_ASK_SECRET must be at least 16 characters long when configured.",
+          "CADDY_ASK_SECRET must be 16-256 URL-safe characters matching /^[A-Za-z0-9._~-]{16,256}$/.",
         );
       }
     } else {
@@ -663,6 +664,34 @@ export class ConfigurationChecker {
         "STRIPE_PRICE_STARTER",
         "error",
         "STRIPE_PRICE_STARTER, STRIPE_PRICE_GROWTH, and STRIPE_PRICE_SCALE must be distinct.",
+      );
+    }
+
+    this.checkEnum("STRIPE_METER_OVERAGE_ENABLED", VALID_BOOLEAN_STRINGS, false);
+    const overageEnabled = this.get("STRIPE_METER_OVERAGE_ENABLED") === "true";
+    const issuedEvent = this.get("STRIPE_METER_EVENT_ISSUED");
+    const activeHostedEvent = this.get("STRIPE_METER_EVENT_ACTIVE_HOSTED");
+    const meterEventRegex = /^[a-zA-Z0-9._-]{1,100}$/;
+
+    if (overageEnabled && !issuedEvent) {
+      this.addIssue(
+        "STRIPE_METER_EVENT_ISSUED",
+        "error",
+        "STRIPE_METER_EVENT_ISSUED is required when BILLING_ENABLED=true and STRIPE_METER_OVERAGE_ENABLED=true.",
+      );
+    }
+    if (issuedEvent && !meterEventRegex.test(issuedEvent)) {
+      this.addIssue(
+        "STRIPE_METER_EVENT_ISSUED",
+        "error",
+        "STRIPE_METER_EVENT_ISSUED must match /^[a-zA-Z0-9._-]{1,100}$/.",
+      );
+    }
+    if (activeHostedEvent && !meterEventRegex.test(activeHostedEvent)) {
+      this.addIssue(
+        "STRIPE_METER_EVENT_ACTIVE_HOSTED",
+        "error",
+        "STRIPE_METER_EVENT_ACTIVE_HOSTED must match /^[a-zA-Z0-9._-]{1,100}$/.",
       );
     }
   }
@@ -847,6 +876,206 @@ export class ConfigurationChecker {
         "error",
         'TRUST_PROXY must be "true", "false", a hop count (0..10), or a comma-separated list of Express trust-proxy subnets/IPs.',
       );
+    }
+  }
+
+  private normalizePemForValidation(raw: string): string {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return "";
+    }
+    const unescaped = trimmed
+      .replace(/\\r\\n/g, "\n")
+      .replace(/\\n/g, "\n")
+      .trim();
+    if (unescaped.includes("-----BEGIN ")) {
+      return unescaped;
+    }
+
+    // Attempt pure-JS base64 decoding (browser-safe, zero node:buffer imports)
+    const compact = unescaped.replace(/\s+/g, "");
+    if (/^[A-Za-z0-9+/=]+$/.test(compact) && compact.length >= 32) {
+      try {
+        if (typeof atob === "function") {
+          const decoded = atob(compact).replace(/\r\n/g, "\n").trim();
+          if (decoded.includes("-----BEGIN ")) {
+            return decoded;
+          }
+        }
+      } catch {
+        // Fall through to unescaped string so validator reports invalid PEM
+      }
+    }
+    return unescaped;
+  }
+
+  private validatePemCertificate(key: string, raw: string): void {
+    const normalized = this.normalizePemForValidation(raw);
+    const certBegin = `${"-----BEGIN "}CERTIFICATE-----`;
+    const certEnd = `${"-----END "}CERTIFICATE-----`;
+    if (
+      KNOWN_PLACEHOLDER_SECRETS.has(normalized.toLowerCase()) ||
+      !normalized.includes(certBegin) ||
+      !normalized.includes(certEnd)
+    ) {
+      this.addIssue(
+        key,
+        "error",
+        `${key} must be a valid X.509 PEM certificate (literal newlines, \\n-escaped, or base64-encoded PEM).`,
+      );
+    }
+  }
+
+  private validatePemPrivateKey(key: string, raw: string): void {
+    const normalized = this.normalizePemForValidation(raw);
+    const encryptedMarker = `${"-----BEGIN "}ENCRYPTED PRIVATE KEY-----`;
+    if (normalized.includes(encryptedMarker)) {
+      this.addIssue(
+        key,
+        "error",
+        `${key} must not be password-encrypted; supply an unencrypted PKCS#8, PKCS#1, or SEC1 PEM key.`,
+      );
+      return;
+    }
+
+    const validHeaders = [
+      `${"-----BEGIN "}PRIVATE KEY-----`,
+      `${"-----BEGIN "}RSA PRIVATE KEY-----`,
+      `${"-----BEGIN "}EC PRIVATE KEY-----`,
+    ];
+    const validFooters = [
+      `${"-----END "}PRIVATE KEY-----`,
+      `${"-----END "}RSA PRIVATE KEY-----`,
+      `${"-----END "}EC PRIVATE KEY-----`,
+    ];
+    const hasHeader = validHeaders.some((marker) => normalized.includes(marker));
+    const hasFooter = validFooters.some((marker) => normalized.includes(marker));
+    if (KNOWN_PLACEHOLDER_SECRETS.has(normalized.toLowerCase()) || !hasHeader || !hasFooter) {
+      this.addIssue(
+        key,
+        "error",
+        `${key} must be a valid unencrypted PEM private key (literal newlines, \\n-escaped, or base64-encoded PEM).`,
+      );
+    }
+  }
+
+  private checkDigitalWallets(): void {
+    const applePassTypeId = this.get("APPLE_WALLET_PASS_TYPE_ID");
+    const appleTeamId = this.get("APPLE_WALLET_TEAM_ID");
+    const appleSignerCert = this.get("APPLE_WALLET_SIGNER_CERT_PEM");
+    const appleSignerKey = this.get("APPLE_WALLET_SIGNER_KEY_PEM");
+    const appleWwdrCert = this.get("APPLE_WALLET_WWDR_CERT_PEM");
+
+    const appleValues = [
+      applePassTypeId,
+      appleTeamId,
+      appleSignerCert,
+      appleSignerKey,
+      appleWwdrCert,
+    ];
+    if (appleValues.some((v) => Boolean(v))) {
+      if (!applePassTypeId) {
+        this.addIssue(
+          "APPLE_WALLET_PASS_TYPE_ID",
+          "error",
+          "APPLE_WALLET_PASS_TYPE_ID is required when any APPLE_WALLET_* variable is set.",
+        );
+      } else if (!applePassTypeId.startsWith("pass.") || applePassTypeId.length > 128) {
+        this.addIssue(
+          "APPLE_WALLET_PASS_TYPE_ID",
+          "error",
+          'APPLE_WALLET_PASS_TYPE_ID must start with "pass." and be at most 128 characters.',
+        );
+      }
+
+      if (!appleTeamId) {
+        this.addIssue(
+          "APPLE_WALLET_TEAM_ID",
+          "error",
+          "APPLE_WALLET_TEAM_ID is required when any APPLE_WALLET_* variable is set.",
+        );
+      } else if (!/^[A-Z0-9]{10}$/.test(appleTeamId)) {
+        this.addIssue(
+          "APPLE_WALLET_TEAM_ID",
+          "error",
+          "APPLE_WALLET_TEAM_ID must be a 10-character uppercase alphanumeric Apple Team ID.",
+        );
+      }
+
+      if (!appleSignerCert) {
+        this.addIssue(
+          "APPLE_WALLET_SIGNER_CERT_PEM",
+          "error",
+          "APPLE_WALLET_SIGNER_CERT_PEM is required when any APPLE_WALLET_* variable is set.",
+        );
+      } else {
+        this.validatePemCertificate("APPLE_WALLET_SIGNER_CERT_PEM", appleSignerCert);
+      }
+
+      if (!appleSignerKey) {
+        this.addIssue(
+          "APPLE_WALLET_SIGNER_KEY_PEM",
+          "error",
+          "APPLE_WALLET_SIGNER_KEY_PEM is required when any APPLE_WALLET_* variable is set.",
+        );
+      } else {
+        this.validatePemPrivateKey("APPLE_WALLET_SIGNER_KEY_PEM", appleSignerKey);
+      }
+
+      if (!appleWwdrCert) {
+        this.addIssue(
+          "APPLE_WALLET_WWDR_CERT_PEM",
+          "error",
+          "APPLE_WALLET_WWDR_CERT_PEM is required when any APPLE_WALLET_* variable is set.",
+        );
+      } else {
+        this.validatePemCertificate("APPLE_WALLET_WWDR_CERT_PEM", appleWwdrCert);
+      }
+    }
+
+    const googleIssuerId = this.get("GOOGLE_WALLET_ISSUER_ID");
+    const googleSaEmail = this.get("GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL");
+    const googlePrivateKey = this.get("GOOGLE_WALLET_PRIVATE_KEY_PEM");
+
+    const googleValues = [googleIssuerId, googleSaEmail, googlePrivateKey];
+    if (googleValues.some((v) => Boolean(v))) {
+      if (!googleIssuerId) {
+        this.addIssue(
+          "GOOGLE_WALLET_ISSUER_ID",
+          "error",
+          "GOOGLE_WALLET_ISSUER_ID is required when any GOOGLE_WALLET_* variable is set.",
+        );
+      } else if (!/^\d{10,30}$/.test(googleIssuerId)) {
+        this.addIssue(
+          "GOOGLE_WALLET_ISSUER_ID",
+          "error",
+          "GOOGLE_WALLET_ISSUER_ID must be a 10 to 30 digit Google Wallet Issuer ID.",
+        );
+      }
+
+      if (!googleSaEmail) {
+        this.addIssue(
+          "GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL",
+          "error",
+          "GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL is required when any GOOGLE_WALLET_* variable is set.",
+        );
+      } else if (!SIMPLE_EMAIL_REGEX.test(googleSaEmail)) {
+        this.addIssue(
+          "GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL",
+          "error",
+          "GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL must be a valid email address.",
+        );
+      }
+
+      if (!googlePrivateKey) {
+        this.addIssue(
+          "GOOGLE_WALLET_PRIVATE_KEY_PEM",
+          "error",
+          "GOOGLE_WALLET_PRIVATE_KEY_PEM is required when any GOOGLE_WALLET_* variable is set.",
+        );
+      } else {
+        this.validatePemPrivateKey("GOOGLE_WALLET_PRIVATE_KEY_PEM", googlePrivateKey);
+      }
     }
   }
 }

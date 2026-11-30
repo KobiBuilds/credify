@@ -11,16 +11,22 @@ export type ApiKeyScope =
   | "credentials:write"
   | "credentials:revoke"
   | "templates:read"
+  | "templates:manage"
+  | "rosters:write"
   | "webhooks:read"
-  | "webhooks:manage";
+  | "webhooks:manage"
+  | "analytics:read";
 
 export const ALL_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   "credentials:read",
   "credentials:write",
   "credentials:revoke",
   "templates:read",
+  "templates:manage",
+  "rosters:write",
   "webhooks:read",
   "webhooks:manage",
+  "analytics:read",
 ];
 
 export interface ApiKeyDto {

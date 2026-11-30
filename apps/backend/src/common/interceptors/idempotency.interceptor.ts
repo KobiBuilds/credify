@@ -20,6 +20,11 @@ export class IdempotencyInterceptor implements NestInterceptor {
     req: AuthenticatedRequest,
     res: Response,
   ): number {
+    const explicitLocalsCode = (res.locals as { credifyStatusCode?: unknown } | undefined)
+      ?.credifyStatusCode;
+    if (typeof explicitLocalsCode === "number" && explicitLocalsCode >= 100) {
+      return explicitLocalsCode;
+    }
     const metadataCode = this.reflector.get<number | undefined>(
       NEST_HTTP_CODE_METADATA,
       context.getHandler(),

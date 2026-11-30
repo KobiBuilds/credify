@@ -151,6 +151,7 @@ export {
   CLOUD_PLAN_LIMITS,
   UNLIMITED_PLAN_LIMITS,
   type BillingCheckoutInput,
+  type BillingMeterEventInput,
   type BillingPortalInput,
   type BillingProvider,
   type BillingProviderId,
@@ -171,6 +172,8 @@ export {
 export {
   BillingService,
   type BillingSummaryResponse,
+  type FlushBillingMeterEventsResult,
+  type SnapshotActiveHostedMeterResult,
   type StripeWebhookResult,
 } from "./domains/billing/billing.service.js";
 
@@ -452,6 +455,7 @@ export {
 export {
   B2bCredentialsService,
   type StoredBatchItem,
+  type StoredBatchItemV2,
 } from "./domains/b2b/b2b-credentials.service.js";
 export { TemporalCredentialAssetLifecycleAdapter } from "./domains/b2b/temporal-credential-asset-lifecycle.adapter.js";
 export { CreateApiKeyDto } from "./dtos/b2b/create-api-key.dto.js";
@@ -531,10 +535,15 @@ export {
 } from "./dtos/domains/org-email.dto.js";
 export { UpdateOrgBrandingDto } from "./dtos/organizations/update-org-branding.dto.js";
 
-// F010 — Fuzzy CSV/XLSX Roster Preflight & Batch Studio
+// F010 / F015 / F018 — Temporal Workflow Contracts
 export {
+  FLUSH_BILLING_METERS_WORKFLOW_V1,
   ISSUE_BATCH_WORKFLOW_V2,
+  ISSUE_BATCH_WORKFLOW_V3,
+  type FlushBillingMetersWorkflowInput,
+  type FlushBillingMetersWorkflowResult,
   type IssueBatchWorkflowV2Input,
+  type IssueBatchWorkflowV3Input,
 } from "./temporal/temporal.contracts.js";
 export { RosterPreflightRepository } from "./database/repositories/roster-preflight.repository.js";
 export { escapeCsvCell, serializeCsvRows } from "./domains/rosters/csv-escape.util.js";
@@ -609,3 +618,111 @@ export {
   UpdateLearnerProfileDto,
   VerifyLearnerMagicLinkDto,
 } from "./dtos/backpack/backpack.dto.js";
+
+// F013 — Production MCP Server & OAuth 2.1 DCR
+export {
+  MCP_OAUTH_CLIENT_PUBLIC_SELECT,
+  MCP_OAUTH_GRANT_ISSUER_SELECT,
+  McpOAuthRepository,
+  type McpOAuthClientPublicRecord,
+  type McpOAuthGrantIssuerRecord,
+} from "./database/repositories/mcp-oauth.repository.js";
+export { McpOAuthProtocolException } from "./domains/mcp/mcp-oauth.exception.js";
+export { McpSessionService, type McpSessionMetadata } from "./domains/mcp/mcp-session.service.js";
+export {
+  McpOAuthService,
+  extractBasicAuthCredentials,
+  hashMcpToken,
+  isMcpOAuthAccessToken,
+  validateOAuthRedirectUri,
+  type AuthenticatedMcpPrincipal,
+  type OAuthTokenResponse,
+  type RegisteredMcpOAuthClientResponse,
+} from "./domains/mcp/mcp-oauth.service.js";
+export {
+  DEFAULT_MCP_PROTOCOL_VERSION,
+  McpServerService,
+  SUPPORTED_MCP_PROTOCOL_VERSIONS,
+  type JsonRpcRequest,
+  type JsonRpcResponse,
+  type McpToolAnnotations,
+  type McpToolDefinition,
+} from "./domains/mcp/mcp-server.service.js";
+export {
+  AuthorizeDecisionDto,
+  OAuthRevokeRequestDto,
+  OAuthTokenRequestDto,
+  RegisterMcpOAuthClientDto,
+} from "./dtos/mcp/mcp-oauth.dto.js";
+
+// F016 — Native LTI 1.3 LMS Connector (Canvas, Moodle, Open edX)
+export {
+  LMS_COURSE_RULE_INTERNAL_SELECT,
+  LMS_COURSE_RULE_PUBLIC_SELECT,
+  LMS_ISSUANCE_EVENT_SELECT,
+  LMS_REGISTRATION_INTERNAL_SELECT,
+  LMS_REGISTRATION_PUBLIC_SELECT,
+  LmsRepository,
+  type LmsCourseRuleInternalRecord,
+  type LmsCourseRulePublicRecord,
+  type LmsIssuanceEventRecord,
+  type LmsRegistrationInternalRecord,
+  type LmsRegistrationPublicRecord,
+} from "./database/repositories/lms.repository.js";
+export {
+  type LmsProvider,
+  type LmsScoreFetchInput,
+  type LmsWebhookVerifyInput,
+  type LtiDeepLinkContentItem,
+  type LtiDeepLinkSignInput,
+  type LtiOidcLoginInput,
+  type LtiVerifyLaunchInput,
+  type VerifiedLmsCompletionPayload,
+  type VerifiedLmsLaunchClaims,
+} from "./providers/lms/lms-provider.interface.js";
+export { Lti13Provider } from "./providers/lms/lti13.provider.js";
+export { LmsProviderManager } from "./providers/lms/lms-provider.manager.js";
+export {
+  LmsConnectorService,
+  buildLmsRegistrationKeyAad,
+  buildLmsRuleSecretAad,
+  type LmsWebhookOutcome,
+  type LtiDeepLinkTokenPayload,
+  type LtiLaunchOutcome,
+} from "./domains/lms/lms-connector.service.js";
+export {
+  CompleteLtiDeepLinkDto,
+  CreateLmsCourseRuleDto,
+  CreateLmsRegistrationDto,
+  ListLmsEventsQueryDto,
+  UpdateLmsCourseRuleDto,
+  UpdateLmsRegistrationDto,
+} from "./dtos/lms/lms.dto.js";
+
+// F017 — Digital Wallet Passes (Apple .pkpass & Google Wallet JWT)
+export {
+  APPLE_WALLET_REGISTRATION_PUBLIC_SELECT,
+  AppleWalletRegistrationRepository,
+  type AppleWalletDeviceRegistrationRecord,
+} from "./database/repositories/apple-wallet-registration.repository.js";
+export type { WalletPassRenderInput } from "./providers/wallets/wallet-provider.interface.js";
+export {
+  createDetachedPkcs7Signature,
+  normalizePemEnvValue,
+  verifyDetachedPkcs7Signature,
+  type DetachedPkcs7SignInput,
+  type VerifiedPkcs7Result,
+} from "./providers/wallets/pkcs7-detached-signer.js";
+export {
+  buildZipArchive,
+  readZipArchive,
+  type ZipArchiveEntry,
+} from "./providers/wallets/zip-archive.util.js";
+export { ApplePassKitProvider } from "./providers/wallets/apple-passkit.provider.js";
+export { GoogleWalletProvider } from "./providers/wallets/google-wallet.provider.js";
+export {
+  WalletPassService,
+  type ApplePassDownloadResult,
+  type ApplePassRefreshResult,
+} from "./domains/portal/wallet-pass.service.js";
+export { AppleWalletLogDto, RegisterAppleWalletDeviceDto } from "./dtos/portal/apple-wallet.dto.js";

@@ -92,9 +92,13 @@ import { OrgEmailService } from "./domains/domains/org-email.service.js";
 import { RosterPreflightRepository } from "./database/repositories/roster-preflight.repository.js";
 import { RosterPreflightService } from "./domains/rosters/roster-preflight.service.js";
 import { LinkedInDeepLinkProvider } from "./providers/wallets/linkedin-deeplink.provider.js";
+import { ApplePassKitProvider } from "./providers/wallets/apple-passkit.provider.js";
+import { GoogleWalletProvider } from "./providers/wallets/google-wallet.provider.js";
 import { WalletProviderManager } from "./providers/wallets/wallet-provider.manager.js";
+import { AppleWalletRegistrationRepository } from "./database/repositories/apple-wallet-registration.repository.js";
 import { PortalUrlService } from "./domains/portal/portal-url.service.js";
 import { PublicPortalService } from "./domains/portal/public-portal.service.js";
+import { WalletPassService } from "./domains/portal/wallet-pass.service.js";
 import { AnalyticsRepository } from "./database/repositories/analytics.repository.js";
 import { LearnerProfileRepository } from "./database/repositories/learner-profile.repository.js";
 import { LearnerMagicLinkRepository } from "./database/repositories/learner-magic-link.repository.js";
@@ -102,6 +106,14 @@ import { LearnerVisibilityRepository } from "./database/repositories/learner-vis
 import { AnalyticsService } from "./domains/analytics/analytics.service.js";
 import { LearnerJwtService } from "./domains/backpack/learner-jwt.service.js";
 import { LearnerBackpackService } from "./domains/backpack/learner-backpack.service.js";
+import { McpOAuthRepository } from "./database/repositories/mcp-oauth.repository.js";
+import { McpSessionService } from "./domains/mcp/mcp-session.service.js";
+import { McpOAuthService } from "./domains/mcp/mcp-oauth.service.js";
+import { McpServerService } from "./domains/mcp/mcp-server.service.js";
+import { LmsRepository } from "./database/repositories/lms.repository.js";
+import { Lti13Provider } from "./providers/lms/lti13.provider.js";
+import { LmsProviderManager } from "./providers/lms/lms-provider.manager.js";
+import { LmsConnectorService } from "./domains/lms/lms-connector.service.js";
 import { TemporalClientModule } from "./temporal/temporal-client.module.js";
 
 const REPOSITORIES = [
@@ -132,6 +144,9 @@ const REPOSITORIES = [
   LearnerProfileRepository,
   LearnerMagicLinkRepository,
   LearnerVisibilityRepository,
+  McpOAuthRepository,
+  LmsRepository,
+  AppleWalletRegistrationRepository,
 ];
 
 const PROVIDERS = [
@@ -191,7 +206,11 @@ const PROVIDERS = [
   },
   CredentialRenderService,
   LinkedInDeepLinkProvider,
+  ApplePassKitProvider,
+  GoogleWalletProvider,
   WalletProviderManager,
+  Lti13Provider,
+  LmsProviderManager,
 ];
 
 const SERVICES = [
@@ -230,12 +249,17 @@ const SERVICES = [
   CredentialsService,
   VerifierService,
   PublicPortalService,
+  WalletPassService,
   AnalyticsService,
   LearnerBackpackService,
   CredentialArtifactService,
   TemplatesService,
   B2bCredentialsService,
   RosterPreflightService,
+  McpSessionService,
+  McpOAuthService,
+  McpServerService,
+  LmsConnectorService,
 ];
 
 @Global()

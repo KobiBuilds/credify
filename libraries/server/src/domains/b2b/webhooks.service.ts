@@ -224,6 +224,7 @@ export class WebhooksService {
     workspaceId: string,
     endpointId: string,
     query: ListWebhookDeliveriesQueryDto,
+    expectedIsTest?: boolean,
   ): Promise<PaginatedWebhookDeliveriesDto> {
     const existing = await this.endpointRepository.findActiveByIdInWorkspace(
       organizationId,
@@ -240,6 +241,7 @@ export class WebhooksService {
       organizationId,
       workspaceId,
       webhookEndpointId: endpointId,
+      isTest: expectedIsTest,
       page,
       limit,
     });
@@ -299,10 +301,45 @@ export class WebhooksService {
     return createdIds;
   }
 
+  async listWorkspaceDeliveries(
+    organizationId: string,
+    workspaceId: string,
+    query: {
+      page?: number;
+      limit?: number;
+      endpointId?: string;
+      status?: WebhookDeliveryStatusValue;
+      eventType?: WebhookEventType;
+      isTest?: boolean;
+    },
+  ): Promise<PaginatedWebhookDeliveriesDto> {
+    const page = Math.max(1, query.page ?? 1);
+    const limit = Math.min(100, Math.max(1, query.limit ?? 20));
+
+    const { items, total } = await this.deliveryRepository.listInWorkspace({
+      organizationId,
+      workspaceId,
+      webhookEndpointId: query.endpointId,
+      status: query.status,
+      eventType: query.eventType,
+      isTest: query.isTest,
+      page,
+      limit,
+    });
+
+    return {
+      items: items.map((row) => this.toDeliveryDto(row)),
+      total,
+      page,
+      limit,
+    };
+  }
+
   async replayDelivery(
     organizationId: string,
     workspaceId: string,
     deliveryId: string,
+    expectedIsTest?: boolean,
   ): Promise<WebhookDeliveryDto> {
     const original = await this.deliveryRepository.findByIdInWorkspace(
       organizationId,
@@ -310,6 +347,9 @@ export class WebhooksService {
       deliveryId,
     );
     if (!original) {
+      throw new NotFoundException("Webhook delivery not found.");
+    }
+    if (expectedIsTest !== undefined && original.isTest !== expectedIsTest) {
       throw new NotFoundException("Webhook delivery not found.");
     }
 

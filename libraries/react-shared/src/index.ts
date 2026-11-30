@@ -160,6 +160,11 @@ export {
   type PublicLearnerProfileDto,
   type RecordAnalyticsEventResponseDto,
   type WorkspaceAnalyticsOverviewDto,
+  type McpAuthorizeContextDto,
+  type McpAuthorizeOrgTargetDto,
+  type McpAuthorizeWorkspaceTargetDto,
+  type McpConnectedGrantDto,
+  type McpOAuthClientSummaryDto,
 } from "./api/types.js";
 export {
   acceptInvite,
@@ -272,6 +277,44 @@ export {
   type UseAnalyticsOverviewParams,
 } from "./hooks/analytics.hooks.js";
 export { useLearnerBackpack } from "./hooks/backpack.hooks.js";
+export {
+  revokeMcpGrant,
+  submitMcpAuthorizeDecision,
+  useMcpAuthorizeContext,
+  useMcpGrants,
+} from "./hooks/mcp.hooks.js";
+export {
+  completeLtiDeepLink,
+  createLmsCourseRule,
+  createLmsRegistration,
+  deleteLmsCourseRule,
+  deleteLmsRegistration,
+  rotateLmsCourseRuleSecret,
+  updateLmsCourseRule,
+  updateLmsRegistration,
+  useLmsCourseRules,
+  useLmsIssuanceEvents,
+  useLmsRegistrations,
+  useLtiDeepLinkSession,
+  type CompleteLtiDeepLinkInput,
+  type CreateLmsCourseRuleInput,
+  type CreateLmsRegistrationInput,
+  type UpdateLmsCourseRuleInput,
+  type UpdateLmsRegistrationInput,
+} from "./hooks/lms.hooks.js";
+export type {
+  CompleteLtiDeepLinkResponseDto,
+  CreateLmsCourseRuleResponseDto,
+  LmsCourseRuleDto,
+  LmsIssuanceEventDto,
+  LmsIssuanceStatusValue,
+  LmsProviderId,
+  LmsRegistrationDto,
+  LmsTriggerSourceValue,
+  LtiDeepLinkSessionDto,
+  LtiDeepLinkTemplateSummaryDto,
+  PaginatedLmsIssuanceEventsDto,
+} from "./api/types.js";
 
 // Owned Native UI Primitives (Zero Third-Party UI Widget Libraries)
 export {

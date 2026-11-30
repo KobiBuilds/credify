@@ -54,6 +54,8 @@ model User {
   issuanceBatches     IssuanceBatch[]
   createdApiKeys      ApiKey[]
   rosterPreflights    RosterPreflight[]
+  mcpOAuthCodes       McpOAuthAuthorizationCode[]
+  mcpOAuthTokens      McpOAuthToken[]
 
   @@map("users")
 }
@@ -146,6 +148,9 @@ model Organization {
   stripeSubscriptionId    String?   @unique @map("stripe_subscription_id")
   extraCredits            Int       @default(0) @map("extra_credits")
   periodCredentialsIssued Int       @default(0) @map("period_credentials_issued")
+  annualCredentialsIssued Int       @default(0) @map("annual_credentials_issued")
+  annualPeriodStart       DateTime? @map("annual_period_start")
+  annualPeriodEnd         DateTime? @map("annual_period_end")
   activeTemplatesCount    Int       @default(0) @map("active_templates_count")
   billingPeriodStart      DateTime? @map("billing_period_start")
   billingPeriodEnd        DateTime? @map("billing_period_end")
@@ -153,10 +158,11 @@ model Organization {
   createdAt               DateTime  @default(now()) @map("created_at")
   updatedAt               DateTime  @updatedAt @map("updated_at")
 
-  members              OrgMember[]
-  workspaces           Workspace[]
-  invites              OrgInvite[]
-  billingWebhookEvents BillingWebhookEvent[]
+  members                OrgMember[]
+  workspaces             Workspace[]
+  invites                OrgInvite[]
+  billingWebhookEvents   BillingWebhookEvent[]
+  billingMeterDeliveries BillingMeterDelivery[]
   keys                 OrganizationKey[]
   statusLists          StatusList[]
   issuedCredentials    IssuedCredential[]
@@ -169,6 +175,11 @@ model Organization {
   smtpConfig           SmtpConfig?
   rosterPreflights     RosterPreflight[]
   analyticsDaily       CredentialAnalyticsDaily[]
+  mcpOAuthCodes        McpOAuthAuthorizationCode[]
+  mcpOAuthTokens       McpOAuthToken[]
+  lmsRegistrations     LmsRegistration[]
+  lmsCourseRules       LmsCourseRule[]
+  lmsIssuanceEvents    LmsIssuanceEvent[]
 
   @@index([deletedAt])
   @@map("organizations")
@@ -232,6 +243,11 @@ model Workspace {
   idempotencyRecords IdempotencyRecord[]
   rosterPreflights   RosterPreflight[]
   analyticsDaily     CredentialAnalyticsDaily[]
+  mcpOAuthCodes      McpOAuthAuthorizationCode[]
+  mcpOAuthTokens     McpOAuthToken[]
+  lmsRegistrations   LmsRegistration[]
+  lmsCourseRules     LmsCourseRule[]
+  lmsIssuanceEvents  LmsIssuanceEvent[]
 
   @@unique([organizationId, slug])
   @@index([organizationId, deletedAt])
@@ -397,6 +413,7 @@ model IssuedCredential {
   ogImageKey                   String?            @map("og_image_key")
   templateId                   String?            @map("template_id")
   batchId                      String?            @map("batch_id")
+  externalId                   String?            @map("external_id")
   isTest                       Boolean            @default(false) @map("is_test")
   sendRecipientEmail           Boolean            @default(true) @map("send_recipient_email")
   temporalWorkflowId           String?            @map("temporal_workflow_id")
@@ -412,13 +429,17 @@ model IssuedCredential {
   statusList          StatusList                    @relation(fields: [statusListId], references: [id], onDelete: Restrict)
   template            CredentialTemplate?           @relation(fields: [templateId], references: [id], onDelete: SetNull)
   batch               IssuanceBatch?                @relation(fields: [batchId], references: [id], onDelete: SetNull)
-  analyticsDaily      CredentialAnalyticsDaily[]
-  learnerVisibilities LearnerCredentialVisibility[]
+  analyticsDaily           CredentialAnalyticsDaily[]
+  learnerVisibilities      LearnerCredentialVisibility[]
+  lmsIssuanceEvents        LmsIssuanceEvent[]
+  appleWalletRegistrations AppleWalletDeviceRegistration[]
 
   @@unique([statusListId, statusListIndex])
   @@index([organizationId, workspaceId, deletedAt, createdAt])
   @@index([workspaceId, status, deletedAt])
   @@index([workspaceId, isTest, deletedAt])
+  @@index([workspaceId, externalId])
+  @@index([organizationId, isTest, status, deletedAt, expiresAt])
   @@index([batchId])
   @@index([recipientEmail])
   @@map("issued_credentials")
@@ -460,6 +481,7 @@ model CredentialTemplate {
   issuedCredentials IssuedCredential[]
   rosterPreflights  RosterPreflight[]
   analyticsDaily    CredentialAnalyticsDaily[]
+  lmsCourseRules    LmsCourseRule[]
 
   @@index([organizationId, workspaceId, deletedAt, createdAt])
   @@map("credential_templates")
@@ -826,6 +848,251 @@ model LearnerCredentialVisibility {
   @@index([learnerProfileId, isVisible, sortOrder])
   @@map("learner_credential_visibilities")
 }
+
+model McpOAuthClient {
+  id                      String    @id @default(uuid())
+  clientId                String    @unique @map("client_id")
+  clientSecretHash        String?   @map("client_secret_hash")
+  clientName              String    @map("client_name")
+  clientUri               String?   @map("client_uri")
+  logoUri                 String?   @map("logo_uri")
+  redirectUris            String[]  @map("redirect_uris")
+  grantTypes              String[]  @map("grant_types")
+  responseTypes           String[]  @map("response_types")
+  tokenEndpointAuthMethod String    @default("none") @map("token_endpoint_auth_method")
+  scope                   String?
+  registrationIpHash      String?   @map("registration_ip_hash")
+  revokedAt               DateTime? @map("revoked_at")
+  createdAt               DateTime  @default(now()) @map("created_at")
+  updatedAt               DateTime  @updatedAt @map("updated_at")
+
+  authorizationCodes McpOAuthAuthorizationCode[]
+  tokens             McpOAuthToken[]
+
+  @@index([createdAt])
+  @@index([revokedAt])
+  @@map("mcp_oauth_clients")
+}
+
+model McpOAuthAuthorizationCode {
+  id                  String     @id @default(uuid())
+  codeHash            String     @unique @map("code_hash")
+  clientId            String     @map("client_id")
+  userId              String     @map("user_id")
+  organizationId      String     @map("organization_id")
+  workspaceId         String     @map("workspace_id")
+  mode                ApiKeyMode @default(TEST)
+  scopes              String[]
+  redirectUri         String     @map("redirect_uri")
+  codeChallenge       String     @map("code_challenge")
+  codeChallengeMethod String     @default("S256") @map("code_challenge_method")
+  resource            String?
+  tokenFamilyId       String?    @map("token_family_id")
+  expiresAt           DateTime   @map("expires_at")
+  usedAt              DateTime?  @map("used_at")
+  createdAt           DateTime   @default(now()) @map("created_at")
+
+  client       McpOAuthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace    Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([clientId, createdAt])
+  @@index([userId, organizationId])
+  @@index([tokenFamilyId])
+  @@index([expiresAt])
+  @@map("mcp_oauth_authorization_codes")
+}
+
+model McpOAuthToken {
+  id                String     @id @default(uuid())
+  familyId          String     @map("family_id")
+  clientId          String     @map("client_id")
+  userId            String     @map("user_id")
+  organizationId    String     @map("organization_id")
+  workspaceId       String     @map("workspace_id")
+  mode              ApiKeyMode
+  scopes            String[]
+  accessTokenPrefix String     @map("access_token_prefix")
+  accessTokenHash   String     @unique @map("access_token_hash")
+  refreshTokenHash  String     @unique @map("refresh_token_hash")
+  accessExpiresAt   DateTime   @map("access_expires_at")
+  refreshExpiresAt  DateTime   @map("refresh_expires_at")
+  lastUsedAt        DateTime?  @map("last_used_at")
+  revokedAt         DateTime?  @map("revoked_at")
+  replacedByTokenId String?    @map("replaced_by_token_id")
+  createdAt         DateTime   @default(now()) @map("created_at")
+  updatedAt         DateTime   @updatedAt @map("updated_at")
+
+  client       McpOAuthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace    Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, workspaceId, revokedAt, replacedByTokenId])
+  @@index([userId, revokedAt])
+  @@index([familyId])
+  @@index([refreshExpiresAt])
+  @@map("mcp_oauth_tokens")
+}
+
+enum LmsTriggerSource {
+  LTI_LAUNCH
+  WEBHOOK
+
+  @@map("lms_trigger_source")
+}
+
+enum LmsIssuanceStatus {
+  PROCESSING
+  ISSUED
+  SKIPPED_SCORE
+  FAILED
+
+  @@map("lms_issuance_status")
+}
+
+model LmsRegistration {
+  id                      String    @id @default(uuid())
+  organizationId          String    @map("organization_id")
+  workspaceId             String    @map("workspace_id")
+  provider                String    @default("lti-1.3")
+  name                    String
+  issuer                  String
+  clientId                String    @map("client_id")
+  deploymentId            String?   @map("deployment_id")
+  authLoginUrl            String    @map("auth_login_url")
+  authTokenUrl            String    @map("auth_token_url")
+  jwksUrl                 String    @map("jwks_url")
+  platformInstanceOrigin  String?   @map("platform_instance_origin")
+  toolKeyKid              String    @map("tool_key_kid")
+  toolPublicKeyJwkJson    Json      @map("tool_public_key_jwk_json")
+  encryptedToolPrivateKey String    @map("encrypted_tool_private_key")
+  isActive                Boolean   @default(true) @map("is_active")
+  lastLaunchedAt          DateTime? @map("last_launched_at")
+  deletedAt               DateTime? @map("deleted_at")
+  createdAt               DateTime  @default(now()) @map("created_at")
+  updatedAt               DateTime  @updatedAt @map("updated_at")
+
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace      Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  courseRules    LmsCourseRule[]
+  issuanceEvents LmsIssuanceEvent[]
+
+  @@index([organizationId, workspaceId, deletedAt])
+  @@index([issuer, clientId, deletedAt])
+  @@map("lms_registrations")
+}
+
+model LmsCourseRule {
+  id                     String    @id @default(uuid())
+  organizationId         String    @map("organization_id")
+  workspaceId            String    @map("workspace_id")
+  registrationId         String    @map("registration_id")
+  templateId             String    @map("template_id")
+  contextId              String    @map("context_id")
+  contextTitle           String?   @map("context_title")
+  resourceLinkId         String?   @map("resource_link_id")
+  minimumScorePct        Int?      @map("minimum_score_pct")
+  agsLineItemUrl         String?   @map("ags_line_item_url")
+  isTest                 Boolean   @default(false) @map("is_test")
+  sendRecipientEmail     Boolean   @default(true) @map("send_recipient_email")
+  encryptedWebhookSecret String    @map("encrypted_webhook_secret")
+  isActive               Boolean   @default(true) @map("is_active")
+  deletedAt              DateTime? @map("deleted_at")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace      Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  registration   LmsRegistration    @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  template       CredentialTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  issuanceEvents LmsIssuanceEvent[]
+
+  @@index([organizationId, workspaceId, deletedAt])
+  @@index([registrationId, contextId, resourceLinkId, deletedAt])
+  @@map("lms_course_rules")
+}
+
+model LmsIssuanceEvent {
+  id              String            @id @default(uuid())
+  organizationId  String            @map("organization_id")
+  workspaceId     String            @map("workspace_id")
+  registrationId  String            @map("registration_id")
+  ruleId          String            @map("rule_id")
+  triggerSource   LmsTriggerSource  @map("trigger_source")
+  externalEventId String            @map("external_event_id")
+  lmsUserSub      String            @map("lms_user_sub")
+  recipientEmail  String            @map("recipient_email")
+  recipientName   String            @map("recipient_name")
+  status          LmsIssuanceStatus
+  scorePct        Float?            @map("score_pct")
+  credentialId    String?           @map("credential_id")
+  errorMessage    String?           @map("error_message")
+  processedAt     DateTime?         @map("processed_at")
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace    Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  registration LmsRegistration   @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  rule         LmsCourseRule     @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  credential   IssuedCredential? @relation(fields: [credentialId], references: [id], onDelete: SetNull)
+
+  @@unique([ruleId, lmsUserSub])
+  @@index([organizationId, workspaceId, createdAt])
+  @@index([ruleId, externalEventId])
+  @@map("lms_issuance_events")
+}
+
+model AppleWalletDeviceRegistration {
+  id                      String   @id @default(uuid())
+  credentialId            String   @map("credential_id")
+  deviceLibraryIdentifier String   @map("device_library_identifier")
+  passTypeIdentifier      String   @map("pass_type_identifier")
+  encryptedPushToken      String   @map("encrypted_push_token")
+  createdAt               DateTime @default(now()) @map("created_at")
+  updatedAt               DateTime @updatedAt @map("updated_at")
+
+  credential IssuedCredential @relation(fields: [credentialId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceLibraryIdentifier, passTypeIdentifier, credentialId])
+  @@index([deviceLibraryIdentifier, passTypeIdentifier])
+  @@index([credentialId])
+  @@map("apple_wallet_device_registrations")
+}
+
+enum BillingMeterDeliveryStatus {
+  PENDING
+  REPORTED
+  SKIPPED
+  FAILED
+
+  @@map("billing_meter_delivery_status")
+}
+
+model BillingMeterDelivery {
+  id                    String                     @id @default(uuid())
+  organizationId        String                     @map("organization_id")
+  meterEventName        String                     @map("meter_event_name")
+  idempotencyIdentifier String                     @unique @map("idempotency_identifier")
+  value                 Int
+  status                BillingMeterDeliveryStatus @default(PENDING)
+  attemptCount          Int                        @default(0) @map("attempt_count")
+  errorMessage          String?                    @map("error_message")
+  eventTimestamp        DateTime                   @default(now()) @map("event_timestamp")
+  reportedAt            DateTime?                  @map("reported_at")
+  createdAt             DateTime                   @default(now()) @map("created_at")
+  updatedAt             DateTime                   @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@index([status, createdAt])
+  @@map("billing_meter_deliveries")
+}
+
+
 
 
 

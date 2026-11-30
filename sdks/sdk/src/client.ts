@@ -1,0 +1,575 @@
+import type { components } from "./generated/v1-openapi.js";
+import { CredifyApiError, CredifyError, CredifyTimeoutError } from "./errors.js";
+
+export const SDK_VERSION = "0.1.0";
+export const DEFAULT_API_VERSION = "2026-11-01";
+export const DEFAULT_BASE_URL = "https://api.credify.dev/api/v1";
+
+type Schemas = components["schemas"];
+
+export type IssuedCredential = Schemas["IssuedCredentialDto"];
+export type PaginatedCredentials = Schemas["PaginatedCredentialsDto"];
+export type IssueCredentialInput = Schemas["IssueV1CredentialDto"];
+export type DryRunCredentialResponse = Schemas["DryRunCredentialResponseDto"];
+export type BatchIssueCredentialsInput = Schemas["BatchIssueCredentialsDto"];
+export type EnqueueBatchResponse = Schemas["EnqueueBatchResponseDto"];
+export type IssuanceBatch = Schemas["IssuanceBatchDto"];
+export type PaginatedBatches = Schemas["PaginatedBatchesDto"];
+export type PatchCredentialInput = Schemas["PatchCredentialDto"];
+export type CredentialTemplate = Schemas["CredentialTemplateDto"];
+export type CreateTemplateInput = Schemas["CreateTemplateDto"];
+export type UpdateTemplateInput = Schemas["UpdateTemplateDto"];
+export type PreviewTemplateInput = Schemas["PreviewTemplateDto"];
+export type TemplatePreviewResponse = Schemas["TemplatePreviewResponseDto"];
+export type RosterPreflight = Schemas["RosterPreflightDto"];
+export type CreateRosterPreflightInput = Schemas["CreateRosterPreflightDto"];
+export type UpdateRosterMappingInput = Schemas["UpdateRosterMappingDto"];
+export type PatchRosterRowInput = Schemas["PatchRosterRowDto"];
+export type PatchRosterRowResponse = Schemas["PatchRosterRowResponseDto"];
+export type PaginatedRosterRows = Schemas["PaginatedRosterRowsDto"];
+export type DispatchRosterInput = Schemas["DispatchRosterDto"];
+export type DispatchRosterResponse = Schemas["DispatchRosterResponseDto"];
+export type WebhookEndpoint = Schemas["WebhookEndpointDto"];
+export type CreateWebhookEndpointInput = Schemas["CreateWebhookEndpointDto"];
+export type CreateWebhookEndpointResponse = Schemas["CreateWebhookEndpointResponseDto"];
+export type UpdateWebhookEndpointInput = Schemas["UpdateWebhookEndpointDto"];
+export type WebhookDelivery = Schemas["WebhookDeliveryDto"];
+export type PaginatedWebhookDeliveries = Schemas["PaginatedWebhookDeliveriesDto"];
+export type DeletedResponse = Schemas["DeletedResponseDto"];
+
+export interface VerificationResult {
+  valid: boolean;
+  status: "VALID" | "REVOKED" | "EXPIRED" | "INVALID_SIGNATURE" | "UNTRUSTED_ISSUER" | "MALFORMED";
+  standardType: string | null;
+  issuerDid: string | null;
+  subjectName: string | null;
+  achievementName: string | null;
+  issuedAt: string | null;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  revocationReason: string | null;
+  checks: Array<{ name: string; passed: boolean; detail: string }>;
+}
+
+export interface CredifyClientOptions {
+  apiKey: string;
+  baseUrl?: string;
+  apiVersion?: string;
+  timeoutMs?: number;
+  maxRetries?: number;
+  fetch?: typeof globalThis.fetch;
+}
+
+export interface ListCredentialsParams {
+  page?: number;
+  limit?: number;
+  status?: IssuedCredential["status"];
+  q?: string;
+  isTest?: boolean | "true" | "false";
+  batchId?: string;
+  externalId?: string;
+  hasExternalId?: boolean | "true" | "false";
+}
+
+export interface ListBatchesParams {
+  page?: number;
+  limit?: number;
+  status?: IssuanceBatch["status"];
+}
+
+export interface ListRosterRowsParams {
+  page?: number;
+  limit?: number;
+  severity?: "valid" | "warning" | "error";
+  search?: string;
+}
+
+export interface ListWebhookDeliveriesParams {
+  page?: number;
+  limit?: number;
+  status?: WebhookDelivery["status"];
+}
+
+export interface WaitForBatchOptions {
+  pollIntervalMs?: number;
+  timeoutMs?: number;
+  onProgress?: (batch: IssuanceBatch) => void;
+}
+
+function generateIdempotencyKey(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return `cred_idem_${globalThis.crypto.randomUUID()}`;
+  }
+  const rand = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  return `cred_idem_${rand}`;
+}
+
+function parseRetryAfterSeconds(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    return Math.max(0, Number(trimmed));
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (!Number.isNaN(parsedDate)) {
+    return Math.max(0, Math.ceil((parsedDate - Date.now()) / 1000));
+  }
+  return undefined;
+}
+
+function buildQueryString(params?: Record<string, unknown>): string {
+  if (!params) return "";
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === "") continue;
+    search.set(key, String(value));
+  }
+  const encoded = search.toString();
+  return encoded ? `?${encoded}` : "";
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isFormDataBody(body: unknown): body is FormData {
+  return typeof FormData !== "undefined" && body instanceof FormData;
+}
+
+export class CredifyClient {
+  public readonly baseUrl: string;
+  public readonly apiVersion: string;
+  private readonly apiKey: string;
+  private readonly timeoutMs: number;
+  private readonly maxRetries: number;
+  private readonly fetchFn: typeof globalThis.fetch;
+
+  public readonly credentials: {
+    issue: (
+      input: IssueCredentialInput,
+      options?: { idempotencyKey?: string; dryRun?: false },
+    ) => Promise<IssuedCredential>;
+    dryRun: (input: IssueCredentialInput) => Promise<DryRunCredentialResponse>;
+    issueBatch: (
+      input: BatchIssueCredentialsInput,
+      options?: { idempotencyKey?: string },
+    ) => Promise<EnqueueBatchResponse>;
+    list: (query?: ListCredentialsParams) => Promise<PaginatedCredentials>;
+    get: (id: string) => Promise<IssuedCredential>;
+    update: (id: string, patch: PatchCredentialInput) => Promise<IssuedCredential>;
+    revoke: (
+      id: string,
+      input: { reason: string; idempotencyKey?: string },
+    ) => Promise<IssuedCredential>;
+  };
+
+  public readonly batches: {
+    list: (query?: ListBatchesParams) => Promise<PaginatedBatches>;
+    get: (id: string) => Promise<IssuanceBatch>;
+    waitForCompletion: (id: string, options?: WaitForBatchOptions) => Promise<IssuanceBatch>;
+  };
+
+  public readonly templates: {
+    list: () => Promise<{ items: CredentialTemplate[] }>;
+    get: (id: string) => Promise<CredentialTemplate>;
+    create: (
+      input: CreateTemplateInput,
+      options?: { idempotencyKey?: string },
+    ) => Promise<CredentialTemplate>;
+    update: (id: string, patch: UpdateTemplateInput) => Promise<CredentialTemplate>;
+    delete: (id: string) => Promise<DeletedResponse>;
+    preview: (id: string, input?: PreviewTemplateInput) => Promise<TemplatePreviewResponse>;
+  };
+
+  public readonly rosters: {
+    preflight: (input: CreateRosterPreflightInput | FormData) => Promise<RosterPreflight>;
+    getPreflight: (id: string) => Promise<RosterPreflight>;
+    listRows: (id: string, query?: ListRosterRowsParams) => Promise<PaginatedRosterRows>;
+    updateMapping: (id: string, input: UpdateRosterMappingInput) => Promise<RosterPreflight>;
+    patchRow: (
+      id: string,
+      rowIndex: number,
+      patch: PatchRosterRowInput,
+    ) => Promise<PatchRosterRowResponse>;
+    getRowPreview: (
+      id: string,
+      rowIndex: number,
+      format?: "png" | "svg",
+    ) => Promise<TemplatePreviewResponse>;
+    exportErrorsCsv: (id: string) => Promise<string>;
+    dispatch: (
+      id: string,
+      input?: DispatchRosterInput,
+      options?: { idempotencyKey?: string },
+    ) => Promise<DispatchRosterResponse>;
+  };
+
+  public readonly webhooks: {
+    listEndpoints: () => Promise<{ items: WebhookEndpoint[] }>;
+    createEndpoint: (input: CreateWebhookEndpointInput) => Promise<CreateWebhookEndpointResponse>;
+    updateEndpoint: (id: string, patch: UpdateWebhookEndpointInput) => Promise<WebhookEndpoint>;
+    deleteEndpoint: (id: string) => Promise<DeletedResponse>;
+    listDeliveries: (
+      endpointId: string,
+      query?: ListWebhookDeliveriesParams,
+    ) => Promise<PaginatedWebhookDeliveries>;
+    replayDelivery: (deliveryId: string) => Promise<WebhookDelivery>;
+  };
+
+  public readonly verify: {
+    json: (credentialJson: Record<string, unknown>) => Promise<VerificationResult>;
+  };
+
+  constructor(options: CredifyClientOptions) {
+    if (!options.apiKey) {
+      throw new Error("CredifyClient requires an apiKey.");
+    }
+    this.apiKey = options.apiKey;
+    this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+    this.apiVersion = options.apiVersion ?? DEFAULT_API_VERSION;
+    this.timeoutMs = options.timeoutMs ?? 30_000;
+    this.maxRetries = options.maxRetries ?? 2;
+    this.fetchFn = options.fetch ?? globalThis.fetch.bind(globalThis);
+
+    this.credentials = {
+      issue: (input, opts) =>
+        this.request<IssuedCredential>({
+          method: "POST",
+          path: "/credentials",
+          body: input,
+          idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
+        }),
+      dryRun: (input) =>
+        this.request<DryRunCredentialResponse>({
+          method: "POST",
+          path: "/credentials?dry_run=true",
+          body: input,
+        }),
+      issueBatch: (input, opts) =>
+        this.request<EnqueueBatchResponse>({
+          method: "POST",
+          path: "/credentials/batch",
+          body: input,
+          idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
+        }),
+      list: (query) =>
+        this.request<PaginatedCredentials>({
+          method: "GET",
+          path: `/credentials${buildQueryString(query as Record<string, unknown> | undefined)}`,
+        }),
+      get: (id) =>
+        this.request<IssuedCredential>({
+          method: "GET",
+          path: `/credentials/${encodeURIComponent(id)}`,
+        }),
+      update: (id, patch) =>
+        this.request<IssuedCredential>({
+          method: "PATCH",
+          path: `/credentials/${encodeURIComponent(id)}`,
+          body: patch,
+        }),
+      revoke: (id, input) =>
+        this.request<IssuedCredential>({
+          method: "POST",
+          path: `/credentials/${encodeURIComponent(id)}/revoke`,
+          body: { reason: input.reason },
+          idempotencyKey: input.idempotencyKey ?? generateIdempotencyKey(),
+        }),
+    };
+
+    this.batches = {
+      list: (query) =>
+        this.request<PaginatedBatches>({
+          method: "GET",
+          path: `/batches${buildQueryString(query as Record<string, unknown> | undefined)}`,
+        }),
+      get: (id) =>
+        this.request<IssuanceBatch>({
+          method: "GET",
+          path: `/batches/${encodeURIComponent(id)}`,
+        }),
+      waitForCompletion: async (id, opts) => {
+        const pollIntervalMs = opts?.pollIntervalMs ?? 1_000;
+        const timeoutMs = opts?.timeoutMs ?? 120_000;
+        const deadline = Date.now() + timeoutMs;
+
+        for (;;) {
+          const batch = await this.batches.get(id);
+          opts?.onProgress?.(batch);
+          if (
+            batch.status === "COMPLETED" ||
+            batch.status === "PARTIAL_FAILURE" ||
+            batch.status === "FAILED"
+          ) {
+            return batch;
+          }
+          if (Date.now() >= deadline) {
+            throw new CredifyTimeoutError(
+              `Batch ${id} did not complete within ${timeoutMs}ms (last status: ${batch.status}).`,
+              timeoutMs,
+            );
+          }
+          await sleep(Math.min(pollIntervalMs, Math.max(10, deadline - Date.now())));
+        }
+      },
+    };
+
+    this.templates = {
+      list: () =>
+        this.request<{ items: CredentialTemplate[] }>({
+          method: "GET",
+          path: "/templates",
+        }),
+      get: (id) =>
+        this.request<CredentialTemplate>({
+          method: "GET",
+          path: `/templates/${encodeURIComponent(id)}`,
+        }),
+      create: (input, opts) =>
+        this.request<CredentialTemplate>({
+          method: "POST",
+          path: "/templates",
+          body: input,
+          idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
+        }),
+      update: (id, patch) =>
+        this.request<CredentialTemplate>({
+          method: "PATCH",
+          path: `/templates/${encodeURIComponent(id)}`,
+          body: patch,
+        }),
+      delete: (id) =>
+        this.request<DeletedResponse>({
+          method: "DELETE",
+          path: `/templates/${encodeURIComponent(id)}`,
+        }),
+      preview: (id, input) =>
+        this.request<TemplatePreviewResponse>({
+          method: "POST",
+          path: `/templates/${encodeURIComponent(id)}/preview`,
+          body: input ?? {},
+        }),
+    };
+
+    this.rosters = {
+      preflight: (input) =>
+        this.request<RosterPreflight>({
+          method: "POST",
+          path: "/rosters/preflight",
+          body: input,
+        }),
+      getPreflight: (id) =>
+        this.request<RosterPreflight>({
+          method: "GET",
+          path: `/rosters/${encodeURIComponent(id)}`,
+        }),
+      listRows: (id, query) =>
+        this.request<PaginatedRosterRows>({
+          method: "GET",
+          path: `/rosters/${encodeURIComponent(id)}/rows${buildQueryString(query as Record<string, unknown> | undefined)}`,
+        }),
+      updateMapping: (id, input) =>
+        this.request<RosterPreflight>({
+          method: "PATCH",
+          path: `/rosters/${encodeURIComponent(id)}/mapping`,
+          body: input,
+        }),
+      patchRow: (id, rowIndex, patch) =>
+        this.request<PatchRosterRowResponse>({
+          method: "PATCH",
+          path: `/rosters/${encodeURIComponent(id)}/rows/${rowIndex}`,
+          body: patch,
+        }),
+      getRowPreview: (id, rowIndex, format) =>
+        this.request<TemplatePreviewResponse>({
+          method: "GET",
+          path: `/rosters/${encodeURIComponent(id)}/rows/${rowIndex}/preview${buildQueryString({ format })}`,
+        }),
+      exportErrorsCsv: (id) =>
+        this.request<string>({
+          method: "GET",
+          path: `/rosters/${encodeURIComponent(id)}/errors.csv`,
+          responseType: "text",
+        }),
+      dispatch: (id, input, opts) =>
+        this.request<DispatchRosterResponse>({
+          method: "POST",
+          path: `/rosters/${encodeURIComponent(id)}/dispatch`,
+          body: input ?? {},
+          idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
+        }),
+    };
+
+    this.webhooks = {
+      listEndpoints: () =>
+        this.request<{ items: WebhookEndpoint[] }>({
+          method: "GET",
+          path: "/webhooks",
+        }),
+      createEndpoint: (input) =>
+        this.request<CreateWebhookEndpointResponse>({
+          method: "POST",
+          path: "/webhooks",
+          body: input,
+        }),
+      updateEndpoint: (id, patch) =>
+        this.request<WebhookEndpoint>({
+          method: "PATCH",
+          path: `/webhooks/${encodeURIComponent(id)}`,
+          body: patch,
+        }),
+      deleteEndpoint: (id) =>
+        this.request<DeletedResponse>({
+          method: "DELETE",
+          path: `/webhooks/${encodeURIComponent(id)}`,
+        }),
+      listDeliveries: (endpointId, query) =>
+        this.request<PaginatedWebhookDeliveries>({
+          method: "GET",
+          path: `/webhooks/${encodeURIComponent(endpointId)}/deliveries${buildQueryString(query as Record<string, unknown> | undefined)}`,
+        }),
+      replayDelivery: (deliveryId) =>
+        this.request<WebhookDelivery>({
+          method: "POST",
+          path: `/webhooks/deliveries/${encodeURIComponent(deliveryId)}/replay`,
+        }),
+    };
+
+    this.verify = {
+      json: (credentialJson) => {
+        const apiRoot = this.baseUrl.replace(/\/v1\/?$/, "");
+        return this.request<VerificationResult>({
+          method: "POST",
+          absoluteUrl: `${apiRoot}/verify`,
+          body: { credential: credentialJson },
+          omitAuth: true,
+        });
+      },
+    };
+  }
+
+  getHeaders(
+    idempotencyKey?: string,
+    options?: { isFormData?: boolean; omitAuth?: boolean },
+  ): Record<string, string> {
+    return {
+      ...(options?.omitAuth ? {} : { Authorization: `Bearer ${this.apiKey}` }),
+      ...(options?.isFormData ? {} : { "Content-Type": "application/json" }),
+      Accept: "application/json",
+      "Credify-Version": this.apiVersion,
+      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+    };
+  }
+
+  private async request<T>(opts: {
+    method: "GET" | "POST" | "PATCH" | "DELETE";
+    path?: string;
+    absoluteUrl?: string;
+    body?: unknown;
+    idempotencyKey?: string;
+    responseType?: "json" | "text";
+    omitAuth?: boolean;
+  }): Promise<T> {
+    const url = opts.absoluteUrl ?? `${this.baseUrl}${opts.path ?? ""}`;
+    const isForm = isFormDataBody(opts.body);
+    const headers = this.getHeaders(opts.idempotencyKey, {
+      isFormData: isForm,
+      omitAuth: opts.omitAuth,
+    });
+    const encodedBody: RequestInit["body"] =
+      opts.body === undefined
+        ? undefined
+        : isFormDataBody(opts.body)
+          ? opts.body
+          : JSON.stringify(opts.body);
+
+    const retryableMethod =
+      opts.method === "GET" || opts.method === "DELETE" || Boolean(opts.idempotencyKey);
+
+    for (let attempt = 0; ; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+
+      try {
+        const res = await this.fetchFn(url, {
+          method: opts.method,
+          headers,
+          body: encodedBody,
+          signal: controller.signal,
+        });
+
+        clearTimeout(timer);
+
+        if (res.ok) {
+          if (opts.responseType === "text") {
+            return (await res.text()) as unknown as T;
+          }
+          if (res.status === 204) {
+            return undefined as unknown as T;
+          }
+          return (await res.json()) as T;
+        }
+
+        const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get("retry-after"));
+        if (
+          (res.status === 429 || res.status === 503) &&
+          retryableMethod &&
+          attempt < this.maxRetries
+        ) {
+          const backoffMs =
+            retryAfterSeconds !== undefined
+              ? retryAfterSeconds * 1000
+              : Math.min(4_000, 250 * 2 ** attempt);
+          await sleep(backoffMs);
+          continue;
+        }
+
+        const rawText = await res.text().catch(() => "");
+        let parsedBody: Record<string, unknown> | null = null;
+        try {
+          parsedBody = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : null;
+        } catch {
+          parsedBody = null;
+        }
+        const messageField = parsedBody?.message;
+        const message = Array.isArray(messageField)
+          ? messageField.join("; ")
+          : typeof messageField === "string"
+            ? messageField
+            : rawText || `Credify API error (${res.status})`;
+        const code =
+          typeof parsedBody?.error === "string"
+            ? parsedBody.error
+            : typeof parsedBody?.code === "string"
+              ? parsedBody.code
+              : `HTTP_${res.status}`;
+
+        throw new CredifyApiError({
+          status: res.status,
+          code,
+          message,
+          retryAfterSeconds,
+          details: parsedBody ?? rawText,
+        });
+      } catch (err) {
+        clearTimeout(timer);
+        if (err instanceof CredifyError) {
+          throw err;
+        }
+        const isAbort =
+          err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError");
+        if (retryableMethod && attempt < this.maxRetries) {
+          await sleep(Math.min(4_000, 250 * 2 ** attempt));
+          continue;
+        }
+        if (isAbort) {
+          throw new CredifyTimeoutError(
+            `Credify request timed out after ${this.timeoutMs}ms (${opts.method} ${url}).`,
+            this.timeoutMs,
+          );
+        }
+        throw new CredifyError(err instanceof Error ? err.message : String(err));
+      }
+    }
+  }
+}

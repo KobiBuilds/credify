@@ -35,6 +35,7 @@ import {
 
 export interface RecipientPortalClientProps {
   portal: PublicPortalCredentialDto;
+  embed?: boolean;
   onDownload?: (format: "pdf" | "png" | "svg" | "jsonld") => void;
   onShare?: (provider: string) => void;
   onVerify?: () => void;
@@ -83,6 +84,7 @@ function formatUtcDate(iso: string | null): string {
 
 export function RecipientPortalClient({
   portal,
+  embed = false,
   onDownload,
   onShare,
   onVerify,
@@ -105,6 +107,14 @@ export function RecipientPortalClient({
   const safeWebsiteUrl = isSafeClientHref(issuer.issuerWebsiteUrl, mainUrl);
   const safeLogoUrl = isSafeClientHref(issuer.logoUrl, mainUrl);
   const linkedInAction = shareActions.find((a) => a.provider === "linkedin") ?? null;
+  const appleWalletAction =
+    !isRevoked && !isExpired && !isTest
+      ? (shareActions.find((a) => a.provider === "apple_wallet") ?? null)
+      : null;
+  const googleWalletAction =
+    !isRevoked && !isExpired && !isTest
+      ? (shareActions.find((a) => a.provider === "google_wallet") ?? null)
+      : null;
   const showBackpackButton =
     !isTest && !isRevoked && (!portal.isCustomDomain || !issuer.hideCredifyBranding);
   const backpackHref = `${(frontendUrl || mainUrl).replace(/\/+$/, "")}/backpack?credentialId=${encodeURIComponent(credential.id)}`;
@@ -229,6 +239,27 @@ export function RecipientPortalClient({
 
   return (
     <div className="space-y-6">
+      {embed ? (
+        <div
+          role="region"
+          aria-label="Embedded LMS credential toolbar"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand/30 bg-brand/5 px-4 py-3 text-sm"
+        >
+          <span className="font-medium text-fg">
+            Viewing embedded credential inside your learning platform.
+          </span>
+          <a
+            href={canonicalPortalUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-medium text-white transition-colors hover:bg-brand-hover"
+          >
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            Open Full Credential in New Tab
+          </a>
+        </div>
+      ) : null}
+
       {/* Status Banners */}
       {claimedBanner ? (
         <div
@@ -370,6 +401,62 @@ export function RecipientPortalClient({
                   <Bookmark className="h-4 w-4" aria-hidden="true" />
                   Save to Backpack
                 </a>
+              ) : null}
+
+              {appleWalletAction ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  data-testid="wallet-apple-button"
+                  onClick={() => {
+                    // Authoritative server-side analytics recorded by PublicWalletController (F017 §4.4)
+                    window.location.assign(appleWalletAction.url);
+                  }}
+                >
+                  <svg
+                    className="h-4 w-4 shrink-0"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect x="2" y="5" width="20" height="14" rx="3" />
+                    <path d="M2 10h20" />
+                    <path d="M6 15h4" />
+                  </svg>
+                  {appleWalletAction.label}
+                </Button>
+              ) : null}
+
+              {googleWalletAction ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  data-testid="wallet-google-button"
+                  onClick={() => {
+                    // Authoritative server-side analytics recorded by PublicWalletController (F017 §4.4)
+                    window.open(googleWalletAction.url, "_blank", "noopener,noreferrer");
+                  }}
+                >
+                  <svg
+                    className="h-4 w-4 shrink-0"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect x="3" y="4" width="18" height="16" rx="3" />
+                    <path d="M3 9h18" />
+                    <circle cx="16.5" cy="14.5" r="1.5" />
+                  </svg>
+                  {googleWalletAction.label}
+                </Button>
               ) : null}
 
               {extraActions}

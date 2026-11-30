@@ -36,6 +36,7 @@ export const ISSUED_CREDENTIAL_ISSUER_SELECT = {
   ogImageKey: true,
   templateId: true,
   batchId: true,
+  externalId: true,
   isTest: true,
   sendRecipientEmail: true,
   temporalWorkflowId: true,
@@ -212,6 +213,7 @@ export interface IssuedCredentialIssuerRecord {
   ogImageKey: string | null;
   templateId: string | null;
   batchId: string | null;
+  externalId: string | null;
   isTest: boolean;
   sendRecipientEmail: boolean;
   temporalWorkflowId: string | null;
@@ -285,8 +287,11 @@ export class IssuedCredentialRepository {
       statusListIndex: number;
       issuedAt: Date;
       expiresAt: Date | null;
+      revokedAt?: Date | null;
+      revocationReason?: string | null;
       templateId?: string | null;
       batchId?: string | null;
+      externalId?: string | null;
       isTest?: boolean;
       sendRecipientEmail?: boolean;
       temporalWorkflowId?: string | null;
@@ -296,6 +301,47 @@ export class IssuedCredentialRepository {
     return db.issuedCredential.create({
       data,
       select: ISSUED_CREDENTIAL_ISSUER_SELECT,
+    });
+  }
+
+  async findActiveByExternalIdInWorkspace(
+    organizationId: string,
+    workspaceId: string,
+    externalId: string,
+    db: DbClient = this.prisma,
+  ): Promise<IssuedCredentialIssuerRecord | null> {
+    return db.issuedCredential.findFirst({
+      where: {
+        organizationId,
+        workspaceId,
+        externalId,
+        deletedAt: null,
+      },
+      select: ISSUED_CREDENTIAL_ISSUER_SELECT,
+    });
+  }
+
+  async findExistingExternalIdsInWorkspace(
+    organizationId: string,
+    workspaceId: string,
+    externalIds: string[],
+    db: DbClient = this.prisma,
+  ): Promise<Array<{ id: string; externalId: string | null; isTest: boolean }>> {
+    if (externalIds.length === 0) {
+      return [];
+    }
+    return db.issuedCredential.findMany({
+      where: {
+        organizationId,
+        workspaceId,
+        externalId: { in: externalIds },
+        deletedAt: null,
+      },
+      select: {
+        id: true,
+        externalId: true,
+        isTest: true,
+      },
     });
   }
 
@@ -367,6 +413,9 @@ export class IssuedCredentialRepository {
       status?: CredentialStatus;
       q?: string;
       isTest?: boolean;
+      batchId?: string;
+      externalId?: string;
+      hasExternalId?: boolean;
     },
     db: DbClient = this.prisma,
   ): Promise<{ items: IssuedCredentialIssuerRecord[]; total: number }> {
@@ -377,6 +426,13 @@ export class IssuedCredentialRepository {
         workspaceId: input.workspaceId,
         deletedAt: null,
         ...(input.isTest !== undefined ? { isTest: input.isTest } : {}),
+        ...(input.batchId ? { batchId: input.batchId } : {}),
+        ...(input.externalId ? { externalId: input.externalId } : {}),
+        ...(input.hasExternalId === true
+          ? { externalId: { not: null } }
+          : input.hasExternalId === false
+            ? { externalId: null }
+            : {}),
       },
     ];
 

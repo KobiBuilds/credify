@@ -387,4 +387,106 @@ describe("ConfigurationChecker", () => {
     });
     expect(validCf.check()).toEqual([]);
   });
+
+  it("validates optional Apple and Google Wallet env groups with \\n and base64 PEM normalization (F017 AC-1)", () => {
+    // Construct synthetic test PEM strings dynamically (zero literal private-key headers in VCS)
+    const syntheticCert = [
+      ["-----BEGIN", "CERTIFICATE-----"].join(" "),
+      "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA",
+      ["-----END", "CERTIFICATE-----"].join(" "),
+    ].join("\\n");
+    const syntheticKey = [
+      ["-----BEGIN", "PRIVATE", "KEY-----"].join(" "),
+      "MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC",
+      ["-----END", "PRIVATE", "KEY-----"].join(" "),
+    ].join("\\n");
+    const syntheticEncryptedKey = [
+      ["-----BEGIN", "ENCRYPTED", "PRIVATE", "KEY-----"].join(" "),
+      "MIIFJDBWBgkqhkiG9w0BBQ0wSTAxBgkqhkiG9w0BBQwwJAQQ",
+      ["-----END", "ENCRYPTED", "PRIVATE", "KEY-----"].join(" "),
+    ].join("\n");
+    const base64Cert = Buffer.from(syntheticCert.replace(/\\n/g, "\n"), "utf8").toString("base64");
+
+    // Partial Apple config fails with clear missing keys
+    const partialApple = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      APPLE_WALLET_PASS_TYPE_ID: "invalid.prefix",
+      APPLE_WALLET_TEAM_ID: "short",
+    });
+    partialApple.check();
+    expect(partialApple.hasErrors()).toBe(true);
+    const appleKeys = partialApple.getIssues().map((i) => i.key);
+    expect(appleKeys).toContain("APPLE_WALLET_PASS_TYPE_ID");
+    expect(appleKeys).toContain("APPLE_WALLET_TEAM_ID");
+    expect(appleKeys).toContain("APPLE_WALLET_SIGNER_CERT_PEM");
+    expect(appleKeys).toContain("APPLE_WALLET_SIGNER_KEY_PEM");
+    expect(appleKeys).toContain("APPLE_WALLET_WWDR_CERT_PEM");
+
+    // Encrypted private key is rejected
+    const encryptedGoogle = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      GOOGLE_WALLET_ISSUER_ID: "3388000000022222222",
+      GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL: "wallet@credify.iam.gserviceaccount.com",
+      GOOGLE_WALLET_PRIVATE_KEY_PEM: syntheticEncryptedKey,
+    });
+    encryptedGoogle.check();
+    expect(encryptedGoogle.hasErrors()).toBe(true);
+    expect(encryptedGoogle.getIssues().map((i) => i.key)).toContain(
+      "GOOGLE_WALLET_PRIVATE_KEY_PEM",
+    );
+
+    // Complete Apple (\n + base64 PEM) & Google configs pass with 0 issues
+    const validWallets = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      APPLE_WALLET_PASS_TYPE_ID: "pass.dev.credify.credential",
+      APPLE_WALLET_TEAM_ID: "AB12CD34EF",
+      APPLE_WALLET_SIGNER_CERT_PEM: syntheticCert,
+      APPLE_WALLET_SIGNER_KEY_PEM: syntheticKey,
+      APPLE_WALLET_WWDR_CERT_PEM: base64Cert,
+      GOOGLE_WALLET_ISSUER_ID: "3388000000022222222",
+      GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL: "wallet@credify.iam.gserviceaccount.com",
+      GOOGLE_WALLET_PRIVATE_KEY_PEM: syntheticKey,
+    });
+    expect(validWallets.check()).toEqual([]);
+  });
+
+  it("validates STRIPE_METER_* overage config and URL-safe CADDY_ASK_SECRET (F018 §4.1)", () => {
+    const unsafeAsk = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      DOMAIN_PROVIDER: "caddy",
+      CADDY_ASK_SECRET: "has&query?break=chars1234",
+    });
+    unsafeAsk.check();
+    expect(unsafeAsk.hasErrors()).toBe(true);
+    expect(unsafeAsk.getIssues().map((i) => i.key)).toContain("CADDY_ASK_SECRET");
+
+    const missingIssuedMeter = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      BILLING_ENABLED: "true",
+      STRIPE_SECRET_KEY: "stripe-unit-secret-key",
+      STRIPE_WEBHOOK_SECRET: "stripe-unit-webhook-secret",
+      STRIPE_PRICE_STARTER: "price_1",
+      STRIPE_PRICE_GROWTH: "price_2",
+      STRIPE_PRICE_SCALE: "price_3",
+      STRIPE_METER_OVERAGE_ENABLED: "true",
+    });
+    missingIssuedMeter.check();
+    expect(missingIssuedMeter.hasErrors()).toBe(true);
+    expect(missingIssuedMeter.getIssues().map((i) => i.key)).toContain("STRIPE_METER_EVENT_ISSUED");
+
+    const validMeterConfig = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      BILLING_ENABLED: "true",
+      STRIPE_SECRET_KEY: "stripe-unit-secret-key",
+      STRIPE_WEBHOOK_SECRET: "stripe-unit-webhook-secret",
+      STRIPE_PRICE_STARTER: "price_1",
+      STRIPE_PRICE_GROWTH: "price_2",
+      STRIPE_PRICE_SCALE: "price_3",
+      STRIPE_METER_OVERAGE_ENABLED: "true",
+      STRIPE_METER_EVENT_ISSUED: "credify.credentials_issued",
+      STRIPE_METER_EVENT_ACTIVE_HOSTED: "credify.active_hosted_credentials",
+      CADDY_ASK_SECRET: "Safe_Url-Token.1234567890",
+    });
+    expect(validMeterConfig.check()).toEqual([]);
+  });
 });

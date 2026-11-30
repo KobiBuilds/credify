@@ -12,11 +12,52 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "QUEUED",
+                "PROCESSING",
+                "COMPLETED",
+                "PARTIAL_FAILURE",
+                "FAILED"
+              ]
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Paginated workspace issuance batches.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedBatchesDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -53,7 +94,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Issuance batch progress and failure summary.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuanceBatchDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -91,11 +139,90 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "PROCESSING",
+                "ACTIVE",
+                "REVOKED",
+                "EXPIRED",
+                "FAILED"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "batchId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "externalId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hasExternalId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Paginated workspace credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedCredentialsDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -153,8 +280,25 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "Dry-run credential preflight result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DryRunCredentialResponseDto"
+                }
+              }
+            }
+          },
           "201": {
-            "description": ""
+            "description": "Issued signed OBv3 credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedCredentialDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -203,7 +347,14 @@
         },
         "responses": {
           "202": {
-            "description": ""
+            "description": "Asynchronous batch queued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnqueueBatchResponseDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -241,7 +392,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Issued credential record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedCredentialDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -287,7 +445,14 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "description": "Updated issued credential record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedCredentialDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -344,7 +509,14 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "description": "Revoked credential record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedCredentialDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -403,7 +575,14 @@
         },
         "responses": {
           "201": {
-            "description": ""
+            "description": "Created staged roster preflight.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RosterPreflightDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -440,7 +619,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Staged roster preflight summary and mappings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RosterPreflightDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -495,7 +681,14 @@
         },
         "responses": {
           "202": {
-            "description": ""
+            "description": "Dispatched roster batch summary.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchRosterResponseDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -532,7 +725,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Formula-injection-neutralized CSV of warning and error rows.",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -579,7 +779,14 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "description": "Re-evaluated staged roster preflight.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RosterPreflightDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -612,11 +819,58 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "valid",
+                "warning",
+                "error"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Paginated normalized roster rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedRosterRowsDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -671,7 +925,14 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "description": "Updated staged roster row and summary.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatchRosterRowResponseDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -712,11 +973,30 @@
             "schema": {
               "type": "number"
             }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "png",
+                "svg"
+              ]
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Rendered row preview.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplatePreviewResponseDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -745,7 +1025,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Active credential templates in workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListTemplatesResponseDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -754,6 +1041,251 @@
           }
         ],
         "summary": "List active credential templates in the workspace",
+        "tags": [
+          "Templates"
+        ]
+      },
+      "post": {
+        "operationId": "V1TemplatesController_create",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "24-hour idempotency key (1–128 URL-safe chars).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTemplateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created credential template.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialTemplateDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create a new credential template in the workspace",
+        "tags": [
+          "Templates"
+        ]
+      }
+    },
+    "/api/v1/templates/{id}": {
+      "get": {
+        "operationId": "V1TemplatesController_getById",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Credential template detail.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialTemplateDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Fetch a single credential template by ID",
+        "tags": [
+          "Templates"
+        ]
+      },
+      "patch": {
+        "operationId": "V1TemplatesController_update",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTemplateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated credential template.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialTemplateDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Update an existing credential template in the workspace",
+        "tags": [
+          "Templates"
+        ]
+      },
+      "delete": {
+        "operationId": "V1TemplatesController_remove",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Soft-deleted confirmation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Soft-delete a credential template and release template quota",
+        "tags": [
+          "Templates"
+        ]
+      }
+    },
+    "/api/v1/templates/{id}/preview": {
+      "post": {
+        "operationId": "V1TemplatesController_preview",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewTemplateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rendered template preview artifact.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplatePreviewResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Render a deterministic zero-Chromium SVG, PNG, or PDF preview of a template",
         "tags": [
           "Templates"
         ]
@@ -774,7 +1306,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Workspace webhook endpoints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListWebhookEndpointsResponseDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -811,7 +1350,14 @@
         },
         "responses": {
           "201": {
-            "description": ""
+            "description": "Created webhook endpoint with one-time signing secret.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateWebhookEndpointResponseDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -848,7 +1394,14 @@
         ],
         "responses": {
           "202": {
-            "description": ""
+            "description": "Replayed webhook delivery attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -895,7 +1448,14 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "description": "Updated webhook endpoint.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -930,7 +1490,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Soft-deleted confirmation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedResponseDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -963,11 +1530,50 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "SUCCEEDED",
+                "FAILED"
+              ]
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Paginated webhook delivery attempts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedWebhookDeliveriesDto"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1061,9 +1667,27 @@
                   "format": "uri",
                   "maxLength": 2048
                 },
+                "issuedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
                 "expiresAt": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "externalId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "revokedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "revocationReason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
                 },
                 "customFields": {
                   "type": "object",
@@ -1139,6 +1763,76 @@
           }
         }
       },
+      "CreateTemplateDto": {
+        "type": "object",
+        "required": [
+          "name",
+          "defaultAchievementName",
+          "defaultAchievementDescription"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "CERTIFICATE_A4_LANDSCAPE",
+              "CERTIFICATE_LETTER_LANDSCAPE",
+              "BADGE_SQUARE",
+              "CUSTOM_SVG",
+              "CUSTOM_PNG"
+            ]
+          },
+          "widthPx": {
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 4096
+          },
+          "heightPx": {
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 4096
+          },
+          "backgroundSvg": {
+            "type": "string"
+          },
+          "backgroundPngBase64": {
+            "type": "string"
+          },
+          "backgroundStorageKey": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "elements": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/TemplateOverlayElementDto"
+            }
+          },
+          "defaultAchievementName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "defaultAchievementDescription": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "defaultCriteriaNarrative": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        }
+      },
       "CreateWebhookEndpointDto": {
         "type": "object",
         "required": [
@@ -1175,6 +1869,135 @@
           }
         }
       },
+      "CreateWebhookEndpointResponseDto": {
+        "type": "object",
+        "required": [
+          "endpoint",
+          "secret"
+        ],
+        "properties": {
+          "endpoint": {
+            "$ref": "#/components/schemas/WebhookEndpointDto"
+          },
+          "secret": {
+            "type": "string"
+          }
+        }
+      },
+      "CredentialTemplateDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "organizationId",
+          "workspaceId",
+          "name",
+          "description",
+          "format",
+          "widthPx",
+          "heightPx",
+          "backgroundStorageKey",
+          "backgroundContentType",
+          "backgroundUrl",
+          "elements",
+          "defaultAchievementName",
+          "defaultAchievementDescription",
+          "defaultCriteriaNarrative",
+          "defaultBadgeImageKey",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspaceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "CERTIFICATE_A4_LANDSCAPE",
+              "CERTIFICATE_LETTER_LANDSCAPE",
+              "BADGE_SQUARE",
+              "CUSTOM_SVG",
+              "CUSTOM_PNG"
+            ]
+          },
+          "widthPx": {
+            "type": "integer"
+          },
+          "heightPx": {
+            "type": "integer"
+          },
+          "backgroundStorageKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "backgroundContentType": {
+            "type": "string",
+            "nullable": true
+          },
+          "backgroundUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "elements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TemplateOverlayElementDto"
+            }
+          },
+          "defaultAchievementName": {
+            "type": "string"
+          },
+          "defaultAchievementDescription": {
+            "type": "string"
+          },
+          "defaultCriteriaNarrative": {
+            "type": "string",
+            "nullable": true
+          },
+          "defaultBadgeImageKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "DeletedResponseDto": {
+        "type": "object",
+        "required": [
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        }
+      },
       "DispatchRosterDto": {
         "type": "object",
         "properties": {
@@ -1186,6 +2009,226 @@
           },
           "sendRecipientEmail": {
             "type": "boolean"
+          }
+        }
+      },
+      "DispatchRosterResponseDto": {
+        "type": "object",
+        "required": [
+          "preflightId",
+          "batchId",
+          "status",
+          "totalCount",
+          "skippedErrorCount",
+          "skippedDuplicateCount",
+          "isTest"
+        ],
+        "properties": {
+          "preflightId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "batchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "QUEUED"
+            ]
+          },
+          "totalCount": {
+            "type": "integer"
+          },
+          "skippedErrorCount": {
+            "type": "integer"
+          },
+          "skippedDuplicateCount": {
+            "type": "integer"
+          },
+          "isTest": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DryRunCredentialResponseDto": {
+        "type": "object",
+        "required": [
+          "dryRun",
+          "valid",
+          "isTest",
+          "standardType",
+          "issuerDid",
+          "templateId",
+          "warnings",
+          "previewPayloadJson"
+        ],
+        "properties": {
+          "dryRun": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "valid": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "isTest": {
+            "type": "boolean"
+          },
+          "standardType": {
+            "type": "string",
+            "enum": [
+              "OBV3"
+            ]
+          },
+          "issuerDid": {
+            "type": "string"
+          },
+          "templateId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenderWarningDto"
+            }
+          },
+          "previewPayloadJson": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "EnqueueBatchResponseDto": {
+        "type": "object",
+        "required": [
+          "batchId",
+          "status",
+          "totalCount",
+          "isTest"
+        ],
+        "properties": {
+          "batchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "QUEUED"
+            ]
+          },
+          "totalCount": {
+            "type": "integer"
+          },
+          "isTest": {
+            "type": "boolean"
+          }
+        }
+      },
+      "IssuanceBatchDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "organizationId",
+          "workspaceId",
+          "templateId",
+          "status",
+          "isTest",
+          "totalCount",
+          "processedCount",
+          "failedCount",
+          "temporalWorkflowId",
+          "errors",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspaceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "templateId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "QUEUED",
+              "PROCESSING",
+              "COMPLETED",
+              "PARTIAL_FAILURE",
+              "FAILED"
+            ]
+          },
+          "isTest": {
+            "type": "boolean"
+          },
+          "sourceFileName": {
+            "type": "string",
+            "nullable": true
+          },
+          "totalCount": {
+            "type": "integer"
+          },
+          "processedCount": {
+            "type": "integer"
+          },
+          "failedCount": {
+            "type": "integer"
+          },
+          "temporalWorkflowId": {
+            "type": "string",
+            "nullable": true
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IssuanceBatchErrorItemDto"
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "IssuanceBatchErrorItemDto": {
+        "type": "object",
+        "required": [
+          "index",
+          "reason"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "recipientEmail": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
           }
         }
       },
@@ -1235,9 +2278,27 @@
             "format": "uri",
             "maxLength": 2048
           },
+          "issuedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
           "expiresAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "externalId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "revokedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revocationReason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
           },
           "customFields": {
             "type": "object",
@@ -1278,6 +2339,371 @@
           },
           "sendRecipientEmail": {
             "type": "boolean"
+          }
+        }
+      },
+      "IssuedCredentialDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "organizationId",
+          "workspaceId",
+          "standardType",
+          "status",
+          "effectiveStatus",
+          "revision",
+          "recipientName",
+          "recipientEmail",
+          "achievementName",
+          "achievementDescription",
+          "achievementCriteriaNarrative",
+          "achievementImageUrl",
+          "evidence",
+          "customFields",
+          "signedPayloadJson",
+          "proofSummaryJson",
+          "publicCredentialUrl",
+          "portalUrl",
+          "issuedAt",
+          "expiresAt",
+          "revokedAt",
+          "revocationReason",
+          "pdfKey",
+          "pngKey",
+          "svgKey",
+          "ogImageKey",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspaceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "standardType": {
+            "type": "string",
+            "enum": [
+              "OBV3"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "PROCESSING",
+              "ACTIVE",
+              "REVOKED",
+              "EXPIRED",
+              "FAILED"
+            ]
+          },
+          "effectiveStatus": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "PROCESSING",
+              "ACTIVE",
+              "REVOKED",
+              "EXPIRED",
+              "FAILED"
+            ]
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "recipientName": {
+            "type": "string"
+          },
+          "recipientEmail": {
+            "type": "string",
+            "format": "email"
+          },
+          "achievementName": {
+            "type": "string"
+          },
+          "achievementDescription": {
+            "type": "string"
+          },
+          "achievementCriteriaNarrative": {
+            "type": "string",
+            "nullable": true
+          },
+          "achievementImageUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "narrative": {
+                  "type": "string"
+                }
+              }
+            },
+            "nullable": true
+          },
+          "customFields": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "nullable": true
+          },
+          "signedPayloadJson": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "proofSummaryJson": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "publicCredentialUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "portalUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "issuedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "revokedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "revocationReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "pdfKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "pngKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "svgKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "ogImageKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "templateId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "batchId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "externalId": {
+            "type": "string",
+            "nullable": true
+          },
+          "isTest": {
+            "type": "boolean"
+          },
+          "sendRecipientEmail": {
+            "type": "boolean"
+          },
+          "temporalWorkflowId": {
+            "type": "string",
+            "nullable": true
+          },
+          "firstViewedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "claimedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ListTemplatesResponseDto": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CredentialTemplateDto"
+            }
+          }
+        }
+      },
+      "ListWebhookEndpointsResponseDto": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookEndpointDto"
+            }
+          }
+        }
+      },
+      "PaginatedBatchesDto": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "limit"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IssuanceBatchDto"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        }
+      },
+      "PaginatedCredentialsDto": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "limit"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IssuedCredentialDto"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        }
+      },
+      "PaginatedRosterRowsDto": {
+        "type": "object",
+        "required": [
+          "preflightId",
+          "items",
+          "total",
+          "page",
+          "limit"
+        ],
+        "properties": {
+          "preflightId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RosterNormalizedRowDto"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        }
+      },
+      "PaginatedWebhookDeliveriesDto": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "limit"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookDeliveryDto"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
           }
         }
       },
@@ -1415,6 +2841,68 @@
           }
         }
       },
+      "PatchRosterRowResponseDto": {
+        "type": "object",
+        "required": [
+          "row",
+          "summary"
+        ],
+        "properties": {
+          "row": {
+            "$ref": "#/components/schemas/RosterNormalizedRowDto"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/RosterPreflightSummaryDto"
+          }
+        }
+      },
+      "PreviewTemplateDto": {
+        "type": "object",
+        "properties": {
+          "sampleData": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "png",
+              "svg",
+              "pdf"
+            ]
+          },
+          "isTest": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RenderWarningDto": {
+        "type": "object",
+        "required": [
+          "elementId",
+          "binding",
+          "reason",
+          "fittedFontSize"
+        ],
+        "properties": {
+          "elementId": {
+            "type": "string"
+          },
+          "binding": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "TEXT_OVERFLOW",
+              "MIN_FONT_REACHED"
+            ]
+          },
+          "fittedFontSize": {
+            "type": "number"
+          }
+        }
+      },
       "RevokeCredentialDto": {
         "type": "object",
         "required": [
@@ -1425,6 +2913,48 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 500
+          }
+        }
+      },
+      "RosterColumnMappingDto": {
+        "type": "object",
+        "required": [
+          "columnIndex",
+          "sourceHeader",
+          "targetField",
+          "confidence",
+          "matchSource",
+          "sampleValues"
+        ],
+        "properties": {
+          "columnIndex": {
+            "type": "integer"
+          },
+          "sourceHeader": {
+            "type": "string"
+          },
+          "targetField": {
+            "type": "string",
+            "nullable": true
+          },
+          "confidence": {
+            "type": "number"
+          },
+          "matchSource": {
+            "type": "string",
+            "enum": [
+              "exact",
+              "synonym",
+              "fuzzy",
+              "manual",
+              "unmapped"
+            ]
+          },
+          "sampleValues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -1449,6 +2979,532 @@
           }
         }
       },
+      "RosterNormalizedRowDto": {
+        "type": "object",
+        "required": [
+          "rowIndex",
+          "severity",
+          "recipientName",
+          "recipientEmail",
+          "achievementName",
+          "achievementDescription",
+          "issues",
+          "renderWarnings",
+          "hasInlineOverride"
+        ],
+        "properties": {
+          "rowIndex": {
+            "type": "integer"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "valid",
+              "warning",
+              "error"
+            ]
+          },
+          "recipientName": {
+            "type": "string"
+          },
+          "recipientEmail": {
+            "type": "string"
+          },
+          "achievementName": {
+            "type": "string"
+          },
+          "achievementDescription": {
+            "type": "string"
+          },
+          "achievementCriteriaNarrative": {
+            "type": "string"
+          },
+          "achievementImageUrl": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "rawExpiresAt": {
+            "type": "string"
+          },
+          "sendRecipientEmail": {
+            "type": "boolean"
+          },
+          "customFields": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            }
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RosterRowIssueDto"
+            }
+          },
+          "renderWarnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenderWarningDto"
+            }
+          },
+          "hasInlineOverride": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RosterOverflowPreviewDto": {
+        "type": "object",
+        "required": [
+          "rowIndex",
+          "recipientName",
+          "achievementName",
+          "warnings",
+          "contentType",
+          "previewDataUrl"
+        ],
+        "properties": {
+          "rowIndex": {
+            "type": "integer"
+          },
+          "recipientName": {
+            "type": "string"
+          },
+          "achievementName": {
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenderWarningDto"
+            }
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "previewDataUrl": {
+            "type": "string"
+          }
+        }
+      },
+      "RosterPreflightDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "organizationId",
+          "workspaceId",
+          "templateId",
+          "status",
+          "isTest",
+          "fileName",
+          "fileFormat",
+          "sheetName",
+          "availableSheets",
+          "headers",
+          "mappings",
+          "summary",
+          "overflowPreviews",
+          "dispatchedBatchId",
+          "expiresAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspaceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "templateId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "STAGED",
+              "DISPATCHED",
+              "EXPIRED"
+            ]
+          },
+          "isTest": {
+            "type": "boolean"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "fileFormat": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "xlsx"
+            ]
+          },
+          "sheetName": {
+            "type": "string",
+            "nullable": true
+          },
+          "availableSheets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mappings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RosterColumnMappingDto"
+            }
+          },
+          "summary": {
+            "$ref": "#/components/schemas/RosterPreflightSummaryDto"
+          },
+          "overflowPreviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RosterOverflowPreviewDto"
+            }
+          },
+          "dispatchedBatchId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RosterPreflightSummaryDto": {
+        "type": "object",
+        "required": [
+          "totalRows",
+          "validCount",
+          "warningCount",
+          "errorCount",
+          "duplicateEmailCount",
+          "overflowRowCount"
+        ],
+        "properties": {
+          "totalRows": {
+            "type": "integer"
+          },
+          "validCount": {
+            "type": "integer"
+          },
+          "warningCount": {
+            "type": "integer"
+          },
+          "errorCount": {
+            "type": "integer"
+          },
+          "duplicateEmailCount": {
+            "type": "integer"
+          },
+          "overflowRowCount": {
+            "type": "integer"
+          }
+        }
+      },
+      "RosterRowIssueDto": {
+        "type": "object",
+        "required": [
+          "code",
+          "severity",
+          "field",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "warning",
+              "error"
+            ]
+          },
+          "field": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "rawValue": {
+            "type": "string"
+          }
+        }
+      },
+      "TemplateOverlayElementDto": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "type",
+              "binding",
+              "x",
+              "y",
+              "width",
+              "height",
+              "fontFamily",
+              "minFontSize",
+              "maxFontSize",
+              "fontWeight",
+              "color",
+              "align"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "text"
+                ]
+              },
+              "binding": {
+                "type": "string",
+                "minLength": 1
+              },
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "width": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 4096
+              },
+              "height": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 4096
+              },
+              "fontFamily": {
+                "type": "string",
+                "enum": [
+                  "NotoSans",
+                  "NotoSansGeorgian",
+                  "NotoSansArabic",
+                  "NotoSansCJK"
+                ]
+              },
+              "minFontSize": {
+                "type": "number",
+                "minimum": 4,
+                "maximum": 400
+              },
+              "maxFontSize": {
+                "type": "number",
+                "minimum": 6,
+                "maximum": 400
+              },
+              "fontWeight": {
+                "type": "integer",
+                "enum": [
+                  400,
+                  500,
+                  600,
+                  700
+                ]
+              },
+              "color": {
+                "type": "string"
+              },
+              "align": {
+                "type": "string",
+                "enum": [
+                  "left",
+                  "center",
+                  "right"
+                ]
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "ltr",
+                  "rtl",
+                  "auto"
+                ]
+              },
+              "maxLines": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "type",
+              "x",
+              "y",
+              "size"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "qr"
+                ]
+              },
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "size": {
+                "type": "number",
+                "minimum": 24,
+                "maximum": 2048
+              },
+              "foregroundColor": {
+                "type": "string"
+              },
+              "backgroundColor": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "type",
+              "storageKey",
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "image"
+                ]
+              },
+              "storageKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "width": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 4096
+              },
+              "height": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 4096
+              },
+              "objectFit": {
+                "type": "string",
+                "enum": [
+                  "contain",
+                  "cover"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "TemplatePreviewResponseDto": {
+        "type": "object",
+        "required": [
+          "contentType",
+          "dataUrlOrSvg",
+          "warnings"
+        ],
+        "properties": {
+          "contentType": {
+            "type": "string"
+          },
+          "dataUrlOrSvg": {
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenderWarningDto"
+            }
+          }
+        }
+      },
       "UpdateRosterMappingDto": {
         "type": "object",
         "required": [
@@ -1468,6 +3524,74 @@
             "items": {
               "$ref": "#/components/schemas/RosterMappingEntryDto"
             }
+          }
+        }
+      },
+      "UpdateTemplateDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000,
+            "nullable": true
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "CERTIFICATE_A4_LANDSCAPE",
+              "CERTIFICATE_LETTER_LANDSCAPE",
+              "BADGE_SQUARE",
+              "CUSTOM_SVG",
+              "CUSTOM_PNG"
+            ]
+          },
+          "widthPx": {
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 4096
+          },
+          "heightPx": {
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 4096
+          },
+          "backgroundSvg": {
+            "type": "string"
+          },
+          "backgroundPngBase64": {
+            "type": "string"
+          },
+          "backgroundStorageKey": {
+            "type": "string",
+            "maxLength": 512,
+            "nullable": true
+          },
+          "elements": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/TemplateOverlayElementDto"
+            }
+          },
+          "defaultAchievementName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "defaultAchievementDescription": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "defaultCriteriaNarrative": {
+            "type": "string",
+            "maxLength": 4000,
+            "nullable": true
           }
         }
       },
@@ -1501,6 +3625,172 @@
           },
           "isActive": {
             "type": "boolean"
+          }
+        }
+      },
+      "WebhookDeliveryDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "organizationId",
+          "workspaceId",
+          "webhookEndpointId",
+          "eventId",
+          "eventType",
+          "isTest",
+          "payloadJson",
+          "status",
+          "attemptCount",
+          "httpStatus",
+          "responseBodyPreview",
+          "errorMessage",
+          "replayedFromDeliveryId",
+          "nextAttemptAt",
+          "deliveredAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspaceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "webhookEndpointId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "eventId": {
+            "type": "string"
+          },
+          "eventType": {
+            "type": "string",
+            "enum": [
+              "credential.issued",
+              "credential.rendered",
+              "credential.updated",
+              "credential.revoked",
+              "batch.completed"
+            ]
+          },
+          "isTest": {
+            "type": "boolean"
+          },
+          "payloadJson": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "SUCCEEDED",
+              "FAILED"
+            ]
+          },
+          "attemptCount": {
+            "type": "integer"
+          },
+          "httpStatus": {
+            "type": "integer",
+            "nullable": true
+          },
+          "responseBodyPreview": {
+            "type": "string",
+            "nullable": true
+          },
+          "errorMessage": {
+            "type": "string",
+            "nullable": true
+          },
+          "replayedFromDeliveryId": {
+            "type": "string",
+            "nullable": true
+          },
+          "nextAttemptAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "deliveredAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "WebhookEndpointDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "organizationId",
+          "workspaceId",
+          "url",
+          "description",
+          "events",
+          "isActive",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspaceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "credential.issued",
+                "credential.rendered",
+                "credential.updated",
+                "credential.revoked",
+                "batch.completed"
+              ]
+            }
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       }

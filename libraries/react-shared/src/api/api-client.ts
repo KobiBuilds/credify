@@ -156,7 +156,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
 
   const response = await fetch(buildUrl(resolvedBaseUrl, path), {
     ...init,
-    credentials: "include",
+    credentials: init.credentials ?? "include",
     headers,
     body: serializedBody,
   });
@@ -166,7 +166,8 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     response.status === 401 &&
     !skipAuthRefresh &&
     !SKIP_REFRESH_PATHS.has(normalizedPath) &&
-    !normalizedPath.startsWith("/learner/")
+    !normalizedPath.startsWith("/learner/") &&
+    !normalizedPath.startsWith("/lti/")
   ) {
     const refreshed = await performSingleFlightRefresh(resolvedBaseUrl);
     if (refreshed) {

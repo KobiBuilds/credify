@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from "@nestjs/common";
 import {
   UNLIMITED_PLAN_LIMITS,
   type BillingCheckoutInput,
+  type BillingMeterEventInput,
   type BillingPortalInput,
   type BillingProvider,
   type PaidPlanTierKey,
@@ -16,6 +17,18 @@ export class UnlimitedSelfHostProvider implements BillingProvider {
 
   isBillingEnabled(): boolean {
     return false;
+  }
+
+  isMeteredOverageEnabled(): boolean {
+    return false;
+  }
+
+  getIssuedMeterEventName(): string | null {
+    return null;
+  }
+
+  getActiveHostedMeterEventName(): string | null {
+    return null;
   }
 
   getBaseLimits(_planTier: PlanTierKey): PlanLimitsMap {
@@ -38,5 +51,9 @@ export class UnlimitedSelfHostProvider implements BillingProvider {
 
   constructWebhookEvent(_rawBody: Buffer, _signature: string): VerifiedBillingWebhookEvent {
     throw new BadRequestException("Stripe webhooks are disabled in self-hosted mode.");
+  }
+
+  async reportMeterEvent(_input: BillingMeterEventInput): Promise<void> {
+    // Intentional no-op in self-hosted mode (CONSTITUTION.md Law #3)
   }
 }

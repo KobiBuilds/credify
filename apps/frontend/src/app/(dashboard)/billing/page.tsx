@@ -18,7 +18,17 @@ import {
 } from "@credify/react-shared";
 import { useTenant } from "../../../context/tenant-context";
 
-const METRIC_LABELS: ReadonlyArray<{ key: PlanLimitKey; label: string }> = [
+const METRIC_LABELS: ReadonlyArray<{
+  key: PlanLimitKey;
+  label: string;
+  helper?: string;
+}> = [
+  {
+    key: "activeHostedCredentials",
+    label: "Active Hosted Credentials",
+    helper: "Revoked, expired, and test credentials never count toward your active quota.",
+  },
+  { key: "annualCredentials", label: "Annual Issuance" },
   { key: "credentials", label: "Credentials (This Period)" },
   { key: "workspaces", label: "Active Workspaces" },
   { key: "members", label: "Members & Pending Invites" },
@@ -34,20 +44,20 @@ const CLOUD_TIERS: ReadonlyArray<{
   {
     tier: "STARTER",
     title: "Starter",
-    quota: "2,500 credentials / period",
+    quota: "2,500 / period · 25,000 / year · 25,000 active hosted",
     summary:
-      "All features unlocked (CNAME white-labeling, custom SMTP/DKIM, OIDC SSO, unlimited workspaces).",
+      "All features unlocked (CNAME white-labeling, custom SMTP/DKIM, OIDC SSO, LTI 1.3, Apple/Google Wallet, unlimited workspaces).",
   },
   {
     tier: "GROWTH",
     title: "Growth",
-    quota: "15,000 credentials / period",
+    quota: "15,000 / period · 150,000 / year · 150,000 active hosted",
     summary: "All features unlocked with higher graduation volume and priority managed delivery.",
   },
   {
     tier: "SCALE",
     title: "Scale",
-    quota: "100,000 credentials / period",
+    quota: "100,000 / period · 1,000,000 / year · 1,000,000 active hosted",
     summary:
       "All features unlocked for large institutions, cohorts, and enterprise API throughput.",
   },
@@ -176,7 +186,7 @@ function BillingPageContent() {
       )}
 
       {isLoading || !summary ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {METRIC_LABELS.map((m) => (
             <div
               key={m.key}
@@ -206,9 +216,12 @@ function BillingPageContent() {
           ) : (
             <div className="rounded-2xl border border-border bg-surface p-6 flex flex-wrap items-center justify-between gap-4">
               <div className="space-y-1">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-lg font-semibold text-fg">Current Plan</h2>
                   <Badge variant="brand">{summary.planTier}</Badge>
+                  {summary.meteredOverageEnabled ? (
+                    <Badge variant="success">Burst Overage Protection Enabled</Badge>
+                  ) : null}
                 </div>
                 <p className="text-sm text-muted">
                   {summary.extraCredits > 0
@@ -216,19 +229,24 @@ function BillingPageContent() {
                     : "All product features are included on every Cloud tier."}
                 </p>
               </div>
-              {summary.billingPeriodEnd && (
-                <p className="text-xs text-muted">
-                  Current period ends {new Date(summary.billingPeriodEnd).toLocaleDateString()}
-                </p>
-              )}
+              <div className="text-right text-xs text-muted space-y-0.5">
+                {summary.billingPeriodEnd ? (
+                  <p>
+                    Current period ends {new Date(summary.billingPeriodEnd).toLocaleDateString()}
+                  </p>
+                ) : null}
+                {summary.annualPeriodEnd ? (
+                  <p>Annual window ends {new Date(summary.annualPeriodEnd).toLocaleDateString()}</p>
+                ) : null}
+              </div>
             </div>
           )}
 
           {/* Live Usage Counters */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {METRIC_LABELS.map(({ key, label }) => {
-              const used = summary.usage[key];
-              const limit = isCloudBilling ? summary.limits[key] : null;
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {METRIC_LABELS.map(({ key, label, helper }) => {
+              const used = summary.usage[key] ?? 0;
+              const limit = isCloudBilling ? (summary.limits[key] ?? null) : null;
               const pct =
                 limit !== null && limit > 0
                   ? Math.min(100, Math.round((used / limit) * 100))
@@ -263,6 +281,7 @@ function BillingPageContent() {
                       />
                     </div>
                   )}
+                  {helper ? <p className="text-xs text-muted">{helper}</p> : null}
                 </div>
               );
             })}

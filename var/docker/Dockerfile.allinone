@@ -1,25 +1,93 @@
-FROM node:24-bookworm-slim AS base
+# syntax=docker/dockerfile:1.7
+# Multi-arch (linux/amd64 + linux/arm64) All-in-One Credify Self-Host Container (F018)
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    nginx \
-    ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+FROM node:24-bookworm-slim AS builder
 
-RUN addgroup --system www \
- && adduser --system --ingroup www --home /www --shell /usr/sbin/nologin www \
- && mkdir -p /www /uploads \
- && chown -R www:www /www /uploads /var/lib/nginx
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
 
-RUN npm install -g pnpm@12.22.0 pm2
+RUN npm install -g pnpm@12.22.0
 
 WORKDIR /app
 COPY . /app
-COPY var/docker/nginx.conf /etc/nginx/nginx.conf
 
 RUN pnpm install --frozen-lockfile
 RUN pnpm run db:generate
 RUN NODE_OPTIONS="--max-old-space-size=4096" pnpm run build
 
+# Ensure Next.js standalone bundle contains static assets for zero-warning serving
+RUN if [ -d /app/apps/frontend/.next/standalone/apps/frontend ]; then \
+      mkdir -p /app/apps/frontend/.next/standalone/apps/frontend/.next && \
+      cp -r /app/apps/frontend/.next/static /app/apps/frontend/.next/standalone/apps/frontend/.next/static; \
+      if [ -d /app/apps/frontend/public ]; then \
+        cp -r /app/apps/frontend/public /app/apps/frontend/.next/standalone/apps/frontend/public; \
+      fi; \
+    fi
+
+FROM node:24-bookworm-slim AS runner
+
+ENV NODE_ENV=production
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    nginx \
+    ca-certificates \
+    curl \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN addgroup --system www \
+ && adduser --system --ingroup www --home /www --shell /usr/sbin/nologin www \
+ && mkdir -p /www /uploads /var/lib/nginx /var/log/nginx /run \
+ && chown -R www:www /www /uploads /var/lib/nginx /var/log/nginx /run \
+ && chmod 0755 /uploads
+
+RUN npm install -g pnpm@12.22.0 pm2
+
+WORKDIR /app
+
+# Copy workspace manifests, node_modules, Prisma 7 config/migrations, and compiled artifacts
+COPY --from=builder /app/package.json /app/pnpm-workspace.yaml /app/pnpm-lock.yaml /app/
+COPY --from=builder /app/node_modules /app/node_modules
+
+COPY --from=builder /app/libraries/helpers/package.json /app/libraries/helpers/
+COPY --from=builder /app/libraries/helpers/node_modules /app/libraries/helpers/node_modules
+COPY --from=builder /app/libraries/helpers/dist /app/libraries/helpers/dist
+
+COPY --from=builder /app/libraries/server/package.json /app/libraries/server/prisma.config.ts /app/libraries/server/
+COPY --from=builder /app/libraries/server/node_modules /app/libraries/server/node_modules
+COPY --from=builder /app/libraries/server/dist /app/libraries/server/dist
+COPY --from=builder /app/libraries/server/src/database/prisma /app/libraries/server/src/database/prisma
+
+COPY --from=builder /app/libraries/react-shared/package.json /app/libraries/react-shared/
+COPY --from=builder /app/libraries/react-shared/node_modules /app/libraries/react-shared/node_modules
+COPY --from=builder /app/libraries/react-shared/dist /app/libraries/react-shared/dist
+
+COPY --from=builder /app/apps/commands/package.json /app/apps/commands/
+COPY --from=builder /app/apps/commands/node_modules /app/apps/commands/node_modules
+COPY --from=builder /app/apps/commands/dist /app/apps/commands/dist
+
+COPY --from=builder /app/apps/backend/package.json /app/apps/backend/
+COPY --from=builder /app/apps/backend/node_modules /app/apps/backend/node_modules
+COPY --from=builder /app/apps/backend/dist /app/apps/backend/dist
+
+COPY --from=builder /app/apps/orchestrator/package.json /app/apps/orchestrator/
+COPY --from=builder /app/apps/orchestrator/node_modules /app/apps/orchestrator/node_modules
+COPY --from=builder /app/apps/orchestrator/dist /app/apps/orchestrator/dist
+
+COPY --from=builder /app/apps/frontend/package.json /app/apps/frontend/
+COPY --from=builder /app/apps/frontend/.next /app/apps/frontend/.next
+
+COPY var/docker/nginx.conf /etc/nginx/nginx.conf
+COPY var/docker/ecosystem.config.cjs /app/var/docker/ecosystem.config.cjs
+COPY var/docker/entrypoint-allinone.sh /app/var/docker/entrypoint-allinone.sh
+COPY var/docker/healthcheck-allinone.sh /app/var/docker/healthcheck-allinone.sh
+
+RUN chmod +x /app/var/docker/entrypoint-allinone.sh /app/var/docker/healthcheck-allinone.sh
+
 EXPOSE 5000
 
-CMD ["sh", "-c", "nginx && pm2-runtime /app/var/docker/ecosystem.config.cjs"]
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["/app/var/docker/healthcheck-allinone.sh"]
+
+ENTRYPOINT ["/app/var/docker/entrypoint-allinone.sh"]

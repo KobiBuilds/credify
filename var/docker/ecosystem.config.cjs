@@ -18,12 +18,16 @@ module.exports = {
     },
     {
       name: "credify-frontend",
-      cwd: "/app/apps/frontend",
-      script: "node_modules/next/dist/bin/next",
-      args: "start -p 3000",
+      cwd: "/app/apps/frontend/.next/standalone/apps/frontend",
+      script: "server.js",
       instances: 1,
       exec_mode: "fork",
-      env: { NODE_ENV: "production", PORT: "3000" },
+      env: {
+        NODE_ENV: "production",
+        HOSTNAME: "0.0.0.0",
+        PORT: "3000",
+        INTERNAL_API_URL: process.env.INTERNAL_API_URL || "http://127.0.0.1:4000",
+      },
     },
   ],
 };

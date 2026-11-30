@@ -29,7 +29,9 @@ export type Permission =
   | "workspace:api-keys:manage"
   | "workspace:webhooks:read"
   | "workspace:webhooks:manage"
-  | "workspace:analytics:read";
+  | "workspace:analytics:read"
+  | "workspace:integrations:read"
+  | "workspace:integrations:manage";
 
 export interface SystemRoleDefinition {
   key: SystemRoleKey;
@@ -81,6 +83,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "workspace:webhooks:read",
       "workspace:webhooks:manage",
       "workspace:analytics:read",
+      "workspace:integrations:read",
+      "workspace:integrations:manage",
     ],
     isSystem: true,
   },
@@ -118,6 +122,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "workspace:webhooks:read",
       "workspace:webhooks:manage",
       "workspace:analytics:read",
+      "workspace:integrations:read",
+      "workspace:integrations:manage",
     ],
     isSystem: true,
   },
@@ -140,6 +146,7 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "workspace:api-keys:read",
       "workspace:webhooks:read",
       "workspace:analytics:read",
+      "workspace:integrations:read",
     ],
     isSystem: true,
   },
@@ -154,6 +161,7 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "workspace:credentials:read",
       "workspace:templates:read",
       "workspace:analytics:read",
+      "workspace:integrations:read",
     ],
     isSystem: true,
   },

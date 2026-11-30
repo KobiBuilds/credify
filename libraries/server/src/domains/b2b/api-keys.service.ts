@@ -30,8 +30,11 @@ export const API_KEY_SCOPE_TO_PERMISSION: Record<ApiKeyScope, Permission> = {
   "credentials:write": "workspace:credentials:write",
   "credentials:revoke": "workspace:credentials:revoke",
   "templates:read": "workspace:templates:read",
+  "templates:manage": "workspace:templates:manage",
+  "rosters:write": "workspace:credentials:write",
   "webhooks:read": "workspace:webhooks:read",
   "webhooks:manage": "workspace:webhooks:manage",
+  "analytics:read": "workspace:analytics:read",
 };
 
 export interface AuthenticatedApiKeyContext {

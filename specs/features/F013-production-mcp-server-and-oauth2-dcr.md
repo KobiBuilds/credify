@@ -4,7 +4,7 @@ title: Production MCP Server (Streamable HTTP + SSE, API Key + OAuth2 DCR for Cl
 milestone: M3
 wedge: W3
 license_zone: AGPL-3.0
-status: approved
+status: verified
 depends_on: [F008, F010, F012]
 ---
 

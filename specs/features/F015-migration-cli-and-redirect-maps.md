@@ -4,7 +4,7 @@ title: 1-Click Migration CLI (@credify/cli migrate for Badgr/Canvas JSON, Certif
 milestone: M3
 wedge: W1
 license_zone: AGPL-3.0 + MIT
-status: approved
+status: verified
 depends_on: [F008, F014]
 ---
 

@@ -1,0 +1,74 @@
+import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from "@nestjs/common";
+import type { Response } from "express";
+import {
+  ApiKeysService,
+  McpOAuthService,
+  isCredifyApiKeyToken,
+  isMcpOAuthAccessToken,
+  type AuthenticatedMcpPrincipal,
+} from "@credify/server";
+import type { AuthenticatedRequest } from "../types/request-context.js";
+
+function extractBearerToken(authHeader: string | undefined): string | null {
+  if (!authHeader) return null;
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : null;
+}
+
+@Injectable()
+export class McpAuthGuard implements CanActivate {
+  constructor(
+    private readonly apiKeysService: ApiKeysService,
+    private readonly mcpOAuthService: McpOAuthService,
+  ) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const req = context.switchToHttp().getRequest<AuthenticatedRequest>();
+    const res = context.switchToHttp().getResponse<Response>();
+
+    const token = extractBearerToken(req.headers.authorization);
+    if (!token) {
+      this.failWithWwwAuthenticate(res, "Missing Bearer authorization token.");
+    }
+
+    try {
+      let principal: AuthenticatedMcpPrincipal;
+      if (isCredifyApiKeyToken(token)) {
+        const ctx = await this.apiKeysService.authenticateBearerToken(token);
+        principal = {
+          authType: "api-key",
+          principalKey: `apikey:${ctx.apiKey.id}`,
+          mode: ctx.mode,
+          scopes: ctx.apiKey.scopes,
+          orgContext: ctx.orgContext,
+          workspaceContext: ctx.workspaceContext,
+          userId: null,
+          apiKeyId: ctx.apiKey.id,
+          oauthFamilyId: null,
+          oauthClientId: null,
+        };
+      } else if (isMcpOAuthAccessToken(token)) {
+        principal = await this.mcpOAuthService.authenticateAccessToken(token);
+      } else {
+        this.failWithWwwAuthenticate(res, "Unsupported Bearer token format for MCP.");
+      }
+
+      req.mcpPrincipal = principal;
+      req.orgContext = principal.orgContext;
+      req.workspaceContext = principal.workspaceContext;
+      req.apiKeyMode = principal.mode;
+      return true;
+    } catch (err) {
+      if (err instanceof UnauthorizedException) {
+        res.setHeader("WWW-Authenticate", this.mcpOAuthService.buildWwwAuthenticateHeader());
+        throw err;
+      }
+      this.failWithWwwAuthenticate(res, "Invalid or expired MCP authorization token.");
+    }
+  }
+
+  private failWithWwwAuthenticate(res: Response, message: string): never {
+    res.setHeader("WWW-Authenticate", this.mcpOAuthService.buildWwwAuthenticateHeader());
+    throw new UnauthorizedException(message);
+  }
+}

@@ -1,0 +1,1258 @@
+import { Injectable } from "@nestjs/common";
+import type { ApiKeyScope, WebhookDeliveryStatusValue, WebhookEventType } from "@credify/helpers";
+import type { BatchCredentialItemDto } from "../../dtos/b2b/batch-issue-credentials.dto.js";
+import type { IssueV1CredentialDto } from "../../dtos/b2b/issue-v1-credential.dto.js";
+import type { ListCredentialsQueryDto } from "../../dtos/credentials/list-credentials-query.dto.js";
+import type { PatchCredentialDto } from "../../dtos/credentials/patch-credential.dto.js";
+import { AnalyticsService } from "../analytics/analytics.service.js";
+import { B2bCredentialsService } from "../b2b/b2b-credentials.service.js";
+import { IdempotencyService, hashCanonicalRequestBody } from "../b2b/idempotency.service.js";
+import { WebhooksService } from "../b2b/webhooks.service.js";
+import { DidService } from "../keys/did.service.js";
+import { RosterPreflightService } from "../rosters/roster-preflight.service.js";
+import { TemplatesService } from "../templates/templates.service.js";
+import { VerifierService } from "../verifier/verifier.service.js";
+import type { AuthenticatedMcpPrincipal } from "./mcp-oauth.service.js";
+
+export const SUPPORTED_MCP_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
+
+export const DEFAULT_MCP_PROTOCOL_VERSION = "2025-06-18";
+
+const IDEMPOTENCY_KEY_REGEX = /^[A-Za-z0-9._:-]{1,128}$/;
+const MAX_MCP_DIRECT_BATCH_ITEMS = 100;
+
+export interface JsonRpcRequest {
+  jsonrpc?: string;
+  id?: string | number | null;
+  method?: string;
+  params?: Record<string, unknown>;
+}
+
+export interface JsonRpcResponse {
+  jsonrpc: "2.0";
+  id: string | number | null;
+  result?: unknown;
+  error?: {
+    code: number;
+    message: string;
+    data?: unknown;
+  };
+}
+
+export interface McpToolAnnotations {
+  readOnlyHint: boolean;
+  destructiveHint: boolean;
+  idempotentHint: boolean;
+}
+
+export interface McpToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  annotations: McpToolAnnotations;
+  requiredAnyScopes?: readonly ApiKeyScope[];
+}
+
+interface McpToolCallResult {
+  content: Array<{ type: "text"; text: string }>;
+  structuredContent?: unknown;
+  isError?: boolean;
+}
+
+const MCP_TOOLS: readonly McpToolDefinition[] = [
+  {
+    name: "get_workspace_context",
+    description:
+      "Return the active organization, workspace, environment mode (TEST/LIVE), granted scopes, and active did:web URI for this MCP connection.",
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "list_templates",
+    description:
+      "List active credential templates in the bound workspace, including {{snake_case}} merge-tag overlay elements.",
+    requiredAnyScopes: ["templates:read"],
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "get_template",
+    description: "Fetch a single credential template in the bound workspace by UUID.",
+    requiredAnyScopes: ["templates:read"],
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      required: ["templateId"],
+      properties: {
+        templateId: { type: "string", format: "uuid" },
+      },
+    },
+  },
+  {
+    name: "list_credentials",
+    description:
+      "Search and paginate issued credentials strictly scoped to the token's workspace and mode (TEST or LIVE).",
+    requiredAnyScopes: ["credentials:read"],
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      properties: {
+        page: { type: "integer", minimum: 1 },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+        status: {
+          type: "string",
+          enum: ["PENDING", "PROCESSING", "ACTIVE", "REVOKED", "EXPIRED", "FAILED"],
+        },
+        search: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "get_credential",
+    description: "Fetch a single issued credential and its portalUrl by UUID.",
+    requiredAnyScopes: ["credentials:read"],
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      required: ["credentialId"],
+      properties: {
+        credentialId: { type: "string", format: "uuid" },
+      },
+    },
+  },
+  {
+    name: "issue_credential",
+    description:
+      "Issue a cryptographically signed OBv3 credential (or run a zero-write preview when dryRun=true). Supports idempotencyKey.",
+    requiredAnyScopes: ["credentials:write"],
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      required: ["recipientName", "recipientEmail"],
+      properties: {
+        dryRun: { type: "boolean" },
+        idempotencyKey: { type: "string" },
+        templateId: { type: "string", format: "uuid" },
+        recipientName: { type: "string" },
+        recipientEmail: { type: "string", format: "email" },
+        achievementName: { type: "string" },
+        achievementDescription: { type: "string" },
+        achievementCriteriaNarrative: { type: "string" },
+        achievementImageUrl: { type: "string" },
+        expiresAt: { type: "string", format: "date-time" },
+        customFields: { type: "object" },
+        sendRecipientEmail: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "update_credential",
+    description: "Live-patch an active credential and re-sign/re-render its artifacts.",
+    requiredAnyScopes: ["credentials:write"],
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      required: ["credentialId"],
+      properties: {
+        credentialId: { type: "string", format: "uuid" },
+        recipientName: { type: "string" },
+        recipientEmail: { type: "string", format: "email" },
+        achievementName: { type: "string" },
+        achievementDescription: { type: "string" },
+        achievementCriteriaNarrative: { type: ["string", "null"] },
+        achievementImageUrl: { type: ["string", "null"] },
+        expiresAt: { type: ["string", "null"] },
+        customFields: { type: ["object", "null"] },
+      },
+    },
+  },
+  {
+    name: "revoke_credential",
+    description:
+      "Revoke an issued credential via the W3C Bitstring Status List with a mandatory reason (leaves deletedAt untouched).",
+    requiredAnyScopes: ["credentials:revoke"],
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      required: ["credentialId", "reason"],
+      properties: {
+        credentialId: { type: "string", format: "uuid" },
+        reason: { type: "string", minLength: 1, maxLength: 500 },
+        idempotencyKey: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "issue_credentials_batch",
+    description:
+      "Enqueue an async credential issuance batch of 1–100 items. For >100 rows, use preflight_roster_csv followed by dispatch_roster_preflight.",
+    requiredAnyScopes: ["credentials:write"],
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      required: ["items"],
+      properties: {
+        templateId: { type: "string", format: "uuid" },
+        sendRecipientEmail: { type: "boolean" },
+        idempotencyKey: { type: "string" },
+        items: { type: "array", minItems: 1, maxItems: 100 },
+      },
+    },
+  },
+  {
+    name: "get_batch_status",
+    description: "Retrieve live progress and errors for an issuance batch by UUID.",
+    requiredAnyScopes: ["credentials:read"],
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      required: ["batchId"],
+      properties: {
+        batchId: { type: "string", format: "uuid" },
+      },
+    },
+  },
+  {
+    name: "preflight_roster_csv",
+    description:
+      "Parse and validate a CSV roster (up to 5,000 rows / 10 MB) with fuzzy header matching, chrono-node date parsing, and overflow previews without issuing.",
+    requiredAnyScopes: ["rosters:write", "credentials:write"],
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    inputSchema: {
+      type: "object",
+      required: ["csvText"],
+      properties: {
+        csvText: { type: "string" },
+        templateId: { type: "string", format: "uuid" },
+        fileName: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "dispatch_roster_preflight",
+    description: "Dispatch a staged roster preflight into async batch issuance.",
+    requiredAnyScopes: ["rosters:write", "credentials:write"],
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      required: ["preflightId"],
+      properties: {
+        preflightId: { type: "string", format: "uuid" },
+        skipInvalidRows: { type: "boolean" },
+        deduplicateEmails: { type: "boolean" },
+        sendRecipientEmail: { type: "boolean" },
+        idempotencyKey: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "verify_credential",
+    description:
+      "Cryptographically verify an Open Badges 3.0 credential either from credentialJson directly or by workspace credentialId.",
+    requiredAnyScopes: ["credentials:read"],
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      properties: {
+        credentialId: { type: "string", format: "uuid" },
+        credentialJson: { type: "object" },
+      },
+    },
+  },
+  {
+    name: "get_analytics_overview",
+    description:
+      "Retrieve privacy-respecting workspace credential engagement KPIs and time series.",
+    requiredAnyScopes: ["analytics:read"],
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      properties: {
+        from: { type: "string" },
+        to: { type: "string" },
+        templateId: { type: "string", format: "uuid" },
+      },
+    },
+  },
+  {
+    name: "list_webhook_deliveries",
+    description:
+      "List recent outbound webhook deliveries in the workspace strictly isolated to the token mode (TEST vs LIVE).",
+    requiredAnyScopes: ["webhooks:read"],
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      properties: {
+        page: { type: "integer", minimum: 1 },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+        endpointId: { type: "string", format: "uuid" },
+        status: { type: "string", enum: ["PENDING", "SUCCEEDED", "FAILED"] },
+        eventType: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "replay_webhook_delivery",
+    description: "Replay a failed or past webhook delivery matching the token's TEST/LIVE mode.",
+    requiredAnyScopes: ["webhooks:manage"],
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      required: ["deliveryId"],
+      properties: {
+        deliveryId: { type: "string", format: "uuid" },
+      },
+    },
+  },
+];
+
+const MCP_RESOURCES = [
+  {
+    uri: "credify://workspace/info",
+    name: "Workspace Context",
+    description: "Active organization, workspace, mode, granted scopes, and did:web URI.",
+    mimeType: "application/json",
+  },
+  {
+    uri: "credify://templates",
+    name: "Workspace Templates",
+    description: "Active credential templates in the bound workspace.",
+    mimeType: "application/json",
+  },
+];
+
+const MCP_RESOURCE_TEMPLATES = [
+  {
+    uriTemplate: "credify://templates/{templateId}",
+    name: "Credential Template",
+    description: "Fetch a specific workspace credential template by UUID.",
+    mimeType: "application/json",
+  },
+  {
+    uriTemplate: "credify://credentials/{credentialId}",
+    name: "Issued Credential",
+    description: "Fetch a specific mode-scoped issued credential by UUID.",
+    mimeType: "application/json",
+  },
+];
+
+const MCP_PROMPTS = [
+  {
+    name: "issue-cohort-safely",
+    description:
+      "Step-by-step safe issuance workflow using list_templates, preflight_roster_csv, and dryRun verification before live issuance.",
+    arguments: [
+      {
+        name: "cohortName",
+        description: "Name of the cohort or course graduating.",
+        required: false,
+      },
+    ],
+  },
+  {
+    name: "audit-credential-verification",
+    description:
+      "Audit cryptographic proof, did:web resolution, and Bitstring Status List revocation state for a credential.",
+    arguments: [
+      {
+        name: "credentialId",
+        description: "UUID of the credential to audit.",
+        required: true,
+      },
+    ],
+  },
+];
+
+function asRecord(val: unknown): Record<string, unknown> {
+  return val && typeof val === "object" && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : {};
+}
+
+function asString(val: unknown): string | undefined {
+  return typeof val === "string" && val.trim().length > 0 ? val.trim() : undefined;
+}
+
+function asBoolean(val: unknown): boolean | undefined {
+  return typeof val === "boolean" ? val : undefined;
+}
+
+function asNumber(val: unknown): number | undefined {
+  return typeof val === "number" && Number.isFinite(val) ? val : undefined;
+}
+
+function formatToolSuccess(data: unknown): McpToolCallResult {
+  return {
+    content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
+    structuredContent: data,
+  };
+}
+
+function formatToolError(
+  code: string,
+  message: string,
+  statusCode?: number,
+  details?: Record<string, unknown>,
+): McpToolCallResult {
+  const payload = {
+    error: code,
+    ...(statusCode !== undefined ? { statusCode } : {}),
+    message,
+    ...(details ? { details } : {}),
+  };
+  return {
+    isError: true,
+    content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+  };
+}
+
+@Injectable()
+export class McpServerService {
+  constructor(
+    private readonly didService: DidService,
+    private readonly templatesService: TemplatesService,
+    private readonly b2bCredentialsService: B2bCredentialsService,
+    private readonly rosterPreflightService: RosterPreflightService,
+    private readonly verifierService: VerifierService,
+    private readonly analyticsService: AnalyticsService,
+    private readonly webhooksService: WebhooksService,
+    private readonly idempotencyService: IdempotencyService,
+  ) {}
+
+  async handleJsonRpcPayload(
+    principal: AuthenticatedMcpPrincipal,
+    payload: unknown,
+  ): Promise<{
+    isNotificationOnly: boolean;
+    isInitialize: boolean;
+    response: JsonRpcResponse | JsonRpcResponse[] | null;
+  }> {
+    if (Array.isArray(payload)) {
+      if (payload.length === 0) {
+        return {
+          isNotificationOnly: false,
+          isInitialize: false,
+          response: {
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32600, message: "Invalid JSON-RPC batch request." },
+          },
+        };
+      }
+
+      const responses: JsonRpcResponse[] = [];
+      let sawInit = false;
+      for (const item of payload) {
+        const single = await this.handleSingleMessage(principal, item);
+        if (single.isInitialize) sawInit = true;
+        if (single.response) responses.push(single.response);
+      }
+
+      if (responses.length === 0) {
+        return { isNotificationOnly: true, isInitialize: sawInit, response: null };
+      }
+
+      return { isNotificationOnly: false, isInitialize: sawInit, response: responses };
+    }
+
+    const single = await this.handleSingleMessage(principal, payload);
+    return {
+      isNotificationOnly: single.response === null,
+      isInitialize: single.isInitialize,
+      response: single.response,
+    };
+  }
+
+  private async handleSingleMessage(
+    principal: AuthenticatedMcpPrincipal,
+    raw: unknown,
+  ): Promise<{ isInitialize: boolean; response: JsonRpcResponse | null }> {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return {
+        isInitialize: false,
+        response: {
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32600, message: "Invalid JSON-RPC 2.0 request object." },
+        },
+      };
+    }
+
+    const req = raw as JsonRpcRequest;
+    const hasId = Object.prototype.hasOwnProperty.call(req, "id") && req.id !== undefined;
+    const id = hasId ? (req.id ?? null) : null;
+
+    if (req.jsonrpc !== "2.0" || typeof req.method !== "string" || req.method.trim().length === 0) {
+      return {
+        isInitialize: false,
+        response: {
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32600, message: 'Request must include jsonrpc: "2.0" and method.' },
+        },
+      };
+    }
+
+    const method = req.method.trim();
+    const params = asRecord(req.params);
+
+    // Notifications (no id or notifications/*) produce 202 Accepted with no JSON-RPC body
+    if (!hasId || method.startsWith("notifications/")) {
+      return { isInitialize: false, response: null };
+    }
+
+    try {
+      switch (method) {
+        case "initialize": {
+          const requestedVersion = asString(params.protocolVersion);
+          const protocolVersion =
+            requestedVersion &&
+            (SUPPORTED_MCP_PROTOCOL_VERSIONS as readonly string[]).includes(requestedVersion)
+              ? requestedVersion
+              : DEFAULT_MCP_PROTOCOL_VERSION;
+          return {
+            isInitialize: true,
+            response: {
+              jsonrpc: "2.0",
+              id,
+              result: {
+                protocolVersion,
+                capabilities: {
+                  tools: { listChanged: false },
+                  resources: { subscribe: false, listChanged: false },
+                  prompts: { listChanged: false },
+                },
+                serverInfo: {
+                  name: "credify-mcp",
+                  version: "1.0.0",
+                },
+              },
+            },
+          };
+        }
+
+        case "ping": {
+          return { isInitialize: false, response: { jsonrpc: "2.0", id, result: {} } };
+        }
+
+        case "tools/list": {
+          const tools = MCP_TOOLS.map(({ requiredAnyScopes: _scopes, ...tool }) => tool);
+          return { isInitialize: false, response: { jsonrpc: "2.0", id, result: { tools } } };
+        }
+
+        case "tools/call": {
+          const toolName = asString(params.name);
+          if (!toolName) {
+            return {
+              isInitialize: false,
+              response: {
+                jsonrpc: "2.0",
+                id,
+                error: { code: -32602, message: 'tools/call requires a string "name" parameter.' },
+              },
+            };
+          }
+          const args = asRecord(params.arguments);
+          const result = await this.executeTool(principal, toolName, args);
+          return { isInitialize: false, response: { jsonrpc: "2.0", id, result } };
+        }
+
+        case "resources/list": {
+          return {
+            isInitialize: false,
+            response: { jsonrpc: "2.0", id, result: { resources: MCP_RESOURCES } },
+          };
+        }
+
+        case "resources/templates/list": {
+          return {
+            isInitialize: false,
+            response: {
+              jsonrpc: "2.0",
+              id,
+              result: { resourceTemplates: MCP_RESOURCE_TEMPLATES },
+            },
+          };
+        }
+
+        case "resources/read": {
+          const uri = asString(params.uri);
+          if (!uri) {
+            return {
+              isInitialize: false,
+              response: {
+                jsonrpc: "2.0",
+                id,
+                error: { code: -32602, message: 'resources/read requires a "uri" parameter.' },
+              },
+            };
+          }
+          const resourceData = await this.readResource(principal, uri);
+          return {
+            isInitialize: false,
+            response: {
+              jsonrpc: "2.0",
+              id,
+              result: {
+                contents: [
+                  {
+                    uri,
+                    mimeType: "application/json",
+                    text: JSON.stringify(resourceData, null, 2),
+                  },
+                ],
+              },
+            },
+          };
+        }
+
+        case "prompts/list": {
+          return {
+            isInitialize: false,
+            response: { jsonrpc: "2.0", id, result: { prompts: MCP_PROMPTS } },
+          };
+        }
+
+        case "prompts/get": {
+          const promptName = asString(params.name);
+          const promptArgs = asRecord(params.arguments);
+          const promptResult = this.getPrompt(promptName ?? "", promptArgs);
+          if (!promptResult) {
+            return {
+              isInitialize: false,
+              response: {
+                jsonrpc: "2.0",
+                id,
+                error: { code: -32602, message: `Unknown prompt "${promptName ?? ""}".` },
+              },
+            };
+          }
+          return { isInitialize: false, response: { jsonrpc: "2.0", id, result: promptResult } };
+        }
+
+        default: {
+          return {
+            isInitialize: false,
+            response: {
+              jsonrpc: "2.0",
+              id,
+              error: { code: -32601, message: `Method "${method}" not found.` },
+            },
+          };
+        }
+      }
+    } catch (err) {
+      const status = this.extractHttpStatus(err);
+      const message = err instanceof Error ? err.message : String(err);
+      const rpcCode = status === 403 ? -32003 : status === 404 ? -32004 : -32603;
+      return {
+        isInitialize: false,
+        response: {
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: rpcCode,
+            message,
+            ...(status !== undefined ? { data: { statusCode: status } } : {}),
+          },
+        },
+      };
+    }
+  }
+
+  private hasAnyRequiredScope(
+    principal: AuthenticatedMcpPrincipal,
+    requiredAny?: readonly ApiKeyScope[],
+  ): boolean {
+    if (!requiredAny || requiredAny.length === 0) {
+      return true;
+    }
+    const granted = new Set<string>(principal.scopes);
+    return requiredAny.some((scope) => granted.has(scope));
+  }
+
+  private async runWithOptionalIdempotency(
+    principal: AuthenticatedMcpPrincipal,
+    toolName: string,
+    args: Record<string, unknown>,
+    executor: () => Promise<McpToolCallResult>,
+  ): Promise<McpToolCallResult> {
+    const rawKey = asString(args.idempotencyKey);
+    if (!rawKey) {
+      return executor();
+    }
+    if (!IDEMPOTENCY_KEY_REGEX.test(rawKey)) {
+      return formatToolError(
+        "INVALID_IDEMPOTENCY_KEY",
+        "idempotencyKey must be 1–128 URL-safe characters ([A-Za-z0-9._:-]).",
+        400,
+      );
+    }
+
+    const workspaceId = principal.workspaceContext.workspace.id;
+    const pathKey = `MCP:${toolName}`;
+    const { idempotencyKey: _ignored, ...canonicalArgs } = args;
+    const requestHash = hashCanonicalRequestBody({
+      mode: principal.mode,
+      args: canonicalArgs,
+    });
+
+    const existing = await this.idempotencyService.lookupReadOnly({
+      workspaceId,
+      method: "POST",
+      path: pathKey,
+      idempotencyKey: rawKey,
+      requestHash,
+    });
+    if (existing.kind === "REPLAY") {
+      return existing.responseJson as McpToolCallResult;
+    }
+    if (existing.kind === "CONFLICT_PAYLOAD") {
+      return formatToolError(
+        "IDEMPOTENCY_CONFLICT",
+        "Idempotency key was already used with a different request payload.",
+        409,
+      );
+    }
+    if (existing.kind === "IN_PROGRESS") {
+      return formatToolError(
+        "IDEMPOTENCY_IN_PROGRESS",
+        "A request with this idempotencyKey is currently in progress.",
+        409,
+      );
+    }
+
+    const { recordId } = await this.idempotencyService.acquireInFlightLock({
+      workspaceId,
+      method: "POST",
+      path: pathKey,
+      idempotencyKey: rawKey,
+      requestHash,
+    });
+
+    try {
+      const result = await executor();
+      if (result.isError) {
+        await this.idempotencyService.rollbackInFlight(recordId);
+        return result;
+      }
+      await this.idempotencyService.commitResponse({
+        recordId,
+        workspaceId,
+        method: "POST",
+        path: pathKey,
+        idempotencyKey: rawKey,
+        requestHash,
+        statusCode: 200,
+        responseJson: result,
+      });
+      return result;
+    } catch (err) {
+      await this.idempotencyService.rollbackInFlight(recordId);
+      throw err;
+    }
+  }
+
+  private async executeTool(
+    principal: AuthenticatedMcpPrincipal,
+    toolName: string,
+    args: Record<string, unknown>,
+  ): Promise<McpToolCallResult> {
+    const toolDef = MCP_TOOLS.find((t) => t.name === toolName);
+    if (!toolDef) {
+      return formatToolError("UNKNOWN_TOOL", `Unknown MCP tool "${toolName}".`, 404);
+    }
+
+    if (!this.hasAnyRequiredScope(principal, toolDef.requiredAnyScopes)) {
+      return formatToolError(
+        "FORBIDDEN",
+        `Token lacks required scope (${(toolDef.requiredAnyScopes ?? []).join(" or ")}) for tool "${toolName}".`,
+        403,
+      );
+    }
+
+    const orgId = principal.orgContext.organization.id;
+    const workspaceId = principal.workspaceContext.workspace.id;
+    const mode = principal.mode;
+
+    try {
+      switch (toolName) {
+        case "get_workspace_context": {
+          const activeDidUri = await this.didService.resolveActiveIssuerDid(orgId);
+          return formatToolSuccess({
+            organization: {
+              id: principal.orgContext.organization.id,
+              name: principal.orgContext.organization.name,
+              slug: principal.orgContext.organization.slug,
+            },
+            workspace: {
+              id: principal.workspaceContext.workspace.id,
+              name: principal.workspaceContext.workspace.name,
+              slug: principal.workspaceContext.workspace.slug,
+            },
+            mode,
+            grantedScopes: principal.scopes,
+            activeDidUri,
+          });
+        }
+
+        case "list_templates": {
+          const data = await this.templatesService.listTemplates(orgId, workspaceId);
+          return formatToolSuccess(data);
+        }
+
+        case "get_template": {
+          const templateId = asString(args.templateId);
+          if (!templateId) {
+            return formatToolError("INVALID_ARGUMENTS", "templateId is required.", 400);
+          }
+          const data = await this.templatesService.getTemplate(orgId, workspaceId, templateId);
+          return formatToolSuccess(data);
+        }
+
+        case "list_credentials": {
+          const page = asNumber(args.page);
+          const rawLimit = asNumber(args.limit);
+          const limit =
+            rawLimit !== undefined ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 20;
+          const query: ListCredentialsQueryDto = {
+            page: page !== undefined ? Math.max(1, Math.floor(page)) : 1,
+            limit,
+            ...(asString(args.status)
+              ? { status: asString(args.status) as ListCredentialsQueryDto["status"] }
+              : {}),
+            ...(asString(args.search) ? { q: asString(args.search) } : {}),
+          };
+          const data = await this.b2bCredentialsService.listCredentialsV1(
+            orgId,
+            workspaceId,
+            query,
+            undefined,
+            mode,
+          );
+          return formatToolSuccess(data);
+        }
+
+        case "get_credential": {
+          const credentialId = asString(args.credentialId);
+          if (!credentialId) {
+            return formatToolError("INVALID_ARGUMENTS", "credentialId is required.", 400);
+          }
+          const data = await this.b2bCredentialsService.getCredentialV1(
+            orgId,
+            workspaceId,
+            credentialId,
+            mode,
+          );
+          return formatToolSuccess(data);
+        }
+
+        case "issue_credential": {
+          const dryRun = asBoolean(args.dryRun) === true;
+          const recipientName = asString(args.recipientName);
+          const recipientEmail = asString(args.recipientEmail);
+          if (!recipientName || !recipientEmail) {
+            return formatToolError(
+              "INVALID_ARGUMENTS",
+              "recipientName and recipientEmail are required.",
+              400,
+            );
+          }
+
+          const dto: IssueV1CredentialDto = {
+            templateId: asString(args.templateId),
+            recipientName,
+            recipientEmail,
+            achievementName: asString(args.achievementName),
+            achievementDescription: asString(args.achievementDescription),
+            achievementCriteriaNarrative: asString(args.achievementCriteriaNarrative),
+            achievementImageUrl: asString(args.achievementImageUrl),
+            expiresAt: asString(args.expiresAt),
+            customFields: args.customFields
+              ? (args.customFields as Record<string, string | number | boolean>)
+              : undefined,
+            isTest: mode === "TEST",
+            sendRecipientEmail: asBoolean(args.sendRecipientEmail),
+          };
+
+          if (dryRun) {
+            const preview = await this.b2bCredentialsService.dryRunCredential(
+              orgId,
+              workspaceId,
+              dto,
+              mode,
+            );
+            return formatToolSuccess(preview);
+          }
+
+          return this.runWithOptionalIdempotency(principal, toolName, args, async () => {
+            const issued = await this.b2bCredentialsService.issueCredentialV1(
+              orgId,
+              workspaceId,
+              dto,
+              mode,
+            );
+            return formatToolSuccess(issued);
+          });
+        }
+
+        case "update_credential": {
+          const credentialId = asString(args.credentialId);
+          if (!credentialId) {
+            return formatToolError("INVALID_ARGUMENTS", "credentialId is required.", 400);
+          }
+          const patch: PatchCredentialDto = {
+            ...(asString(args.recipientName)
+              ? { recipientName: asString(args.recipientName) }
+              : {}),
+            ...(asString(args.recipientEmail)
+              ? { recipientEmail: asString(args.recipientEmail) }
+              : {}),
+            ...(asString(args.achievementName)
+              ? { achievementName: asString(args.achievementName) }
+              : {}),
+            ...(asString(args.achievementDescription)
+              ? { achievementDescription: asString(args.achievementDescription) }
+              : {}),
+            ...(args.achievementCriteriaNarrative !== undefined
+              ? {
+                  achievementCriteriaNarrative: args.achievementCriteriaNarrative as string | null,
+                }
+              : {}),
+            ...(args.achievementImageUrl !== undefined
+              ? { achievementImageUrl: args.achievementImageUrl as string | null }
+              : {}),
+            ...(args.expiresAt !== undefined ? { expiresAt: args.expiresAt as string | null } : {}),
+            ...(args.customFields !== undefined
+              ? {
+                  customFields: args.customFields as Record<
+                    string,
+                    string | number | boolean
+                  > | null,
+                }
+              : {}),
+          };
+          const updated = await this.b2bCredentialsService.patchCredentialV1(
+            orgId,
+            workspaceId,
+            credentialId,
+            patch,
+            mode,
+          );
+          return formatToolSuccess(updated);
+        }
+
+        case "revoke_credential": {
+          const credentialId = asString(args.credentialId);
+          const reason = asString(args.reason);
+          if (!credentialId || !reason || reason.length > 500) {
+            return formatToolError(
+              "INVALID_ARGUMENTS",
+              "credentialId and reason (1–500 chars) are required.",
+              400,
+            );
+          }
+          return this.runWithOptionalIdempotency(principal, toolName, args, async () => {
+            const revoked = await this.b2bCredentialsService.revokeCredentialV1(
+              orgId,
+              workspaceId,
+              credentialId,
+              reason,
+              mode,
+            );
+            return formatToolSuccess(revoked);
+          });
+        }
+
+        case "issue_credentials_batch": {
+          const items = Array.isArray(args.items) ? (args.items as BatchCredentialItemDto[]) : [];
+          if (items.length < 1) {
+            return formatToolError(
+              "INVALID_ARGUMENTS",
+              "items must contain at least 1 entry.",
+              400,
+            );
+          }
+          if (items.length > MAX_MCP_DIRECT_BATCH_ITEMS) {
+            return formatToolError(
+              "BATCH_SIZE_EXCEEDED",
+              `Direct MCP issue_credentials_batch is capped at ${MAX_MCP_DIRECT_BATCH_ITEMS} items. Use preflight_roster_csv followed by dispatch_roster_preflight for rosters up to 5,000 rows.`,
+              400,
+              { maxItems: MAX_MCP_DIRECT_BATCH_ITEMS, receivedItems: items.length },
+            );
+          }
+          return this.runWithOptionalIdempotency(principal, toolName, args, async () => {
+            const enqueued = await this.b2bCredentialsService.issueBatchV1(
+              orgId,
+              workspaceId,
+              principal.userId,
+              {
+                templateId: asString(args.templateId),
+                isTest: mode === "TEST",
+                sendRecipientEmail: asBoolean(args.sendRecipientEmail),
+                items,
+              },
+              mode,
+            );
+            return formatToolSuccess(enqueued);
+          });
+        }
+
+        case "get_batch_status": {
+          const batchId = asString(args.batchId);
+          if (!batchId) {
+            return formatToolError("INVALID_ARGUMENTS", "batchId is required.", 400);
+          }
+          const batch = await this.b2bCredentialsService.getBatch(
+            orgId,
+            workspaceId,
+            batchId,
+            mode,
+          );
+          return formatToolSuccess(batch);
+        }
+
+        case "preflight_roster_csv": {
+          const csvText = typeof args.csvText === "string" ? args.csvText : "";
+          if (!csvText.trim()) {
+            return formatToolError("INVALID_ARGUMENTS", "csvText is required.", 400);
+          }
+          const preflight = await this.rosterPreflightService.createPreflight({
+            organizationId: orgId,
+            workspaceId,
+            createdByUserId: principal.userId,
+            dto: {
+              csvText,
+              fileName: asString(args.fileName) ?? "roster.csv",
+              templateId: asString(args.templateId),
+              isTest: mode === "TEST",
+            },
+            apiKeyMode: mode,
+          });
+          return formatToolSuccess(preflight);
+        }
+
+        case "dispatch_roster_preflight": {
+          const preflightId = asString(args.preflightId);
+          if (!preflightId) {
+            return formatToolError("INVALID_ARGUMENTS", "preflightId is required.", 400);
+          }
+          return this.runWithOptionalIdempotency(principal, toolName, args, async () => {
+            const dispatched = await this.rosterPreflightService.dispatchPreflight({
+              organizationId: orgId,
+              workspaceId,
+              createdByUserId: principal.userId,
+              preflightId,
+              dto: {
+                skipInvalidRows: asBoolean(args.skipInvalidRows),
+                deduplicateEmails: asBoolean(args.deduplicateEmails),
+                sendRecipientEmail: asBoolean(args.sendRecipientEmail),
+              },
+              apiKeyMode: mode,
+            });
+            return formatToolSuccess(dispatched);
+          });
+        }
+
+        case "verify_credential": {
+          let payloadToVerify: Record<string, unknown> | null = null;
+          if (args.credentialJson && typeof args.credentialJson === "object") {
+            payloadToVerify = args.credentialJson as Record<string, unknown>;
+          } else {
+            const credentialId = asString(args.credentialId);
+            if (!credentialId) {
+              return formatToolError(
+                "INVALID_ARGUMENTS",
+                "Provide either credentialJson or credentialId.",
+                400,
+              );
+            }
+            const cred = await this.b2bCredentialsService.getCredentialV1(
+              orgId,
+              workspaceId,
+              credentialId,
+              mode,
+            );
+            payloadToVerify = cred.signedPayloadJson;
+          }
+          const verified = await this.verifierService.verifyJsonCredential(payloadToVerify);
+          return formatToolSuccess(verified);
+        }
+
+        case "get_analytics_overview": {
+          const overview = await this.analyticsService.getWorkspaceOverview(orgId, workspaceId, {
+            from: asString(args.from),
+            to: asString(args.to),
+            templateId: asString(args.templateId),
+          });
+          return formatToolSuccess(overview);
+        }
+
+        case "list_webhook_deliveries": {
+          const page = asNumber(args.page);
+          const limit = asNumber(args.limit);
+          const deliveries = await this.webhooksService.listWorkspaceDeliveries(
+            orgId,
+            workspaceId,
+            {
+              page: page !== undefined ? Math.max(1, Math.floor(page)) : 1,
+              limit: limit !== undefined ? Math.min(100, Math.max(1, Math.floor(limit))) : 20,
+              endpointId: asString(args.endpointId),
+              status: asString(args.status) as WebhookDeliveryStatusValue | undefined,
+              eventType: asString(args.eventType) as WebhookEventType | undefined,
+              isTest: mode === "TEST",
+            },
+          );
+          return formatToolSuccess(deliveries);
+        }
+
+        case "replay_webhook_delivery": {
+          const deliveryId = asString(args.deliveryId);
+          if (!deliveryId) {
+            return formatToolError("INVALID_ARGUMENTS", "deliveryId is required.", 400);
+          }
+          const replayed = await this.webhooksService.replayDelivery(
+            orgId,
+            workspaceId,
+            deliveryId,
+            mode === "TEST",
+          );
+          return formatToolSuccess(replayed);
+        }
+
+        default:
+          return formatToolError("UNKNOWN_TOOL", `Unknown MCP tool "${toolName}".`, 404);
+      }
+    } catch (err) {
+      const status = this.extractHttpStatus(err);
+      const message = err instanceof Error ? err.message : String(err);
+      const code =
+        status === 402
+          ? "PLAN_LIMIT_EXCEEDED"
+          : status === 403
+            ? "FORBIDDEN"
+            : status === 404
+              ? "NOT_FOUND"
+              : status === 409
+                ? "CONFLICT"
+                : status === 400
+                  ? "BAD_REQUEST"
+                  : "TOOL_EXECUTION_ERROR";
+      return formatToolError(code, message, status);
+    }
+  }
+
+  private async readResource(principal: AuthenticatedMcpPrincipal, uri: string): Promise<unknown> {
+    const orgId = principal.orgContext.organization.id;
+    const workspaceId = principal.workspaceContext.workspace.id;
+
+    if (uri === "credify://workspace/info") {
+      const activeDidUri = await this.didService.resolveActiveIssuerDid(orgId);
+      return {
+        organization: {
+          id: principal.orgContext.organization.id,
+          name: principal.orgContext.organization.name,
+          slug: principal.orgContext.organization.slug,
+        },
+        workspace: {
+          id: principal.workspaceContext.workspace.id,
+          name: principal.workspaceContext.workspace.name,
+          slug: principal.workspaceContext.workspace.slug,
+        },
+        mode: principal.mode,
+        grantedScopes: principal.scopes,
+        activeDidUri,
+      };
+    }
+
+    if (uri === "credify://templates") {
+      if (!this.hasAnyRequiredScope(principal, ["templates:read"])) {
+        throw Object.assign(new Error("Missing required scope: templates:read."), {
+          status: 403,
+        });
+      }
+      return this.templatesService.listTemplates(orgId, workspaceId);
+    }
+
+    const templateMatch = uri.match(/^credify:\/\/templates\/([0-9a-f-]{36})$/i);
+    if (templateMatch) {
+      if (!this.hasAnyRequiredScope(principal, ["templates:read"])) {
+        throw Object.assign(new Error("Missing required scope: templates:read."), {
+          status: 403,
+        });
+      }
+      return this.templatesService.getTemplate(orgId, workspaceId, templateMatch[1]);
+    }
+
+    const credentialMatch = uri.match(/^credify:\/\/credentials\/([0-9a-f-]{36})$/i);
+    if (credentialMatch) {
+      if (!this.hasAnyRequiredScope(principal, ["credentials:read"])) {
+        throw Object.assign(new Error("Missing required scope: credentials:read."), {
+          status: 403,
+        });
+      }
+      return this.b2bCredentialsService.getCredentialV1(
+        orgId,
+        workspaceId,
+        credentialMatch[1],
+        principal.mode,
+      );
+    }
+
+    throw Object.assign(new Error(`Resource URI "${uri}" not found.`), { status: 404 });
+  }
+
+  private getPrompt(
+    name: string,
+    args: Record<string, unknown>,
+  ): {
+    description: string;
+    messages: Array<{ role: "user"; content: { type: "text"; text: string } }>;
+  } | null {
+    if (name === "issue-cohort-safely") {
+      const cohort = asString(args.cohortName) ?? "the cohort";
+      return {
+        description: "Safe cohort issuance checklist via Credify MCP.",
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: `Safely issue credentials for ${cohort}: 1) Call get_workspace_context to confirm whether you are in TEST or LIVE mode. 2) Call list_templates to inspect available template merge tags. 3) Run preflight_roster_csv (or issue_credential with dryRun=true) to check validation and overflow warnings before dispatching with an idempotencyKey.`,
+            },
+          },
+        ],
+      };
+    }
+
+    if (name === "audit-credential-verification") {
+      const credentialId = asString(args.credentialId) ?? "<credentialId>";
+      return {
+        description: "Cryptographic verification and revocation audit.",
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: `Audit credential ${credentialId}: 1) Call get_credential to inspect status, revision, issuer DID, and portalUrl. 2) Call verify_credential to verify the Ed25519 Data Integrity signature and W3C Bitstring Status List revocation check. 3) Summarize every verification check clearly.`,
+            },
+          },
+        ],
+      };
+    }
+
+    return null;
+  }
+
+  private extractHttpStatus(err: unknown): number | undefined {
+    if (err && typeof err === "object") {
+      if ("getStatus" in err && typeof (err as { getStatus: unknown }).getStatus === "function") {
+        return (err as { getStatus: () => number }).getStatus();
+      }
+      if ("status" in err && typeof (err as { status: unknown }).status === "number") {
+        return (err as { status: number }).status;
+      }
+    }
+    return undefined;
+  }
+}

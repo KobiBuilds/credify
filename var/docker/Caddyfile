@@ -1,5 +1,8 @@
 {
   email {$ACME_EMAIL:ops@example.com}
+  on_demand_tls {
+    ask http://backend:4000/api/domains/caddy/ask?secret={$CADDY_ASK_SECRET:}
+  }
 }
 
 {$API_DOMAIN_NAME:api.localhost} {
@@ -10,7 +13,14 @@
     Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
     -Server
   }
-  reverse_proxy backend:4000
+  handle /api/mcp* {
+    reverse_proxy backend:4000 {
+      flush_interval -1
+    }
+  }
+  handle {
+    reverse_proxy backend:4000
+  }
 }
 
 {$DOMAIN_NAME:localhost} {
@@ -21,7 +31,46 @@
     Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
     -Server
   }
+  handle /api/mcp* {
+    reverse_proxy backend:4000 {
+      flush_interval -1
+    }
+  }
   handle /api/* {
+    reverse_proxy backend:4000
+  }
+  handle /orgs/* {
+    reverse_proxy backend:4000
+  }
+  handle /.well-known/* {
+    reverse_proxy backend:4000
+  }
+  handle {
+    reverse_proxy frontend:3000
+  }
+}
+
+# Catch-all HTTPS listener for verified white-label customer CNAME domains (F009 + F018 §4.3)
+:443 {
+  tls {
+    on_demand
+  }
+  encode gzip zstd
+  header {
+    X-Content-Type-Options "nosniff"
+    Referrer-Policy "strict-origin-when-cross-origin"
+    Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+    -Server
+  }
+  handle /api/mcp* {
+    reverse_proxy backend:4000 {
+      flush_interval -1
+    }
+  }
+  handle /api/* {
+    reverse_proxy backend:4000
+  }
+  handle /orgs/* {
     reverse_proxy backend:4000
   }
   handle /.well-known/* {

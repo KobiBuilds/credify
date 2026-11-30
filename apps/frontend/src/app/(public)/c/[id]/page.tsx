@@ -10,6 +10,7 @@ export const dynamic = "force-dynamic";
 
 interface CredentialPortalPageProps {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ embed?: string }>;
 }
 
 export async function generateMetadata({ params }: CredentialPortalPageProps): Promise<Metadata> {
@@ -64,8 +65,13 @@ export async function generateMetadata({ params }: CredentialPortalPageProps): P
   };
 }
 
-export default async function CredentialPortalPage({ params }: CredentialPortalPageProps) {
+export default async function CredentialPortalPage({
+  params,
+  searchParams,
+}: CredentialPortalPageProps) {
   const { id } = await params;
+  const resolvedSearch = searchParams ? await searchParams : {};
+  const isEmbed = resolvedSearch.embed === "1";
   const hdrs = await headers();
   const requestHost = hdrs.get("x-forwarded-host") || hdrs.get("host");
   const result = await fetchPortalCredential(id, requestHost);
@@ -99,10 +105,10 @@ export default async function CredentialPortalPage({ params }: CredentialPortalP
     } as CSSProperties;
     return (
       <div style={brandStyle}>
-        <RecipientPortalClient portal={result.data} />
+        <RecipientPortalClient portal={result.data} embed={isEmbed} />
       </div>
     );
   }
 
-  return <RecipientPortalClient portal={result.data} />;
+  return <RecipientPortalClient portal={result.data} embed={isEmbed} />;
 }

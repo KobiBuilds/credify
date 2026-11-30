@@ -32,6 +32,13 @@ const SENSITIVE_PRISMA_MODELS = new Set([
   "learnerProfile",
   "learnerMagicLinkToken",
   "learnerCredentialVisibility",
+  "mcpOAuthClient",
+  "mcpOAuthAuthorizationCode",
+  "mcpOAuthToken",
+  "lmsRegistration",
+  "lmsCourseRule",
+  "lmsIssuanceEvent",
+  "appleWalletDeviceRegistration",
 ]);
 
 const RETURNING_PRISMA_METHODS = new Set([
