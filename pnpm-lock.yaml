@@ -577,8 +577,8 @@ importers:
         specifier: ^0.63.2
         version: 0.63.2
       stripe:
-        specifier: ^20.0.0
-        version: 20.4.1(@types/node@24.19.2)
+        specifier: ^23.2.0
+        version: 23.2.0(@types/node@24.19.2)
     devDependencies:
       '@types/node':
         specifier: ^24.0.0
@@ -5204,11 +5204,11 @@ packages:
     resolution: {integrity: sha512-Y38VPSHcqkFrCpFnQ9vuSXmquuv5oXOKpGeT6aGrr3o3Gc9AlVa6JBfUSOCnbxGGZF+/0ooI7KrPuUSztUdU5A==}
     engines: {node: '>=8'}
 
-  stripe@20.4.1:
-    resolution: {integrity: sha512-axCguHItc8Sxt0HC6aSkdVRPffjYPV7EQqZRb2GkIa8FzWDycE7nHJM19C6xAIynH1Qp1/BHiopSi96jGBxT0w==}
-    engines: {node: '>=16'}
+  stripe@23.2.0:
+    resolution: {integrity: sha512-0W0J4yA9qFO2rnF61v8Y62OiO2SmAR+Cv04VJaFUMpCxiq8lG5bxEYbeSMSpMDR9ofFZGd+Z/iUIgSFbOolmUw==}
+    engines: {node: '>=20'}
     peerDependencies:
-      '@types/node': '>=16'
+      '@types/node': '>=20'
     peerDependenciesMeta:
       '@types/node':
         optional: true
@@ -10397,7 +10397,7 @@ snapshots:
     dependencies:
       ansi-regex: 5.0.1
 
-  stripe@20.4.1(@types/node@24.19.2):
+  stripe@23.2.0(@types/node@24.19.2):
     optionalDependencies:
       '@types/node': 24.19.2
 
