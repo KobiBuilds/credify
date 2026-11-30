@@ -34,7 +34,7 @@
     "@credify/react-certificate": "workspace:*",
     "@credify/react-verify": "workspace:*",
     "@credify/sdk": "workspace:*",
-    "@nestjs/testing": "^12.5.1",
+    "@nestjs/testing": "^12.6.3",
     "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.6",
     "@types/multer": "^2.3.0",
