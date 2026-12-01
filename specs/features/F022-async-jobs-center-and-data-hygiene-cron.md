@@ -4,7 +4,7 @@ title: Unified User Async Jobs Center (/jobs, Workspace AsyncJob Ledger, SSE/SWR
 milestone: M4
 wedge: W2 / W3
 license_zone: AGPL-3.0 + MIT
-status: in-progress
+status: verified
 depends_on: [F004, F010, F016, F021]
 ---
 
