@@ -1,4 +1,4 @@
-# Credify Feature Roadmap (`F001` – `F018`)
+# Credify Feature Roadmap (`F001` – `F024`)
 
 > Status lifecycle: `planned` → `draft` → `approved` → `in-progress` → `verified`
 
@@ -39,3 +39,14 @@
 | [F016](./features/F016-lti-13-lms-connector.md) | Native LTI 1.3 LMS Connector (Canvas, Moodle, Open edX Auto-Issuance) | W1 | `AGPL-3.0` | `F008`, `F011` | `verified` |
 | [F017](./features/F017-apple-and-google-wallet-passes.md) | Digital Wallet Passes (Apple `.pkpass` & Google Wallet JWT — Cloud Convenience Moat) | W1 / Cloud | `AGPL-3.0` | `F007`, `F011`, `F012` | `verified` |
 | [F018](./features/F018-allinone-container-and-cloud-metering.md) | All-in-One Multi-Arch Self-Host Container (Coolify/Railway/Portainer) & Cloud Metering (Active Hosted Credentials + Annual Issuance) | Cloud / OSS | `AGPL-3.0` | `F003`, `F009`, `F011`, `F013` | `verified` |
+
+## Milestone 4 — Production Hardening, GCP Cloud Readiness, Async Jobs, Governance & 4-Pillar QA
+
+| Spec | Title | Wedge | License Zone | Depends On | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [F019](./features/F019-production-runtime-hardening-probes-and-flags.md) | Production Runtime Hardening (Multi-Stage Non-Root Dockerfiles, `/health/live` & `/health/ready`, Graceful `SIGTERM`, Security Headers, Public Rate Limits & Runtime Feature Flags) | Core / Cloud | `AGPL-3.0` | `F018` | `approved` |
+| [F020](./features/F020-gcp-native-kms-and-gcs-storage-providers.md) | GCP-Native Pluggable Infrastructure (`GcpKmsProvider` Cloud KMS Envelope Encryption & `GcsStorageProvider` Keyless GCS Storage) | Cloud / OSS | `AGPL-3.0` | `F003`, `F019` | `approved` |
+| [F021](./features/F021-otel-structured-logging-metrics-and-sentry.md) | Observability Spine: OpenTelemetry Tracing & Temporal Interceptors, Structured JSON Logging, Internal Prometheus `/metrics` & Optional Sentry SDK | Core / Cloud | `AGPL-3.0` | `F019` | `approved` |
+| [F022](./features/F022-async-jobs-center-and-data-hygiene-cron.md) | Unified User Async Jobs Center (`/jobs`, Workspace `AsyncJob` Ledger, SSE/SWR Live Progress, Retry/Cancel/Replay, `/v1/jobs` + MCP) & Scheduled Data-Hygiene Cleanup Cron | W2 / W3 | `AGPL-3.0` + `MIT` | `F004`, `F010`, `F016`, `F021` | `approved` |
+| [F023](./features/F023-audit-log-and-gdpr-dsar.md) | Enterprise Governance: Immutable Tenant `AuditLog` (`/audit-logs` + `/v1/audit-logs`) & GDPR DSAR Export / OBv3-Safe Erasure Workflows | W2 / Cloud | `AGPL-3.0` + `MIT` | `F002`, `F006`, `F022` | `approved` |
+| [F024](./features/F024-4-pillar-qa-and-devsecops-platform.md) | 4-Pillar QA & DevSecOps Platform (`test:e2e:live`, `qa:seed`, Agentic QA Runner, Human UAT Playbook, `k6` Load/Soak, Visual/Golden Diffs, Trivy/Semgrep/Cosign/SonarCloud/ZAP) | Core / Cloud | `AGPL-3.0` + `MIT` | `F019`, `F020`, `F021`, `F022`, `F023` | `approved` |
