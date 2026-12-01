@@ -17,8 +17,8 @@ const KNOWN_PLACEHOLDER_SECRETS = new Set([
   "localdevsecretkeychangeinprod123!",
 ]);
 
-const VALID_STORAGE_PROVIDERS = new Set(["local", "s3"]);
-const VALID_ENCRYPTION_PROVIDERS = new Set(["local", "aws-kms"]);
+const VALID_STORAGE_PROVIDERS = new Set(["local", "s3", "gcs"]);
+const VALID_ENCRYPTION_PROVIDERS = new Set(["local", "aws-kms", "gcp-kms"]);
 const VALID_EMAIL_PROVIDERS = new Set(["console", "nodemailer", "resend", "ses"]);
 const VALID_DOMAIN_PROVIDERS = new Set(["caddy", "cloudflare"]);
 const VALID_GENERIC_OIDC_DEFAULT_ROLES = new Set(["MEMBER", "VIEWER"]);
@@ -26,6 +26,9 @@ const VALID_BOOLEAN_STRINGS = new Set(["true", "false"]);
 const HEX_64_REGEX = /^[0-9a-fA-F]{64}$/;
 const ALL_ZEROS_64_REGEX = /^0{64}$/;
 const ENCRYPTION_KEY_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
+const GCP_KMS_KEY_NAME_REGEX =
+  /^projects\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/locations\/[a-z0-9-]+\/keyRings\/[a-zA-Z0-9_-]{1,63}\/cryptoKeys\/[a-zA-Z0-9_-]{1,63}$/;
+const GCS_BUCKET_NAME_REGEX = /^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/;
 const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const TEMPORAL_NAMESPACE_REGEX = /^[a-zA-Z0-9._-]{1,128}$/;
 
@@ -264,6 +267,36 @@ export class ConfigurationChecker {
 
   private checkStorageProvider(): void {
     const storage = this.get("STORAGE_PROVIDER") ?? "local";
+    if (storage === "gcs") {
+      const bucket = this.get("GCS_BUCKET");
+      if (!bucket) {
+        this.addIssue("GCS_BUCKET", "error", "GCS_BUCKET is required when STORAGE_PROVIDER=gcs.");
+      } else if (
+        !GCS_BUCKET_NAME_REGEX.test(bucket) ||
+        bucket.includes("..") ||
+        bucket.startsWith("goog")
+      ) {
+        this.addIssue(
+          "GCS_BUCKET",
+          "error",
+          'GCS_BUCKET must be 3-63 lowercase letters, digits, dots, hyphens, or underscores without ".." or a "goog" prefix.',
+        );
+      }
+
+      this.checkUrl("GCS_PUBLIC_URL", false);
+      this.checkUrl("GCS_API_ENDPOINT", false);
+
+      const signingSa = this.get("GCS_SIGNING_SERVICE_ACCOUNT_EMAIL");
+      if (signingSa && !SIMPLE_EMAIL_REGEX.test(signingSa)) {
+        this.addIssue(
+          "GCS_SIGNING_SERVICE_ACCOUNT_EMAIL",
+          "error",
+          "GCS_SIGNING_SERVICE_ACCOUNT_EMAIL must be a valid email address.",
+        );
+      }
+      return;
+    }
+
     if (storage !== "s3") {
       return;
     }
@@ -416,6 +449,30 @@ export class ConfigurationChecker {
           "AWS_REGION",
           "error",
           "AWS_REGION is required when ENCRYPTION_PROVIDER=aws-kms.",
+        );
+      }
+    } else if (encryption === "gcp-kms") {
+      const kmsKeyName = this.get("GCP_KMS_KEY_NAME");
+      if (!kmsKeyName) {
+        this.addIssue(
+          "GCP_KMS_KEY_NAME",
+          "error",
+          "GCP_KMS_KEY_NAME is required when ENCRYPTION_PROVIDER=gcp-kms.",
+        );
+      } else if (!GCP_KMS_KEY_NAME_REGEX.test(kmsKeyName)) {
+        this.addIssue(
+          "GCP_KMS_KEY_NAME",
+          "error",
+          "GCP_KMS_KEY_NAME must match projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>.",
+        );
+      }
+
+      const keyAlias = this.get("GCP_KMS_KEY_ALIAS");
+      if (keyAlias && !ENCRYPTION_KEY_ID_REGEX.test(keyAlias)) {
+        this.addIssue(
+          "GCP_KMS_KEY_ALIAS",
+          "error",
+          "GCP_KMS_KEY_ALIAS must match /^[a-zA-Z0-9_-]{1,64}$/.",
         );
       }
     }

@@ -18,7 +18,9 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   const billingEnabled = process.env.BILLING_ENABLED === "true";
-  const storageProvider = process.env.STORAGE_PROVIDER === "s3" ? "s3" : "local";
+  const rawStorage = process.env.STORAGE_PROVIDER?.trim();
+  const storageProvider: "local" | "s3" | "gcs" =
+    rawStorage === "s3" ? "s3" : rawStorage === "gcs" ? "gcs" : "local";
 
   return (
     <html lang="en" suppressHydrationWarning>

@@ -1,4 +1,4 @@
-export type StorageProviderId = "local" | "s3";
+export type StorageProviderId = "local" | "s3" | "gcs";
 
 export interface StorageUploadInput {
   key: string;

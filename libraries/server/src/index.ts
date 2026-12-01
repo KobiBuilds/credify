@@ -736,3 +736,21 @@ export {
 export { HealthProbeService } from "./domains/health/health-probe.service.js";
 export { RuntimeFlagsService } from "./domains/runtime/runtime-flags.service.js";
 export type { RedisHealthCheckResult } from "./domains/auth/rate-limiter.service.js";
+
+// F020 — GCP-Native Cloud KMS & Keyless GCS Providers
+export { computeCrc32c } from "./providers/encryption/crc32c.util.js";
+export {
+  GCP_KMS_KEY_NAME_REGEX,
+  GcpKmsProvider,
+  type GcpKmsClientLike,
+  type GcpKmsCryptoKeyResponse,
+  type GcpKmsDecryptResponse,
+  type GcpKmsEncryptResponse,
+} from "./providers/encryption/gcp-kms.provider.js";
+export {
+  GCS_BUCKET_NAME_REGEX,
+  GcsStorageProvider,
+  isValidGcsBucketName,
+  type GcsBucketLike,
+  type GcsFileLike,
+} from "./providers/storage/gcs-storage.provider.js";

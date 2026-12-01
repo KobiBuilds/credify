@@ -29,10 +29,12 @@ import { GenericOidcProvider } from "./providers/auth/generic-oidc.provider.js";
 import { AuthProviderManager } from "./providers/auth/auth-provider.manager.js";
 import { LocalAesGcmProvider } from "./providers/encryption/local-aes-gcm.provider.js";
 import { AwsKmsProvider } from "./providers/encryption/aws-kms.provider.js";
+import { GcpKmsProvider } from "./providers/encryption/gcp-kms.provider.js";
 import { EncryptionProviderManager } from "./providers/encryption/encryption-provider.manager.js";
 import { EncryptionService } from "./providers/encryption/encryption.service.js";
 import { LocalStorageProvider } from "./providers/storage/local-storage.provider.js";
 import { S3StorageProvider } from "./providers/storage/s3-storage.provider.js";
+import { GcsStorageProvider } from "./providers/storage/gcs-storage.provider.js";
 import { StorageProviderManager } from "./providers/storage/storage-provider.manager.js";
 import { StorageService } from "./providers/storage/storage.service.js";
 import { AUTH_MAILER_PORT } from "./providers/mail/auth-mailer.port.js";
@@ -174,10 +176,12 @@ const PROVIDERS = [
   AuthProviderManager,
   LocalAesGcmProvider,
   AwsKmsProvider,
+  GcpKmsProvider,
   EncryptionProviderManager,
   EncryptionService,
   LocalStorageProvider,
   S3StorageProvider,
+  GcsStorageProvider,
   StorageProviderManager,
   StorageService,
   ConsoleEmailProvider,

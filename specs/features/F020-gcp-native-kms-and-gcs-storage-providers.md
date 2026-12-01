@@ -4,7 +4,7 @@ title: GCP-Native Pluggable Infrastructure (GcpKmsProvider Cloud KMS Envelope En
 milestone: M4
 wedge: Cloud / OSS
 license_zone: AGPL-3.0
-status: approved
+status: in-progress
 depends_on: [F003, F019]
 ---
 

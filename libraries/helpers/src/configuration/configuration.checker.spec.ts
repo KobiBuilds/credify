@@ -520,4 +520,41 @@ describe("ConfigurationChecker", () => {
     });
     expect(valid.check()).toEqual([]);
   });
+
+  it("validates F020 GCP Cloud KMS (gcp-kms) and GCS (gcs) configuration (AC-7)", () => {
+    const invalid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      ENCRYPTION_PROVIDER: "gcp-kms",
+      GCP_KMS_KEY_NAME: "bad-key-path",
+      GCP_KMS_KEY_ALIAS: "invalid alias!",
+      STORAGE_PROVIDER: "gcs",
+      GCS_BUCKET: "goog-reserved..bucket",
+      GCS_PUBLIC_URL: "https://cdn.example.com/",
+      GCS_API_ENDPOINT: "ftp://bad",
+      GCS_SIGNING_SERVICE_ACCOUNT_EMAIL: "not-an-email",
+    });
+    invalid.check();
+    expect(invalid.hasErrors()).toBe(true);
+    const keys = invalid.getIssues().map((i) => i.key);
+    expect(keys).toContain("GCP_KMS_KEY_NAME");
+    expect(keys).toContain("GCP_KMS_KEY_ALIAS");
+    expect(keys).toContain("GCS_BUCKET");
+    expect(keys).toContain("GCS_PUBLIC_URL");
+    expect(keys).toContain("GCS_API_ENDPOINT");
+    expect(keys).toContain("GCS_SIGNING_SERVICE_ACCOUNT_EMAIL");
+
+    const valid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      ENCRYPTION_PROVIDER: "gcp-kms",
+      GCP_KMS_KEY_NAME:
+        "projects/credify-dev-123/locations/europe-west1/keyRings/credify/cryptoKeys/envelope-key",
+      GCP_KMS_KEY_ALIAS: "gcp-main",
+      STORAGE_PROVIDER: "gcs",
+      GCS_BUCKET: "credify-dev-artifacts-eu",
+      GCS_PUBLIC_URL: "https://assets.example.com",
+      GCS_API_ENDPOINT: "http://127.0.0.1:4443",
+      GCS_SIGNING_SERVICE_ACCOUNT_EMAIL: "credify-runtime@credify-dev-123.iam.gserviceaccount.com",
+    });
+    expect(valid.check()).toEqual([]);
+  });
 });
