@@ -71,8 +71,8 @@ flowchart TD
 | Domain | Interface | Planned Adapters |
 | :--- | :--- | :--- |
 | **Credential Standards** | `CredentialStandardProvider` | `OpenBadgesV3Provider` (default), future `ClrV2Provider`, `W3cVcJwtProvider`, `EuEbsiProvider` |
-| **Encryption** | `EncryptionProvider` | `LocalAesGcmProvider`, `AwsKmsProvider` |
-| **Storage** | `StorageProvider` | `LocalStorageProvider` (canonicalized traversal-safe), `S3StorageProvider` (AWS / R2 / MinIO) |
+| **Encryption** | `EncryptionProvider` | `LocalAesGcmProvider`, `AwsKmsProvider`, `GcpKmsProvider` (`F020`) |
+| **Storage** | `StorageProvider` | `LocalStorageProvider` (canonicalized traversal-safe), `S3StorageProvider` (AWS / R2 / MinIO), `GcsStorageProvider` (`F020`) |
 | **Email** | `EmailProvider` | `ConsoleEmailProvider`, `NodemailerSmtpProvider`, `ResendEmailProvider`, `AwsSesV2DkimProvider` |
 | **Authentication** | `AuthProvider` | `LocalScryptProvider`, `GoogleOidcProvider`, `GitHubOAuthProvider`, `GenericOidcProvider` |
 | **Custom Domains** | `DomainProvider` | `CaddyOnDemandProvider` (self-host), `CloudflareSaasProvider` (Cloud) |
