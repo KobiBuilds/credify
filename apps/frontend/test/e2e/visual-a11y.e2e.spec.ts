@@ -15,8 +15,11 @@ async function assertRouteAccessibleAndFitsViewport(
   viewportName: string,
   themeName: "light" | "dark",
 ): Promise<void> {
-  await page.goto(path, { waitUntil: "networkidle" });
-  await expect(page.locator("main, h1, form").first()).toBeVisible({ timeout: 15_000 });
+  // Use "load" (not "networkidle") because /jobs keeps an active SSE stream open
+  await page.goto(path, { waitUntil: "load" });
+  await expect(page.locator("h1, main").first()).toBeVisible({ timeout: 15_000 });
+  // Allow client SWR initial hydration to settle without waiting on long-lived SSE connections
+  await page.waitForTimeout(350);
 
   // Verify zero horizontal overflow across the viewport
   const overflow = await page.evaluate(() => ({
@@ -65,7 +68,14 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
 
     page.on("console", (msg) => {
       if (msg.type() === "error") {
-        consoleErrors.push(msg.text());
+        const text = msg.text();
+        const url = msg.location().url ?? "";
+        const isExpectedUnauthProbe =
+          text.includes("401 (Unauthorized)") &&
+          (url.endsWith("/api/auth/me") || url.endsWith("/api/auth/refresh"));
+        if (!isExpectedUnauthProbe) {
+          consoleErrors.push(`${text}${url ? ` (${url})` : ""}`);
+        }
       }
     });
     page.on("pageerror", (err) => {
@@ -97,17 +107,11 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
     const meRes = await page.request.get(`${API_BASE}/auth/me`);
     expect(meRes.status()).toBe(200);
     const meBody = (await meRes.json()) as {
-      organizations: Array<{ id: string }>;
+      organizations: Array<{ id: string; workspaces: Array<{ id: string }> }>;
     };
     const orgId = meBody.organizations[0]?.id;
+    const workspaceId = meBody.organizations[0]?.workspaces[0]?.id;
     expect(orgId).toBeTruthy();
-
-    const wsRes = await page.request.get(`${API_BASE}/orgs/current/workspaces`, {
-      headers: { "x-credify-org": orgId! },
-    });
-    expect(wsRes.status()).toBe(200);
-    const wsList = (await wsRes.json()) as Array<{ id: string }>;
-    const workspaceId = wsList[0]?.id;
     expect(workspaceId).toBeTruthy();
 
     const issueRes = await page.request.post(`${API_BASE}/credentials`, {
@@ -120,7 +124,6 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
         recipientEmail: "learner-a11y@acme.edu",
         achievementName: "WCAG 2.1 AA Excellence",
         achievementDescription: "Verified digital credential rendered for accessibility audit.",
-        sendRecipientEmail: false,
       },
     });
     expect(issueRes.status()).toBe(201);
@@ -138,7 +141,7 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
 
     // 4. Toggle Dark theme via the real UI control and re-scan key authenticated & public routes
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/", { waitUntil: "networkidle" });
+    await page.goto("/", { waitUntil: "load" });
     await page.getByRole("button", { name: "Use Dark theme" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
@@ -146,7 +149,7 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
       await assertRouteAccessibleAndFitsViewport(page, route, "desktop", "dark");
     }
 
-    await page.goto("/", { waitUntil: "networkidle" });
+    await page.goto("/", { waitUntil: "load" });
     await page.getByRole("button", { name: "Use Light theme" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 

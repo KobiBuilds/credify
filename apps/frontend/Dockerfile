@@ -17,10 +17,12 @@ RUN pnpm install --frozen-lockfile --filter @credify/frontend...
 
 COPY libraries/helpers ./libraries/helpers
 COPY libraries/react-shared ./libraries/react-shared
+COPY sdks/sdk ./sdks/sdk
 COPY apps/frontend ./apps/frontend
 
 RUN pnpm --filter @credify/helpers run build \
  && pnpm --filter @credify/react-shared run build \
+ && pnpm --filter @credify/sdk run build \
  && pnpm --filter @credify/frontend run build
 
 RUN mkdir -p /app/apps/frontend/.next/standalone/apps/frontend/.next \

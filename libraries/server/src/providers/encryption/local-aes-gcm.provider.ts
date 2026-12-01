@@ -111,7 +111,9 @@ export class LocalAesGcmProvider implements EncryptionProvider {
     const authTag = payload.subarray(tagStart, cipherStart);
     const encrypted = payload.subarray(cipherStart);
 
-    const decipher = createDecipheriv("aes-256-gcm", key, iv);
+    const decipher = createDecipheriv("aes-256-gcm", key, iv, {
+      authTagLength: AES_GCM_AUTH_TAG_BYTES,
+    });
     decipher.setAAD(buildEnvelopeAad(keyId, aad));
     decipher.setAuthTag(authTag);
 

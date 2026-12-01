@@ -133,7 +133,9 @@ describe("EncryptionService", () => {
           const iv = blob.subarray(0, 12);
           const tag = blob.subarray(12, 28);
           const wrapped = blob.subarray(28);
-          const decipher = createDecipheriv("aes-256-gcm", masterWrappingKey, iv);
+          const decipher = createDecipheriv("aes-256-gcm", masterWrappingKey, iv, {
+            authTagLength: 16,
+          });
           decipher.setAAD(Buffer.from(JSON.stringify(command.input.EncryptionContext ?? {})));
           decipher.setAuthTag(tag);
           const unwrapped = Buffer.concat([decipher.update(wrapped), decipher.final()]);

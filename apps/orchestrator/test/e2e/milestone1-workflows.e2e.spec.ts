@@ -180,7 +180,7 @@ describe("F008 Temporal Issuance, Re-Render, Batch & Signed Webhook Workflows Li
         ],
       });
 
-      const batchHandle = client.workflow.getHandle(`issue-batch-v3:${batchResp.batchId}`);
+      const batchHandle = client.workflow.getHandle(`issue-batch-v4:${batchResp.batchId}`);
       const batchOutcome = (await batchHandle.result()) as {
         status: string;
         processedCount: number;
@@ -197,7 +197,7 @@ describe("F008 Temporal Issuance, Re-Render, Batch & Signed Webhook Workflows Li
       expect(batchRow?.processedCount).toBe(2);
       expect(await waitForEvent("batch.completed")).toBeDefined();
 
-      // 3. F010: Enqueue V2 batch via enqueuePreparedBatchV2 -> issueBatchWorkflowV2 completes with recordBatchProgressV1
+      // 3. F010/F022: Enqueue prepared batch via enqueuePreparedBatchV2 -> issueBatchWorkflowV4 completes with recordBatchProgressV1
       const v2Batch = await b2bService.enqueuePreparedBatchV2({
         organizationId: orgId,
         workspaceId,
@@ -235,7 +235,7 @@ describe("F008 Temporal Issuance, Re-Render, Batch & Signed Webhook Workflows Li
       expect(v2Batch.status).toBe("QUEUED");
       expect(v2Batch.totalCount).toBe(3);
 
-      const v2Handle = client.workflow.getHandle(`issue-batch-v2:${v2Batch.batchId}`);
+      const v2Handle = client.workflow.getHandle(`issue-batch-v4:${v2Batch.batchId}`);
       const v2Outcome = (await v2Handle.result()) as {
         status: string;
         processedCount: number;

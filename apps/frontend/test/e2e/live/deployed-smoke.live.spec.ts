@@ -84,7 +84,16 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
 
     page.on("console", (msg) => {
       if (msg.type() === "error") {
-        consoleErrors.push(msg.text());
+        const text = msg.text();
+        const url = msg.location().url ?? "";
+        const isExpectedUnauthProbe =
+          text.includes("401 (Unauthorized)") &&
+          (url.endsWith("/api/auth/me") ||
+            url.endsWith("/api/auth/refresh") ||
+            url.endsWith("/api/learner/backpack"));
+        if (!isExpectedUnauthProbe) {
+          consoleErrors.push(`${text}${url ? ` (${url})` : ""}`);
+        }
       }
     });
     page.on("pageerror", (err) => {
@@ -218,9 +227,12 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
       data: { format: "svg", sampleData: { recipientName: "Live QA Preview" } },
     });
     expect(previewRes.status()).toBe(200);
-    const previewBody = (await previewRes.json()) as { contentType: string; dataUrl: string };
+    const previewBody = (await previewRes.json()) as {
+      contentType: string;
+      dataUrlOrSvg: string;
+    };
     expect(previewBody.contentType).toContain("svg");
-    expect(previewBody.dataUrl.length).toBeGreaterThan(50);
+    expect(previewBody.dataUrlOrSvg.length).toBeGreaterThan(50);
 
     // Journey 5: Active Non-Test Credential Issuance -> Public /c/[id] SSR + OG + Google Wallet check BEFORE revocation
     const activeRecipientEmail = `qa-recipient-${suffix}@credify.test`;
@@ -231,8 +243,6 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
         recipientEmail: activeRecipientEmail,
         achievementName: "Live QA Verification Honors",
         achievementDescription: "Issued during deployed smoke verification.",
-        templateId: tpl.id,
-        sendRecipientEmail: false,
       },
     });
     expect(issueRes.status()).toBe(201);
@@ -250,12 +260,12 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
 
     // Google Wallet check on active non-test credential prior to revocation (graceful 404 skip if unconfigured)
     const googleWalletRes = await request.get(
-      `${target.apiBaseUrl}/public/portal/credentials/${activeCred.id}/wallet/google`,
+      `${target.apiBaseUrl}/public/credentials/${activeCred.id}/wallet/google`,
+      { maxRedirects: 0 },
     );
-    expect([200, 404]).toContain(googleWalletRes.status());
-    if (googleWalletRes.status() === 200) {
-      const gwBody = (await googleWalletRes.json()) as { saveUrl?: string };
-      expect(gwBody.saveUrl).toContain("https://pay.google.com/gp/v/save/");
+    expect([302, 404]).toContain(googleWalletRes.status());
+    if (googleWalletRes.status() === 302) {
+      expect(googleWalletRes.headers()["location"]).toContain("https://pay.google.com/gp/v/save/");
     }
 
     // Journey 6: Live PATCH Revision Bump -> Bitstring Status List Revocation -> Public POST /api/verify REVOKED

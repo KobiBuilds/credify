@@ -64,7 +64,7 @@ describe("GcpKmsProvider (F020 Cloud KMS Envelope Encryption)", () => {
         const iv = buf.subarray(0, 12);
         const tag = buf.subarray(12, 28);
         const ct = buf.subarray(28);
-        const decipher = createDecipheriv("aes-256-gcm", masterKey, iv);
+        const decipher = createDecipheriv("aes-256-gcm", masterKey, iv, { authTagLength: 16 });
         decipher.setAAD(Buffer.from(req.additionalAuthenticatedData));
         decipher.setAuthTag(tag);
         const rawPlaintext = new Uint8Array(Buffer.concat([decipher.update(ct), decipher.final()]));

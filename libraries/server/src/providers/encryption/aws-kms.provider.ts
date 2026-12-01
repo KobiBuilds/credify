@@ -130,7 +130,7 @@ export class AwsKmsProvider implements EncryptionProvider {
         throw new Error("AWS KMS decrypted data key has invalid length.");
       }
 
-      const decipher = createDecipheriv("aes-256-gcm", plaintextKey, iv);
+      const decipher = createDecipheriv("aes-256-gcm", plaintextKey, iv, { authTagLength: 16 });
       decipher.setAAD(buildEnvelopeAad(keyId, aad));
       decipher.setAuthTag(authTag);
 

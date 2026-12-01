@@ -222,7 +222,7 @@ export class GcpKmsProvider implements EncryptionProvider {
         throw new Error("Google Cloud KMS decrypted data key has invalid length.");
       }
 
-      const decipher = createDecipheriv("aes-256-gcm", dek, iv);
+      const decipher = createDecipheriv("aes-256-gcm", dek, iv, { authTagLength: 16 });
       decipher.setAAD(additionalAuthenticatedData);
       decipher.setAuthTag(authTag);
 

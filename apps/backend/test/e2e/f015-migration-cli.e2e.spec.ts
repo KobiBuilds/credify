@@ -213,7 +213,7 @@ describe("F015 Live E2E: Migration CLI, Historical/Pre-Revoked Import, Cloud Quo
       return { workflowId: `mock-child-${input.credentialId}` };
     });
 
-    vi.spyOn(temporalClient, "startIssueBatchWorkflowV3").mockImplementation(async (input) => {
+    vi.spyOn(temporalClient, "startIssueBatchWorkflowV4").mockImplementation(async (input) => {
       void (async () => {
         const { totalCount } = await b2bService.markBatchProcessing(input.batchId);
         let processed = 0;

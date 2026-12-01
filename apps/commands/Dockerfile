@@ -4,7 +4,9 @@ FROM node:24-bookworm-slim AS builder
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 
-RUN npm install -g pnpm@12.22.0
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && npm install -g pnpm@12.22.0
 WORKDIR /app
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json turbo.json ./
@@ -27,6 +29,9 @@ FROM node:24-bookworm-slim AS runner
 
 ENV NODE_ENV=production
 WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
 
 # Preserve workspace node_modules (including Prisma CLI in libraries/server/node_modules/.bin/prisma)
 # plus compiled seed.js, prisma.config.ts, and SQL migrations for pre-deploy ops & DR drills (F019 §4.5)
