@@ -131,6 +131,17 @@ export {
   type AsyncJobTypeValue,
   type MaintenanceCleanupResultDto,
   type PaginatedAsyncJobsDto,
+  ALL_AUDIT_ACTOR_TYPES,
+  AUDIT_ACTIONS,
+  type AuditActionValue,
+  type AuditActorTypeValue,
+  type AuditLogDto,
+  type DsarErasureResultDto,
+  type DsarExportPayloadDto,
+  type DsarRequestDto,
+  type DsarRequestStatusValue,
+  type DsarRequestTypeValue,
+  type PaginatedAuditLogsDto,
 } from "@credify/helpers";
 
 export type SystemRoleKey = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";

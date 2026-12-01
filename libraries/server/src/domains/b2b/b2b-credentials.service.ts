@@ -8,6 +8,7 @@ import {
   Optional,
 } from "@nestjs/common";
 import {
+  AUDIT_ACTIONS,
   BRAND_HEX_COLOR_REGEX,
   type ApiKeyModeValue,
   type BatchStatusValue,
@@ -43,6 +44,7 @@ import {
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
 import { BillingService } from "../billing/billing.service.js";
 import { CredentialsService } from "../credentials/credentials.service.js";
+import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
 import { PortalUrlService } from "../portal/portal-url.service.js";
 import { generateCredentialClaimToken } from "../analytics/claim-token.util.js";
@@ -93,6 +95,8 @@ export class B2bCredentialsService {
     private readonly runtimeFlagsService?: RuntimeFlagsService,
     @Optional()
     private readonly asyncJobsService?: AsyncJobsService,
+    @Optional()
+    private readonly auditLogService?: AuditLogService,
   ) {}
 
   resolveIsTestFlag(requestedIsTest: boolean | undefined, apiKeyMode?: ApiKeyModeValue): boolean {
@@ -604,6 +608,19 @@ export class B2bCredentialsService {
       );
     }
 
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId,
+      action: AUDIT_ACTIONS.BATCH_DISPATCHED,
+      resourceType: "issuance_batch",
+      resourceId: batchId,
+      metadata: {
+        totalCount: normalizedItems.length,
+        isTest,
+        templateId: tpl?.id ?? null,
+      },
+    });
+
     return {
       batchId,
       status: "QUEUED",
@@ -747,6 +764,20 @@ export class B2bCredentialsService {
         `Batch V4 ${batchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId: input.organizationId,
+      workspaceId: input.workspaceId,
+      action: AUDIT_ACTIONS.BATCH_DISPATCHED,
+      resourceType: "issuance_batch",
+      resourceId: batchId,
+      metadata: {
+        totalCount: input.items.length,
+        isTest: input.isTest,
+        templateId: input.templateId,
+        sourceFileName: input.sourceFileName,
+      },
+    });
 
     return {
       batchId,

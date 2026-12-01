@@ -1343,5 +1343,14 @@ export class ConfigurationChecker {
         );
       }
     }
+
+    const auditIpSalt = this.get("AUDIT_IP_HASH_SALT");
+    if (auditIpSalt && auditIpSalt.length < 16) {
+      this.addIssue(
+        "AUDIT_IP_HASH_SALT",
+        "error",
+        "AUDIT_IP_HASH_SALT must be at least 16 characters when configured.",
+      );
+    }
   }
 }

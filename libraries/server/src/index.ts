@@ -815,3 +815,27 @@ export {
   type IssueBatchWorkflowV4Input,
   type MaintenanceCleanupWorkflowInput,
 } from "./temporal/temporal.contracts.js";
+
+// F023 — Enterprise Governance: Immutable AuditLog & GDPR DSAR Export / OBv3-Safe Erasure
+export {
+  AUDIT_LOG_SELECT,
+  AuditLogRepository,
+  type AuditLogRecord,
+} from "./database/repositories/audit-log.repository.js";
+export {
+  DSAR_REQUEST_SELECT,
+  DataSubjectRequestRepository,
+  type DataSubjectRequestRecord,
+} from "./database/repositories/data-subject-request.repository.js";
+export {
+  DsarEraseRequestDto,
+  DsarExportRequestDto,
+  ExportAuditLogsQueryDto,
+  ListAuditLogsQueryDto,
+} from "./dtos/governance/governance.dto.js";
+export {
+  AuditLogService,
+  computeKeyedIpHash,
+  type RecordAuditLogInput,
+} from "./domains/governance/audit-log.service.js";
+export { PrivacyDsarService, sha256Hex } from "./domains/governance/privacy-dsar.service.js";

@@ -39,6 +39,8 @@ export type AsyncJobEvent = Schemas["AsyncJobEventDto"];
 export type AsyncJob = Schemas["AsyncJobDto"];
 export type AsyncJobDetail = Schemas["AsyncJobDetailDto"];
 export type PaginatedAsyncJobs = Schemas["PaginatedAsyncJobsDto"];
+export type AuditLog = Schemas["AuditLogDto"];
+export type PaginatedAuditLogs = Schemas["PaginatedAuditLogsDto"];
 export type DeletedResponse = Schemas["DeletedResponseDto"];
 
 export interface VerificationResult {
@@ -88,6 +90,17 @@ export interface ListJobsParams {
   status?: AsyncJob["status"];
   isTest?: boolean | "true" | "false";
   search?: string;
+}
+
+export interface ListAuditLogsParams {
+  page?: number;
+  limit?: number;
+  action?: string;
+  actorType?: AuditLog["actorType"];
+  workspaceId?: string;
+  resourceType?: string;
+  from?: string;
+  to?: string;
 }
 
 export interface ListRosterRowsParams {
@@ -188,6 +201,10 @@ export class CredifyClient {
     retry: (id: string, options?: { idempotencyKey?: string }) => Promise<AsyncJob>;
     cancel: (id: string) => Promise<AsyncJob>;
     downloadErrorsCsv: (id: string) => Promise<string>;
+  };
+
+  public readonly auditLogs: {
+    list: (query?: ListAuditLogsParams) => Promise<PaginatedAuditLogs>;
   };
 
   public readonly templates: {
@@ -363,6 +380,14 @@ export class CredifyClient {
           method: "GET",
           path: `/jobs/${encodeURIComponent(id)}/errors.csv`,
           responseType: "text",
+        }),
+    };
+
+    this.auditLogs = {
+      list: (query) =>
+        this.request<PaginatedAuditLogs>({
+          method: "GET",
+          path: `/audit-logs${buildQueryString(query as Record<string, unknown> | undefined)}`,
         }),
     };
 

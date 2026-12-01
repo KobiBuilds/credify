@@ -15,6 +15,8 @@ export type Permission =
   | "org:domains:manage"
   | "org:email:read"
   | "org:email:manage"
+  | "org:audit:read"
+  | "org:privacy:manage"
   | "workspace:create"
   | "workspace:read"
   | "workspace:update"
@@ -70,6 +72,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "org:domains:manage",
       "org:email:read",
       "org:email:manage",
+      "org:audit:read",
+      "org:privacy:manage",
       "workspace:create",
       "workspace:read",
       "workspace:update",
@@ -111,6 +115,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "org:domains:manage",
       "org:email:read",
       "org:email:manage",
+      "org:audit:read",
+      "org:privacy:manage",
       "workspace:create",
       "workspace:read",
       "workspace:update",

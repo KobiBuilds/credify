@@ -122,8 +122,12 @@ import { LmsProviderManager } from "./providers/lms/lms-provider.manager.js";
 import { LmsConnectorService } from "./domains/lms/lms-connector.service.js";
 import { TemporalClientModule } from "./temporal/temporal-client.module.js";
 import { SystemMetaRepository } from "./database/repositories/system-meta.repository.js";
+import { AuditLogRepository } from "./database/repositories/audit-log.repository.js";
+import { DataSubjectRequestRepository } from "./database/repositories/data-subject-request.repository.js";
 import { HealthProbeService } from "./domains/health/health-probe.service.js";
 import { RuntimeFlagsService } from "./domains/runtime/runtime-flags.service.js";
+import { AuditLogService } from "./domains/governance/audit-log.service.js";
+import { PrivacyDsarService } from "./domains/governance/privacy-dsar.service.js";
 import { ASYNC_JOBS_SERVICE } from "./domains/jobs/async-jobs.tokens.js";
 
 const REPOSITORIES = [
@@ -159,6 +163,8 @@ const REPOSITORIES = [
   LmsRepository,
   AppleWalletRegistrationRepository,
   AsyncJobRepository,
+  AuditLogRepository,
+  DataSubjectRequestRepository,
 ];
 
 const PROVIDERS = [
@@ -283,6 +289,8 @@ const SERVICES = [
   McpOAuthService,
   McpServerService,
   LmsConnectorService,
+  AuditLogService,
+  PrivacyDsarService,
 ];
 
 @Global()

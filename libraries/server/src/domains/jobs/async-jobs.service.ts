@@ -10,18 +10,19 @@ import {
   Optional,
 } from "@nestjs/common";
 import { Redis } from "ioredis";
-import type {
-  ApiKeyModeValue,
-  AsyncJobDetailDto,
-  AsyncJobDto,
-  AsyncJobEventDto,
-  AsyncJobEventStatus,
-  AsyncJobEventStep,
-  AsyncJobStatusValue,
-  AsyncJobStreamEventDto,
-  AsyncJobTypeValue,
-  IssuanceBatchErrorItem,
-  PaginatedAsyncJobsDto,
+import {
+  AUDIT_ACTIONS,
+  type ApiKeyModeValue,
+  type AsyncJobDetailDto,
+  type AsyncJobDto,
+  type AsyncJobEventDto,
+  type AsyncJobEventStatus,
+  type AsyncJobEventStep,
+  type AsyncJobStatusValue,
+  type AsyncJobStreamEventDto,
+  type AsyncJobTypeValue,
+  type IssuanceBatchErrorItem,
+  type PaginatedAsyncJobsDto,
 } from "@credify/helpers";
 import type {
   AsyncJobStatus,
@@ -41,6 +42,7 @@ import { StorageService } from "../../providers/storage/storage.service.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
 import { WebhooksService } from "../b2b/webhooks.service.js";
 import type { StoredBatchItemV2 } from "../b2b/b2b-credentials.service.js";
+import { AuditLogService } from "../governance/audit-log.service.js";
 import { serializeCsvRows } from "../rosters/csv-escape.util.js";
 
 const MAX_ERROR_SUMMARY_CHARS = 500;
@@ -102,6 +104,7 @@ export class AsyncJobsService implements OnModuleDestroy {
     @Optional() private readonly storageService?: StorageService,
     @Optional() private readonly temporalClient?: TemporalClientService,
     @Optional() private readonly webhooksService?: WebhooksService,
+    @Optional() private readonly auditLogService?: AuditLogService,
   ) {
     this.localEmitter.setMaxListeners(500);
   }
@@ -710,6 +713,14 @@ export class AsyncJobsService implements OnModuleDestroy {
               .updateProgress(job.resourceId, { status: "CANCELLED" })
               .catch(() => undefined);
           }
+          await this.auditLogService?.recordBestEffort({
+            organizationId: ctx.organizationId,
+            workspaceId: ctx.workspaceId,
+            action: AUDIT_ACTIONS.BATCH_CANCELLED,
+            resourceType: "issuance_batch",
+            resourceId: job.resourceId,
+            metadata: { jobId: job.id },
+          });
           return this.markCancelled(job.id, {
             progressCurrent: job.progressCurrent,
             failedCount: job.failedCount,
@@ -724,6 +735,14 @@ export class AsyncJobsService implements OnModuleDestroy {
           .updateProgress(job.resourceId, { status: "CANCELLED" })
           .catch(() => undefined);
       }
+      await this.auditLogService?.recordBestEffort({
+        organizationId: ctx.organizationId,
+        workspaceId: ctx.workspaceId,
+        action: AUDIT_ACTIONS.BATCH_CANCELLED,
+        resourceType: "issuance_batch",
+        resourceId: job.resourceId,
+        metadata: { jobId: job.id },
+      });
       return this.markCancelled(job.id, {
         progressCurrent: job.progressCurrent,
         failedCount: job.failedCount,
@@ -737,6 +756,15 @@ export class AsyncJobsService implements OnModuleDestroy {
       "warning",
       "Cancellation signal sent to batch workflow; stopping remaining chunks.",
     );
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId: ctx.organizationId,
+      workspaceId: ctx.workspaceId,
+      action: AUDIT_ACTIONS.BATCH_CANCELLED,
+      resourceType: "issuance_batch",
+      resourceId: job.resourceId,
+      metadata: { jobId: job.id },
+    });
 
     const latest = await this.asyncJobRepository.findById(job.id);
     return this.toDto(latest ?? job);

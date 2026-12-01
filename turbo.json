@@ -117,7 +117,8 @@
         "MAINTENANCE_CLEANUP_ENABLED",
         "MAINTENANCE_CLEANUP_CRON",
         "RETENTION_WEBHOOK_DAYS",
-        "RETENTION_JOBS_DAYS"
+        "RETENTION_JOBS_DAYS",
+        "AUDIT_IP_HASH_SALT"
       ]
     },
     "dev": {

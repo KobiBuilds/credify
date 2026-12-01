@@ -39,20 +39,22 @@ export class ScopesGuard implements CanActivate {
       return true;
     }
 
+    const orgPerms = new Set<string>(req.orgContext?.permissions ?? []);
     const workspacePerms = new Set<string>(req.workspaceContext?.permissions ?? []);
     const missingPerms: string[] = [];
     for (const reqItem of requiredScopes) {
       const alternatives = normalizeAlternatives(reqItem);
       const permAlts = alternatives.map((scope) => API_KEY_SCOPE_TO_PERMISSION[scope]);
-      if (!permAlts.some((perm) => workspacePerms.has(perm))) {
+      const satisfied = permAlts.some((perm) =>
+        perm.startsWith("org:") ? orgPerms.has(perm) : workspacePerms.has(perm),
+      );
+      if (!satisfied) {
         missingPerms.push(Array.from(new Set(permAlts)).join(" or "));
       }
     }
 
     if (missingPerms.length > 0) {
-      throw new ForbiddenException(
-        `Missing required workspace permission(s): ${missingPerms.join(", ")}.`,
-      );
+      throw new ForbiddenException(`Missing required permission(s): ${missingPerms.join(", ")}.`);
     }
 
     return true;

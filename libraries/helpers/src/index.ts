@@ -180,3 +180,17 @@ export {
   type MaintenanceCleanupResultDto,
   type PaginatedAsyncJobsDto,
 } from "./contracts/jobs.contracts.js";
+
+export {
+  ALL_AUDIT_ACTOR_TYPES,
+  AUDIT_ACTIONS,
+  type AuditActionValue,
+  type AuditActorTypeValue,
+  type AuditLogDto,
+  type DsarErasureResultDto,
+  type DsarExportPayloadDto,
+  type DsarRequestDto,
+  type DsarRequestStatusValue,
+  type DsarRequestTypeValue,
+  type PaginatedAuditLogsDto,
+} from "./contracts/governance.contracts.js";

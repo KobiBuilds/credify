@@ -7,10 +7,11 @@ import {
   NotFoundException,
   Optional,
 } from "@nestjs/common";
-import type {
-  Ed25519PublicJwk,
-  OrganizationDidSummaryDto,
-  PublicOrganizationKeyDto,
+import {
+  AUDIT_ACTIONS,
+  type Ed25519PublicJwk,
+  type OrganizationDidSummaryDto,
+  type PublicOrganizationKeyDto,
 } from "@credify/helpers";
 import type { Prisma } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
@@ -27,6 +28,7 @@ import {
 } from "../../providers/credentials/ed25519-multikey.util.js";
 import type { SigningKeyMaterial } from "../../providers/credentials/credential-standard-provider.interface.js";
 import type { ImportByokKeyDto } from "../../dtos/keys/import-byok-key.dto.js";
+import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "./did.service.js";
 import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "./domain-resolver.port.js";
 import { KEY_LIFECYCLE_PORT, type KeyLifecyclePort } from "./key-lifecycle.port.js";
@@ -95,6 +97,8 @@ export class SigningKeyService {
     @Optional()
     @Inject(DOMAIN_RESOLVER_PORT)
     private readonly domainResolver?: DomainResolverPort,
+    @Optional()
+    private readonly auditLogService?: AuditLogService,
   ) {}
 
   /**
@@ -160,6 +164,19 @@ export class SigningKeyService {
         : await this.prisma.$transaction((innerTx) =>
             this.generateAndInsertActiveKeyTx(innerTx, organizationId),
           );
+      if (!tx) {
+        await this.auditLogService?.recordBestEffort({
+          organizationId,
+          workspaceId: null,
+          action: AUDIT_ACTIONS.ORG_KEY_GENERATED,
+          resourceType: "organization_key",
+          resourceId: created.id,
+          metadata: {
+            keyFragment: created.keyFragment,
+            fingerprint: created.fingerprint,
+          },
+        });
+      }
       return toPublicKeyDto(created, activeDidUri);
     } catch (err) {
       if (!tx && isUniqueConstraintError(err)) {
@@ -196,6 +213,18 @@ export class SigningKeyService {
       }
 
       return inserted;
+    });
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId: null,
+      action: AUDIT_ACTIONS.ORG_KEY_ROTATED,
+      resourceType: "organization_key",
+      resourceId: created.id,
+      metadata: {
+        keyFragment: created.keyFragment,
+        fingerprint: created.fingerprint,
+      },
     });
 
     return toPublicKeyDto(created, activeDidUri);
@@ -296,6 +325,20 @@ export class SigningKeyService {
       return inserted;
     });
 
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId: null,
+      action: AUDIT_ACTIONS.ORG_KEY_IMPORTED_BYOK,
+      resourceType: "organization_key",
+      resourceId: created.id,
+      metadata: {
+        keyFragment: created.keyFragment,
+        fingerprint: created.fingerprint,
+        format: dto.format,
+        activateImmediately,
+      },
+    });
+
     return toPublicKeyDto(created, activeDidUri);
   }
 
@@ -344,6 +387,19 @@ export class SigningKeyService {
       }
 
       return { revokedKey, replacementKey };
+    });
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId: null,
+      action: AUDIT_ACTIONS.ORG_KEY_REVOKED,
+      resourceType: "organization_key",
+      resourceId: result.revokedKey.id,
+      metadata: {
+        keyFragment: result.revokedKey.keyFragment,
+        reason: trimmedReason,
+        replacementKeyId: result.replacementKey?.id ?? null,
+      },
     });
 
     return {

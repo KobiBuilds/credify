@@ -3,6 +3,7 @@ import type { Response } from "express";
 import {
   ApiKeysService,
   McpOAuthService,
+  RequestContextStore,
   isCredifyApiKeyToken,
   isMcpOAuthAccessToken,
   type AuthenticatedMcpPrincipal,
@@ -57,6 +58,13 @@ export class McpAuthGuard implements CanActivate {
       req.orgContext = principal.orgContext;
       req.workspaceContext = principal.workspaceContext;
       req.apiKeyMode = principal.mode;
+      RequestContextStore.patch({
+        actorType: principal.authType === "api-key" ? "API_KEY" : "MCP_OAUTH",
+        actorId: principal.apiKeyId ?? principal.oauthClientId ?? principal.userId ?? undefined,
+        actorLabel: principal.principalKey,
+        orgId: principal.orgContext.organization.id,
+        workspaceId: principal.workspaceContext.workspace.id,
+      });
       return true;
     } catch (err) {
       if (err instanceof UnauthorizedException) {

@@ -7,13 +7,14 @@ import {
   NotFoundException,
   Optional,
 } from "@nestjs/common";
-import type {
-  CredentialEvidenceItem,
-  CredentialStandardKey,
-  CredentialStatusKey,
-  IssuedCredentialDto,
-  PaginatedCredentialsDto,
-  PublicCredentialResponseDto,
+import {
+  AUDIT_ACTIONS,
+  type CredentialEvidenceItem,
+  type CredentialStandardKey,
+  type CredentialStatusKey,
+  type IssuedCredentialDto,
+  type PaginatedCredentialsDto,
+  type PublicCredentialResponseDto,
 } from "@credify/helpers";
 import { Prisma } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
@@ -31,6 +32,7 @@ import type { ListCredentialsQueryDto } from "../../dtos/credentials/list-creden
 import type { PatchCredentialDto } from "../../dtos/credentials/patch-credential.dto.js";
 import { normalizeEmail } from "../auth/auth.crypto.js";
 import { BillingService } from "../billing/billing.service.js";
+import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
 import { SigningKeyService } from "../keys/signing-key.service.js";
 import { PortalUrlService } from "../portal/portal-url.service.js";
@@ -74,6 +76,8 @@ export class CredentialsService {
     private readonly learnerVisibilityRepository?: LearnerVisibilityRepository,
     @Optional()
     private readonly metricsService?: MetricsService,
+    @Optional()
+    private readonly auditLogService?: AuditLogService,
   ) {}
 
   buildPublicCredentialUrl(credentialId: string): string {
@@ -141,6 +145,7 @@ export class CredentialsService {
       temporalWorkflowId: row.temporalWorkflowId,
       firstViewedAt: row.firstViewedAt ? row.firstViewedAt.toISOString() : null,
       claimedAt: row.claimedAt ? row.claimedAt.toISOString() : null,
+      erasedAt: row.erasedAt ? row.erasedAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
@@ -179,6 +184,7 @@ export class CredentialsService {
       // Never leak ogImageKey (including legacy pre-F011 public/ keys) once REVOKED (F011 §4.1)
       ogImageKey: status === "REVOKED" ? null : row.ogImageKey,
       isTest: row.isTest,
+      erasedAt: row.erasedAt ? row.erasedAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
@@ -479,6 +485,20 @@ export class CredentialsService {
 
     this.metricsService?.recordCredentialIssued(created.standardType, isTest);
 
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId,
+      action: AUDIT_ACTIONS.CREDENTIAL_ISSUED,
+      resourceType: "credential",
+      resourceId: created.id,
+      metadata: {
+        standardType: created.standardType,
+        isTest,
+        batchId: created.batchId,
+        templateId: created.templateId,
+      },
+    });
+
     const portalOrigin = await this.resolvePortalOrigin(organizationId);
     return { credential: this.toIssuerDto(created, portalOrigin), deduplicated: false };
   }
@@ -576,6 +596,13 @@ export class CredentialsService {
       );
       if (!existing) {
         throw new NotFoundException("Credential not found.");
+      }
+
+      if (existing.erasedAt) {
+        throw new ConflictException({
+          code: "CREDENTIAL_ERASED",
+          message: "Cannot update an erased credential.",
+        });
       }
 
       if (existing.status === "REVOKED") {
@@ -705,6 +732,20 @@ export class CredentialsService {
       });
     }
 
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId,
+      action: AUDIT_ACTIONS.CREDENTIAL_PATCHED,
+      resourceType: "credential",
+      resourceId: updated.id,
+      metadata: {
+        revision: updated.revision,
+        fieldsChanged: Object.keys(dto).filter(
+          (k) => (dto as Record<string, unknown>)[k] !== undefined,
+        ),
+      },
+    });
+
     const portalOrigin = await this.resolvePortalOrigin(organizationId);
     return this.toIssuerDto(updated, portalOrigin);
   }
@@ -766,6 +807,17 @@ export class CredentialsService {
         reason: trimmedReason,
       });
     }
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId,
+      action: AUDIT_ACTIONS.CREDENTIAL_REVOKED,
+      resourceType: "credential",
+      resourceId: revoked.id,
+      metadata: {
+        reason: trimmedReason,
+      },
+    });
 
     const portalOrigin = await this.resolvePortalOrigin(organizationId);
     return this.toIssuerDto(revoked, portalOrigin);

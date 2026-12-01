@@ -326,7 +326,27 @@ export {
   type AsyncJobTypeValue,
   type MaintenanceCleanupResultDto,
   type PaginatedAsyncJobsDto,
+  ALL_AUDIT_ACTOR_TYPES,
+  AUDIT_ACTIONS,
+  type AuditActionValue,
+  type AuditActorTypeValue,
+  type AuditLogDto,
+  type DsarErasureResultDto,
+  type DsarExportPayloadDto,
+  type DsarRequestDto,
+  type DsarRequestStatusValue,
+  type DsarRequestTypeValue,
+  type PaginatedAuditLogsDto,
 } from "./api/types.js";
+export {
+  downloadAuditLogsExport,
+  downloadDsarExport,
+  eraseDsarData,
+  exportDsarData,
+  useAuditLogs,
+  useDsarRequests,
+  type UseAuditLogsParams,
+} from "./hooks/governance.hooks.js";
 export type {
   CompleteLtiDeepLinkResponseDto,
   CreateLmsCourseRuleResponseDto,

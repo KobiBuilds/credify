@@ -8,6 +8,7 @@ export interface RequestContextData {
   workspaceId?: string;
   actorType?: string;
   actorId?: string;
+  actorLabel?: string;
   ipAddress?: string;
   userAgent?: string;
 }

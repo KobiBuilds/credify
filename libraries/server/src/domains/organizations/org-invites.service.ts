@@ -5,7 +5,9 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
+import { AUDIT_ACTIONS } from "@credify/helpers";
 import { PrismaService } from "../../database/prisma.service.js";
 import {
   OrgInviteRepository,
@@ -17,6 +19,7 @@ import { WorkspaceRepository } from "../../database/repositories/workspace.repos
 import { UserRepository, type PublicUser } from "../../database/repositories/user.repository.js";
 import { AUTH_MAILER_PORT, type AuthMailerPort } from "../../providers/mail/auth-mailer.port.js";
 import { BillingService } from "../billing/billing.service.js";
+import { AuditLogService } from "../governance/audit-log.service.js";
 import { RolesService } from "../rbac/roles.service.js";
 import { isOrgAdminRole } from "../rbac/rbac.constants.js";
 import { generateOpaqueToken, hashOpaqueToken, normalizeEmail } from "../auth/auth.crypto.js";
@@ -49,6 +52,7 @@ export class OrgInvitesService {
     private readonly rolesService: RolesService,
     private readonly billingService: BillingService,
     @Inject(AUTH_MAILER_PORT) private readonly authMailer: AuthMailerPort,
+    @Optional() private readonly auditLogService?: AuditLogService,
   ) {}
 
   async listPendingInvites(organizationId: string): Promise<PublicOrgInvite[]> {
@@ -113,6 +117,17 @@ export class OrgInvitesService {
       roleName: role.displayName,
       inviteUrl,
       expiresAt,
+    });
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId: dto.workspaceId ?? null,
+      action: AUDIT_ACTIONS.MEMBER_INVITED,
+      resourceType: "org_invite",
+      resourceId: invite.id,
+      metadata: {
+        roleKey: dto.roleKey,
+      },
     });
 
     return { invite, inviteUrl };

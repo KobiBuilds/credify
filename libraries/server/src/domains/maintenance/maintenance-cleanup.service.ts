@@ -1,7 +1,8 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import type { MaintenanceCleanupResultDto } from "@credify/helpers";
 import { PrismaService } from "../../database/prisma.service.js";
 import { AsyncJobRepository } from "../../database/repositories/async-job.repository.js";
+import { DataSubjectRequestRepository } from "../../database/repositories/data-subject-request.repository.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -28,6 +29,7 @@ export class MaintenanceCleanupService {
     private readonly prisma: PrismaService,
     private readonly asyncJobRepository: AsyncJobRepository,
     private readonly storageService: StorageService,
+    @Optional() private readonly dsarRepository?: DataSubjectRequestRepository,
   ) {}
 
   /**
@@ -64,7 +66,7 @@ export class MaintenanceCleanupService {
     let rosterPreflightObjectsDeleted = 0;
     let rosterPreflightsDeleted = 0;
     let webhookDeliveriesCompacted = 0;
-    const dsarExportsDeleted = 0;
+    let dsarExportsDeleted = 0;
 
     // 1. RefreshToken: expiresAt < now - 7d OR revokedAt < now - 7d
     const refreshWhere = {
@@ -270,6 +272,30 @@ export class MaintenanceCleanupService {
     const asyncJobsDeleted = dryRun
       ? await this.asyncJobRepository.countTerminalOlderThan(jobsCutoff)
       : await this.asyncJobRepository.deleteTerminalOlderThanBatch(jobsCutoff, batchSize);
+
+    // 9. DataSubjectRequest: delete encrypted DSAR export archives older than 7 days (F023 §4.3)
+    if (this.dsarRepository) {
+      if (dryRun) {
+        dsarExportsDeleted = await this.dsarRepository.countExpiredExports(cutoff7d);
+      } else {
+        const expiredExports = await this.dsarRepository.findExpiredExports(cutoff7d, batchSize);
+        if (expiredExports.length > 0) {
+          for (const exp of expiredExports) {
+            if (!exp.exportStorageKey) continue;
+            try {
+              await this.storageService.delete(exp.exportStorageKey);
+            } catch (err) {
+              this.logger.warn(
+                `Best-effort storage cleanup failed for DSAR export key "${exp.exportStorageKey}": ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+          }
+          dsarExportsDeleted = await this.dsarRepository.clearExportStorageKeys(
+            expiredExports.map((e) => e.id),
+          );
+        }
+      }
+    }
 
     return {
       dryRun,

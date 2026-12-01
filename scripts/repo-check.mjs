@@ -41,6 +41,8 @@ const SENSITIVE_PRISMA_MODELS = new Set([
   "appleWalletDeviceRegistration",
   "asyncJob",
   "asyncJobEvent",
+  "auditLog",
+  "dataSubjectRequest",
 ]);
 
 const RETURNING_PRISMA_METHODS = new Set([

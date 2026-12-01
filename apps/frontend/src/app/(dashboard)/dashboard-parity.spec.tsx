@@ -26,6 +26,7 @@ import TeamPage from "./team/page";
 import BatchStudioPage from "./batch/page";
 import DomainsPage from "./domains/page";
 import JobsPage from "./jobs/page";
+import AuditLogsPage from "./audit-logs/page";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -376,5 +377,54 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     });
     expect(container!.textContent).not.toContain("Retry");
     expect(container!.textContent).toContain("Errors CSV");
+  });
+
+  it("renders F023 /audit-logs for OWNER and guards MEMBER with Administrator access required", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("/orgs/current/audit-logs")) {
+        return Promise.resolve(
+          jsonResponse({
+            items: [
+              {
+                id: "audit-ui-1",
+                organizationId: "org-1",
+                workspaceId: null,
+                actorType: "USER",
+                actorId: "user-1",
+                actorLabel: "user:user-1",
+                action: "org_key.rotated",
+                resourceType: "organization_key",
+                resourceId: "key-1",
+                metadataJson: { keyFragment: "key-2026" },
+                ipHash: "deadbeef",
+                requestId: "req-1",
+                traceId: "trace-1",
+                createdAt: "2026-12-01T10:00:00.000Z",
+              },
+            ],
+            total: 1,
+            page: 1,
+            limit: 25,
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse({ items: [] }));
+    });
+
+    mockTenant = makeTenant("OWNER");
+    globalThis.fetch = fetchMock;
+    await renderUI(<AuditLogsPage />);
+    await vi.waitFor(() => {
+      expect(container!.textContent).toContain("org_key.rotated");
+    });
+    expect(container!.textContent).toContain("Audit Trail");
+    expect(container!.textContent).toContain("GDPR / Privacy (DSAR)");
+
+    mockTenant = makeTenant("MEMBER");
+    const memberFetch = vi.fn();
+    globalThis.fetch = memberFetch;
+    await renderUI(<AuditLogsPage />);
+    expect(container!.textContent).toContain("Administrator access required");
+    expect(memberFetch).not.toHaveBeenCalled();
   });
 });

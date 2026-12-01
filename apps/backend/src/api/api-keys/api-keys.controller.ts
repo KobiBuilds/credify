@@ -46,7 +46,13 @@ export class ApiKeysController {
     @Req() req: AuthenticatedRequest,
     @Body() dto: CreateApiKeyDto,
   ): Promise<CreateApiKeyResponseDto> {
-    return this.apiKeysService.createKey(orgId, workspaceId, req.user?.id ?? null, dto);
+    return this.apiKeysService.createKey(
+      orgId,
+      workspaceId,
+      req.user?.id ?? null,
+      dto,
+      req.orgContext?.permissions,
+    );
   }
 
   @Delete(":id")

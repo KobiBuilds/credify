@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/v1/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List immutable tenant audit log entries (workspace-pinned for LIVE API keys, org-admin scoped for JWT) */
+        get: operations["V1AuditLogsController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/batches": {
         parameters: {
             query?: never;
@@ -529,6 +546,29 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        AuditLogDto: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            organizationId: string;
+            /** Format: uuid */
+            workspaceId: string | null;
+            /** @enum {string} */
+            actorType: "USER" | "API_KEY" | "MCP_OAUTH" | "SYSTEM" | "LMS" | "WEBHOOK";
+            actorId: string | null;
+            actorLabel: string | null;
+            action: string;
+            resourceType: string;
+            resourceId: string | null;
+            metadataJson: {
+                [key: string]: unknown;
+            } | null;
+            ipHash: string | null;
+            requestId: string | null;
+            traceId: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
         BatchIssueCredentialsDto: {
             /** Format: uuid */
             templateId?: string;
@@ -795,6 +835,8 @@ export interface components {
             /** Format: date-time */
             claimedAt?: string | null;
             /** Format: date-time */
+            erasedAt?: string | null;
+            /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
@@ -807,6 +849,12 @@ export interface components {
         };
         PaginatedAsyncJobsDto: {
             items: components["schemas"]["AsyncJobDto"][];
+            total: number;
+            page: number;
+            limit: number;
+        };
+        PaginatedAuditLogsDto: {
+            items: components["schemas"]["AuditLogDto"][];
             total: number;
             page: number;
             limit: number;
@@ -1115,6 +1163,37 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    V1AuditLogsController_list: {
+        parameters: {
+            query?: {
+                page?: number;
+                limit?: number;
+                action?: string;
+                actorType?: "USER" | "API_KEY" | "MCP_OAUTH" | "SYSTEM" | "LMS" | "WEBHOOK";
+                workspaceId?: string;
+                resourceType?: string;
+                from?: string;
+                to?: string;
+            };
+            header?: {
+                "Credify-Version"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated immutable tenant audit log entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedAuditLogsDto"];
+                };
+            };
+        };
+    };
     V1BatchesController_list: {
         parameters: {
             query?: {

@@ -17,7 +17,8 @@ export type ApiKeyScope =
   | "webhooks:manage"
   | "analytics:read"
   | "jobs:read"
-  | "jobs:manage";
+  | "jobs:manage"
+  | "audit:read";
 
 export const ALL_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   "credentials:read",
@@ -31,6 +32,7 @@ export const ALL_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   "analytics:read",
   "jobs:read",
   "jobs:manage",
+  "audit:read",
 ];
 
 export interface ApiKeyDto {

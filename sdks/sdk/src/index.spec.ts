@@ -288,6 +288,8 @@ describe("@credify/sdk", () => {
       "AsyncJobEventDto",
       "AsyncJobDetailDto",
       "PaginatedAsyncJobsDto",
+      "AuditLogDto",
+      "PaginatedAuditLogsDto",
     ]) {
       expect(openapi.components.schemas).toHaveProperty(schemaName);
       expect(generated).toContain(`${schemaName}:`);
@@ -363,5 +365,53 @@ describe("@credify/sdk", () => {
 
     const csv = await client.jobs.downloadErrorsCsv("job-1");
     expect(csv).toContain("row_index,recipient_email,reason");
+  });
+
+  it("supports client.auditLogs.list with filters (F023)", async () => {
+    const requestedUrls: string[] = [];
+    const mockFetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      return jsonResponse({
+        items: [
+          {
+            id: "audit-1",
+            organizationId: "org-1",
+            workspaceId: "ws-1",
+            actorType: "USER",
+            actorId: "user-1",
+            actorLabel: "user:user-1",
+            action: "credential.revoked",
+            resourceType: "credential",
+            resourceId: "cred-1",
+            metadataJson: { reason: "Expired" },
+            ipHash: "deadbeef",
+            requestId: "req-1",
+            traceId: "trace-1",
+            createdAt: "2026-12-01T00:00:00.000Z",
+          },
+        ],
+        total: 1,
+        page: 1,
+        limit: 20,
+      });
+    });
+
+    const client = new CredifyClient({
+      apiKey: "cred_live_test",
+      baseUrl: "https://api.example.edu/api/v1",
+      fetch: mockFetch as typeof globalThis.fetch,
+    });
+
+    const res = await client.auditLogs.list({
+      action: "credential.revoked",
+      actorType: "USER",
+      limit: 20,
+    });
+    expect(res.total).toBe(1);
+    expect(res.items[0]?.action).toBe("credential.revoked");
+    expect(requestedUrls[0]).toContain("/audit-logs?");
+    expect(requestedUrls[0]).toContain("action=credential.revoked");
+    expect(requestedUrls[0]).toContain("actorType=USER");
   });
 });

@@ -42,7 +42,9 @@ export class JobsController {
     req: AuthenticatedRequest,
   ): AsyncJobScopeContext {
     const orgRoleKey = req.orgContext?.role?.key;
-    const isOrgAdmin = orgRoleKey === "OWNER" || orgRoleKey === "ADMIN";
+    const isOrgAdmin =
+      (orgRoleKey === "OWNER" || orgRoleKey === "ADMIN") &&
+      (req.orgContext?.permissions?.includes("org:privacy:manage") ?? false);
     return {
       organizationId: orgId,
       workspaceId,

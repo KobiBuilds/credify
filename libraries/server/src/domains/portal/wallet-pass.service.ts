@@ -114,6 +114,12 @@ export class WalletPassService {
     if (!row) {
       throw new NotFoundException("Credential not found.");
     }
+    if (row.erasedAt) {
+      throw new ConflictException({
+        code: "CREDENTIAL_ERASED",
+        message: "Credential has been erased under GDPR and cannot generate wallet passes.",
+      });
+    }
 
     const hostContext = await this.publicPortalService.assertHostAccessForCredential(
       row.organizationId,

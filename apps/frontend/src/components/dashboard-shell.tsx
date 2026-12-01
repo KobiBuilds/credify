@@ -19,6 +19,7 @@ import {
   Menu,
   Plus,
   Settings,
+  ShieldCheck,
   Users,
   Webhook,
 } from "lucide-react";
@@ -59,6 +60,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: "/webhooks", label: "Webhooks", icon: Webhook },
   { href: "/api-keys", label: "API Keys", icon: KeyRound },
   { href: "/team", label: "Team", icon: Users },
+  { href: "/audit-logs", label: "Audit Logs", icon: ShieldCheck, adminOnly: true },
   { href: "/billing", label: "Billing", icon: CreditCard, adminOnly: true },
   { href: "/settings", label: "Settings", icon: Settings },
 ];

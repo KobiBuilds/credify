@@ -63,10 +63,16 @@ describe("MaintenanceCleanupService (F022)", () => {
       deleteTerminalOlderThanBatch: vi.fn().mockResolvedValue(0),
     };
     const storage = { delete: vi.fn().mockResolvedValue(undefined) };
+    const dsarRepo = {
+      countExpiredExports: vi.fn().mockResolvedValue(2),
+      findExpiredExports: vi.fn().mockResolvedValue([]),
+      clearExportStorageKeys: vi.fn().mockResolvedValue(0),
+    };
     const service = new MaintenanceCleanupService(
       prisma as never,
       asyncJobRepo as never,
       storage as never,
+      dsarRepo as never,
     );
 
     const res = await service.runCleanup({ dryRun: true, batchSize: 100 });
@@ -76,27 +82,37 @@ describe("MaintenanceCleanupService (F022)", () => {
     expect(res.rosterPreflightsExpired).toBe(1);
     expect(res.webhookDeliveriesCompacted).toBe(1);
     expect(res.asyncJobsDeleted).toBe(3);
+    expect(res.dsarExportsDeleted).toBe(2);
     expect(prisma.refreshToken.deleteMany).not.toHaveBeenCalled();
     expect(prisma.rosterPreflight.updateMany).not.toHaveBeenCalled();
     expect(prisma.webhookDelivery.updateMany).not.toHaveBeenCalled();
     expect(asyncJobRepo.deleteTerminalOlderThanBatch).not.toHaveBeenCalled();
+    expect(dsarRepo.clearExportStorageKeys).not.toHaveBeenCalled();
     expect(storage.delete).not.toHaveBeenCalled();
     expect(prisma.issuedCredential.deleteMany).not.toHaveBeenCalled();
     expect(prisma.statusList.deleteMany).not.toHaveBeenCalled();
     expect(prisma.organizationKey.deleteMany).not.toHaveBeenCalled();
   });
 
-  it("purges expired tokens, expires RosterPreflights + deletes staged objects, compacts webhooks, purges old jobs, and preserves Law #5 tables", async () => {
+  it("purges expired tokens, expires RosterPreflights + deletes staged objects, compacts webhooks, purges old jobs & DSAR exports, and preserves Law #5 tables", async () => {
     const prisma = createMockPrisma();
     const asyncJobRepo = {
       countTerminalOlderThan: vi.fn().mockResolvedValue(0),
       deleteTerminalOlderThanBatch: vi.fn().mockResolvedValue(4),
+    };
+    const dsarRepo = {
+      countExpiredExports: vi.fn().mockResolvedValue(0),
+      findExpiredExports: vi
+        .fn()
+        .mockResolvedValue([{ id: "dsar-1", exportStorageKey: "private/dsar/org-1/dsar-1.enc" }]),
+      clearExportStorageKeys: vi.fn().mockResolvedValue(1),
     };
     const storage = { delete: vi.fn().mockResolvedValue(undefined) };
     const service = new MaintenanceCleanupService(
       prisma as never,
       asyncJobRepo as never,
       storage as never,
+      dsarRepo as never,
     );
 
     const res = await service.runCleanup({ dryRun: false, batchSize: 250 });
@@ -111,9 +127,12 @@ describe("MaintenanceCleanupService (F022)", () => {
     expect(res.rosterPreflightObjectsDeleted).toBe(2);
     expect(res.webhookDeliveriesCompacted).toBe(1);
     expect(res.asyncJobsDeleted).toBe(4);
+    expect(res.dsarExportsDeleted).toBe(1);
 
     expect(storage.delete).toHaveBeenCalledWith("rosters/org-1/pf-1/raw.csv");
     expect(storage.delete).toHaveBeenCalledWith("rosters/org-1/pf-1/overflow.json");
+    expect(storage.delete).toHaveBeenCalledWith("private/dsar/org-1/dsar-1.enc");
+    expect(dsarRepo.clearExportStorageKeys).toHaveBeenCalledWith(["dsar-1"]);
     expect(prisma.webhookDelivery.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({

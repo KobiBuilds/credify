@@ -13,15 +13,16 @@ import {
 } from "@nestjs/common";
 import { Redis } from "ioredis";
 import { SignJWT, jwtVerify } from "jose";
-import type {
-  CompleteLtiDeepLinkResponseDto,
-  CreateLmsCourseRuleResponseDto,
-  LmsCourseRuleDto,
-  LmsIssuanceEventDto,
-  LmsProviderId,
-  LmsRegistrationDto,
-  LtiDeepLinkSessionDto,
-  PaginatedLmsIssuanceEventsDto,
+import {
+  AUDIT_ACTIONS,
+  type CompleteLtiDeepLinkResponseDto,
+  type CreateLmsCourseRuleResponseDto,
+  type LmsCourseRuleDto,
+  type LmsIssuanceEventDto,
+  type LmsProviderId,
+  type LmsRegistrationDto,
+  type LtiDeepLinkSessionDto,
+  type PaginatedLmsIssuanceEventsDto,
 } from "@credify/helpers";
 import { Prisma } from "../../database/generated/prisma/client.js";
 import { CredentialTemplateRepository } from "../../database/repositories/credential-template.repository.js";
@@ -42,6 +43,7 @@ import type {
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
 import { LmsProviderManager } from "../../providers/lms/lms-provider.manager.js";
 import { B2bCredentialsService } from "../b2b/b2b-credentials.service.js";
+import { AuditLogService } from "../governance/audit-log.service.js";
 import { AsyncJobsService } from "../jobs/async-jobs.service.js";
 import { PortalUrlService } from "../portal/portal-url.service.js";
 import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
@@ -202,6 +204,7 @@ export class LmsConnectorService implements OnModuleDestroy {
     private readonly portalUrlService: PortalUrlService,
     @Optional() private readonly runtimeFlagsService?: RuntimeFlagsService,
     @Optional() private readonly asyncJobsService?: AsyncJobsService,
+    @Optional() private readonly auditLogService?: AuditLogService,
   ) {
     const redisUrl = process.env.REDIS_URL?.trim();
     const disableRedisInTests =
@@ -537,6 +540,20 @@ export class LmsConnectorService implements OnModuleDestroy {
         toolPublicKeyJwkJson: publicKeyJwk as Prisma.InputJsonValue,
         encryptedToolPrivateKey,
       });
+
+      await this.auditLogService?.recordBestEffort({
+        organizationId,
+        workspaceId,
+        action: AUDIT_ACTIONS.LMS_REGISTRATION_CREATED,
+        resourceType: "lms_registration",
+        resourceId: created.id,
+        metadata: {
+          provider: created.provider,
+          name: created.name,
+          issuer: created.issuer,
+        },
+      });
+
       return this.toRegistrationDto(created);
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
@@ -612,6 +629,16 @@ export class LmsConnectorService implements OnModuleDestroy {
     if (!deleted) {
       throw new NotFoundException("LMS registration not found.");
     }
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId,
+      action: AUDIT_ACTIONS.LMS_REGISTRATION_DELETED,
+      resourceType: "lms_registration",
+      resourceId: id,
+      metadata: {},
+    });
+
     return { deleted: true };
   }
 

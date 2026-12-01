@@ -86,6 +86,7 @@ export interface IssuedCredentialDto {
   temporalWorkflowId?: string | null;
   firstViewedAt?: string | null;
   claimedAt?: string | null;
+  erasedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -124,6 +125,7 @@ export interface PublicCredentialResponseDto {
   svgKey: string | null;
   ogImageKey: string | null;
   isTest?: boolean;
+  erasedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

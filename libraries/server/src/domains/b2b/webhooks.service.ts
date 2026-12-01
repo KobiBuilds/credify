@@ -1,12 +1,13 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { Inject, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
-import type {
-  CreateWebhookEndpointResponseDto,
-  PaginatedWebhookDeliveriesDto,
-  WebhookDeliveryDto,
-  WebhookDeliveryStatusValue,
-  WebhookEndpointDto,
-  WebhookEventType,
+import {
+  AUDIT_ACTIONS,
+  type CreateWebhookEndpointResponseDto,
+  type PaginatedWebhookDeliveriesDto,
+  type WebhookDeliveryDto,
+  type WebhookDeliveryStatusValue,
+  type WebhookEndpointDto,
+  type WebhookEventType,
 } from "@credify/helpers";
 import type { Prisma, WebhookDelivery } from "../../database/generated/prisma/client.js";
 import { WebhookDeliveryRepository } from "../../database/repositories/webhook-delivery.repository.js";
@@ -20,6 +21,7 @@ import type { UpdateWebhookEndpointDto } from "../../dtos/b2b/update-webhook-end
 import { MetricsService } from "../../observability/metrics.service.js";
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
+import { AuditLogService } from "../governance/audit-log.service.js";
 import type { AsyncJobsService } from "../jobs/async-jobs.service.js";
 import { ASYNC_JOBS_SERVICE } from "../jobs/async-jobs.tokens.js";
 import { SsrfSafeHttpClient } from "../verifier/ssrf-safe-http.client.js";
@@ -65,6 +67,7 @@ export class WebhooksService {
     @Optional()
     @Inject(ASYNC_JOBS_SERVICE)
     private readonly asyncJobsService?: AsyncJobsService,
+    @Optional() private readonly auditLogService?: AuditLogService,
   ) {}
 
   allowPrivateWebhookTargets(): boolean {
@@ -149,6 +152,18 @@ export class WebhooksService {
       isActive: dto.isActive ?? true,
     });
 
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId,
+      action: AUDIT_ACTIONS.WEBHOOK_CREATED,
+      resourceType: "webhook_endpoint",
+      resourceId: created.id,
+      metadata: {
+        url: created.url,
+        events: created.events,
+      },
+    });
+
     return {
       endpoint: this.toEndpointDto(created),
       secret: rawSecret,
@@ -223,6 +238,18 @@ export class WebhooksService {
       throw new NotFoundException("Webhook endpoint not found.");
     }
     await this.endpointRepository.softDelete(existing.id);
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId,
+      action: AUDIT_ACTIONS.WEBHOOK_DELETED,
+      resourceType: "webhook_endpoint",
+      resourceId: existing.id,
+      metadata: {
+        url: existing.url,
+      },
+    });
+
     return { deleted: true };
   }
 

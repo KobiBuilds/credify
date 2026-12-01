@@ -20,6 +20,9 @@ import { TemplatesController } from "./api/templates/templates.controller.js";
 import { ApiKeysController } from "./api/api-keys/api-keys.controller.js";
 import { WebhooksController } from "./api/webhooks/webhooks.controller.js";
 import { JobsController } from "./api/jobs/jobs.controller.js";
+import { AuditLogsController } from "./api/governance/audit-logs.controller.js";
+import { PrivacyDsarController } from "./api/governance/privacy-dsar.controller.js";
+import { V1AuditLogsController } from "./api/v1/v1-audit-logs.controller.js";
 import { V1CredentialsController } from "./api/v1/v1-credentials.controller.js";
 import { V1BatchesController } from "./api/v1/v1-batches.controller.js";
 import { V1JobsController } from "./api/v1/v1-jobs.controller.js";
@@ -99,6 +102,9 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
     ApiKeysController,
     WebhooksController,
     JobsController,
+    AuditLogsController,
+    PrivacyDsarController,
+    V1AuditLogsController,
     V1CredentialsController,
     V1BatchesController,
     V1JobsController,

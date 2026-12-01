@@ -650,4 +650,20 @@ describe("ConfigurationChecker", () => {
     });
     expect(valid.check()).toEqual([]);
   });
+
+  it("validates F023 AUDIT_IP_HASH_SALT length when configured", () => {
+    const tooShort = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      AUDIT_IP_HASH_SALT: "short-salt",
+    });
+    tooShort.check();
+    expect(tooShort.hasErrors()).toBe(true);
+    expect(tooShort.getIssues().map((i) => i.key)).toContain("AUDIT_IP_HASH_SALT");
+
+    const valid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      AUDIT_IP_HASH_SALT: "valid-audit-salt-0123456789abcdef",
+    });
+    expect(valid.check()).toEqual([]);
+  });
 });

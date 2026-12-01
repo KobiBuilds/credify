@@ -57,6 +57,7 @@ model User {
   mcpOAuthCodes       McpOAuthAuthorizationCode[]
   mcpOAuthTokens      McpOAuthToken[]
   asyncJobs           AsyncJob[]
+  dataSubjectRequests DataSubjectRequest[]
 
   @@map("users")
 }
@@ -164,24 +165,26 @@ model Organization {
   invites                OrgInvite[]
   billingWebhookEvents   BillingWebhookEvent[]
   billingMeterDeliveries BillingMeterDelivery[]
-  keys                 OrganizationKey[]
-  statusLists          StatusList[]
-  issuedCredentials    IssuedCredential[]
-  templates            CredentialTemplate[]
-  issuanceBatches      IssuanceBatch[]
-  apiKeys              ApiKey[]
-  webhookEndpoints     WebhookEndpoint[]
-  webhookDeliveries    WebhookDelivery[]
-  customDomains        CustomDomain[]
-  smtpConfig           SmtpConfig?
-  rosterPreflights     RosterPreflight[]
-  analyticsDaily       CredentialAnalyticsDaily[]
-  mcpOAuthCodes        McpOAuthAuthorizationCode[]
-  mcpOAuthTokens       McpOAuthToken[]
-  lmsRegistrations     LmsRegistration[]
-  lmsCourseRules       LmsCourseRule[]
-  lmsIssuanceEvents    LmsIssuanceEvent[]
-  asyncJobs            AsyncJob[]
+  keys                   OrganizationKey[]
+  statusLists            StatusList[]
+  issuedCredentials      IssuedCredential[]
+  templates              CredentialTemplate[]
+  issuanceBatches        IssuanceBatch[]
+  apiKeys                ApiKey[]
+  webhookEndpoints       WebhookEndpoint[]
+  webhookDeliveries      WebhookDelivery[]
+  customDomains          CustomDomain[]
+  smtpConfig             SmtpConfig?
+  rosterPreflights       RosterPreflight[]
+  analyticsDaily         CredentialAnalyticsDaily[]
+  mcpOAuthCodes          McpOAuthAuthorizationCode[]
+  mcpOAuthTokens         McpOAuthToken[]
+  lmsRegistrations       LmsRegistration[]
+  lmsCourseRules         LmsCourseRule[]
+  lmsIssuanceEvents      LmsIssuanceEvent[]
+  asyncJobs              AsyncJob[]
+  auditLogs              AuditLog[]
+  dataSubjectRequests    DataSubjectRequest[]
 
   @@index([deletedAt])
   @@map("organizations")
@@ -233,9 +236,9 @@ model Workspace {
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
-  organization      Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  members           WorkspaceMember[]
-  invites           OrgInvite[]
+  organization       Organization               @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  members            WorkspaceMember[]
+  invites            OrgInvite[]
   issuedCredentials  IssuedCredential[]
   templates          CredentialTemplate[]
   issuanceBatches    IssuanceBatch[]
@@ -251,6 +254,7 @@ model Workspace {
   lmsCourseRules     LmsCourseRule[]
   lmsIssuanceEvents  LmsIssuanceEvent[]
   asyncJobs          AsyncJob[]
+  auditLogs          AuditLog[]
 
   @@unique([organizationId, slug])
   @@index([organizationId, deletedAt])
@@ -422,16 +426,17 @@ model IssuedCredential {
   temporalWorkflowId           String?            @map("temporal_workflow_id")
   firstViewedAt                DateTime?          @map("first_viewed_at")
   claimedAt                    DateTime?          @map("claimed_at")
+  erasedAt                     DateTime?          @map("erased_at")
   deletedAt                    DateTime?          @map("deleted_at")
   createdAt                    DateTime           @default(now()) @map("created_at")
   updatedAt                    DateTime           @updatedAt @map("updated_at")
 
-  organization        Organization                  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  workspace           Workspace                     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  signingKey          OrganizationKey?              @relation(fields: [signingKeyId], references: [id], onDelete: SetNull)
-  statusList          StatusList                    @relation(fields: [statusListId], references: [id], onDelete: Restrict)
-  template            CredentialTemplate?           @relation(fields: [templateId], references: [id], onDelete: SetNull)
-  batch               IssuanceBatch?                @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  organization             Organization                    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace                Workspace                       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  signingKey               OrganizationKey?                @relation(fields: [signingKeyId], references: [id], onDelete: SetNull)
+  statusList               StatusList                      @relation(fields: [statusListId], references: [id], onDelete: Restrict)
+  template                 CredentialTemplate?             @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  batch                    IssuanceBatch?                  @relation(fields: [batchId], references: [id], onDelete: SetNull)
   analyticsDaily           CredentialAnalyticsDaily[]
   learnerVisibilities      LearnerCredentialVisibility[]
   lmsIssuanceEvents        LmsIssuanceEvent[]
@@ -443,6 +448,7 @@ model IssuedCredential {
   @@index([workspaceId, isTest, deletedAt])
   @@index([workspaceId, externalId])
   @@index([organizationId, isTest, status, deletedAt, expiresAt])
+  @@index([organizationId, recipientEmail])
   @@index([batchId])
   @@index([recipientEmail])
   @@map("issued_credentials")
@@ -1170,6 +1176,81 @@ model AsyncJobEvent {
 
   @@index([jobId, createdAt])
   @@map("async_job_events")
+}
+
+enum AuditActorType {
+  USER
+  API_KEY
+  MCP_OAUTH
+  SYSTEM
+  LMS
+  WEBHOOK
+
+  @@map("audit_actor_type")
+}
+
+enum DsarRequestType {
+  EXPORT
+  ERASURE
+
+  @@map("dsar_request_type")
+}
+
+enum DsarRequestStatus {
+  PROCESSING
+  COMPLETED
+  FAILED
+
+  @@map("dsar_request_status")
+}
+
+model AuditLog {
+  id             String         @id @default(uuid())
+  organizationId String         @map("organization_id")
+  workspaceId    String?        @map("workspace_id")
+  actorType      AuditActorType @map("actor_type")
+  actorId        String?        @map("actor_id")
+  actorLabel     String?        @map("actor_label")
+  action         String
+  resourceType   String         @map("resource_type")
+  resourceId     String?        @map("resource_id")
+  metadataJson   Json?          @map("metadata_json")
+  ipHash         String?        @map("ip_hash")
+  requestId      String?        @map("request_id")
+  traceId        String?        @map("trace_id")
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace    Workspace?   @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, workspaceId, createdAt])
+  @@index([organizationId, action, createdAt])
+  @@index([organizationId, resourceType, resourceId])
+  @@map("audit_logs")
+}
+
+model DataSubjectRequest {
+  id                       String            @id @default(uuid())
+  organizationId           String            @map("organization_id")
+  type                     DsarRequestType
+  status                   DsarRequestStatus @default(PROCESSING)
+  subjectEmailHash         String            @map("subject_email_hash")
+  requestedByUserId        String?           @map("requested_by_user_id")
+  affectedCredentialsCount Int               @default(0) @map("affected_credentials_count")
+  affectedEventsCount      Int               @default(0) @map("affected_events_count")
+  exportStorageKey         String?           @map("export_storage_key")
+  errorMessage             String?           @map("error_message")
+  completedAt              DateTime?         @map("completed_at")
+  createdAt                DateTime          @default(now()) @map("created_at")
+  updatedAt                DateTime          @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  requestedBy  User?        @relation(fields: [requestedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, subjectEmailHash])
+  @@map("data_subject_requests")
 }
 
 

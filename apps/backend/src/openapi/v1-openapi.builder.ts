@@ -53,6 +53,8 @@ const ASYNC_JOB_STATUSES = [
   "CANCELLED",
 ];
 
+const AUDIT_ACTOR_TYPES = ["USER", "API_KEY", "MCP_OAUTH", "SYSTEM", "LMS", "WEBHOOK"];
+
 const CREDENTIAL_EVIDENCE_ITEM_SCHEMA: SchemaObject = {
   type: "object",
   properties: {
@@ -397,6 +399,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       temporalWorkflowId: { type: "string", nullable: true },
       firstViewedAt: { type: "string", format: "date-time", nullable: true },
       claimedAt: { type: "string", format: "date-time", nullable: true },
+      erasedAt: { type: "string", format: "date-time", nullable: true },
       createdAt: { type: "string", format: "date-time" },
       updatedAt: { type: "string", format: "date-time" },
     },
@@ -991,6 +994,54 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       limit: { type: "integer" },
     },
   },
+  AuditLogDto: {
+    type: "object",
+    required: [
+      "id",
+      "organizationId",
+      "workspaceId",
+      "actorType",
+      "actorId",
+      "actorLabel",
+      "action",
+      "resourceType",
+      "resourceId",
+      "metadataJson",
+      "ipHash",
+      "requestId",
+      "traceId",
+      "createdAt",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      organizationId: { type: "string", format: "uuid" },
+      workspaceId: { type: "string", format: "uuid", nullable: true },
+      actorType: { type: "string", enum: AUDIT_ACTOR_TYPES },
+      actorId: { type: "string", nullable: true },
+      actorLabel: { type: "string", nullable: true },
+      action: { type: "string" },
+      resourceType: { type: "string" },
+      resourceId: { type: "string", nullable: true },
+      metadataJson: { type: "object", additionalProperties: true, nullable: true },
+      ipHash: { type: "string", nullable: true },
+      requestId: { type: "string", nullable: true },
+      traceId: { type: "string", nullable: true },
+      createdAt: { type: "string", format: "date-time" },
+    },
+  },
+  PaginatedAuditLogsDto: {
+    type: "object",
+    required: ["items", "total", "page", "limit"],
+    properties: {
+      items: {
+        type: "array",
+        items: { $ref: "#/components/schemas/AuditLogDto" },
+      },
+      total: { type: "integer" },
+      page: { type: "integer" },
+      limit: { type: "integer" },
+    },
+  },
 };
 
 interface OperationEnrichment {
@@ -1013,6 +1064,44 @@ const LIMIT_QUERY_PARAM: ParameterObject = {
 };
 
 const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
+  V1AuditLogsController_list: {
+    queryParams: [
+      PAGE_QUERY_PARAM,
+      LIMIT_QUERY_PARAM,
+      { name: "action", in: "query", required: false, schema: { type: "string" } },
+      {
+        name: "actorType",
+        in: "query",
+        required: false,
+        schema: { type: "string", enum: AUDIT_ACTOR_TYPES },
+      },
+      {
+        name: "workspaceId",
+        in: "query",
+        required: false,
+        schema: { type: "string", format: "uuid" },
+      },
+      { name: "resourceType", in: "query", required: false, schema: { type: "string" } },
+      {
+        name: "from",
+        in: "query",
+        required: false,
+        schema: { type: "string", format: "date-time" },
+      },
+      {
+        name: "to",
+        in: "query",
+        required: false,
+        schema: { type: "string", format: "date-time" },
+      },
+    ],
+    responses: {
+      "200": {
+        description: "Paginated immutable tenant audit log entries.",
+        schema: { $ref: "#/components/schemas/PaginatedAuditLogsDto" },
+      },
+    },
+  },
   V1CredentialsController_list: {
     queryParams: [
       PAGE_QUERY_PARAM,
