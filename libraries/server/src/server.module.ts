@@ -3,6 +3,7 @@ import { DatabaseModule } from "./database/database.module.js";
 import { AsyncJobRepository } from "./database/repositories/async-job.repository.js";
 import { AsyncJobsService } from "./domains/jobs/async-jobs.service.js";
 import { MaintenanceCleanupService } from "./domains/maintenance/maintenance-cleanup.service.js";
+import { QaSeedService } from "./domains/maintenance/qa-seed.service.js";
 import { MetricsService } from "./observability/metrics.service.js";
 import { RoleRepository } from "./database/repositories/role.repository.js";
 import { UserRepository } from "./database/repositories/user.repository.js";
@@ -241,6 +242,7 @@ const SERVICES = [
     useExisting: AsyncJobsService,
   },
   MaintenanceCleanupService,
+  QaSeedService,
   RolesService,
   JwtTokenService,
   LearnerJwtService,

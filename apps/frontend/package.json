@@ -10,7 +10,8 @@
     "start": "next start --port 3000",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
-    "test:e2e:browser": "playwright test"
+    "test:e2e:browser": "playwright test",
+    "test:e2e:live": "playwright test --config playwright.live.config.ts"
   },
   "dependencies": {
     "@credify/helpers": "workspace:*",
@@ -29,6 +30,8 @@
     "swr": "^2.5.1"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@credify/sdk": "workspace:*",
     "@playwright/test": "^1.52.0",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^24.0.0",

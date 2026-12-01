@@ -14,7 +14,8 @@
     "billing:sync-meters": "pnpm run build && node dist/cli.js billing:sync-meters",
     "flags:list": "pnpm run build && node dist/cli.js flags:list",
     "flags:set": "pnpm run build && node dist/cli.js flags:set",
-    "maintenance:cleanup": "pnpm run build && node dist/cli.js maintenance:cleanup"
+    "maintenance:cleanup": "pnpm run build && node dist/cli.js maintenance:cleanup",
+    "qa:seed": "pnpm run build && node dist/cli.js qa:seed"
   },
   "dependencies": {
     "@credify/helpers": "workspace:*",

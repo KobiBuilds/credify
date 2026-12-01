@@ -4,11 +4,13 @@ import { NestFactory } from "@nestjs/core";
 import { ConfigurationChecker, RUNTIME_FLAG_KEYS, isRuntimeFlagKey } from "@credify/helpers";
 import {
   MaintenanceCleanupService,
+  QaSeedService,
   RuntimeFlagsService,
   SERVER_VERSION,
   ServerModule,
   TemporalClientModule,
   TemporalClientService,
+  assertQaSeedAllowed,
 } from "@credify/server";
 
 export function runConfigCheck(env: Record<string, string | undefined> = process.env): number {
@@ -212,6 +214,78 @@ export async function runMaintenanceCleanup(args: string[] = []): Promise<number
   }
 }
 
+export function parseQaSeedArgs(args: string[]): {
+  orgSlug?: string;
+  error?: string;
+} {
+  let orgSlug: string | undefined;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i];
+    if (token === "--") continue;
+    if (token === "--org-slug") {
+      const next = args[i + 1]?.trim();
+      if (!next || next.startsWith("--")) {
+        return { error: "Missing value for --org-slug." };
+      }
+      orgSlug = next;
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("--org-slug=")) {
+      const raw = token.slice("--org-slug=".length).trim();
+      if (!raw) {
+        return { error: "Missing value for --org-slug." };
+      }
+      orgSlug = raw;
+      continue;
+    }
+    return {
+      error: `Unknown argument "${token}" for qa:seed. Supported flags: --org-slug <slug>`,
+    };
+  }
+
+  return { orgSlug };
+}
+
+export async function runQaSeed(
+  args: string[] = [],
+  env: Record<string, string | undefined> = process.env,
+): Promise<number> {
+  const parsed = parseQaSeedArgs(args);
+  if (parsed.error) {
+    console.error(`[credify-commands v${SERVER_VERSION}] ${parsed.error}`);
+    return 1;
+  }
+
+  try {
+    assertQaSeedAllowed(env);
+  } catch (err) {
+    console.error(
+      `[credify-commands v${SERVER_VERSION}] qa:seed blocked: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  }
+
+  const appCtx = await NestFactory.createApplicationContext(ServerModule, {
+    logger: ["error", "warn"],
+  });
+
+  try {
+    const seedService = appCtx.get(QaSeedService);
+    const result = await seedService.runSeed({ orgSlug: parsed.orgSlug, env });
+    console.log(JSON.stringify(result, null, 2));
+    return 0;
+  } catch (err) {
+    console.error(
+      `[credify-commands v${SERVER_VERSION}] qa:seed failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  } finally {
+    await appCtx.close();
+  }
+}
+
 export async function runCli(argv: string[] = process.argv): Promise<number> {
   const [, , command = "config:check", ...restArgs] = argv;
   const [arg1, arg2] = restArgs;
@@ -229,9 +303,11 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
       return runFlagsSet(arg1, arg2);
     case "maintenance:cleanup":
       return runMaintenanceCleanup(restArgs);
+    case "qa:seed":
+      return runQaSeed(restArgs);
     default:
       console.error(
-        `Unknown command "${command}". Available commands: config:check, temporal:ping, billing:sync-meters, flags:list, flags:set, maintenance:cleanup`,
+        `Unknown command "${command}". Available commands: config:check, temporal:ping, billing:sync-meters, flags:list, flags:set, maintenance:cleanup, qa:seed`,
       );
       return 1;
   }

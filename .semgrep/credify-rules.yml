@@ -1,0 +1,94 @@
+rules:
+  - id: credify-no-prisma-raw-unsafe-sql
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      CONSTITUTION Law #4 prohibits raw unsafe Prisma SQL ($queryRawUnsafe / $executeRawUnsafe).
+      Use typed Prisma queries or explicit parameterized queries only where constitutionally justified.
+    paths:
+      include:
+        - "apps/**/src/**"
+        - "libraries/**/src/**"
+        - "sdks/**/src/**"
+      exclude:
+        - "**/generated/**"
+        - "**/*.spec.*"
+        - "**/*.test.*"
+    pattern-either:
+      - pattern: $PRISMA.$queryRawUnsafe(...)
+      - pattern: $PRISMA.$executeRawUnsafe(...)
+
+  - id: credify-no-dynamic-dangerously-set-inner-html
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      Dynamic dangerouslySetInnerHTML is forbidden to prevent XSS in issuer/public UI.
+      Only the static THEME_INIT_SCRIPT bootstrap constant in apps/frontend/src/app/layout.tsx is permitted.
+    paths:
+      include:
+        - "apps/**/src/**"
+        - "libraries/**/src/**"
+        - "sdks/**/src/**"
+      exclude:
+        - "apps/frontend/src/app/layout.tsx"
+        - "**/*.spec.*"
+        - "**/*.test.*"
+    patterns:
+      - pattern-either:
+          - pattern: "<$EL ... dangerouslySetInnerHTML={{ __html: $VAL }} ... />"
+          - pattern: "<$EL ... dangerouslySetInnerHTML={{ __html: $VAL }} ...>...</$EL>"
+      - pattern-not: "<$EL ... dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} ... />"
+      - pattern-not: "<$EL ... dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} ...>...</$EL>"
+
+  - id: credify-no-unvalidated-express-redirect
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      Avoid passing untrusted query/body parameters directly into res.redirect() without origin validation.
+    paths:
+      include:
+        - "apps/backend/src/**"
+        - "libraries/server/src/**"
+      exclude:
+        - "**/*.spec.*"
+        - "**/*.test.*"
+    pattern-either:
+      - pattern: $RES.redirect($REQ.query.$PARAM)
+      - pattern: $RES.redirect($REQ.body.$PARAM)
+      - pattern: $RES.redirect($REQ.params.$PARAM)
+
+  - id: credify-no-unvalidated-client-query-redirect
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      Avoid redirecting browser navigation directly to an unvalidated URL query parameter.
+    paths:
+      include:
+        - "apps/frontend/src/**"
+        - "libraries/react-shared/src/**"
+        - "sdks/**/src/**"
+      exclude:
+        - "**/*.spec.*"
+        - "**/*.test.*"
+    pattern-either:
+      - pattern: window.location.href = $PARAMS.get(...)
+      - pattern: window.location.assign($PARAMS.get(...))
+      - pattern: window.location.replace($PARAMS.get(...))
+
+  - id: credify-no-direct-request-ssrf-fetch
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      Direct fetch() of untrusted request body/query URLs is forbidden (SSRF).
+      Route outbound requests through validated SSRF-guarded helpers.
+    paths:
+      include:
+        - "apps/backend/src/**"
+        - "libraries/server/src/**"
+      exclude:
+        - "**/*.spec.*"
+        - "**/*.test.*"
+    pattern-either:
+      - pattern: fetch($REQ.body.$URL, ...)
+      - pattern: fetch($REQ.query.$URL, ...)
+      - pattern: fetch($REQ.params.$URL, ...)

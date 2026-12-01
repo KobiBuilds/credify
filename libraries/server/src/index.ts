@@ -839,3 +839,11 @@ export {
   type RecordAuditLogInput,
 } from "./domains/governance/audit-log.service.js";
 export { PrivacyDsarService, sha256Hex } from "./domains/governance/privacy-dsar.service.js";
+
+// F024 — 4-Pillar QA & DevSecOps Platform (qa:seed)
+export {
+  QaSeedService,
+  assertQaSeedAllowed,
+  type QaSeedOptions,
+  type QaSeedResult,
+} from "./domains/maintenance/qa-seed.service.js";

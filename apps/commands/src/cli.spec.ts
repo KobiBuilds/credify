@@ -2,12 +2,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { NestFactory } from "@nestjs/core";
 import {
   MaintenanceCleanupService,
+  QaSeedService,
   RuntimeFlagsService,
   ServerModule,
   TemporalClientModule,
   TemporalClientService,
 } from "@credify/server";
-import { parseMaintenanceCleanupArgs, runCli, runTemporalPing } from "./cli.js";
+import {
+  parseMaintenanceCleanupArgs,
+  parseQaSeedArgs,
+  runCli,
+  runQaSeed,
+  runTemporalPing,
+} from "./cli.js";
 
 describe("apps/commands CLI", () => {
   afterEach(() => {
@@ -171,5 +178,52 @@ describe("apps/commands CLI", () => {
 
     expect(await runCli(["node", "cli.js", "maintenance:cleanup", "--unknown"])).toBe(1);
     expect(errorSpy).toHaveBeenCalled();
+  });
+
+  it("parses qa:seed flags, fails closed in NODE_ENV=production without CREDIFY_QA_SEED_ALLOW, and executes QaSeedService (F024)", async () => {
+    expect(parseQaSeedArgs(["--org-slug", "my-demo"])).toEqual({ orgSlug: "my-demo" });
+    expect(parseQaSeedArgs(["--org-slug=my-demo-2"])).toEqual({ orgSlug: "my-demo-2" });
+    expect(parseQaSeedArgs(["--org-slug"]).error).toBeDefined();
+    expect(parseQaSeedArgs(["--bad"]).error).toBeDefined();
+
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const createSpy = vi.spyOn(NestFactory, "createApplicationContext");
+    expect(await runQaSeed(["--org-slug", "demo"], { NODE_ENV: "production" })).toBe(1);
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalled();
+
+    const seedResult = {
+      orgSlug: "demo-qa",
+      organizationId: "org-1",
+      workspaceId: "ws-1",
+      adminEmail: "qa-admin@credify.demo",
+      createdAdminUser: true,
+      generatedPassword: "ephemeral-password",
+      templatesCount: 4,
+      credentialsCount: 4,
+      batchesCount: 2,
+      asyncJobsCount: 2,
+      auditLogsCount: 1,
+    };
+    const runSeed = vi.fn().mockResolvedValue(seedResult);
+    const close = vi.fn().mockResolvedValue(undefined);
+    createSpy.mockResolvedValue({
+      get: (token: unknown) => {
+        expect(token).toBe(QaSeedService);
+        return { runSeed };
+      },
+      close,
+    } as never);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    expect(
+      await runQaSeed(["--org-slug", "demo-qa"], {
+        NODE_ENV: "production",
+        CREDIFY_QA_SEED_ALLOW: "true",
+      }),
+    ).toBe(0);
+    expect(runSeed).toHaveBeenCalledWith(expect.objectContaining({ orgSlug: "demo-qa" }));
+    expect(logSpy).toHaveBeenCalledWith(JSON.stringify(seedResult, null, 2));
+    expect(close).toHaveBeenCalledTimes(1);
   });
 });
