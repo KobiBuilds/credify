@@ -2,7 +2,15 @@ import "reflect-metadata";
 import { Logger } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { ConfigurationChecker } from "@credify/helpers";
-import { AppModule } from "./app.module.js";
+import {
+  MetricsService,
+  createCredifyLogger,
+  initObservability,
+  initSentry,
+  shutdownSentry,
+  startMetricsServer,
+  type MetricsServerHandle,
+} from "@credify/server";
 
 function logConfigurationDiagnostics(): void {
   const checker = new ConfigurationChecker(process.env);
@@ -28,11 +36,42 @@ function logConfigurationDiagnostics(): void {
 async function bootstrap(): Promise<void> {
   process.env.TZ = "UTC";
 
-  const app = await NestFactory.create(AppModule);
+  // Pure-ESM-safe initialization BEFORE dynamically importing AppModule
+  const otelHandle = initObservability({ serviceName: "credify-orchestrator" });
+  initSentry({ serviceName: "credify-orchestrator" });
+
+  const { AppModule } = await import("./app.module.js");
+
+  const logger = createCredifyLogger("credify-orchestrator");
+  const app = await NestFactory.create(AppModule, { logger });
   app.enableShutdownHooks();
 
   const port = Number(process.env.PORT ?? 4100);
   await app.listen(port);
+
+  let metricsServer: MetricsServerHandle | null = null;
+  if (process.env.METRICS_ENABLED?.trim() === "true") {
+    const metricsService = app.get(MetricsService);
+    const metricsPort = Number(process.env.METRICS_PORT?.trim() || 9091);
+    metricsServer = await startMetricsServer({
+      metricsService,
+      port: metricsPort,
+    });
+    Logger.log(
+      `Credify Orchestrator internal metrics listening on http://${metricsServer.host}:${metricsServer.port}/metrics`,
+      "MetricsServer",
+    );
+  }
+
+  const cleanupObservability = () => {
+    if (metricsServer) {
+      void metricsServer.close();
+      metricsServer = null;
+    }
+    void shutdownSentry().finally(() => otelHandle.shutdown());
+  };
+  process.once("SIGTERM", cleanupObservability);
+  process.once("SIGINT", cleanupObservability);
 
   Logger.log(
     `Credify Orchestrator worker health endpoint listening on http://localhost:${port}/health`,

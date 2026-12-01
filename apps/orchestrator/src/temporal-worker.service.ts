@@ -1,12 +1,25 @@
 import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import type { Context as ActivityContext } from "@temporalio/activity";
+import {
+  OpenTelemetryActivityInboundInterceptor,
+  OpenTelemetryActivityOutboundInterceptor,
+  makeWorkflowExporter,
+} from "@temporalio/interceptors-opentelemetry";
 import { NativeConnection, Worker, type State as WorkerState } from "@temporalio/worker";
-import { TEMPORAL_TASK_QUEUES, type TemporalTaskQueue } from "@credify/server";
+import {
+  TEMPORAL_TASK_QUEUES,
+  getActiveObservabilityHandle,
+  type TemporalTaskQueue,
+} from "@credify/server";
 import { MainQueueActivities } from "./activities/main-queue.activities.js";
 import { RenderQueueActivities } from "./activities/render-queue.activities.js";
 import { EmailQueueActivities } from "./activities/email-queue.activities.js";
 import { WebhookQueueActivities } from "./activities/webhook-queue.activities.js";
+
+const require = createRequire(import.meta.url);
 
 export type OrchestratorHealthStatus = "ok" | "starting" | "degraded" | "stopping";
 
@@ -186,6 +199,46 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
 
     const namespace = this.getNamespace();
     const workflowOptions = this.resolveWorkflowOptions();
+    const otelEnabled = process.env.OTEL_ENABLED?.trim() === "true";
+    const otelHandle = getActiveObservabilityHandle();
+
+    // Always register `sinks.exporter` on main worker so pre-bundled OTel workflow interceptors
+    // never throw "Workflow referenced an unregistered external sink" when OTEL_ENABLED=false.
+    const exporterSink =
+      otelEnabled && otelHandle?.spanExporter && otelHandle?.resource
+        ? makeWorkflowExporter(otelHandle.spanExporter, otelHandle.resource)
+        : {
+            export: {
+              fn: () => {},
+              callDuringReplay: false,
+            },
+          };
+
+    const activityInterceptors = otelEnabled
+      ? [
+          (ctx: ActivityContext) => ({
+            inbound: new OpenTelemetryActivityInboundInterceptor(ctx),
+            outbound: new OpenTelemetryActivityOutboundInterceptor(ctx),
+          }),
+        ]
+      : undefined;
+
+    const unbundledWorkflowModules =
+      "workflowsPath" in workflowOptions
+        ? [require.resolve("@temporalio/interceptors-opentelemetry/lib/workflow")]
+        : undefined;
+
+    const mainInterceptors =
+      activityInterceptors || unbundledWorkflowModules
+        ? {
+            ...(activityInterceptors ? { activity: activityInterceptors } : {}),
+            ...(unbundledWorkflowModules ? { workflowModules: unbundledWorkflowModules } : {}),
+          }
+        : undefined;
+
+    const activityOnlyInterceptors = activityInterceptors
+      ? { activity: activityInterceptors }
+      : undefined;
 
     const mainMaxConcurrent = parsePositiveInt(process.env.TEMPORAL_MAIN_MAX_CONCURRENT, 20);
     const renderMaxConcurrent = parsePositiveInt(process.env.TEMPORAL_RENDER_MAX_CONCURRENT, 4);
@@ -202,6 +255,10 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
         namespace,
         taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
         ...workflowOptions,
+        sinks: {
+          exporter: exporterSink,
+        },
+        ...(mainInterceptors ? { interceptors: mainInterceptors } : {}),
         activities: {
           probeMainQueue: this.mainActivities.probeMainQueue.bind(this.mainActivities),
           markBatchProcessingV1: this.mainActivities.markBatchProcessingV1.bind(
@@ -231,6 +288,7 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
         connection,
         namespace,
         taskQueue: TEMPORAL_TASK_QUEUES.RENDER,
+        ...(activityOnlyInterceptors ? { interceptors: activityOnlyInterceptors } : {}),
         activities: {
           probeRenderQueue: this.renderActivities.probeRenderQueue.bind(this.renderActivities),
           renderAndBakeCredentialV1: this.renderActivities.renderAndBakeCredentialV1.bind(
@@ -243,6 +301,7 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
         connection,
         namespace,
         taskQueue: TEMPORAL_TASK_QUEUES.EMAIL,
+        ...(activityOnlyInterceptors ? { interceptors: activityOnlyInterceptors } : {}),
         activities: {
           probeEmailQueue: this.emailActivities.probeEmailQueue.bind(this.emailActivities),
           sendCredentialEmailV1: this.emailActivities.sendCredentialEmailV1.bind(
@@ -256,6 +315,7 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
         connection,
         namespace,
         taskQueue: TEMPORAL_TASK_QUEUES.WEBHOOKS,
+        ...(activityOnlyInterceptors ? { interceptors: activityOnlyInterceptors } : {}),
         activities: {
           probeWebhooksQueue: this.webhookActivities.probeWebhooksQueue.bind(
             this.webhookActivities,

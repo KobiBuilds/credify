@@ -1,5 +1,6 @@
 import { Global, Module } from "@nestjs/common";
 import { DatabaseModule } from "./database/database.module.js";
+import { MetricsService } from "./observability/metrics.service.js";
 import { RoleRepository } from "./database/repositories/role.repository.js";
 import { UserRepository } from "./database/repositories/user.repository.js";
 import { OAuthIdentityRepository } from "./database/repositories/oauth-identity.repository.js";
@@ -222,6 +223,7 @@ const PROVIDERS = [
 ];
 
 const SERVICES = [
+  MetricsService,
   RolesService,
   JwtTokenService,
   LearnerJwtService,

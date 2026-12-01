@@ -557,4 +557,71 @@ describe("ConfigurationChecker", () => {
     });
     expect(valid.check()).toEqual([]);
   });
+
+  it("validates all 14 F021 observability env vars including METRICS_PORT collision check (AC-6)", () => {
+    const invalid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      LOG_LEVEL: "verbose",
+      LOG_FORMAT: "xml",
+      GCP_PROJECT_ID: "BAD_PROJECT",
+      OTEL_ENABLED: "true",
+      OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector.example.com/",
+      OTEL_EXPORTER_OTLP_HEADERS: "no-equals-sign,=missing-key",
+      OTEL_TRACES_SAMPLER_RATIO: "1.5",
+      OTEL_SERVICE_NAME: "a".repeat(101),
+      METRICS_ENABLED: "true",
+      METRICS_PORT: "4000",
+      METRICS_HOST: "127.0.0.1 extra",
+      SENTRY_DSN: "ftp://invalid-dsn",
+      SENTRY_ENVIRONMENT: "e".repeat(65),
+      SENTRY_TRACES_SAMPLE_RATE: "-0.1",
+    });
+    invalid.check();
+    expect(invalid.hasErrors()).toBe(true);
+    const keys = invalid.getIssues().map((i) => i.key);
+    for (const expectedKey of [
+      "LOG_LEVEL",
+      "LOG_FORMAT",
+      "GCP_PROJECT_ID",
+      "OTEL_EXPORTER_OTLP_ENDPOINT",
+      "OTEL_EXPORTER_OTLP_HEADERS",
+      "OTEL_TRACES_SAMPLER_RATIO",
+      "OTEL_SERVICE_NAME",
+      "METRICS_PORT",
+      "METRICS_HOST",
+      "SENTRY_DSN",
+      "SENTRY_ENVIRONMENT",
+      "SENTRY_TRACES_SAMPLE_RATE",
+    ]) {
+      expect(keys).toContain(expectedKey);
+    }
+
+    const missingOtlpEndpoint = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      OTEL_ENABLED: "true",
+    });
+    missingOtlpEndpoint.check();
+    expect(missingOtlpEndpoint.getIssues().map((i) => i.key)).toContain(
+      "OTEL_EXPORTER_OTLP_ENDPOINT",
+    );
+
+    const valid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      LOG_LEVEL: "info",
+      LOG_FORMAT: "json",
+      GCP_PROJECT_ID: "credify-prod-123",
+      OTEL_ENABLED: "true",
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:4318",
+      OTEL_EXPORTER_OTLP_HEADERS: "x-api-key=placeholder,x-env=prod",
+      OTEL_TRACES_SAMPLER_RATIO: "0.2",
+      OTEL_SERVICE_NAME: "credify-backend",
+      METRICS_ENABLED: "true",
+      METRICS_PORT: "9090",
+      METRICS_HOST: "127.0.0.1",
+      SENTRY_DSN: "https://public@sentry.example.com/1",
+      SENTRY_ENVIRONMENT: "production",
+      SENTRY_TRACES_SAMPLE_RATE: "0",
+    });
+    expect(valid.check()).toEqual([]);
+  });
 });

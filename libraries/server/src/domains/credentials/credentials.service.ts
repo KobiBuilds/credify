@@ -23,6 +23,7 @@ import {
   type IssuedCredentialPublicRecord,
 } from "../../database/repositories/issued-credential.repository.js";
 import { LearnerVisibilityRepository } from "../../database/repositories/learner-visibility.repository.js";
+import { MetricsService } from "../../observability/metrics.service.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
 import type { CreateCredentialDto } from "../../dtos/credentials/create-credential.dto.js";
@@ -71,6 +72,8 @@ export class CredentialsService {
     private readonly portalUrlService?: PortalUrlService,
     @Optional()
     private readonly learnerVisibilityRepository?: LearnerVisibilityRepository,
+    @Optional()
+    private readonly metricsService?: MetricsService,
   ) {}
 
   buildPublicCredentialUrl(credentialId: string): string {
@@ -473,6 +476,8 @@ export class CredentialsService {
     if (meterQueued && typeof this.billingService.triggerMeterFlushBestEffort === "function") {
       this.billingService.triggerMeterFlushBestEffort();
     }
+
+    this.metricsService?.recordCredentialIssued(created.standardType, isTest);
 
     const portalOrigin = await this.resolvePortalOrigin(organizationId);
     return { credential: this.toIssuerDto(created, portalOrigin), deduplicated: false };

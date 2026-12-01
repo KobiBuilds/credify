@@ -20,6 +20,7 @@ import {
   BillingWebhookEventRepository,
   sanitizeWebhookErrorMessage,
 } from "../../database/repositories/billing-webhook-event.repository.js";
+import { MetricsService } from "../../observability/metrics.service.js";
 import {
   type BillingProvider,
   type PaidPlanTierKey,
@@ -130,6 +131,7 @@ export class BillingService {
     private readonly orgInviteRepository: OrgInviteRepository,
     private readonly webhookEventRepository: BillingWebhookEventRepository,
     @Optional() private readonly temporalClient?: TemporalClientService,
+    @Optional() private readonly metricsService?: MetricsService,
   ) {}
 
   isBillingEnabled(): boolean {
@@ -519,6 +521,7 @@ export class BillingService {
           select: { id: true },
         });
         reportedCount += 1;
+        this.metricsService?.recordBillingMeterDelivery("reported");
       } catch (err) {
         const sanitized = sanitizeWebhookErrorMessage(err).slice(0, 500);
         await this.prisma.billingMeterDelivery.update({
@@ -531,6 +534,7 @@ export class BillingService {
           select: { id: true },
         });
         failedCount += 1;
+        this.metricsService?.recordBillingMeterDelivery("failed");
       }
     }
 

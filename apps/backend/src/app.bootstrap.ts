@@ -1,8 +1,18 @@
+import { randomUUID } from "node:crypto";
+import { SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
 import { type INestApplication, ValidationPipe } from "@nestjs/common";
 import cookieParser from "cookie-parser";
 import express, { type NextFunction, type Request, type Response } from "express";
-import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "@credify/server";
+import {
+  DOMAIN_RESOLVER_PORT,
+  MetricsService,
+  RequestContextStore,
+  normalizeExpressRoute,
+  type DomainResolverPort,
+} from "@credify/server";
 import { buildV1OpenApiDocument } from "./openapi/v1-openapi.builder.js";
+
+const SAFE_REQUEST_ID_REGEX = /^[a-zA-Z0-9._-]{1,64}$/;
 
 export const BACKEND_GLOBAL_PREFIX_EXCLUDES: string[] = [
   "/.well-known/{*path}",
@@ -11,9 +21,9 @@ export const BACKEND_GLOBAL_PREFIX_EXCLUDES: string[] = [
 ];
 
 const COOKIE_FREE_CORS_ALLOWED_HEADERS =
-  "Authorization, Content-Type, Accept, Credify-Version, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID";
+  "Authorization, Content-Type, Accept, Credify-Version, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID, X-Request-Id";
 const COOKIE_FREE_CORS_EXPOSED_HEADERS =
-  "Mcp-Session-Id, WWW-Authenticate, X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After";
+  "Mcp-Session-Id, WWW-Authenticate, X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After, X-Request-Id";
 
 const CREDENTIALED_CORS_ALLOWED_HEADERS = [
   "Authorization",
@@ -22,6 +32,7 @@ const CREDENTIALED_CORS_ALLOWED_HEADERS = [
   "x-credify-workspace",
   "Credify-Version",
   "Idempotency-Key",
+  "X-Request-Id",
 ].join(", ");
 const CREDENTIALED_CORS_EXPOSED_HEADERS = [
   "Credify-Version",
@@ -31,6 +42,7 @@ const CREDENTIALED_CORS_EXPOSED_HEADERS = [
   "X-RateLimit-Limit",
   "X-RateLimit-Remaining",
   "Retry-After",
+  "X-Request-Id",
 ].join(", ");
 
 function isLtiIframeExemptPath(rawUrl: string): boolean {
@@ -158,6 +170,98 @@ export function configureBackendApp(app: INestApplication): void {
   if (trustProxy !== null && typeof expressInstance?.set === "function") {
     expressInstance.set("trust proxy", trustProxy);
   }
+
+  let metricsService: MetricsService | null = null;
+  try {
+    metricsService = app.get<MetricsService>(MetricsService, { strict: false });
+  } catch {
+    metricsService = null;
+  }
+
+  const httpTracer = trace.getTracer("credify-backend");
+
+  // Request-ID, AsyncLocalStorage RequestContextStore, Pure-ESM-safe explicit HTTP OTel span,
+  // and Express 5 cardinality-safe res.on("finish") RED metrics (F021 §4.2-4.4)
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const rawHeader = req.headers["x-request-id"];
+    const candidate = Array.isArray(rawHeader) ? rawHeader[0]?.trim() : rawHeader?.trim();
+    const requestId = candidate && SAFE_REQUEST_ID_REGEX.test(candidate) ? candidate : randomUUID();
+    res.setHeader("X-Request-Id", requestId);
+
+    const orgHeader = req.headers["x-credify-org"];
+    const wsHeader = req.headers["x-credify-workspace"];
+    const orgId = typeof orgHeader === "string" && orgHeader.trim() ? orgHeader.trim() : undefined;
+    const workspaceId =
+      typeof wsHeader === "string" && wsHeader.trim() ? wsHeader.trim() : undefined;
+    const userAgentHeader = req.headers["user-agent"];
+    const userAgent =
+      typeof userAgentHeader === "string" && userAgentHeader.trim()
+        ? userAgentHeader.trim().slice(0, 256)
+        : undefined;
+
+    const startTime = process.hrtime.bigint();
+    const rawPath = (req.originalUrl || req.url || "/").split("?")[0] || "/";
+
+    httpTracer.startActiveSpan(
+      `HTTP ${req.method}`,
+      {
+        kind: SpanKind.SERVER,
+        attributes: {
+          "http.request.method": req.method,
+          "url.path": rawPath,
+          "credify.request_id": requestId,
+        },
+      },
+      (span) => {
+        const spanCtx = span.spanContext();
+        let finalized = false;
+
+        const finalize = () => {
+          if (finalized) return;
+          finalized = true;
+
+          const routePath = (req.route as { path?: string | string[] | RegExp } | undefined)?.path;
+          const normalizedRoute = normalizeExpressRoute({
+            baseUrl: req.baseUrl,
+            routePath,
+          });
+          const durationSeconds = Number(process.hrtime.bigint() - startTime) / 1e9;
+          metricsService?.recordHttpRequest(
+            req.method,
+            normalizedRoute,
+            res.statusCode,
+            durationSeconds,
+          );
+
+          span.updateName(`${req.method} ${normalizedRoute}`);
+          span.setAttribute("http.route", normalizedRoute);
+          span.setAttribute("http.response.status_code", res.statusCode);
+          if (res.statusCode >= 500) {
+            span.setStatus({ code: SpanStatusCode.ERROR });
+          }
+          span.end();
+        };
+
+        res.once("finish", finalize);
+        res.once("close", finalize);
+
+        RequestContextStore.run(
+          {
+            requestId,
+            traceId: spanCtx.traceId,
+            spanId: spanCtx.spanId,
+            ...(orgId ? { orgId } : {}),
+            ...(workspaceId ? { workspaceId } : {}),
+            ...(req.ip ? { ipAddress: req.ip } : {}),
+            ...(userAgent ? { userAgent } : {}),
+          },
+          () => {
+            next();
+          },
+        );
+      },
+    );
+  });
 
   // Defense-in-depth HTTP security headers (F019 §4.3), preserving LTI 1.3 iframe launch routes
   app.use((req: Request, res: Response, next: NextFunction) => {

@@ -1,5 +1,5 @@
 import { Module } from "@nestjs/common";
-import { APP_GUARD } from "@nestjs/core";
+import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 import { ConfigModule } from "@nestjs/config";
 import { ServerModule } from "@credify/server";
 import { HealthController } from "./health.controller.js";
@@ -41,6 +41,7 @@ import { LtiWellKnownController } from "./api/lti/lti-well-known.controller.js";
 import { LtiController } from "./api/lti/lti.controller.js";
 import { LmsWebhooksController } from "./api/lms/lms-webhooks.controller.js";
 import { LmsIntegrationsController } from "./api/lms/lms-integrations.controller.js";
+import { ObservabilityExceptionFilter } from "./common/filters/observability-exception.filter.js";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard.js";
 import { LearnerJwtGuard } from "./common/guards/learner-jwt.guard.js";
 import { OrgContextGuard } from "./common/guards/org-context.guard.js";
@@ -106,6 +107,10 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
     OrgEmailController,
   ],
   providers: [
+    {
+      provide: APP_FILTER,
+      useClass: ObservabilityExceptionFilter,
+    },
     {
       provide: APP_GUARD,
       useClass: MaintenanceModeGuard,

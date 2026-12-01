@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import type {
   CreateWebhookEndpointResponseDto,
   PaginatedWebhookDeliveriesDto,
@@ -17,6 +17,7 @@ import {
 import type { CreateWebhookEndpointDto } from "../../dtos/b2b/create-webhook-endpoint.dto.js";
 import type { ListWebhookDeliveriesQueryDto } from "../../dtos/b2b/list-webhook-deliveries-query.dto.js";
 import type { UpdateWebhookEndpointDto } from "../../dtos/b2b/update-webhook-endpoint.dto.js";
+import { MetricsService } from "../../observability/metrics.service.js";
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
 import { SsrfSafeHttpClient } from "../verifier/ssrf-safe-http.client.js";
@@ -58,6 +59,7 @@ export class WebhooksService {
     private readonly encryptionService: EncryptionService,
     private readonly ssrfSafeHttpClient: SsrfSafeHttpClient,
     private readonly temporalClient: TemporalClientService,
+    @Optional() private readonly metricsService?: MetricsService,
   ) {}
 
   allowPrivateWebhookTargets(): boolean {
@@ -416,6 +418,7 @@ export class WebhooksService {
           errorMessage: msg,
           nextAttemptAt: null,
         });
+        this.metricsService?.recordWebhookDelivery("failed");
         return {
           deliveryId,
           delivered: false,
@@ -461,6 +464,7 @@ export class WebhooksService {
           nextAttemptAt: null,
           deliveredAt: new Date(),
         });
+        this.metricsService?.recordWebhookDelivery("succeeded");
         return {
           deliveryId,
           delivered: true,
@@ -481,6 +485,9 @@ export class WebhooksService {
         errorMessage: errMsg,
         nextAttemptAt: retryable ? nextAttemptAt : null,
       });
+      this.metricsService?.recordWebhookDelivery(
+        retryable && nextAttemptAt ? "retryable_failed" : "failed",
+      );
 
       return {
         deliveryId,
@@ -510,6 +517,10 @@ export class WebhooksService {
           `Failed to persist webhook failure state for ${deliveryId}: ${dbErr instanceof Error ? dbErr.message : String(dbErr)}`,
         );
       }
+
+      this.metricsService?.recordWebhookDelivery(
+        retryable && nextAttemptAt ? "retryable_failed" : "failed",
+      );
 
       return {
         deliveryId,

@@ -30,6 +30,9 @@ const GCP_KMS_KEY_NAME_REGEX =
   /^projects\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/locations\/[a-z0-9-]+\/keyRings\/[a-zA-Z0-9_-]{1,63}\/cryptoKeys\/[a-zA-Z0-9_-]{1,63}$/;
 const GCS_BUCKET_NAME_REGEX = /^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/;
 const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const VALID_LOG_LEVELS = new Set(["debug", "info", "warn", "error"]);
+const VALID_LOG_FORMATS = new Set(["json", "pretty"]);
+const GCP_PROJECT_ID_REGEX = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const TEMPORAL_NAMESPACE_REGEX = /^[a-zA-Z0-9._-]{1,128}$/;
 
 export class ConfigurationChecker {
@@ -65,6 +68,7 @@ export class ConfigurationChecker {
     this.checkDigitalWallets();
     this.checkTrustProxy();
     this.checkRuntimeHardening();
+    this.checkObservability();
 
     return this.getIssues();
   }
@@ -1156,6 +1160,167 @@ export class ConfigurationChecker {
     this.checkEnum("CREDIFY_MAINTENANCE_MODE", VALID_BOOLEAN_STRINGS, false);
     for (const flagKey of RUNTIME_FLAG_KEYS) {
       this.checkEnum(`CREDIFY_FLAG_${flagKey.toUpperCase()}`, VALID_BOOLEAN_STRINGS, false);
+    }
+  }
+
+  private checkObservability(): void {
+    this.checkEnum("LOG_LEVEL", VALID_LOG_LEVELS, false);
+    this.checkEnum("LOG_FORMAT", VALID_LOG_FORMATS, false);
+
+    const gcpProjectId = this.get("GCP_PROJECT_ID");
+    if (gcpProjectId && !GCP_PROJECT_ID_REGEX.test(gcpProjectId)) {
+      this.addIssue(
+        "GCP_PROJECT_ID",
+        "error",
+        "GCP_PROJECT_ID must be a valid Google Cloud project ID matching /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.",
+      );
+    }
+
+    this.checkEnum("OTEL_ENABLED", VALID_BOOLEAN_STRINGS, false);
+    const otelEnabled = this.get("OTEL_ENABLED") === "true";
+    const otlpEndpoint = this.get("OTEL_EXPORTER_OTLP_ENDPOINT");
+    if (otelEnabled && !otlpEndpoint) {
+      this.addIssue(
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        "error",
+        "OTEL_EXPORTER_OTLP_ENDPOINT is required when OTEL_ENABLED=true.",
+      );
+    } else if (otlpEndpoint) {
+      if (otlpEndpoint.endsWith("/")) {
+        this.addIssue(
+          "OTEL_EXPORTER_OTLP_ENDPOINT",
+          "error",
+          "OTEL_EXPORTER_OTLP_ENDPOINT must not end with a trailing slash.",
+        );
+      } else {
+        try {
+          const parsed = new URL(otlpEndpoint);
+          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            this.addIssue(
+              "OTEL_EXPORTER_OTLP_ENDPOINT",
+              "error",
+              "OTEL_EXPORTER_OTLP_ENDPOINT must use http:// or https://.",
+            );
+          }
+        } catch {
+          this.addIssue(
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "error",
+            "OTEL_EXPORTER_OTLP_ENDPOINT is not a valid URL.",
+          );
+        }
+      }
+    }
+
+    const otlpHeaders = this.get("OTEL_EXPORTER_OTLP_HEADERS");
+    if (otlpHeaders) {
+      const entries = otlpHeaders.split(",");
+      for (const entry of entries) {
+        const eqIdx = entry.indexOf("=");
+        const key = eqIdx > 0 ? entry.slice(0, eqIdx).trim() : "";
+        if (eqIdx <= 0 || key.length === 0) {
+          this.addIssue(
+            "OTEL_EXPORTER_OTLP_HEADERS",
+            "error",
+            "OTEL_EXPORTER_OTLP_HEADERS must be comma-separated key=value pairs with non-empty keys.",
+          );
+          break;
+        }
+      }
+    }
+
+    const otelRatio = this.get("OTEL_TRACES_SAMPLER_RATIO");
+    if (otelRatio) {
+      const parsed = Number(otelRatio);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+        this.addIssue(
+          "OTEL_TRACES_SAMPLER_RATIO",
+          "error",
+          "OTEL_TRACES_SAMPLER_RATIO must be a finite number between 0 and 1.",
+        );
+      }
+    }
+
+    const otelServiceName = this.get("OTEL_SERVICE_NAME");
+    if (otelServiceName && otelServiceName.length > 100) {
+      this.addIssue(
+        "OTEL_SERVICE_NAME",
+        "error",
+        "OTEL_SERVICE_NAME must be at most 100 characters.",
+      );
+    }
+
+    this.checkEnum("METRICS_ENABLED", VALID_BOOLEAN_STRINGS, false);
+    const metricsEnabled = this.get("METRICS_ENABLED") === "true";
+    const metricsPortRaw = this.get("METRICS_PORT");
+    let parsedMetricsPort: number | null = null;
+    if (metricsPortRaw) {
+      const parsed = Number(metricsPortRaw);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+        this.addIssue(
+          "METRICS_PORT",
+          "error",
+          "METRICS_PORT must be a valid integer between 1 and 65535.",
+        );
+      } else {
+        parsedMetricsPort = parsed;
+      }
+    }
+
+    if (metricsEnabled) {
+      const isOrchestrator = otelServiceName === "credify-orchestrator";
+      const portRaw = this.get("PORT");
+      const appPort = portRaw ? Number(portRaw) : isOrchestrator ? 4100 : 4000;
+      const effectiveMetricsPort = parsedMetricsPort ?? (isOrchestrator ? 9091 : 9090);
+      if (Number.isInteger(appPort) && effectiveMetricsPort === appPort) {
+        this.addIssue(
+          "METRICS_PORT",
+          "error",
+          `METRICS_PORT (${effectiveMetricsPort}) must not collide with the HTTP server PORT (${appPort}).`,
+        );
+      }
+    }
+
+    const metricsHost = this.get("METRICS_HOST");
+    if (metricsHost && /\s/.test(metricsHost)) {
+      this.addIssue(
+        "METRICS_HOST",
+        "error",
+        "METRICS_HOST must be a valid bind host without whitespace.",
+      );
+    }
+
+    const sentryDsn = this.get("SENTRY_DSN");
+    if (sentryDsn) {
+      try {
+        const parsed = new URL(sentryDsn);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          this.addIssue("SENTRY_DSN", "error", "SENTRY_DSN must use http:// or https://.");
+        }
+      } catch {
+        this.addIssue("SENTRY_DSN", "error", "SENTRY_DSN is not a valid URL.");
+      }
+    }
+
+    const sentryEnv = this.get("SENTRY_ENVIRONMENT");
+    if (sentryEnv && sentryEnv.length > 64) {
+      this.addIssue(
+        "SENTRY_ENVIRONMENT",
+        "error",
+        "SENTRY_ENVIRONMENT must be at most 64 characters.",
+      );
+    }
+
+    const sentryRate = this.get("SENTRY_TRACES_SAMPLE_RATE");
+    if (sentryRate) {
+      const parsed = Number(sentryRate);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+        this.addIssue(
+          "SENTRY_TRACES_SAMPLE_RATE",
+          "error",
+          "SENTRY_TRACES_SAMPLE_RATE must be a finite number between 0 and 1.",
+        );
+      }
     }
   }
 }

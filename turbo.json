@@ -99,7 +99,21 @@
         "GCS_BUCKET",
         "GCS_PUBLIC_URL",
         "GCS_API_ENDPOINT",
-        "GCS_SIGNING_SERVICE_ACCOUNT_EMAIL"
+        "GCS_SIGNING_SERVICE_ACCOUNT_EMAIL",
+        "LOG_LEVEL",
+        "LOG_FORMAT",
+        "GCP_PROJECT_ID",
+        "OTEL_ENABLED",
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_HEADERS",
+        "OTEL_TRACES_SAMPLER_RATIO",
+        "OTEL_SERVICE_NAME",
+        "METRICS_ENABLED",
+        "METRICS_PORT",
+        "METRICS_HOST",
+        "SENTRY_DSN",
+        "SENTRY_ENVIRONMENT",
+        "SENTRY_TRACES_SAMPLE_RATE"
       ]
     },
     "dev": {

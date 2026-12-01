@@ -1,6 +1,7 @@
 import { Injectable, Optional } from "@nestjs/common";
 import { OrgEmailConfigRepository } from "../../database/repositories/org-email-config.repository.js";
 import { buildOrgSmtpAad } from "../../domains/domains/org-email.service.js";
+import { MetricsService } from "../../observability/metrics.service.js";
 import { EncryptionService } from "../encryption/encryption.service.js";
 import type {
   AuthMailerPort,
@@ -57,6 +58,8 @@ export class EmailService implements AuthMailerPort {
     private readonly nodemailerSmtpProvider?: NodemailerSmtpProvider,
     @Optional()
     private readonly awsSesV2DkimProvider?: AwsSesV2DkimProvider,
+    @Optional()
+    private readonly metricsService?: MetricsService,
   ) {}
 
   private buildResolvedMessage(
@@ -108,7 +111,15 @@ export class EmailService implements AuthMailerPort {
 
   async send(input: SendEmailInput): Promise<EmailDeliveryResult> {
     const message = this.buildResolvedMessage(input);
-    return this.providerManager.getActiveProvider().send(message);
+    const provider = this.providerManager.getActiveProvider();
+    try {
+      const result = await provider.send(message);
+      this.metricsService?.recordEmailDelivery(provider.id, "succeeded");
+      return result;
+    } catch (err) {
+      this.metricsService?.recordEmailDelivery(provider.id, "failed");
+      throw err;
+    }
   }
 
   /**
@@ -130,6 +141,7 @@ export class EmailService implements AuthMailerPort {
     }
 
     if (config.verificationStatus !== "VERIFIED") {
+      this.metricsService?.recordEmailDelivery(config.activeMode.toLowerCase(), "failed");
       throw new Error(
         `Organization custom email mode "${config.activeMode}" is not verified and cannot send.`,
       );
@@ -143,49 +155,68 @@ export class EmailService implements AuthMailerPort {
 
     if (config.activeMode === "CUSTOM_SMTP") {
       if (!this.nodemailerSmtpProvider) {
+        this.metricsService?.recordEmailDelivery("org_custom_smtp", "failed");
         throw new Error("NodemailerSmtpProvider is not available.");
       }
       if (!config.smtpHost || !config.smtpPort) {
+        this.metricsService?.recordEmailDelivery("org_custom_smtp", "failed");
         throw new Error("Organization CUSTOM_SMTP configuration is missing host or port.");
       }
 
-      let decryptedPassword: string | null = null;
-      if (config.encryptedPassword) {
-        if (!this.encryptionService) {
-          throw new Error("EncryptionService is not available to decrypt SMTP password.");
+      try {
+        let decryptedPassword: string | null = null;
+        if (config.encryptedPassword) {
+          if (!this.encryptionService) {
+            throw new Error("EncryptionService is not available to decrypt SMTP password.");
+          }
+          decryptedPassword = await this.encryptionService.decrypt(
+            config.encryptedPassword,
+            buildOrgSmtpAad(organizationId, config.id),
+          );
         }
-        decryptedPassword = await this.encryptionService.decrypt(
-          config.encryptedPassword,
-          buildOrgSmtpAad(organizationId, config.id),
-        );
-      }
 
-      return this.nodemailerSmtpProvider.sendWithConfig(message, {
-        host: config.smtpHost,
-        port: config.smtpPort,
-        secure: config.smtpSecure,
-        username: config.smtpUsername,
-        password: decryptedPassword,
-      });
+        const result = await this.nodemailerSmtpProvider.sendWithConfig(message, {
+          host: config.smtpHost,
+          port: config.smtpPort,
+          secure: config.smtpSecure,
+          username: config.smtpUsername,
+          password: decryptedPassword,
+        });
+        this.metricsService?.recordEmailDelivery("org_custom_smtp", "succeeded");
+        return result;
+      } catch (err) {
+        this.metricsService?.recordEmailDelivery("org_custom_smtp", "failed");
+        throw err;
+      }
     }
 
     if (config.activeMode === "SES_DKIM") {
       if (!this.awsSesV2DkimProvider) {
+        this.metricsService?.recordEmailDelivery("org_ses_dkim", "failed");
         throw new Error("AwsSesV2DkimProvider is not available.");
       }
       if (!config.sesDomain) {
+        this.metricsService?.recordEmailDelivery("org_ses_dkim", "failed");
         throw new Error("Organization SES_DKIM configuration is missing sesDomain.");
       }
       const fromDomain = extractEmailDomain(message.fromAddress);
       if (!fromDomain || !isDomainEqualOrSubdomain(fromDomain, config.sesDomain)) {
+        this.metricsService?.recordEmailDelivery("org_ses_dkim", "failed");
         throw new Error(
           `Organization SES_DKIM fromAddress "${message.fromAddress}" does not match verified sesDomain "${config.sesDomain}".`,
         );
       }
 
-      return this.awsSesV2DkimProvider.send(message, {
-        ...(config.sesRegion ? { regionOverride: config.sesRegion } : {}),
-      });
+      try {
+        const result = await this.awsSesV2DkimProvider.send(message, {
+          ...(config.sesRegion ? { regionOverride: config.sesRegion } : {}),
+        });
+        this.metricsService?.recordEmailDelivery("org_ses_dkim", "succeeded");
+        return result;
+      } catch (err) {
+        this.metricsService?.recordEmailDelivery("org_ses_dkim", "failed");
+        throw err;
+      }
     }
 
     return this.send(input);

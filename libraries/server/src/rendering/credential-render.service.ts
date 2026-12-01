@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 import { Resvg } from "@resvg/resvg-js";
 import { PDFDocument } from "pdf-lib";
 import QRCode from "qrcode";
@@ -9,6 +9,7 @@ import type {
   TemplateOverlayElement,
   TemplateTextElement,
 } from "@credify/helpers";
+import { MetricsService } from "../observability/metrics.service.js";
 import { StorageService } from "../providers/storage/storage.service.js";
 import { canonicalizeStorageKey } from "../providers/storage/storage-validation.util.js";
 import { CredentialBakingService } from "./credential-baking.service.js";
@@ -393,6 +394,7 @@ export class CredentialRenderService {
     private readonly fontRegistry: FontRegistryService,
     private readonly storageService: StorageService,
     private readonly bakingService: CredentialBakingService,
+    @Optional() private readonly metricsService?: MetricsService,
   ) {}
 
   evaluateLayoutWarnings(
@@ -710,34 +712,70 @@ export class CredentialRenderService {
     isTest?: boolean;
   }): Promise<RenderedCredentialArtifacts> {
     const template = input.template ?? buildDefaultTemplateConfig("CERTIFICATE_A4_LANDSCAPE");
-    const { rawSvg, warnings } = await this.renderBaseSvg({
-      organizationId: input.organizationId,
-      template,
-      data: input.data,
-      isTest: input.isTest === true,
-    });
 
-    const pngResvg = new Resvg(rawSvg, {
-      fitTo: { mode: "width", value: template.widthPx },
-    });
-    const rawPng = Buffer.from(pngResvg.render().asPng());
+    const svgStart = performance.now();
+    let rawSvg: string;
+    let warnings: RenderWarningDto[];
+    try {
+      const base = await this.renderBaseSvg({
+        organizationId: input.organizationId,
+        template,
+        data: input.data,
+        isTest: input.isTest === true,
+      });
+      rawSvg = base.rawSvg;
+      warnings = base.warnings;
+      this.metricsService?.observeRenderDuration("svg", (performance.now() - svgStart) / 1000);
+    } catch (err) {
+      this.metricsService?.recordRenderError("svg");
+      throw err;
+    }
+
+    const pngStart = performance.now();
+    let rawPng: Buffer;
+    try {
+      const pngResvg = new Resvg(rawSvg, {
+        fitTo: { mode: "width", value: template.widthPx },
+      });
+      rawPng = Buffer.from(pngResvg.render().asPng());
+      this.metricsService?.observeRenderDuration("png", (performance.now() - pngStart) / 1000);
+    } catch (err) {
+      this.metricsService?.recordRenderError("png");
+      throw err;
+    }
 
     // Build exact-dimension PDF via pdf-lib
-    const pdfDoc = await PDFDocument.create();
-    const pdfWidthPt = Math.round((template.widthPx / 144) * 72);
-    const pdfHeightPt = Math.round((template.heightPx / 144) * 72);
-    const page = pdfDoc.addPage([pdfWidthPt, pdfHeightPt]);
-    const embeddedPng = await pdfDoc.embedPng(rawPng);
-    page.drawImage(embeddedPng, {
-      x: 0,
-      y: 0,
-      width: pdfWidthPt,
-      height: pdfHeightPt,
-    });
-    const rawPdf = Buffer.from(await pdfDoc.save());
+    const pdfStart = performance.now();
+    let rawPdf: Buffer;
+    try {
+      const pdfDoc = await PDFDocument.create();
+      const pdfWidthPt = Math.round((template.widthPx / 144) * 72);
+      const pdfHeightPt = Math.round((template.heightPx / 144) * 72);
+      const page = pdfDoc.addPage([pdfWidthPt, pdfHeightPt]);
+      const embeddedPng = await pdfDoc.embedPng(rawPng);
+      page.drawImage(embeddedPng, {
+        x: 0,
+        y: 0,
+        width: pdfWidthPt,
+        height: pdfHeightPt,
+      });
+      rawPdf = Buffer.from(await pdfDoc.save());
+      this.metricsService?.observeRenderDuration("pdf", (performance.now() - pdfStart) / 1000);
+    } catch (err) {
+      this.metricsService?.recordRenderError("pdf");
+      throw err;
+    }
 
     // Render 1200x630 OpenGraph card PNG (without private email)
-    const ogPng = await this.renderOpenGraphPng(input.data, input.isTest === true);
+    const ogStart = performance.now();
+    let ogPng: Buffer;
+    try {
+      ogPng = await this.renderOpenGraphPng(input.data, input.isTest === true);
+      this.metricsService?.observeRenderDuration("og", (performance.now() - ogStart) / 1000);
+    } catch (err) {
+      this.metricsService?.recordRenderError("og");
+      throw err;
+    }
 
     if (input.signedPayloadJson) {
       const bakedSvg = this.bakingService.bakeSvg(rawSvg, input.signedPayloadJson);

@@ -754,3 +754,44 @@ export {
   type GcsBucketLike,
   type GcsFileLike,
 } from "./providers/storage/gcs-storage.provider.js";
+
+// F021 — Observability Spine (OTel, Structured JSON Logging, Prometheus /metrics & Optional Sentry)
+export { isSensitiveKey, redactSensitiveData, redactString } from "./observability/redact.util.js";
+export {
+  RequestContextStore,
+  type RequestContextData,
+} from "./observability/request-context.store.js";
+export {
+  CredifyLoggerService,
+  createCredifyLogger,
+  type CredifyLogFormat,
+  type CredifyLogLevel,
+  type CredifyLoggerOptions,
+} from "./observability/structured-logger.service.js";
+export {
+  getActiveObservabilityHandle,
+  initObservability,
+  parseOtlpHeaders,
+  resolveOtlpTracesUrl,
+  type InitObservabilityOptions,
+  type ObservabilityHandle,
+} from "./observability/otel.bootstrap.js";
+export {
+  MetricsService,
+  normalizeExpressRoute,
+  toStatusClass,
+  type MetricsServiceOptions,
+} from "./observability/metrics.service.js";
+export {
+  startMetricsServer,
+  type MetricsServerHandle,
+  type StartMetricsServerOptions,
+} from "./observability/metrics-server.js";
+export {
+  captureSentryException,
+  initSentry,
+  isSentryInitialized,
+  scrubSentryEvent,
+  shutdownSentry,
+  type InitSentryOptions,
+} from "./observability/sentry.bootstrap.js";

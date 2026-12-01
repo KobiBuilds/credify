@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { BadRequestException, Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { Client, Connection, type WorkflowHandleWithFirstExecutionRunId } from "@temporalio/client";
+import { OpenTelemetryWorkflowClientInterceptor } from "@temporalio/interceptors-opentelemetry";
 import {
   DELIVER_WEBHOOK_WORKFLOW_V1,
   FLUSH_BILLING_METERS_WORKFLOW_V1,
@@ -119,6 +120,7 @@ export class TemporalClientService implements OnModuleDestroy {
     const namespace = this.getNamespace();
     const tlsEnabled = process.env.TEMPORAL_TLS?.trim() === "true";
     const apiKey = process.env.TEMPORAL_API_KEY?.trim() || undefined;
+    const otelEnabled = process.env.OTEL_ENABLED?.trim() === "true";
 
     const pending = (async (): Promise<Client> => {
       const connection = await Connection.connect({
@@ -137,6 +139,13 @@ export class TemporalClientService implements OnModuleDestroy {
       return new Client({
         connection,
         namespace,
+        ...(otelEnabled
+          ? {
+              interceptors: {
+                workflow: [new OpenTelemetryWorkflowClientInterceptor()],
+              },
+            }
+          : {}),
       });
     })();
 

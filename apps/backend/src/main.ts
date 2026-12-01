@@ -2,9 +2,16 @@ import "reflect-metadata";
 import { Logger } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { ConfigurationChecker } from "@credify/helpers";
-import { HealthProbeService } from "@credify/server";
-import { AppModule } from "./app.module.js";
-import { configureBackendApp } from "./app.bootstrap.js";
+import {
+  HealthProbeService,
+  MetricsService,
+  createCredifyLogger,
+  initObservability,
+  initSentry,
+  shutdownSentry,
+  startMetricsServer,
+  type MetricsServerHandle,
+} from "@credify/server";
 
 function logConfigurationDiagnostics(): void {
   const checker = new ConfigurationChecker(process.env);
@@ -30,8 +37,19 @@ function logConfigurationDiagnostics(): void {
 async function bootstrap(): Promise<void> {
   process.env.TZ = "UTC";
 
+  // Pure-ESM-safe initialization BEFORE dynamically importing AppModule / Express / pg / ioredis
+  const otelHandle = initObservability({ serviceName: "credify-backend" });
+  initSentry({ serviceName: "credify-backend" });
+
+  const [{ AppModule }, { configureBackendApp }] = await Promise.all([
+    import("./app.module.js"),
+    import("./app.bootstrap.js"),
+  ]);
+
+  const logger = createCredifyLogger("credify-backend");
   const app = await NestFactory.create(AppModule, {
     bodyParser: false,
+    logger,
   });
 
   app.enableShutdownHooks();
@@ -45,11 +63,30 @@ async function bootstrap(): Promise<void> {
   server.keepAliveTimeout = 905_000;
   server.headersTimeout = 906_000;
 
+  let metricsServer: MetricsServerHandle | null = null;
+  if (process.env.METRICS_ENABLED?.trim() === "true") {
+    const metricsService = app.get(MetricsService);
+    const metricsPort = Number(process.env.METRICS_PORT?.trim() || 9090);
+    metricsServer = await startMetricsServer({
+      metricsService,
+      port: metricsPort,
+    });
+    Logger.log(
+      `Credify Backend internal metrics listening on http://${metricsServer.host}:${metricsServer.port}/metrics`,
+      "MetricsServer",
+    );
+  }
+
   const healthProbe = app.get(HealthProbeService);
   healthProbe.setDrainCallback(() => {
     if (typeof server.closeIdleConnections === "function") {
       server.closeIdleConnections();
     }
+    if (metricsServer) {
+      void metricsServer.close();
+      metricsServer = null;
+    }
+    void shutdownSentry().finally(() => otelHandle.shutdown());
   });
 
   Logger.log(`Credify Backend listening on http://localhost:${port}/api`, "Bootstrap");
