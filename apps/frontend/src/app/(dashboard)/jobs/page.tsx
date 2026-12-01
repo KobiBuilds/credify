@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Download, Eye, RefreshCw, RotateCcw, StopCircle } from "lucide-react";
 import {
   ALL_ASYNC_JOB_STATUSES,
@@ -138,15 +138,19 @@ export default function JobsPage() {
     Boolean(activeOrg?.id && activeWorkspace?.id && selectedJobId),
   );
 
-  // Revalidate active queries whenever a live SSE event arrives
-  const lastTickRef = useState(() => ({ tick: 0 }))[0];
-  if (lastTickRef.tick !== streamMutateTick) {
-    lastTickRef.tick = streamMutateTick;
-    void jobsQuery.mutate();
+  // Revalidate active queries whenever a live SSE event arrives (StrictMode-safe effect)
+  const mutateJobsRef = useRef(jobsQuery.mutate);
+  const mutateDetailRef = useRef(detailQuery.mutate);
+  mutateJobsRef.current = jobsQuery.mutate;
+  mutateDetailRef.current = detailQuery.mutate;
+
+  useEffect(() => {
+    if (streamMutateTick === 0) return;
+    void mutateJobsRef.current();
     if (selectedJobId) {
-      void detailQuery.mutate();
+      void mutateDetailRef.current();
     }
-  }
+  }, [streamMutateTick, selectedJobId]);
 
   const jobs = jobsQuery.data?.items ?? [];
   const total = jobsQuery.data?.total ?? 0;

@@ -365,7 +365,6 @@ export class TemporalClientService implements OnModuleDestroy {
         await handle.update((prev) => ({
           ...prev,
           spec: {
-            ...prev.spec,
             cronExpressions: [cronExpression],
           },
           policies: {

@@ -25,6 +25,7 @@ const mainActivities = proxyActivities<
     | "recordBatchProgressV1"
     | "finalizeBatchV1"
     | "markBatchCancelledV1"
+    | "appendBatchErrorsV1"
   >
 >({
   taskQueue: "main",
@@ -65,7 +66,6 @@ export interface IssueBatchWorkflowV4Input {
 const SLICE_SIZE = 25;
 const IN_SLICE_CONCURRENCY = 5;
 const ITEMS_PER_CONTINUE_AS_NEW = 200;
-const MAX_CARRIED_ERRORS = 100;
 
 /**
  * Versioned V4 batch issuance workflow with cooperative `cancelBatch` signal support
@@ -87,9 +87,7 @@ export async function issueBatchWorkflowV4(input: IssueBatchWorkflowV4Input): Pr
   let offset = input.nextOffset ?? 0;
   let processedCount = input.processedCount ?? 0;
   let failedCount = input.failedCount ?? 0;
-  const errors: IssuanceBatchErrorItem[] = Array.isArray(input.errors)
-    ? input.errors.slice(0, MAX_CARRIED_ERRORS)
-    : [];
+  const errors: IssuanceBatchErrorItem[] = Array.isArray(input.errors) ? [...input.errors] : [];
 
   let totalCount = input.totalCount ?? 0;
   if (offset === 0) {
@@ -225,6 +223,13 @@ export async function issueBatchWorkflowV4(input: IssueBatchWorkflowV4Input): Pr
       offset < totalCount &&
       (workflowInfo().continueAsNewSuggested || itemsProcessedInRun >= ITEMS_PER_CONTINUE_AS_NEW)
     ) {
+      if (errors.length > 0) {
+        await mainActivities.appendBatchErrorsV1({
+          organizationId: input.organizationId,
+          batchId: input.batchId,
+          errors,
+        });
+      }
       return continueAsNew<typeof issueBatchWorkflowV4>({
         organizationId: input.organizationId,
         workspaceId: input.workspaceId,
@@ -236,7 +241,7 @@ export async function issueBatchWorkflowV4(input: IssueBatchWorkflowV4Input): Pr
         nextOffset: offset,
         processedCount,
         failedCount,
-        errors: errors.slice(0, MAX_CARRIED_ERRORS),
+        errors: [],
       });
     }
   }

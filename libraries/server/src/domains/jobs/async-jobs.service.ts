@@ -941,6 +941,12 @@ export class AsyncJobsService implements OnModuleDestroy {
     if (!credential) {
       throw new NotFoundException("Linked credential not found.");
     }
+    if (credential.erasedAt) {
+      throw new ConflictException({
+        code: "CREDENTIAL_ERASED",
+        message: "Cannot re-render a credential that has been erased under GDPR.",
+      });
+    }
 
     const retryJobId = randomUUID();
     const retryJob = await this.createJob({

@@ -36,7 +36,7 @@ function resolveShutdownGraceMs(): number {
 @Injectable()
 export class HealthProbeService implements BeforeApplicationShutdown {
   private draining = false;
-  private onDrainCallback: (() => void) | null = null;
+  private onDrainCallback: (() => void | Promise<void>) | null = null;
 
   constructor(
     private readonly systemMetaRepository: SystemMetaRepository,
@@ -46,7 +46,7 @@ export class HealthProbeService implements BeforeApplicationShutdown {
     private readonly storageService: StorageService,
   ) {}
 
-  setDrainCallback(callback: (() => void) | null): void {
+  setDrainCallback(callback: (() => void | Promise<void>) | null): void {
     this.onDrainCallback = callback;
   }
 
@@ -58,7 +58,7 @@ export class HealthProbeService implements BeforeApplicationShutdown {
         setTimeout(resolve, graceMs);
       });
     }
-    this.onDrainCallback?.();
+    await this.onDrainCallback?.();
   }
 
   isDraining(): boolean {

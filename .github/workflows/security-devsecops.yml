@@ -245,7 +245,7 @@ jobs:
 
       - name: Run Vitest unit suites with V8 LCOV coverage
         if: steps.check.outputs.enabled == 'true'
-        run: pnpm -r --if-present exec vitest run --coverage --coverage.provider=v8 --coverage.reporter=lcov
+        run: pnpm -r exec vitest run --passWithNoTests --coverage --coverage.provider=v8 --coverage.reporter=lcov
 
       - name: Run SonarCloud Scan
         if: steps.check.outputs.enabled == 'true'
@@ -262,13 +262,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Verify DEV_API_BASE_URL is non-production
+      - name: Verify DEV_API_BASE_URL is non-production and derive origin
+        id: validate
         env:
           DEV_API_BASE_URL: ${{ vars.DEV_API_BASE_URL }}
           LIVE_PROD_HOST_DENYLIST: ${{ vars.LIVE_PROD_HOST_DENYLIST }}
         run: |
           set -euo pipefail
           HOST="$(node -e 'console.log(new URL(process.env.DEV_API_BASE_URL).hostname.toLowerCase())')"
+          ORIGIN="$(node -e 'console.log(new URL(process.env.DEV_API_BASE_URL).origin)')"
           if [[ "$HOST" == "api."* ]] && [[ "$HOST" != *dev* ]] && [[ "$HOST" != *stage* ]]; then
             echo "ERROR: Refusing to run OWASP ZAP against production-looking host: ${HOST}" >&2
             exit 1
@@ -281,13 +283,14 @@ jobs:
               exit 1
             fi
           done
+          echo "api_origin=${ORIGIN}" >> "$GITHUB_OUTPUT"
 
       - name: Run OWASP ZAP OpenAPI baseline scan against dev
         uses: zaproxy/action-api-scan@v0.9.0
         with:
-          target: ${{ vars.DEV_API_BASE_URL }}
+          target: specs/openapi/v1.openapi.json
           format: openapi
-          cmd_options: "-f openapi -t specs/openapi/v1.openapi.json"
+          cmd_options: "-O ${{ steps.validate.outputs.api_origin }}"
           fail_action: false
           allow_issue_writing: false
 

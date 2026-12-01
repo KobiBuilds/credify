@@ -25,13 +25,21 @@ const VALID_ACTOR_TYPES = new Set<AuditActorTypeValue>([
   "WEBHOOK",
 ]);
 
-function deriveAuditIpHmacKey(): Buffer {
+function deriveAuditIpHmacKey(): Buffer | null {
   const configuredSalt = process.env.AUDIT_IP_HASH_SALT?.trim();
   if (configuredSalt && configuredSalt.length >= 16) {
     return Buffer.from(configuredSalt, "utf8");
   }
-  const jwtSecret = process.env.JWT_SECRET?.trim() || "credify-dev-fallback-audit-key";
-  return Buffer.from(hkdfSync("sha256", jwtSecret, "credify-audit-ip-hash", "hmac-sha256", 32));
+  const jwtSecret = process.env.JWT_SECRET?.trim();
+  if (jwtSecret && jwtSecret.length >= 16) {
+    return Buffer.from(hkdfSync("sha256", jwtSecret, "credify-audit-ip-hash", "hmac-sha256", 32));
+  }
+  if (process.env.NODE_ENV?.trim().toLowerCase() === "production") {
+    throw new Error(
+      "AUDIT_IP_HASH_SALT or JWT_SECRET must be configured in production to compute keyed audit IP hashes.",
+    );
+  }
+  return null;
 }
 
 export function computeKeyedIpHash(ipAddress: string | undefined | null): string | null {
@@ -39,6 +47,7 @@ export function computeKeyedIpHash(ipAddress: string | undefined | null): string
   const normalized = ipAddress.trim();
   if (!normalized) return null;
   const key = deriveAuditIpHmacKey();
+  if (!key) return null;
   return createHmac("sha256", key).update(normalized, "utf8").digest("hex");
 }
 

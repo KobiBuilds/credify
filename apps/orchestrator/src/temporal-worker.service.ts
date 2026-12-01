@@ -279,6 +279,7 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
           ),
           finalizeBatchV1: this.mainActivities.finalizeBatchV1.bind(this.mainActivities),
           markBatchCancelledV1: this.mainActivities.markBatchCancelledV1.bind(this.mainActivities),
+          appendBatchErrorsV1: this.mainActivities.appendBatchErrorsV1.bind(this.mainActivities),
           runMaintenanceCleanupV1: this.mainActivities.runMaintenanceCleanupV1.bind(
             this.mainActivities,
           ),

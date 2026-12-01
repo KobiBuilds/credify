@@ -1066,26 +1066,75 @@ export class B2bCredentialsService {
     };
   }
 
-  private async persistFullBatchErrors(
+  private async mergeAndPersistBatchErrors(
     organizationId: string,
     batchId: string,
-    errors: IssuanceBatchErrorItem[],
-  ): Promise<string | null> {
-    if (errors.length === 0) return null;
+    incomingErrors: IssuanceBatchErrorItem[],
+  ): Promise<{ key: string | null; mergedErrors: IssuanceBatchErrorItem[] }> {
     const key = `private/batches/${organizationId}/${batchId}/errors.json`;
+    let existingErrors: IssuanceBatchErrorItem[] = [];
+
+    if (typeof this.storageService?.get === "function") {
+      try {
+        const prevObj = await this.storageService.get(key);
+        const parsed: unknown = JSON.parse(prevObj.body.toString("utf8"));
+        if (Array.isArray(parsed)) {
+          existingErrors = parsed as IssuanceBatchErrorItem[];
+        }
+      } catch {
+        existingErrors = [];
+      }
+    }
+
+    const byIndex = new Map<number, IssuanceBatchErrorItem>();
+    for (const item of existingErrors) {
+      byIndex.set(item.index, item);
+    }
+    for (const item of incomingErrors) {
+      byIndex.set(item.index, item);
+    }
+    const mergedErrors = [...byIndex.values()].sort((a, b) => a.index - b.index);
+    if (mergedErrors.length === 0) {
+      return { key: null, mergedErrors };
+    }
+
     try {
       await this.storageService.upload({
         key,
-        body: Buffer.from(JSON.stringify(errors), "utf8"),
+        body: Buffer.from(JSON.stringify(mergedErrors), "utf8"),
         contentType: "application/json",
       });
-      return key;
+      return { key, mergedErrors };
     } catch (err) {
       this.logger.warn(
         `Failed to persist full errors.json for batch ${batchId}: ${err instanceof Error ? err.message : String(err)}`,
       );
-      return null;
+      return { key: null, mergedErrors };
     }
+  }
+
+  async appendBatchErrors(input: {
+    organizationId: string;
+    batchId: string;
+    errors: IssuanceBatchErrorItem[];
+  }): Promise<{ errorsStorageKey: string | null; totalErrors: number }> {
+    if (input.errors.length === 0) {
+      return { errorsStorageKey: null, totalErrors: 0 };
+    }
+    const { key, mergedErrors } = await this.mergeAndPersistBatchErrors(
+      input.organizationId,
+      input.batchId,
+      input.errors,
+    );
+    if (key) {
+      await this.batchRepository
+        .updateProgress(input.batchId, {
+          errorsStorageKey: key,
+          errorsJson: mergedErrors.slice(0, 100) as unknown as Prisma.InputJsonValue,
+        })
+        .catch(() => undefined);
+    }
+    return { errorsStorageKey: key, totalErrors: mergedErrors.length };
   }
 
   async finalizeBatch(input: {
@@ -1105,10 +1154,13 @@ export class B2bCredentialsService {
       typeof this.batchRepository.findById === "function"
         ? await this.batchRepository.findById(input.batchId).catch(() => null)
         : null;
-    const errorsStorageKey =
-      existing && input.errors.length > 0
-        ? await this.persistFullBatchErrors(existing.organizationId, input.batchId, input.errors)
-        : null;
+    const shouldMergeErrors =
+      existing !== null && (input.errors.length > 0 || Boolean(existing.errorsStorageKey));
+    const merged = shouldMergeErrors
+      ? await this.mergeAndPersistBatchErrors(existing.organizationId, input.batchId, input.errors)
+      : { key: null, mergedErrors: input.errors };
+    const errorsStorageKey = merged.key ?? existing?.errorsStorageKey ?? null;
+    const finalErrors = merged.mergedErrors;
 
     const batch = await this.batchRepository.updateProgress(input.batchId, {
       status,
@@ -1116,8 +1168,8 @@ export class B2bCredentialsService {
       failedCount: input.failedCount,
       ...(errorsStorageKey ? { errorsStorageKey } : {}),
       errorsJson:
-        input.errors.length > 0
-          ? (input.errors.slice(0, 100) as unknown as Prisma.InputJsonValue)
+        finalErrors.length > 0
+          ? (finalErrors.slice(0, 100) as unknown as Prisma.InputJsonValue)
           : Prisma.JsonNull,
     });
 
@@ -1153,7 +1205,7 @@ export class B2bCredentialsService {
           await this.asyncJobsService
             .markFailed(
               job.id,
-              input.errors[0]?.reason ?? `Batch failed (${input.failedCount} failed rows).`,
+              finalErrors[0]?.reason ?? `Batch failed (${input.failedCount} failed rows).`,
               {
                 progressCurrent: input.processedCount,
                 failedCount: input.failedCount,
@@ -1177,10 +1229,13 @@ export class B2bCredentialsService {
       typeof this.batchRepository.findById === "function"
         ? await this.batchRepository.findById(input.batchId).catch(() => null)
         : null;
-    const errorsStorageKey =
-      existing && input.errors.length > 0
-        ? await this.persistFullBatchErrors(existing.organizationId, input.batchId, input.errors)
-        : null;
+    const shouldMergeErrors =
+      existing !== null && (input.errors.length > 0 || Boolean(existing.errorsStorageKey));
+    const merged = shouldMergeErrors
+      ? await this.mergeAndPersistBatchErrors(existing.organizationId, input.batchId, input.errors)
+      : { key: null, mergedErrors: input.errors };
+    const errorsStorageKey = merged.key ?? existing?.errorsStorageKey ?? null;
+    const finalErrors = merged.mergedErrors;
 
     const batch = await this.batchRepository.updateProgress(input.batchId, {
       status: "CANCELLED",
@@ -1188,8 +1243,8 @@ export class B2bCredentialsService {
       failedCount: input.failedCount,
       ...(errorsStorageKey ? { errorsStorageKey } : {}),
       errorsJson:
-        input.errors.length > 0
-          ? (input.errors.slice(0, 100) as unknown as Prisma.InputJsonValue)
+        finalErrors.length > 0
+          ? (finalErrors.slice(0, 100) as unknown as Prisma.InputJsonValue)
           : Prisma.JsonNull,
     });
 

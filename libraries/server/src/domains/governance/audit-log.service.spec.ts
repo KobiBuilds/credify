@@ -39,6 +39,24 @@ describe("AuditLogService (F023)", () => {
     expect(hash).not.toContain("198.51.100.7");
   });
 
+  it("never uses a hardcoded fallback key when neither AUDIT_IP_HASH_SALT nor JWT_SECRET is set (Law #10)", () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    delete process.env.AUDIT_IP_HASH_SALT;
+    delete process.env.JWT_SECRET;
+    try {
+      process.env.NODE_ENV = "test";
+      expect(computeKeyedIpHash("198.51.100.7")).toBeNull();
+
+      process.env.NODE_ENV = "production";
+      expect(() => computeKeyedIpHash("198.51.100.7")).toThrow(
+        /AUDIT_IP_HASH_SALT or JWT_SECRET must be configured in production/,
+      );
+    } finally {
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+    }
+  });
+
   it("enriches actor, requestId, traceId, and ipHash from RequestContextStore and redacts secret metadata", async () => {
     process.env.AUDIT_IP_HASH_SALT = "test-audit-salt-0123456789abcdef";
     const appended: unknown[] = [];

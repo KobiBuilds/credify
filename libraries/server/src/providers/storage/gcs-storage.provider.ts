@@ -199,7 +199,13 @@ export class GcsStorageProvider implements StorageProvider {
 
     if (!this.cachedStoragePromise || this.cachedStorageKey !== cacheKey) {
       this.cachedStorageKey = cacheKey;
-      this.cachedStoragePromise = this.createStorageClient(apiEndpoint, signingSa);
+      this.cachedStoragePromise = this.createStorageClient(apiEndpoint, signingSa).catch((err) => {
+        if (this.cachedStorageKey === cacheKey) {
+          this.cachedStoragePromise = null;
+          this.cachedStorageKey = null;
+        }
+        throw err;
+      });
     }
 
     const storage = await this.cachedStoragePromise;

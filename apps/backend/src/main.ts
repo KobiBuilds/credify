@@ -78,15 +78,18 @@ async function bootstrap(): Promise<void> {
   }
 
   const healthProbe = app.get(HealthProbeService);
-  healthProbe.setDrainCallback(() => {
+  healthProbe.setDrainCallback(async () => {
     if (typeof server.closeIdleConnections === "function") {
       server.closeIdleConnections();
     }
+    const tasks: Array<Promise<unknown>> = [];
     if (metricsServer) {
-      void metricsServer.close();
+      const handle = metricsServer;
       metricsServer = null;
+      tasks.push(handle.close());
     }
-    void shutdownSentry().finally(() => otelHandle.shutdown());
+    tasks.push(shutdownSentry().finally(() => otelHandle.shutdown()));
+    await Promise.allSettled(tasks);
   });
 
   Logger.log(`Credify Backend listening on http://localhost:${port}/api`, "Bootstrap");

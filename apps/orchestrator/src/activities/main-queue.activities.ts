@@ -117,6 +117,14 @@ export class MainQueueActivities {
     return this.b2bCredentialsService.markBatchCancelled(input);
   }
 
+  async appendBatchErrorsV1(input: {
+    organizationId: string;
+    batchId: string;
+    errors: IssuanceBatchErrorItem[];
+  }): Promise<{ errorsStorageKey: string | null; totalErrors: number }> {
+    return this.b2bCredentialsService.appendBatchErrors(input);
+  }
+
   async runMaintenanceCleanupV1(input?: {
     dryRun?: boolean;
     batchSize?: number;
