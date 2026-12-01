@@ -1322,5 +1322,26 @@ export class ConfigurationChecker {
         );
       }
     }
+
+    this.checkMaintenanceCleanup();
+  }
+
+  private checkMaintenanceCleanup(): void {
+    this.checkPositiveIntRange("RETENTION_WEBHOOK_DAYS", 7, 3650);
+    this.checkPositiveIntRange("RETENTION_JOBS_DAYS", 7, 3650);
+    this.checkEnum("MAINTENANCE_CLEANUP_ENABLED", VALID_BOOLEAN_STRINGS, false);
+
+    const cronExpr = this.get("MAINTENANCE_CLEANUP_CRON");
+    if (cronExpr) {
+      const fields = cronExpr.split(/\s+/).filter(Boolean);
+      const validCronField = /^[0-9*,/-]+$/;
+      if (fields.length !== 5 || !fields.every((field) => validCronField.test(field))) {
+        this.addIssue(
+          "MAINTENANCE_CLEANUP_CRON",
+          "error",
+          "MAINTENANCE_CLEANUP_CRON must be a valid 5-field UTC cron expression (e.g. '0 3 * * *').",
+        );
+      }
+    }
   }
 }

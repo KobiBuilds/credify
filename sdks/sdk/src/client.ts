@@ -35,6 +35,10 @@ export type CreateWebhookEndpointResponse = Schemas["CreateWebhookEndpointRespon
 export type UpdateWebhookEndpointInput = Schemas["UpdateWebhookEndpointDto"];
 export type WebhookDelivery = Schemas["WebhookDeliveryDto"];
 export type PaginatedWebhookDeliveries = Schemas["PaginatedWebhookDeliveriesDto"];
+export type AsyncJobEvent = Schemas["AsyncJobEventDto"];
+export type AsyncJob = Schemas["AsyncJobDto"];
+export type AsyncJobDetail = Schemas["AsyncJobDetailDto"];
+export type PaginatedAsyncJobs = Schemas["PaginatedAsyncJobsDto"];
 export type DeletedResponse = Schemas["DeletedResponseDto"];
 
 export interface VerificationResult {
@@ -75,6 +79,15 @@ export interface ListBatchesParams {
   page?: number;
   limit?: number;
   status?: IssuanceBatch["status"];
+}
+
+export interface ListJobsParams {
+  page?: number;
+  limit?: number;
+  type?: AsyncJob["type"];
+  status?: AsyncJob["status"];
+  isTest?: boolean | "true" | "false";
+  search?: string;
 }
 
 export interface ListRosterRowsParams {
@@ -167,6 +180,14 @@ export class CredifyClient {
     list: (query?: ListBatchesParams) => Promise<PaginatedBatches>;
     get: (id: string) => Promise<IssuanceBatch>;
     waitForCompletion: (id: string, options?: WaitForBatchOptions) => Promise<IssuanceBatch>;
+  };
+
+  public readonly jobs: {
+    list: (query?: ListJobsParams) => Promise<PaginatedAsyncJobs>;
+    get: (id: string) => Promise<AsyncJobDetail>;
+    retry: (id: string, options?: { idempotencyKey?: string }) => Promise<AsyncJob>;
+    cancel: (id: string) => Promise<AsyncJob>;
+    downloadErrorsCsv: (id: string) => Promise<string>;
   };
 
   public readonly templates: {
@@ -299,7 +320,8 @@ export class CredifyClient {
           if (
             batch.status === "COMPLETED" ||
             batch.status === "PARTIAL_FAILURE" ||
-            batch.status === "FAILED"
+            batch.status === "FAILED" ||
+            batch.status === "CANCELLED"
           ) {
             return batch;
           }
@@ -312,6 +334,36 @@ export class CredifyClient {
           await sleep(Math.min(pollIntervalMs, Math.max(10, deadline - Date.now())));
         }
       },
+    };
+
+    this.jobs = {
+      list: (query) =>
+        this.request<PaginatedAsyncJobs>({
+          method: "GET",
+          path: `/jobs${buildQueryString(query as Record<string, unknown> | undefined)}`,
+        }),
+      get: (id) =>
+        this.request<AsyncJobDetail>({
+          method: "GET",
+          path: `/jobs/${encodeURIComponent(id)}`,
+        }),
+      retry: (id, opts) =>
+        this.request<AsyncJob>({
+          method: "POST",
+          path: `/jobs/${encodeURIComponent(id)}/retry`,
+          idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
+        }),
+      cancel: (id) =>
+        this.request<AsyncJob>({
+          method: "POST",
+          path: `/jobs/${encodeURIComponent(id)}/cancel`,
+        }),
+      downloadErrorsCsv: (id) =>
+        this.request<string>({
+          method: "GET",
+          path: `/jobs/${encodeURIComponent(id)}/errors.csv`,
+          responseType: "text",
+        }),
     };
 
     this.templates = {

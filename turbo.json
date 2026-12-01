@@ -113,7 +113,11 @@
         "METRICS_HOST",
         "SENTRY_DSN",
         "SENTRY_ENVIRONMENT",
-        "SENTRY_TRACES_SAMPLE_RATE"
+        "SENTRY_TRACES_SAMPLE_RATE",
+        "MAINTENANCE_CLEANUP_ENABLED",
+        "MAINTENANCE_CLEANUP_CRON",
+        "RETENTION_WEBHOOK_DAYS",
+        "RETENTION_JOBS_DAYS"
       ]
     },
     "dev": {

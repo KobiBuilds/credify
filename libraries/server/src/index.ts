@@ -795,3 +795,23 @@ export {
   shutdownSentry,
   type InitSentryOptions,
 } from "./observability/sentry.bootstrap.js";
+
+// F022 — Async Jobs Center & Scheduled Data-Hygiene Cleanup Cron
+export {
+  ASYNC_JOB_EVENT_SELECT,
+  ASYNC_JOB_SELECT,
+  AsyncJobRepository,
+  type AsyncJobEventRecord,
+  type AsyncJobRecord,
+} from "./database/repositories/async-job.repository.js";
+export { ListJobsQueryDto } from "./dtos/jobs/list-jobs-query.dto.js";
+export { AsyncJobsService, type AsyncJobScopeContext } from "./domains/jobs/async-jobs.service.js";
+export { MaintenanceCleanupService } from "./domains/maintenance/maintenance-cleanup.service.js";
+export {
+  CANCEL_BATCH_SIGNAL,
+  ISSUE_BATCH_WORKFLOW_V4,
+  MAINTENANCE_CLEANUP_SCHEDULE_ID,
+  MAINTENANCE_CLEANUP_WORKFLOW_V1,
+  type IssueBatchWorkflowV4Input,
+  type MaintenanceCleanupWorkflowInput,
+} from "./temporal/temporal.contracts.js";

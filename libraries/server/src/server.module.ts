@@ -1,5 +1,8 @@
 import { Global, Module } from "@nestjs/common";
 import { DatabaseModule } from "./database/database.module.js";
+import { AsyncJobRepository } from "./database/repositories/async-job.repository.js";
+import { AsyncJobsService } from "./domains/jobs/async-jobs.service.js";
+import { MaintenanceCleanupService } from "./domains/maintenance/maintenance-cleanup.service.js";
 import { MetricsService } from "./observability/metrics.service.js";
 import { RoleRepository } from "./database/repositories/role.repository.js";
 import { UserRepository } from "./database/repositories/user.repository.js";
@@ -121,6 +124,7 @@ import { TemporalClientModule } from "./temporal/temporal-client.module.js";
 import { SystemMetaRepository } from "./database/repositories/system-meta.repository.js";
 import { HealthProbeService } from "./domains/health/health-probe.service.js";
 import { RuntimeFlagsService } from "./domains/runtime/runtime-flags.service.js";
+import { ASYNC_JOBS_SERVICE } from "./domains/jobs/async-jobs.tokens.js";
 
 const REPOSITORIES = [
   SystemMetaRepository,
@@ -154,6 +158,7 @@ const REPOSITORIES = [
   McpOAuthRepository,
   LmsRepository,
   AppleWalletRegistrationRepository,
+  AsyncJobRepository,
 ];
 
 const PROVIDERS = [
@@ -224,6 +229,12 @@ const PROVIDERS = [
 
 const SERVICES = [
   MetricsService,
+  AsyncJobsService,
+  {
+    provide: ASYNC_JOBS_SERVICE,
+    useExisting: AsyncJobsService,
+  },
+  MaintenanceCleanupService,
   RolesService,
   JwtTokenService,
   LearnerJwtService,

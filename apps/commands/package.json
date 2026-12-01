@@ -13,7 +13,8 @@
     "temporal:ping": "pnpm run build && node dist/cli.js temporal:ping",
     "billing:sync-meters": "pnpm run build && node dist/cli.js billing:sync-meters",
     "flags:list": "pnpm run build && node dist/cli.js flags:list",
-    "flags:set": "pnpm run build && node dist/cli.js flags:set"
+    "flags:set": "pnpm run build && node dist/cli.js flags:set",
+    "maintenance:cleanup": "pnpm run build && node dist/cli.js maintenance:cleanup"
   },
   "dependencies": {
     "@credify/helpers": "workspace:*",

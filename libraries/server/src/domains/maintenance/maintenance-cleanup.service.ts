@@ -1,0 +1,291 @@
+import { Injectable, Logger } from "@nestjs/common";
+import type { MaintenanceCleanupResultDto } from "@credify/helpers";
+import { PrismaService } from "../../database/prisma.service.js";
+import { AsyncJobRepository } from "../../database/repositories/async-job.repository.js";
+import { StorageService } from "../../providers/storage/storage.service.js";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_BATCH_SIZE = 500;
+const MAX_BATCH_SIZE = 5_000;
+const DEFAULT_RETENTION_DAYS = 90;
+const MIN_RETENTION_DAYS = 7;
+
+function parseRetentionDays(envKey: string): number {
+  const raw = process.env[envKey]?.trim();
+  if (!raw) return DEFAULT_RETENTION_DAYS;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < MIN_RETENTION_DAYS || parsed > 3650) {
+    return DEFAULT_RETENTION_DAYS;
+  }
+  return parsed;
+}
+
+@Injectable()
+export class MaintenanceCleanupService {
+  private readonly logger = new Logger(MaintenanceCleanupService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly asyncJobRepository: AsyncJobRepository,
+    private readonly storageService: StorageService,
+  ) {}
+
+  /**
+   * Bounded batched cleanup of expired tokens, idempotency rows, expired roster preflights
+   * (+ staged objects), aged webhook payloads, and terminal AsyncJob rows (F022 §4.3).
+   *
+   * Strict Law #5 Data Safety Invariant: NEVER deletes or modifies IssuedCredential,
+   * StatusList, OrganizationKey, CredentialTemplate, Organization, Workspace, or AuditLog rows!
+   */
+  async runCleanup(options?: {
+    dryRun?: boolean;
+    batchSize?: number;
+    now?: Date;
+  }): Promise<MaintenanceCleanupResultDto> {
+    const dryRun = options?.dryRun === true;
+    const requestedBatchSize = options?.batchSize ?? DEFAULT_BATCH_SIZE;
+    const batchSize = Math.min(MAX_BATCH_SIZE, Math.max(1, Math.trunc(requestedBatchSize)));
+    const now = options?.now ?? new Date();
+
+    const cutoff7d = new Date(now.getTime() - 7 * DAY_MS);
+    const cutoff1d = new Date(now.getTime() - 1 * DAY_MS);
+    const cutoff30d = new Date(now.getTime() - 30 * DAY_MS);
+    const webhookRetentionDays = parseRetentionDays("RETENTION_WEBHOOK_DAYS");
+    const jobsRetentionDays = parseRetentionDays("RETENTION_JOBS_DAYS");
+    const webhookCutoff = new Date(now.getTime() - webhookRetentionDays * DAY_MS);
+    const jobsCutoff = new Date(now.getTime() - jobsRetentionDays * DAY_MS);
+
+    let refreshTokensDeleted = 0;
+    let passwordResetTokensDeleted = 0;
+    let idempotencyRecordsDeleted = 0;
+    let learnerMagicLinksDeleted = 0;
+    let mcpAuthCodesDeleted = 0;
+    let rosterPreflightsExpired = 0;
+    let rosterPreflightObjectsDeleted = 0;
+    let rosterPreflightsDeleted = 0;
+    let webhookDeliveriesCompacted = 0;
+    const dsarExportsDeleted = 0;
+
+    // 1. RefreshToken: expiresAt < now - 7d OR revokedAt < now - 7d
+    const refreshWhere = {
+      OR: [{ expiresAt: { lt: cutoff7d } }, { revokedAt: { lt: cutoff7d } }],
+    };
+    if (dryRun) {
+      refreshTokensDeleted = await this.prisma.refreshToken.count({ where: refreshWhere });
+    } else {
+      const rows = await this.prisma.refreshToken.findMany({
+        where: refreshWhere,
+        take: batchSize,
+        select: { id: true },
+      });
+      if (rows.length > 0) {
+        const res = await this.prisma.refreshToken.deleteMany({
+          where: { id: { in: rows.map((r) => r.id) } },
+        });
+        refreshTokensDeleted = res.count;
+      }
+    }
+
+    // 2. PasswordResetToken: expiresAt < now - 1d OR usedAt < now - 1d
+    const resetWhere = {
+      OR: [{ expiresAt: { lt: cutoff1d } }, { usedAt: { lt: cutoff1d } }],
+    };
+    if (dryRun) {
+      passwordResetTokensDeleted = await this.prisma.passwordResetToken.count({
+        where: resetWhere,
+      });
+    } else {
+      const rows = await this.prisma.passwordResetToken.findMany({
+        where: resetWhere,
+        take: batchSize,
+        select: { id: true },
+      });
+      if (rows.length > 0) {
+        const res = await this.prisma.passwordResetToken.deleteMany({
+          where: { id: { in: rows.map((r) => r.id) } },
+        });
+        passwordResetTokensDeleted = res.count;
+      }
+    }
+
+    // 3. IdempotencyRecord: expiresAt < now
+    const idempWhere = { expiresAt: { lt: now } };
+    if (dryRun) {
+      idempotencyRecordsDeleted = await this.prisma.idempotencyRecord.count({ where: idempWhere });
+    } else {
+      const rows = await this.prisma.idempotencyRecord.findMany({
+        where: idempWhere,
+        take: batchSize,
+        select: { id: true },
+      });
+      if (rows.length > 0) {
+        const res = await this.prisma.idempotencyRecord.deleteMany({
+          where: { id: { in: rows.map((r) => r.id) } },
+        });
+        idempotencyRecordsDeleted = res.count;
+      }
+    }
+
+    // 4. LearnerMagicLinkToken: expiresAt < now - 1d OR usedAt < now - 1d
+    const magicWhere = {
+      OR: [{ expiresAt: { lt: cutoff1d } }, { usedAt: { lt: cutoff1d } }],
+    };
+    if (dryRun) {
+      learnerMagicLinksDeleted = await this.prisma.learnerMagicLinkToken.count({
+        where: magicWhere,
+      });
+    } else {
+      const rows = await this.prisma.learnerMagicLinkToken.findMany({
+        where: magicWhere,
+        take: batchSize,
+        select: { id: true },
+      });
+      if (rows.length > 0) {
+        const res = await this.prisma.learnerMagicLinkToken.deleteMany({
+          where: { id: { in: rows.map((r) => r.id) } },
+        });
+        learnerMagicLinksDeleted = res.count;
+      }
+    }
+
+    // 5. McpOAuthAuthorizationCode: expiresAt < now - 1d OR usedAt < now - 1d
+    const mcpCodeWhere = {
+      OR: [{ expiresAt: { lt: cutoff1d } }, { usedAt: { lt: cutoff1d } }],
+    };
+    if (dryRun) {
+      mcpAuthCodesDeleted = await this.prisma.mcpOAuthAuthorizationCode.count({
+        where: mcpCodeWhere,
+      });
+    } else {
+      const rows = await this.prisma.mcpOAuthAuthorizationCode.findMany({
+        where: mcpCodeWhere,
+        take: batchSize,
+        select: { id: true },
+      });
+      if (rows.length > 0) {
+        const res = await this.prisma.mcpOAuthAuthorizationCode.deleteMany({
+          where: { id: { in: rows.map((r) => r.id) } },
+        });
+        mcpAuthCodesDeleted = res.count;
+      }
+    }
+
+    // 6a. RosterPreflight: STAGED & expiresAt < now -> delete storage objects & mark EXPIRED
+    const expiredStagedPreflights = await this.prisma.rosterPreflight.findMany({
+      where: {
+        status: "STAGED",
+        expiresAt: { lt: now },
+      },
+      take: batchSize,
+      select: {
+        id: true,
+        rawStorageKey: true,
+        overflowPreviewsStorageKey: true,
+      },
+    });
+    if (dryRun) {
+      rosterPreflightsExpired = expiredStagedPreflights.length;
+      for (const pf of expiredStagedPreflights) {
+        if (pf.rawStorageKey) rosterPreflightObjectsDeleted += 1;
+        if (pf.overflowPreviewsStorageKey) rosterPreflightObjectsDeleted += 1;
+      }
+    } else if (expiredStagedPreflights.length > 0) {
+      for (const pf of expiredStagedPreflights) {
+        const keys = [pf.rawStorageKey, pf.overflowPreviewsStorageKey].filter((k): k is string =>
+          Boolean(k),
+        );
+        for (const key of keys) {
+          try {
+            await this.storageService.delete(key);
+            rosterPreflightObjectsDeleted += 1;
+          } catch (err) {
+            this.logger.warn(
+              `Best-effort storage cleanup failed for preflight key "${key}": ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        }
+      }
+      const updated = await this.prisma.rosterPreflight.updateMany({
+        where: { id: { in: expiredStagedPreflights.map((p) => p.id) } },
+        data: { status: "EXPIRED" },
+      });
+      rosterPreflightsExpired = updated.count;
+    }
+
+    // 6b. RosterPreflight: EXPIRED & createdAt < now - 30d -> delete rows
+    const oldExpiredPreflightWhere = {
+      status: "EXPIRED" as const,
+      createdAt: { lt: cutoff30d },
+    };
+    if (dryRun) {
+      rosterPreflightsDeleted = await this.prisma.rosterPreflight.count({
+        where: oldExpiredPreflightWhere,
+      });
+    } else {
+      const rows = await this.prisma.rosterPreflight.findMany({
+        where: oldExpiredPreflightWhere,
+        take: batchSize,
+        select: { id: true },
+      });
+      if (rows.length > 0) {
+        const res = await this.prisma.rosterPreflight.deleteMany({
+          where: { id: { in: rows.map((r) => r.id) } },
+        });
+        rosterPreflightsDeleted = res.count;
+      }
+    }
+
+    // 7. WebhookDelivery: strip responseBodyPreview & compact payloadJson older than RETENTION_WEBHOOK_DAYS
+    const agedWebhookWhere = {
+      status: { in: ["SUCCEEDED" as const, "FAILED" as const] },
+      createdAt: { lt: webhookCutoff },
+      OR: [
+        { responseBodyPreview: { not: null } },
+        { NOT: { payloadJson: { equals: { compacted: true } } } },
+      ],
+    };
+    if (dryRun) {
+      webhookDeliveriesCompacted = await this.prisma.webhookDelivery.count({
+        where: agedWebhookWhere,
+      });
+    } else {
+      const rows = await this.prisma.webhookDelivery.findMany({
+        where: agedWebhookWhere,
+        take: batchSize,
+        select: { id: true },
+      });
+      if (rows.length > 0) {
+        const res = await this.prisma.webhookDelivery.updateMany({
+          where: { id: { in: rows.map((r) => r.id) } },
+          data: {
+            responseBodyPreview: null,
+            payloadJson: { compacted: true },
+          },
+        });
+        webhookDeliveriesCompacted = res.count;
+      }
+    }
+
+    // 8. AsyncJob: delete terminal rows older than RETENTION_JOBS_DAYS (cascades AsyncJobEvent)
+    const asyncJobsDeleted = dryRun
+      ? await this.asyncJobRepository.countTerminalOlderThan(jobsCutoff)
+      : await this.asyncJobRepository.deleteTerminalOlderThanBatch(jobsCutoff, batchSize);
+
+    return {
+      dryRun,
+      batchSize,
+      executedAt: now.toISOString(),
+      refreshTokensDeleted,
+      passwordResetTokensDeleted,
+      idempotencyRecordsDeleted,
+      learnerMagicLinksDeleted,
+      mcpAuthCodesDeleted,
+      rosterPreflightsExpired,
+      rosterPreflightObjectsDeleted,
+      rosterPreflightsDeleted,
+      webhookDeliveriesCompacted,
+      asyncJobsDeleted,
+      dsarExportsDeleted,
+    };
+  }
+}

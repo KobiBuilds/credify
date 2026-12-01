@@ -302,6 +302,31 @@ export {
   type UpdateLmsCourseRuleInput,
   type UpdateLmsRegistrationInput,
 } from "./hooks/lms.hooks.js";
+export {
+  cancelAsyncJob,
+  downloadJobErrorsCsv,
+  retryAsyncJob,
+  useAsyncJobDetail,
+  useAsyncJobs,
+  useAsyncJobsStream,
+  type AsyncJobsStreamState,
+  type UseAsyncJobsParams,
+  type UseAsyncJobsStreamOptions,
+} from "./hooks/jobs.hooks.js";
+export {
+  ALL_ASYNC_JOB_STATUSES,
+  ALL_ASYNC_JOB_TYPES,
+  type AsyncJobDetailDto,
+  type AsyncJobDto,
+  type AsyncJobEventDto,
+  type AsyncJobEventStatus,
+  type AsyncJobEventStep,
+  type AsyncJobStatusValue,
+  type AsyncJobStreamEventDto,
+  type AsyncJobTypeValue,
+  type MaintenanceCleanupResultDto,
+  type PaginatedAsyncJobsDto,
+} from "./api/types.js";
 export type {
   CompleteLtiDeepLinkResponseDto,
   CreateLmsCourseRuleResponseDto,

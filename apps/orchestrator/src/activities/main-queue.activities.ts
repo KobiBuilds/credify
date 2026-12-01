@@ -1,8 +1,9 @@
 import { Injectable } from "@nestjs/common";
-import type { IssuanceBatchErrorItem } from "@credify/helpers";
+import type { IssuanceBatchErrorItem, MaintenanceCleanupResultDto } from "@credify/helpers";
 import {
   B2bCredentialsService,
   BillingService,
+  MaintenanceCleanupService,
   RoleRepository,
   type FlushBillingMeterEventsResult,
   type QueueProbeReport,
@@ -17,6 +18,7 @@ export class MainQueueActivities {
     private readonly roleRepository: RoleRepository,
     private readonly b2bCredentialsService: B2bCredentialsService,
     private readonly billingService: BillingService,
+    private readonly maintenanceCleanupService: MaintenanceCleanupService,
   ) {}
 
   async probeMainQueue(): Promise<QueueProbeReport> {
@@ -104,6 +106,22 @@ export class MainQueueActivities {
     errors: IssuanceBatchErrorItem[];
   }): Promise<{ status: string }> {
     return this.b2bCredentialsService.finalizeBatch(input);
+  }
+
+  async markBatchCancelledV1(input: {
+    batchId: string;
+    processedCount: number;
+    failedCount: number;
+    errors: IssuanceBatchErrorItem[];
+  }): Promise<{ status: string }> {
+    return this.b2bCredentialsService.markBatchCancelled(input);
+  }
+
+  async runMaintenanceCleanupV1(input?: {
+    dryRun?: boolean;
+    batchSize?: number;
+  }): Promise<MaintenanceCleanupResultDto> {
+    return this.maintenanceCleanupService.runCleanup(input);
   }
 
   async snapshotActiveHostedCredentialsMeterV1(input: {

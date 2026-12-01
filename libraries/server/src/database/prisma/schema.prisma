@@ -56,6 +56,7 @@ model User {
   rosterPreflights    RosterPreflight[]
   mcpOAuthCodes       McpOAuthAuthorizationCode[]
   mcpOAuthTokens      McpOAuthToken[]
+  asyncJobs           AsyncJob[]
 
   @@map("users")
 }
@@ -180,6 +181,7 @@ model Organization {
   lmsRegistrations     LmsRegistration[]
   lmsCourseRules       LmsCourseRule[]
   lmsIssuanceEvents    LmsIssuanceEvent[]
+  asyncJobs            AsyncJob[]
 
   @@index([deletedAt])
   @@map("organizations")
@@ -248,6 +250,7 @@ model Workspace {
   lmsRegistrations   LmsRegistration[]
   lmsCourseRules     LmsCourseRule[]
   lmsIssuanceEvents  LmsIssuanceEvent[]
+  asyncJobs          AsyncJob[]
 
   @@unique([organizationId, slug])
   @@index([organizationId, deletedAt])
@@ -500,6 +503,7 @@ enum BatchStatus {
   COMPLETED
   PARTIAL_FAILURE
   FAILED
+  CANCELLED
 
   @@map("batch_status")
 }
@@ -524,6 +528,7 @@ model IssuanceBatch {
   processedCount     Int         @default(0) @map("processed_count")
   failedCount        Int         @default(0) @map("failed_count")
   itemsStorageKey    String      @map("items_storage_key")
+  errorsStorageKey   String?     @map("errors_storage_key")
   temporalWorkflowId String?     @map("temporal_workflow_id")
   errorsJson         Json?       @map("errors_json")
   createdByUserId    String?     @map("created_by_user_id")
@@ -1090,6 +1095,81 @@ model BillingMeterDelivery {
   @@index([organizationId, createdAt])
   @@index([status, createdAt])
   @@map("billing_meter_deliveries")
+}
+
+enum AsyncJobType {
+  BATCH_ISSUANCE
+  CREDENTIAL_RENDER
+  CREDENTIAL_RERENDER
+  RECIPIENT_EMAIL
+  WEBHOOK_DELIVERY
+  LMS_ISSUANCE
+  DATA_EXPORT
+
+  @@map("async_job_type")
+}
+
+enum AsyncJobStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  PARTIAL_FAILURE
+  FAILED
+  CANCELLED
+
+  @@map("async_job_status")
+}
+
+model AsyncJob {
+  id                 String         @id @default(uuid())
+  organizationId     String         @map("organization_id")
+  workspaceId        String?        @map("workspace_id")
+  type               AsyncJobType
+  status             AsyncJobStatus @default(QUEUED)
+  isTest             Boolean        @default(false) @map("is_test")
+  resourceType       String         @map("resource_type")
+  resourceId         String         @map("resource_id")
+  title              String
+  progressCurrent    Int            @default(0) @map("progress_current")
+  progressTotal      Int            @default(1) @map("progress_total")
+  failedCount        Int            @default(0) @map("failed_count")
+  attemptCount       Int            @default(1) @map("attempt_count")
+  temporalWorkflowId String?        @map("temporal_workflow_id")
+  createdByUserId    String?        @map("created_by_user_id")
+  errorSummary       String?        @map("error_summary")
+  metadataJson       Json?          @map("metadata_json")
+  cancelRequestedAt  DateTime?      @map("cancel_requested_at")
+  startedAt          DateTime?      @map("started_at")
+  finishedAt         DateTime?      @map("finished_at")
+  createdAt          DateTime       @default(now()) @map("created_at")
+  updatedAt          DateTime       @updatedAt @map("updated_at")
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace    Workspace?      @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  createdBy    User?           @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  events       AsyncJobEvent[]
+
+  @@index([organizationId, workspaceId, createdAt])
+  @@index([workspaceId, status, createdAt])
+  @@index([workspaceId, type, isTest, createdAt])
+  @@index([workspaceId, resourceType, resourceId])
+  @@index([temporalWorkflowId])
+  @@map("async_jobs")
+}
+
+model AsyncJobEvent {
+  id         String   @id @default(uuid())
+  jobId      String   @map("job_id")
+  step       String
+  status     String
+  message    String
+  detailJson Json?    @map("detail_json")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  job AsyncJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, createdAt])
+  @@map("async_job_events")
 }
 
 

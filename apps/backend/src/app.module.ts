@@ -19,8 +19,10 @@ import { CredentialsController } from "./api/credentials/credentials.controller.
 import { TemplatesController } from "./api/templates/templates.controller.js";
 import { ApiKeysController } from "./api/api-keys/api-keys.controller.js";
 import { WebhooksController } from "./api/webhooks/webhooks.controller.js";
+import { JobsController } from "./api/jobs/jobs.controller.js";
 import { V1CredentialsController } from "./api/v1/v1-credentials.controller.js";
 import { V1BatchesController } from "./api/v1/v1-batches.controller.js";
+import { V1JobsController } from "./api/v1/v1-jobs.controller.js";
 import { V1TemplatesController } from "./api/v1/v1-templates.controller.js";
 import { V1WebhooksController } from "./api/v1/v1-webhooks.controller.js";
 import { V1OpenApiController } from "./api/v1/v1-openapi.controller.js";
@@ -96,8 +98,10 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
     TemplatesController,
     ApiKeysController,
     WebhooksController,
+    JobsController,
     V1CredentialsController,
     V1BatchesController,
+    V1JobsController,
     V1TemplatesController,
     V1WebhooksController,
     V1OpenApiController,

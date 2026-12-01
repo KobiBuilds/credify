@@ -1,5 +1,11 @@
-import { Injectable } from "@nestjs/common";
-import type { ApiKeyScope, WebhookDeliveryStatusValue, WebhookEventType } from "@credify/helpers";
+import { Injectable, Optional } from "@nestjs/common";
+import type {
+  ApiKeyScope,
+  AsyncJobStatusValue,
+  AsyncJobTypeValue,
+  WebhookDeliveryStatusValue,
+  WebhookEventType,
+} from "@credify/helpers";
 import type { BatchCredentialItemDto } from "../../dtos/b2b/batch-issue-credentials.dto.js";
 import type { IssueV1CredentialDto } from "../../dtos/b2b/issue-v1-credential.dto.js";
 import type { ListCredentialsQueryDto } from "../../dtos/credentials/list-credentials-query.dto.js";
@@ -8,6 +14,7 @@ import { AnalyticsService } from "../analytics/analytics.service.js";
 import { B2bCredentialsService } from "../b2b/b2b-credentials.service.js";
 import { IdempotencyService, hashCanonicalRequestBody } from "../b2b/idempotency.service.js";
 import { WebhooksService } from "../b2b/webhooks.service.js";
+import { AsyncJobsService } from "../jobs/async-jobs.service.js";
 import { DidService } from "../keys/did.service.js";
 import { RosterPreflightService } from "../rosters/roster-preflight.service.js";
 import { TemplatesService } from "../templates/templates.service.js";
@@ -304,6 +311,79 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       },
     },
   },
+  {
+    name: "list_jobs",
+    description:
+      "List recent asynchronous workspace jobs (batches, renders, emails, webhooks, LMS issuances) strictly scoped to the token's workspace and mode (TEST or LIVE).",
+    requiredAnyScopes: ["jobs:read"],
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      properties: {
+        page: { type: "integer", minimum: 1 },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+        type: {
+          type: "string",
+          enum: [
+            "BATCH_ISSUANCE",
+            "CREDENTIAL_RENDER",
+            "CREDENTIAL_RERENDER",
+            "RECIPIENT_EMAIL",
+            "WEBHOOK_DELIVERY",
+            "LMS_ISSUANCE",
+          ],
+        },
+        status: {
+          type: "string",
+          enum: ["QUEUED", "RUNNING", "SUCCEEDED", "PARTIAL_FAILURE", "FAILED", "CANCELLED"],
+        },
+        search: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "get_job_status",
+    description:
+      "Retrieve live status, progress counts, and ordered step-level execution timeline for a workspace async job by UUID.",
+    requiredAnyScopes: ["jobs:read"],
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      required: ["jobId"],
+      properties: {
+        jobId: { type: "string", format: "uuid" },
+      },
+    },
+  },
+  {
+    name: "retry_job",
+    description:
+      "Retry a failed batch, render, or webhook delivery job safely without double-charging quota. Supports idempotencyKey.",
+    requiredAnyScopes: ["jobs:manage"],
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      required: ["jobId"],
+      properties: {
+        jobId: { type: "string", format: "uuid" },
+        idempotencyKey: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "cancel_job",
+    description:
+      "Cooperatively cancel a queued or running batch issuance job while preserving already-issued credentials.",
+    requiredAnyScopes: ["jobs:manage"],
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      required: ["jobId"],
+      properties: {
+        jobId: { type: "string", format: "uuid" },
+      },
+    },
+  },
 ];
 
 const MCP_RESOURCES = [
@@ -417,6 +497,7 @@ export class McpServerService {
     private readonly analyticsService: AnalyticsService,
     private readonly webhooksService: WebhooksService,
     private readonly idempotencyService: IdempotencyService,
+    @Optional() private readonly asyncJobsService?: AsyncJobsService,
   ) {}
 
   async handleJsonRpcPayload(
@@ -1118,6 +1199,94 @@ export class McpServerService {
             mode === "TEST",
           );
           return formatToolSuccess(replayed);
+        }
+
+        case "list_jobs": {
+          if (!this.asyncJobsService) {
+            return formatToolError("UNAVAILABLE", "Async jobs service is unavailable.", 503);
+          }
+          const page = asNumber(args.page);
+          const rawLimit = asNumber(args.limit);
+          const limit =
+            rawLimit !== undefined ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 20;
+          const jobs = await this.asyncJobsService.listJobs(
+            {
+              organizationId: orgId,
+              workspaceId,
+              includeOrgDataExports: false,
+              apiKeyMode: mode,
+            },
+            {
+              page: page !== undefined ? Math.max(1, Math.floor(page)) : 1,
+              limit,
+              type: asString(args.type) as AsyncJobTypeValue | undefined,
+              status: asString(args.status) as AsyncJobStatusValue | undefined,
+              search: asString(args.search),
+            },
+          );
+          return formatToolSuccess(jobs);
+        }
+
+        case "get_job_status": {
+          if (!this.asyncJobsService) {
+            return formatToolError("UNAVAILABLE", "Async jobs service is unavailable.", 503);
+          }
+          const jobId = asString(args.jobId);
+          if (!jobId) {
+            return formatToolError("INVALID_ARGUMENTS", "jobId is required.", 400);
+          }
+          const detail = await this.asyncJobsService.getJobDetail(
+            {
+              organizationId: orgId,
+              workspaceId,
+              includeOrgDataExports: false,
+              apiKeyMode: mode,
+            },
+            jobId,
+          );
+          return formatToolSuccess(detail);
+        }
+
+        case "retry_job": {
+          if (!this.asyncJobsService) {
+            return formatToolError("UNAVAILABLE", "Async jobs service is unavailable.", 503);
+          }
+          const jobId = asString(args.jobId);
+          if (!jobId) {
+            return formatToolError("INVALID_ARGUMENTS", "jobId is required.", 400);
+          }
+          return this.runWithOptionalIdempotency(principal, toolName, args, async () => {
+            const retried = await this.asyncJobsService!.retryJob(
+              {
+                organizationId: orgId,
+                workspaceId,
+                includeOrgDataExports: false,
+                apiKeyMode: mode,
+              },
+              jobId,
+            );
+            return formatToolSuccess(retried);
+          });
+        }
+
+        case "cancel_job": {
+          if (!this.asyncJobsService) {
+            return formatToolError("UNAVAILABLE", "Async jobs service is unavailable.", 503);
+          }
+          const jobId = asString(args.jobId);
+          if (!jobId) {
+            return formatToolError("INVALID_ARGUMENTS", "jobId is required.", 400);
+          }
+          const cancelled = await this.asyncJobsService.cancelJob(
+            {
+              organizationId: orgId,
+              workspaceId,
+              includeOrgDataExports: false,
+              apiKeyMode: mode,
+            },
+            jobId,
+          );
+          return formatToolSuccess(cancelled);
         }
 
         default:

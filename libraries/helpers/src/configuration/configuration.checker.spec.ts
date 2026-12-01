@@ -624,4 +624,30 @@ describe("ConfigurationChecker", () => {
     });
     expect(valid.check()).toEqual([]);
   });
+
+  it("validates F022 maintenance cleanup retention floors and cron expression (AC-8)", () => {
+    const invalid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      RETENTION_WEBHOOK_DAYS: "3",
+      RETENTION_JOBS_DAYS: "5000",
+      MAINTENANCE_CLEANUP_ENABLED: "yes",
+      MAINTENANCE_CLEANUP_CRON: "invalid cron",
+    });
+    invalid.check();
+    expect(invalid.hasErrors()).toBe(true);
+    const keys = invalid.getIssues().map((i) => i.key);
+    expect(keys).toContain("RETENTION_WEBHOOK_DAYS");
+    expect(keys).toContain("RETENTION_JOBS_DAYS");
+    expect(keys).toContain("MAINTENANCE_CLEANUP_ENABLED");
+    expect(keys).toContain("MAINTENANCE_CLEANUP_CRON");
+
+    const valid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      RETENTION_WEBHOOK_DAYS: "90",
+      RETENTION_JOBS_DAYS: "90",
+      MAINTENANCE_CLEANUP_ENABLED: "true",
+      MAINTENANCE_CLEANUP_CRON: "0 3 * * *",
+    });
+    expect(valid.check()).toEqual([]);
+  });
 });

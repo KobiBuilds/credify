@@ -69,6 +69,8 @@ describe("TemporalWorkerService", () => {
     signSingleBatchItemV2: vi.fn(),
     recordBatchProgressV1: vi.fn(),
     finalizeBatchV1: vi.fn(),
+    markBatchCancelledV1: vi.fn(),
+    runMaintenanceCleanupV1: vi.fn(),
     snapshotActiveHostedCredentialsMeterV1: vi.fn(),
     flushPendingBillingMeterEventsV1: vi.fn(),
   } as unknown as MainQueueActivities;

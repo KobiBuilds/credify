@@ -32,6 +32,7 @@ const CREDENTIALED_CORS_ALLOWED_HEADERS = [
   "x-credify-workspace",
   "Credify-Version",
   "Idempotency-Key",
+  "Last-Event-ID",
   "X-Request-Id",
 ].join(", ");
 const CREDENTIALED_CORS_EXPOSED_HEADERS = [

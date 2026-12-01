@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from "@nestjs/common";
 import type { Context as ActivityContext } from "@temporalio/activity";
 import {
   OpenTelemetryActivityInboundInterceptor,
@@ -11,6 +11,7 @@ import {
 import { NativeConnection, Worker, type State as WorkerState } from "@temporalio/worker";
 import {
   TEMPORAL_TASK_QUEUES,
+  TemporalClientService,
   getActiveObservabilityHandle,
   type TemporalTaskQueue,
 } from "@credify/server";
@@ -66,6 +67,7 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
     private readonly renderActivities: RenderQueueActivities,
     private readonly emailActivities: EmailQueueActivities,
     private readonly webhookActivities: WebhookQueueActivities,
+    @Optional() private readonly temporalClient?: TemporalClientService,
   ) {}
 
   getNamespace(): string {
@@ -276,6 +278,10 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
             this.mainActivities,
           ),
           finalizeBatchV1: this.mainActivities.finalizeBatchV1.bind(this.mainActivities),
+          markBatchCancelledV1: this.mainActivities.markBatchCancelledV1.bind(this.mainActivities),
+          runMaintenanceCleanupV1: this.mainActivities.runMaintenanceCleanupV1.bind(
+            this.mainActivities,
+          ),
           snapshotActiveHostedCredentialsMeterV1:
             this.mainActivities.snapshotActiveHostedCredentialsMeterV1.bind(this.mainActivities),
           flushPendingBillingMeterEventsV1:
@@ -364,6 +370,22 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
     this.logger.log(
       `Started 4 Temporal workers on namespace="${namespace}" (${this.getAddress()}): main, render, email, webhooks.`,
     );
+
+    if (process.env.MAINTENANCE_CLEANUP_ENABLED?.trim() !== "false" && this.temporalClient) {
+      const cronExpression = process.env.MAINTENANCE_CLEANUP_CRON?.trim() || "0 3 * * *";
+      this.temporalClient
+        .ensureMaintenanceCleanupSchedule(cronExpression)
+        .then((res) => {
+          this.logger.log(
+            `Maintenance cleanup schedule "${res.scheduleId}" ${res.status} (cron="${cronExpression}").`,
+          );
+        })
+        .catch((err) => {
+          this.logger.warn(
+            `Best-effort maintenance cleanup schedule registration failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+    }
   }
 
   private async connectWithRetry(): Promise<NativeConnection | null> {

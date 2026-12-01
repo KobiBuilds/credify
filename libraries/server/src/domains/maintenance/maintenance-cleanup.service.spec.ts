@@ -1,0 +1,130 @@
+import { describe, expect, it, vi } from "vitest";
+import { MaintenanceCleanupService } from "./maintenance-cleanup.service.js";
+
+function createMockPrisma() {
+  return {
+    refreshToken: {
+      findMany: vi.fn().mockResolvedValue([{ id: "rt-1" }, { id: "rt-2" }]),
+      deleteMany: vi.fn().mockResolvedValue({ count: 2 }),
+      count: vi.fn().mockResolvedValue(2),
+    },
+    passwordResetToken: {
+      findMany: vi.fn().mockResolvedValue([{ id: "prt-1" }]),
+      deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+      count: vi.fn().mockResolvedValue(1),
+    },
+    idempotencyRecord: {
+      findMany: vi.fn().mockResolvedValue([{ id: "idem-1" }]),
+      deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+      count: vi.fn().mockResolvedValue(1),
+    },
+    learnerMagicLinkToken: {
+      findMany: vi.fn().mockResolvedValue([{ id: "ml-1" }]),
+      deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+      count: vi.fn().mockResolvedValue(1),
+    },
+    mcpOAuthAuthorizationCode: {
+      findMany: vi.fn().mockResolvedValue([{ id: "code-1" }]),
+      deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+      count: vi.fn().mockResolvedValue(1),
+    },
+    rosterPreflight: {
+      findMany: vi
+        .fn()
+        .mockResolvedValueOnce([
+          {
+            id: "pf-1",
+            rawStorageKey: "rosters/org-1/pf-1/raw.csv",
+            overflowPreviewsStorageKey: "rosters/org-1/pf-1/overflow.json",
+          },
+        ])
+        .mockResolvedValueOnce([{ id: "pf-old" }]),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+      count: vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(1),
+    },
+    webhookDelivery: {
+      findMany: vi.fn().mockResolvedValue([{ id: "wh-1" }]),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      count: vi.fn().mockResolvedValue(1),
+    },
+    // Protected Law #5 tables must NEVER be queried or mutated
+    issuedCredential: { deleteMany: vi.fn(), updateMany: vi.fn() },
+    statusList: { deleteMany: vi.fn(), updateMany: vi.fn() },
+    organizationKey: { deleteMany: vi.fn(), updateMany: vi.fn() },
+  };
+}
+
+describe("MaintenanceCleanupService (F022)", () => {
+  it("reports counts without deleting rows or storage objects when dryRun=true", async () => {
+    const prisma = createMockPrisma();
+    const asyncJobRepo = {
+      countTerminalOlderThan: vi.fn().mockResolvedValue(3),
+      deleteTerminalOlderThanBatch: vi.fn().mockResolvedValue(0),
+    };
+    const storage = { delete: vi.fn().mockResolvedValue(undefined) };
+    const service = new MaintenanceCleanupService(
+      prisma as never,
+      asyncJobRepo as never,
+      storage as never,
+    );
+
+    const res = await service.runCleanup({ dryRun: true, batchSize: 100 });
+    expect(res.dryRun).toBe(true);
+    expect(res.batchSize).toBe(100);
+    expect(res.refreshTokensDeleted).toBe(2);
+    expect(res.rosterPreflightsExpired).toBe(1);
+    expect(res.webhookDeliveriesCompacted).toBe(1);
+    expect(res.asyncJobsDeleted).toBe(3);
+    expect(prisma.refreshToken.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.rosterPreflight.updateMany).not.toHaveBeenCalled();
+    expect(prisma.webhookDelivery.updateMany).not.toHaveBeenCalled();
+    expect(asyncJobRepo.deleteTerminalOlderThanBatch).not.toHaveBeenCalled();
+    expect(storage.delete).not.toHaveBeenCalled();
+    expect(prisma.issuedCredential.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.statusList.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.organizationKey.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("purges expired tokens, expires RosterPreflights + deletes staged objects, compacts webhooks, purges old jobs, and preserves Law #5 tables", async () => {
+    const prisma = createMockPrisma();
+    const asyncJobRepo = {
+      countTerminalOlderThan: vi.fn().mockResolvedValue(0),
+      deleteTerminalOlderThanBatch: vi.fn().mockResolvedValue(4),
+    };
+    const storage = { delete: vi.fn().mockResolvedValue(undefined) };
+    const service = new MaintenanceCleanupService(
+      prisma as never,
+      asyncJobRepo as never,
+      storage as never,
+    );
+
+    const res = await service.runCleanup({ dryRun: false, batchSize: 250 });
+    expect(res.dryRun).toBe(false);
+    expect(res.refreshTokensDeleted).toBe(2);
+    expect(res.passwordResetTokensDeleted).toBe(1);
+    expect(res.idempotencyRecordsDeleted).toBe(1);
+    expect(res.learnerMagicLinksDeleted).toBe(1);
+    expect(res.mcpAuthCodesDeleted).toBe(1);
+    expect(res.rosterPreflightsExpired).toBe(1);
+    expect(res.rosterPreflightsDeleted).toBe(1);
+    expect(res.rosterPreflightObjectsDeleted).toBe(2);
+    expect(res.webhookDeliveriesCompacted).toBe(1);
+    expect(res.asyncJobsDeleted).toBe(4);
+
+    expect(storage.delete).toHaveBeenCalledWith("rosters/org-1/pf-1/raw.csv");
+    expect(storage.delete).toHaveBeenCalledWith("rosters/org-1/pf-1/overflow.json");
+    expect(prisma.webhookDelivery.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          responseBodyPreview: null,
+          payloadJson: { compacted: true },
+        }),
+      }),
+    );
+    expect(prisma.issuedCredential.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.issuedCredential.updateMany).not.toHaveBeenCalled();
+    expect(prisma.statusList.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.organizationKey.deleteMany).not.toHaveBeenCalled();
+  });
+});

@@ -122,6 +122,11 @@ async function performSingleFlightRefresh(baseUrl: string): Promise<boolean> {
   return refreshTask;
 }
 
+export async function refreshAuthSession(explicitBaseUrl?: string): Promise<boolean> {
+  const resolvedBaseUrl = explicitBaseUrl ?? loadVars().apiBaseUrl;
+  return performSingleFlightRefresh(resolvedBaseUrl);
+}
+
 export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): Promise<T> {
   const {
     body,

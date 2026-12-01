@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NestFactory } from "@nestjs/core";
 import {
+  MaintenanceCleanupService,
   RuntimeFlagsService,
   ServerModule,
   TemporalClientModule,
   TemporalClientService,
 } from "@credify/server";
-import { runCli, runTemporalPing } from "./cli.js";
+import { parseMaintenanceCleanupArgs, runCli, runTemporalPing } from "./cli.js";
 
 describe("apps/commands CLI", () => {
   afterEach(() => {
@@ -118,6 +119,57 @@ describe("apps/commands CLI", () => {
 
     expect(await runCli(["node", "cli.js", "flags:set", "unknown_flag", "true"])).toBe(1);
     expect(await runCli(["node", "cli.js", "flags:set", "maintenance_mode", "maybe"])).toBe(1);
+    expect(errorSpy).toHaveBeenCalled();
+  });
+
+  it("parses multi-flag arguments and executes maintenance:cleanup via ServerModule (F022)", async () => {
+    expect(parseMaintenanceCleanupArgs(["--dry-run", "--batch-size", "250"])).toEqual({
+      dryRun: true,
+      batchSize: 250,
+    });
+    expect(parseMaintenanceCleanupArgs(["--batch-size=100"])).toEqual({
+      dryRun: false,
+      batchSize: 100,
+    });
+    expect(parseMaintenanceCleanupArgs(["--batch-size", "0"]).error).toBeDefined();
+    expect(parseMaintenanceCleanupArgs(["--bad-flag"]).error).toBeDefined();
+
+    const cleanupResult = {
+      dryRun: true,
+      batchSize: 250,
+      executedAt: "2026-12-01T00:00:00.000Z",
+      refreshTokensDeleted: 2,
+      passwordResetTokensDeleted: 1,
+      idempotencyRecordsDeleted: 3,
+      learnerMagicLinksDeleted: 0,
+      mcpAuthCodesDeleted: 0,
+      rosterPreflightsExpired: 1,
+      rosterPreflightObjectsDeleted: 2,
+      rosterPreflightsDeleted: 0,
+      webhookDeliveriesCompacted: 4,
+      asyncJobsDeleted: 5,
+      dsarExportsDeleted: 0,
+    };
+    const runCleanup = vi.fn().mockResolvedValue(cleanupResult);
+    const close = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(NestFactory, "createApplicationContext").mockResolvedValue({
+      get: (token: unknown) => {
+        expect(token).toBe(MaintenanceCleanupService);
+        return { runCleanup };
+      },
+      close,
+    } as never);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    expect(
+      await runCli(["node", "cli.js", "maintenance:cleanup", "--dry-run", "--batch-size", "250"]),
+    ).toBe(0);
+    expect(runCleanup).toHaveBeenCalledWith({ dryRun: true, batchSize: 250 });
+    expect(logSpy).toHaveBeenCalledWith(JSON.stringify(cleanupResult, null, 2));
+    expect(close).toHaveBeenCalledTimes(1);
+
+    expect(await runCli(["node", "cli.js", "maintenance:cleanup", "--unknown"])).toBe(1);
     expect(errorSpy).toHaveBeenCalled();
   });
 });

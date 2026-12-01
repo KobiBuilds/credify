@@ -284,6 +284,10 @@ describe("@credify/sdk", () => {
       "CreateWebhookEndpointResponseDto",
       "WebhookDeliveryDto",
       "PaginatedWebhookDeliveriesDto",
+      "AsyncJobDto",
+      "AsyncJobEventDto",
+      "AsyncJobDetailDto",
+      "PaginatedAsyncJobsDto",
     ]) {
       expect(openapi.components.schemas).toHaveProperty(schemaName);
       expect(generated).toContain(`${schemaName}:`);
@@ -302,5 +306,62 @@ describe("@credify/sdk", () => {
       expect(distBuf.byteLength).toBeLessThan(40 * 1024);
       expect(gzipSync(distBuf).byteLength).toBeLessThan(15 * 1024);
     }
+  });
+
+  it("supports client.jobs list, get, retry (with Idempotency-Key), cancel, and downloadErrorsCsv (F022)", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const mockFetch = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = String(input);
+      calls.push({ url, init });
+      if (url.includes("/jobs?") && init.method === "GET") {
+        return jsonResponse({
+          items: [{ id: "job-1", status: "FAILED" }],
+          total: 1,
+          page: 1,
+          limit: 10,
+        });
+      }
+      if (url.endsWith("/jobs/job-1") && init.method === "GET") {
+        return jsonResponse({ id: "job-1", status: "FAILED", events: [] });
+      }
+      if (url.endsWith("/jobs/job-1/retry") && init.method === "POST") {
+        return jsonResponse({ id: "job-2", status: "QUEUED", attemptCount: 2 }, 202);
+      }
+      if (url.endsWith("/jobs/job-1/cancel") && init.method === "POST") {
+        return jsonResponse({ id: "job-1", status: "CANCELLED" }, 202);
+      }
+      if (url.endsWith("/jobs/job-1/errors.csv") && init.method === "GET") {
+        return new Response("row_index,recipient_email,reason\n0,a@acme.edu,Invalid", {
+          status: 200,
+          headers: { "Content-Type": "text/csv; charset=utf-8" },
+        });
+      }
+      return jsonResponse({ message: "Not found" }, 404);
+    });
+
+    const client = new CredifyClient({
+      apiKey: "cred_live_test",
+      baseUrl: "https://api.example.edu/api/v1",
+      fetch: mockFetch as typeof globalThis.fetch,
+    });
+
+    const list = await client.jobs.list({ type: "BATCH_ISSUANCE", status: "FAILED", limit: 10 });
+    expect(list.total).toBe(1);
+
+    const detail = await client.jobs.get("job-1");
+    expect(detail.id).toBe("job-1");
+    expect(detail.events).toEqual([]);
+
+    const retried = await client.jobs.retry("job-1", { idempotencyKey: "retry-idem-1" });
+    expect(retried.id).toBe("job-2");
+    expect((calls[2]!.init.headers as Record<string, string>)["Idempotency-Key"]).toBe(
+      "retry-idem-1",
+    );
+
+    const cancelled = await client.jobs.cancel("job-1");
+    expect(cancelled.status).toBe("CANCELLED");
+
+    const csv = await client.jobs.downloadErrorsCsv("job-1");
+    expect(csv).toContain("row_index,recipient_email,reason");
   });
 });

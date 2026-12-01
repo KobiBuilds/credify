@@ -42,6 +42,7 @@ import type {
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
 import { LmsProviderManager } from "../../providers/lms/lms-provider.manager.js";
 import { B2bCredentialsService } from "../b2b/b2b-credentials.service.js";
+import { AsyncJobsService } from "../jobs/async-jobs.service.js";
 import { PortalUrlService } from "../portal/portal-url.service.js";
 import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 
@@ -200,6 +201,7 @@ export class LmsConnectorService implements OnModuleDestroy {
     private readonly b2bCredentialsService: B2bCredentialsService,
     private readonly portalUrlService: PortalUrlService,
     @Optional() private readonly runtimeFlagsService?: RuntimeFlagsService,
+    @Optional() private readonly asyncJobsService?: AsyncJobsService,
   ) {
     const redisUrl = process.env.REDIS_URL?.trim();
     const disableRedisInTests =
@@ -1220,6 +1222,30 @@ export class LmsConnectorService implements OnModuleDestroy {
         };
       }
 
+      let lmsJobId: string | null = null;
+      if (this.asyncJobsService) {
+        const created = await this.asyncJobsService
+          .createJob({
+            organizationId: registration.organizationId,
+            workspaceId: registration.workspaceId,
+            type: "LMS_ISSUANCE",
+            status: "RUNNING",
+            isTest: rule.isTest,
+            resourceType: "lms_event",
+            resourceId: `${rule.id}:${claims.sub}`,
+            title: `LTI Issuance — ${rule.contextTitle ?? rule.contextId}`,
+            progressCurrent: 0,
+            progressTotal: 1,
+            metadataJson: {
+              triggerSource: "LTI_LAUNCH",
+              ruleId: rule.id,
+              contextId: rule.contextId,
+            },
+          })
+          .catch(() => null);
+        lmsJobId = created?.id ?? null;
+      }
+
       try {
         const issued = await this.issueCredentialForRule({
           organizationId: registration.organizationId,
@@ -1238,6 +1264,24 @@ export class LmsConnectorService implements OnModuleDestroy {
           processedAt: new Date(),
         });
 
+        if (lmsJobId && this.asyncJobsService) {
+          await this.asyncJobsService
+            .recordStep(lmsJobId, "signed", "ok", `Issued credential ${issued.id} via LTI launch.`)
+            .catch(() => undefined);
+          await this.asyncJobsService
+            .markSucceeded(lmsJobId, {
+              progressCurrent: 1,
+              progressTotal: 1,
+              message: "LTI auto-issuance completed.",
+              metadataJson: {
+                triggerSource: "LTI_LAUNCH",
+                ruleId: rule.id,
+                credentialId: issued.id,
+              },
+            })
+            .catch(() => undefined);
+        }
+
         return {
           kind: "redirect",
           status: HttpStatus.SEE_OTHER,
@@ -1252,6 +1296,11 @@ export class LmsConnectorService implements OnModuleDestroy {
           scorePct,
           processedAt: new Date(),
         });
+        if (lmsJobId && this.asyncJobsService) {
+          await this.asyncJobsService
+            .markFailed(lmsJobId, msg, { progressCurrent: 0, failedCount: 1 })
+            .catch(() => undefined);
+        }
         return {
           kind: "html",
           status: HttpStatus.OK,
@@ -1520,6 +1569,31 @@ export class LmsConnectorService implements OnModuleDestroy {
         };
       }
 
+      let webhookLmsJobId: string | null = null;
+      if (this.asyncJobsService) {
+        const created = await this.asyncJobsService
+          .createJob({
+            organizationId: rule.organizationId,
+            workspaceId: rule.workspaceId,
+            type: "LMS_ISSUANCE",
+            status: "RUNNING",
+            isTest: rule.isTest,
+            resourceType: "lms_event",
+            resourceId: `${rule.id}:${payload.lmsUserSub}`,
+            title: `LMS Webhook Issuance — ${rule.contextTitle ?? rule.contextId}`,
+            progressCurrent: 0,
+            progressTotal: 1,
+            metadataJson: {
+              triggerSource: "WEBHOOK",
+              ruleId: rule.id,
+              contextId: rule.contextId,
+              externalEventId: payload.eventId,
+            },
+          })
+          .catch(() => null);
+        webhookLmsJobId = created?.id ?? null;
+      }
+
       try {
         const issued = await this.issueCredentialForRule({
           organizationId: rule.organizationId,
@@ -1537,6 +1611,29 @@ export class LmsConnectorService implements OnModuleDestroy {
           errorMessage: null,
           processedAt: new Date(),
         });
+
+        if (webhookLmsJobId && this.asyncJobsService) {
+          await this.asyncJobsService
+            .recordStep(
+              webhookLmsJobId,
+              "signed",
+              "ok",
+              `Issued credential ${issued.id} via LMS webhook.`,
+            )
+            .catch(() => undefined);
+          await this.asyncJobsService
+            .markSucceeded(webhookLmsJobId, {
+              progressCurrent: 1,
+              progressTotal: 1,
+              message: "LMS webhook auto-issuance completed.",
+              metadataJson: {
+                triggerSource: "WEBHOOK",
+                ruleId: rule.id,
+                credentialId: issued.id,
+              },
+            })
+            .catch(() => undefined);
+        }
 
         return {
           httpStatus: HttpStatus.OK,
@@ -1556,6 +1653,11 @@ export class LmsConnectorService implements OnModuleDestroy {
           errorMessage: msg,
           processedAt: new Date(),
         });
+        if (webhookLmsJobId && this.asyncJobsService) {
+          await this.asyncJobsService
+            .markFailed(webhookLmsJobId, msg, { progressCurrent: 0, failedCount: 1 })
+            .catch(() => undefined);
+        }
         return {
           httpStatus: HttpStatus.OK,
           body: {

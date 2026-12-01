@@ -16,6 +16,7 @@ import { OrganizationRepository } from "../database/repositories/organization.re
 import { DidService } from "../domains/keys/did.service.js";
 import { PortalUrlService } from "../domains/portal/portal-url.service.js";
 import { PublicPortalService } from "../domains/portal/public-portal.service.js";
+import { AsyncJobsService } from "../domains/jobs/async-jobs.service.js";
 import { StorageService } from "../providers/storage/storage.service.js";
 import { CredentialRenderService, type RenderTemplateConfig } from "./credential-render.service.js";
 
@@ -52,6 +53,8 @@ export class CredentialArtifactService {
     private readonly portalUrlService?: PortalUrlService,
     @Optional()
     private readonly publicPortalService?: PublicPortalService,
+    @Optional()
+    private readonly asyncJobsService?: AsyncJobsService,
   ) {}
 
   /**
@@ -80,93 +83,176 @@ export class CredentialArtifactService {
       input.templateId !== undefined ? input.templateId : credential.templateId;
     const effectiveIsTest = input.isTest !== undefined ? input.isTest : credential.isTest;
 
-    let templateConfig: RenderTemplateConfig | null = null;
-    if (effectiveTemplateId) {
-      const template = await this.templateRepository.findActiveByIdInWorkspace(
-        input.organizationId,
-        input.workspaceId,
-        effectiveTemplateId,
-      );
-      if (template) {
-        templateConfig = {
-          widthPx: template.widthPx,
-          heightPx: template.heightPx,
-          format: template.format as TemplateFormatValue,
-          backgroundStorageKey: template.backgroundStorageKey,
-          backgroundContentType: template.backgroundContentType,
-          elements: (template.elementsJson as unknown as TemplateOverlayElement[]) ?? [],
-        };
+    let trackedJobId: string | null = null;
+    if (this.asyncJobsService) {
+      try {
+        const existingJob =
+          (await this.asyncJobsService.findLatestByResource({
+            organizationId: input.organizationId,
+            workspaceId: input.workspaceId,
+            type: input.revision > 1 ? "CREDENTIAL_RERENDER" : "CREDENTIAL_RENDER",
+            resourceType: "credential",
+            resourceId: credential.id,
+          })) ??
+          (await this.asyncJobsService.findLatestByResource({
+            organizationId: input.organizationId,
+            workspaceId: input.workspaceId,
+            type: "CREDENTIAL_RERENDER",
+            resourceType: "credential",
+            resourceId: credential.id,
+          }));
+
+        if (existingJob && (existingJob.status === "QUEUED" || existingJob.status === "RUNNING")) {
+          trackedJobId = existingJob.id;
+          await this.asyncJobsService.markRunning(
+            trackedJobId,
+            `Rendering artifacts for revision ${input.revision}.`,
+          );
+        } else {
+          const createdJob = await this.asyncJobsService.createJob({
+            organizationId: input.organizationId,
+            workspaceId: input.workspaceId,
+            type: input.revision > 1 ? "CREDENTIAL_RERENDER" : "CREDENTIAL_RENDER",
+            status: "RUNNING",
+            isTest: effectiveIsTest,
+            resourceType: "credential",
+            resourceId: credential.id,
+            title:
+              input.revision > 1
+                ? `Re-render (r${input.revision}) — ${credential.achievementName}`
+                : `Render — ${credential.achievementName}`,
+            progressCurrent: 0,
+            progressTotal: 1,
+            metadataJson: { revision: input.revision },
+            initialStep: {
+              step: "queued",
+              status: "info",
+              message: `Started rendering PDF, PNG, SVG & OG card (r${input.revision}).`,
+            },
+          });
+          trackedJobId = createdJob.id;
+        }
+      } catch {
+        trackedJobId = null;
       }
     }
 
-    const verificationUrl = this.portalUrlService
-      ? await this.portalUrlService.buildCredentialPortalUrl(input.organizationId, credential.id)
-      : `${this.didService.getConfiguredBaseOrigin()}/c/${encodeURIComponent(credential.id)}`;
+    try {
+      let templateConfig: RenderTemplateConfig | null = null;
+      if (effectiveTemplateId) {
+        const template = await this.templateRepository.findActiveByIdInWorkspace(
+          input.organizationId,
+          input.workspaceId,
+          effectiveTemplateId,
+        );
+        if (template) {
+          templateConfig = {
+            widthPx: template.widthPx,
+            heightPx: template.heightPx,
+            format: template.format as TemplateFormatValue,
+            backgroundStorageKey: template.backgroundStorageKey,
+            backgroundContentType: template.backgroundContentType,
+            elements: (template.elementsJson as unknown as TemplateOverlayElement[]) ?? [],
+          };
+        }
+      }
 
-    const rendered = await this.renderService.renderArtifacts({
-      organizationId: input.organizationId,
-      template: templateConfig,
-      data: {
-        credentialId: credential.id,
-        recipientName: credential.recipientName,
-        achievementName: credential.achievementName,
-        achievementDescription: credential.achievementDescription,
-        issuerName: org.name,
-        issuedAt: credential.issuedAt,
-        verificationUrl,
-        customFields:
-          (credential.customFieldsJson as Record<string, string | number | boolean> | null) ?? null,
-      },
-      signedPayloadJson: credential.signedPayloadJson as Record<string, unknown>,
-      isTest: effectiveIsTest,
-    });
+      const verificationUrl = this.portalUrlService
+        ? await this.portalUrlService.buildCredentialPortalUrl(input.organizationId, credential.id)
+        : `${this.didService.getConfiguredBaseOrigin()}/c/${encodeURIComponent(credential.id)}`;
 
-    // Non-public keys for all credential artifacts (including OG image, F011 §3.1)
-    // so StorageController never serves revoked assets unauthenticated via /api/storage/public/*.
-    const revPrefix = `credentials/${input.organizationId}/${credential.id}/r${input.revision}`;
-    const pdfKey = `${revPrefix}/certificate.pdf`;
-    const pngKey = `${revPrefix}/badge.png`;
-    const svgKey = `${revPrefix}/badge.svg`;
-    const ogImageKey = `${revPrefix}/og.png`;
+      const rendered = await this.renderService.renderArtifacts({
+        organizationId: input.organizationId,
+        template: templateConfig,
+        data: {
+          credentialId: credential.id,
+          recipientName: credential.recipientName,
+          achievementName: credential.achievementName,
+          achievementDescription: credential.achievementDescription,
+          issuerName: org.name,
+          issuedAt: credential.issuedAt,
+          verificationUrl,
+          customFields:
+            (credential.customFieldsJson as Record<string, string | number | boolean> | null) ??
+            null,
+        },
+        signedPayloadJson: credential.signedPayloadJson as Record<string, unknown>,
+        isTest: effectiveIsTest,
+      });
 
-    await Promise.all([
-      this.storageService.upload({
-        key: pdfKey,
-        body: rendered.pdf,
-        contentType: "application/pdf",
-      }),
-      this.storageService.upload({
-        key: pngKey,
-        body: rendered.png,
-        contentType: "image/png",
-      }),
-      this.storageService.upload({
-        key: svgKey,
-        body: Buffer.from(rendered.svg, "utf8"),
-        contentType: "image/svg+xml",
-      }),
-      this.storageService.upload({
-        key: ogImageKey,
-        body: rendered.ogPng,
-        contentType: "image/png",
-      }),
-    ]);
+      if (trackedJobId && this.asyncJobsService) {
+        await this.asyncJobsService
+          .recordStep(trackedJobId, "rendered", "ok", "Rendered SVG, PNG, PDF & OG card.")
+          .catch(() => undefined);
+      }
 
-    await this.issuedCredentialRepository.updateArtifactKeys(credential.id, {
-      pdfKey,
-      pngKey,
-      svgKey,
-      ogImageKey,
-    });
+      // Non-public keys for all credential artifacts (including OG image, F011 §3.1)
+      // so StorageController never serves revoked assets unauthenticated via /api/storage/public/*.
+      const revPrefix = `credentials/${input.organizationId}/${credential.id}/r${input.revision}`;
+      const pdfKey = `${revPrefix}/certificate.pdf`;
+      const pngKey = `${revPrefix}/badge.png`;
+      const svgKey = `${revPrefix}/badge.svg`;
+      const ogImageKey = `${revPrefix}/og.png`;
 
-    return {
-      pdfKey,
-      pngKey,
-      svgKey,
-      ogImageKey,
-      isTest: effectiveIsTest,
-      warnings: rendered.warnings,
-    };
+      await Promise.all([
+        this.storageService.upload({
+          key: pdfKey,
+          body: rendered.pdf,
+          contentType: "application/pdf",
+        }),
+        this.storageService.upload({
+          key: pngKey,
+          body: rendered.png,
+          contentType: "image/png",
+        }),
+        this.storageService.upload({
+          key: svgKey,
+          body: Buffer.from(rendered.svg, "utf8"),
+          contentType: "image/svg+xml",
+        }),
+        this.storageService.upload({
+          key: ogImageKey,
+          body: rendered.ogPng,
+          contentType: "image/png",
+        }),
+      ]);
+
+      await this.issuedCredentialRepository.updateArtifactKeys(credential.id, {
+        pdfKey,
+        pngKey,
+        svgKey,
+        ogImageKey,
+      });
+
+      if (trackedJobId && this.asyncJobsService) {
+        await this.asyncJobsService
+          .recordStep(trackedJobId, "baked", "ok", "Baked OBv3 metadata & stored all artifacts.")
+          .catch(() => undefined);
+        await this.asyncJobsService
+          .markSucceeded(trackedJobId, {
+            progressCurrent: 1,
+            progressTotal: 1,
+            message: `Artifacts rendered and stored for revision ${input.revision}.`,
+          })
+          .catch(() => undefined);
+      }
+
+      return {
+        pdfKey,
+        pngKey,
+        svgKey,
+        ogImageKey,
+        isTest: effectiveIsTest,
+        warnings: rendered.warnings,
+      };
+    } catch (err) {
+      if (trackedJobId && this.asyncJobsService) {
+        await this.asyncJobsService
+          .markFailed(trackedJobId, err instanceof Error ? err.message : String(err))
+          .catch(() => undefined);
+      }
+      throw err;
+    }
   }
 
   /**

@@ -39,6 +39,8 @@ const SENSITIVE_PRISMA_MODELS = new Set([
   "lmsCourseRule",
   "lmsIssuanceEvent",
   "appleWalletDeviceRegistration",
+  "asyncJob",
+  "asyncJobEvent",
 ]);
 
 const RETURNING_PRISMA_METHODS = new Set([

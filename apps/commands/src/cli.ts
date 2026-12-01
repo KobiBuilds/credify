@@ -3,6 +3,7 @@ import "dotenv/config";
 import { NestFactory } from "@nestjs/core";
 import { ConfigurationChecker, RUNTIME_FLAG_KEYS, isRuntimeFlagKey } from "@credify/helpers";
 import {
+  MaintenanceCleanupService,
   RuntimeFlagsService,
   SERVER_VERSION,
   ServerModule,
@@ -133,8 +134,87 @@ export async function runFlagsSet(flagKey?: string, rawValue?: string): Promise<
   }
 }
 
+export function parseMaintenanceCleanupArgs(args: string[]): {
+  dryRun: boolean;
+  batchSize?: number;
+  error?: string;
+} {
+  let dryRun = false;
+  let batchSize: number | undefined;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i];
+    if (token === "--") continue;
+    if (token === "--dry-run") {
+      dryRun = true;
+      continue;
+    }
+    if (token === "--batch-size") {
+      const next = args[i + 1];
+      const parsed = Number(next);
+      if (!next || !Number.isInteger(parsed) || parsed < 1 || parsed > 10_000) {
+        return {
+          dryRun,
+          error: `Invalid --batch-size "${next ?? ""}". Expected integer between 1 and 10000.`,
+        };
+      }
+      batchSize = parsed;
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("--batch-size=")) {
+      const raw = token.slice("--batch-size=".length);
+      const parsed = Number(raw);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 10_000) {
+        return {
+          dryRun,
+          error: `Invalid --batch-size "${raw}". Expected integer between 1 and 10000.`,
+        };
+      }
+      batchSize = parsed;
+      continue;
+    }
+    return {
+      dryRun,
+      error: `Unknown argument "${token}" for maintenance:cleanup. Supported flags: --dry-run, --batch-size <n>`,
+    };
+  }
+
+  return { dryRun, batchSize };
+}
+
+export async function runMaintenanceCleanup(args: string[] = []): Promise<number> {
+  const parsed = parseMaintenanceCleanupArgs(args);
+  if (parsed.error) {
+    console.error(`[credify-commands v${SERVER_VERSION}] ${parsed.error}`);
+    return 1;
+  }
+
+  const appCtx = await NestFactory.createApplicationContext(ServerModule, {
+    logger: ["error", "warn"],
+  });
+
+  try {
+    const cleanupService = appCtx.get(MaintenanceCleanupService);
+    const result = await cleanupService.runCleanup({
+      dryRun: parsed.dryRun,
+      batchSize: parsed.batchSize,
+    });
+    console.log(JSON.stringify(result, null, 2));
+    return 0;
+  } catch (err) {
+    console.error(
+      `[credify-commands v${SERVER_VERSION}] maintenance:cleanup failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  } finally {
+    await appCtx.close();
+  }
+}
+
 export async function runCli(argv: string[] = process.argv): Promise<number> {
-  const [, , command = "config:check", arg1, arg2] = argv;
+  const [, , command = "config:check", ...restArgs] = argv;
+  const [arg1, arg2] = restArgs;
 
   switch (command) {
     case "config:check":
@@ -147,9 +227,11 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
       return runFlagsList();
     case "flags:set":
       return runFlagsSet(arg1, arg2);
+    case "maintenance:cleanup":
+      return runMaintenanceCleanup(restArgs);
     default:
       console.error(
-        `Unknown command "${command}". Available commands: config:check, temporal:ping, billing:sync-meters, flags:list, flags:set`,
+        `Unknown command "${command}". Available commands: config:check, temporal:ping, billing:sync-meters, flags:list, flags:set, maintenance:cleanup`,
       );
       return 1;
   }

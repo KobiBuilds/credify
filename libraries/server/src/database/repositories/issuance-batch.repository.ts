@@ -97,6 +97,7 @@ export class IssuanceBatchRepository {
       status?: BatchStatus;
       processedCount?: number;
       failedCount?: number;
+      errorsStorageKey?: string | null;
       errorsJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
     },
     db: DbClient = this.prisma,

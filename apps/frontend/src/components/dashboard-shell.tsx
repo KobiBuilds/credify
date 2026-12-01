@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useSWRConfig } from "swr";
 import {
+  Activity,
   Award,
   BarChart3,
   CreditCard,
@@ -52,6 +53,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: "/credentials", label: "Credentials", icon: Award },
   { href: "/analytics", label: "Analytics", icon: BarChart3 },
   { href: "/batch", label: "Batch Studio", icon: FileSpreadsheet },
+  { href: "/jobs", label: "Jobs", icon: Activity },
   { href: "/domains", label: "Domains", icon: Globe },
   { href: "/integrations/lms", label: "LMS (LTI 1.3)", icon: GraduationCap },
   { href: "/webhooks", label: "Webhooks", icon: Webhook },
