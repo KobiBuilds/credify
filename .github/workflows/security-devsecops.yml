@@ -87,6 +87,7 @@ jobs:
           format: sarif
           output: trivy-fs.sarif
           severity: CRITICAL
+          limit-severities-for-sarif: true
           ignore-unfixed: true
           exit-code: "1"
 
@@ -98,6 +99,7 @@ jobs:
           format: sarif
           output: trivy-config.sarif
           severity: CRITICAL
+          limit-severities-for-sarif: true
           exit-code: "1"
 
       - name: Upload Trivy FS SARIF to GitHub Code Scanning (public same-repo)
