@@ -46,6 +46,7 @@ import { CredentialsService } from "../credentials/credentials.service.js";
 import { DidService } from "../keys/did.service.js";
 import { PortalUrlService } from "../portal/portal-url.service.js";
 import { generateCredentialClaimToken } from "../analytics/claim-token.util.js";
+import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 
 export interface StoredBatchItem {
   index: number;
@@ -87,6 +88,8 @@ export class B2bCredentialsService {
     private readonly temporalClient: TemporalClientService,
     @Optional()
     private readonly portalUrlService?: PortalUrlService,
+    @Optional()
+    private readonly runtimeFlagsService?: RuntimeFlagsService,
   ) {}
 
   resolveIsTestFlag(requestedIsTest: boolean | undefined, apiKeyMode?: ApiKeyModeValue): boolean {
@@ -396,6 +399,7 @@ export class B2bCredentialsService {
     dto: BatchIssueCredentialsDto,
     apiKeyMode?: ApiKeyModeValue,
   ): Promise<EnqueueBatchResponseDto> {
+    await this.runtimeFlagsService?.assertFeatureEnabled("batch_ingestion_enabled");
     const isTest = this.resolveIsTestFlag(dto.isTest, apiKeyMode);
     if (!Array.isArray(dto.items) || dto.items.length < 1 || dto.items.length > 500) {
       throw new BadRequestException("Batch items must contain between 1 and 500 entries.");

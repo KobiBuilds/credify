@@ -726,3 +726,13 @@ export {
   type ApplePassRefreshResult,
 } from "./domains/portal/wallet-pass.service.js";
 export { AppleWalletLogDto, RegisterAppleWalletDeviceDto } from "./dtos/portal/apple-wallet.dto.js";
+
+// F019 — Production Runtime Hardening, Probes & Runtime Feature Flags
+export {
+  SYSTEM_META_SELECT,
+  SystemMetaRepository,
+  type SystemMetaRecord,
+} from "./database/repositories/system-meta.repository.js";
+export { HealthProbeService } from "./domains/health/health-probe.service.js";
+export { RuntimeFlagsService } from "./domains/runtime/runtime-flags.service.js";
+export type { RedisHealthCheckResult } from "./domains/auth/rate-limiter.service.js";

@@ -44,7 +44,7 @@
 
 | Spec | Title | Wedge | License Zone | Depends On | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [F019](./features/F019-production-runtime-hardening-probes-and-flags.md) | Production Runtime Hardening (Multi-Stage Non-Root Dockerfiles, `/health/live` & `/health/ready`, Graceful `SIGTERM`, Security Headers, Public Rate Limits & Runtime Feature Flags) | Core / Cloud | `AGPL-3.0` | `F018` | `approved` |
+| [F019](./features/F019-production-runtime-hardening-probes-and-flags.md) | Production Runtime Hardening (Multi-Stage Non-Root Dockerfiles, `/health/live` & `/health/ready`, Graceful `SIGTERM`, Security Headers, Public Rate Limits & Runtime Feature Flags) | Core / Cloud | `AGPL-3.0` | `F018` | `in-progress` |
 | [F020](./features/F020-gcp-native-kms-and-gcs-storage-providers.md) | GCP-Native Pluggable Infrastructure (`GcpKmsProvider` Cloud KMS Envelope Encryption & `GcsStorageProvider` Keyless GCS Storage) | Cloud / OSS | `AGPL-3.0` | `F003`, `F019` | `approved` |
 | [F021](./features/F021-otel-structured-logging-metrics-and-sentry.md) | Observability Spine: OpenTelemetry Tracing & Temporal Interceptors, Structured JSON Logging, Internal Prometheus `/metrics` & Optional Sentry SDK | Core / Cloud | `AGPL-3.0` | `F019` | `approved` |
 | [F022](./features/F022-async-jobs-center-and-data-hygiene-cron.md) | Unified User Async Jobs Center (`/jobs`, Workspace `AsyncJob` Ledger, SSE/SWR Live Progress, Retry/Cancel/Replay, `/v1/jobs` + MCP) & Scheduled Data-Hygiene Cleanup Cron | W2 / W3 | `AGPL-3.0` + `MIT` | `F004`, `F010`, `F016`, `F021` | `approved` |

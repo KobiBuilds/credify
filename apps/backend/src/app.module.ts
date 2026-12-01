@@ -1,7 +1,9 @@
 import { Module } from "@nestjs/common";
+import { APP_GUARD } from "@nestjs/core";
 import { ConfigModule } from "@nestjs/config";
 import { ServerModule } from "@credify/server";
 import { HealthController } from "./health.controller.js";
+import { SystemFlagsController } from "./api/system/system-flags.controller.js";
 import { AuthController } from "./api/auth/auth.controller.js";
 import { OrganizationsController } from "./api/organizations/organizations.controller.js";
 import { WorkspacesController } from "./api/workspaces/workspaces.controller.js";
@@ -46,6 +48,7 @@ import { OrgRolesGuard } from "./common/guards/org-roles.guard.js";
 import { WorkspaceContextGuard } from "./common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "./common/guards/workspace-roles.guard.js";
 import { AuthRateLimitGuard } from "./common/guards/auth-rate-limit.guard.js";
+import { MaintenanceModeGuard } from "./common/guards/maintenance-mode.guard.js";
 import { PlanGateGuard } from "./common/guards/plan-gate.guard.js";
 import { CombinedAuthGuard } from "./common/guards/combined-auth.guard.js";
 import { ScopesGuard } from "./common/guards/scopes.guard.js";
@@ -61,6 +64,7 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
   imports: [ConfigModule.forRoot({ isGlobal: true }), ServerModule],
   controllers: [
     HealthController,
+    SystemFlagsController,
     AuthController,
     OrganizationsController,
     WorkspacesController,
@@ -102,6 +106,10 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
     OrgEmailController,
   ],
   providers: [
+    {
+      provide: APP_GUARD,
+      useClass: MaintenanceModeGuard,
+    },
     JwtAuthGuard,
     LearnerJwtGuard,
     OrgContextGuard,

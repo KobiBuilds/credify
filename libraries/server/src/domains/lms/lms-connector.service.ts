@@ -8,6 +8,7 @@ import {
   Logger,
   NotFoundException,
   OnModuleDestroy,
+  Optional,
   UnauthorizedException,
 } from "@nestjs/common";
 import { Redis } from "ioredis";
@@ -42,6 +43,7 @@ import { EncryptionService } from "../../providers/encryption/encryption.service
 import { LmsProviderManager } from "../../providers/lms/lms-provider.manager.js";
 import { B2bCredentialsService } from "../b2b/b2b-credentials.service.js";
 import { PortalUrlService } from "../portal/portal-url.service.js";
+import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 
 const LTI_STATE_TTL_SECONDS = 600;
 const LTI_NONCE_TTL_SECONDS = 600;
@@ -197,6 +199,7 @@ export class LmsConnectorService implements OnModuleDestroy {
     private readonly encryptionService: EncryptionService,
     private readonly b2bCredentialsService: B2bCredentialsService,
     private readonly portalUrlService: PortalUrlService,
+    @Optional() private readonly runtimeFlagsService?: RuntimeFlagsService,
   ) {
     const redisUrl = process.env.REDIS_URL?.trim();
     const disableRedisInTests =
@@ -209,7 +212,7 @@ export class LmsConnectorService implements OnModuleDestroy {
           enableOfflineQueue: false,
           maxRetriesPerRequest: 1,
           connectTimeout: 500,
-          retryStrategy: (times: number) => (times > 10 ? null : Math.min(times * 250, 2_000)),
+          retryStrategy: (times: number) => Math.min(times * 500, 15_000),
         });
         client.on("ready", () => {
           this.redisReady = true;
@@ -815,6 +818,7 @@ export class LmsConnectorService implements OnModuleDestroy {
     params: Record<string, unknown>,
     explicitRegistrationId?: string,
   ): Promise<{ redirectUrl: string }> {
+    await this.runtimeFlagsService?.assertFeatureEnabled("lms_auto_issuance_enabled");
     const loginHint = asStringParam(params.login_hint);
     if (!loginHint) {
       throw new BadRequestException("Missing required LTI OIDC login_hint parameter.");
@@ -887,6 +891,7 @@ export class LmsConnectorService implements OnModuleDestroy {
     body: Record<string, unknown>,
     expectedRoute: "launch" | "deep-link",
   ): Promise<LtiLaunchOutcome> {
+    await this.runtimeFlagsService?.assertFeatureEnabled("lms_auto_issuance_enabled");
     try {
       const idToken = asStringParam(body.id_token);
       const state = asStringParam(body.state);
@@ -1273,6 +1278,7 @@ export class LmsConnectorService implements OnModuleDestroy {
   // --- Deep Linking Completion API ---
 
   async getDeepLinkSession(bearerToken: string): Promise<LtiDeepLinkSessionDto> {
+    await this.runtimeFlagsService?.assertFeatureEnabled("lms_auto_issuance_enabled");
     const claims = await this.verifyDeepLinkSessionToken(bearerToken);
     const registration = await this.lmsRepository.findRegistrationByIdInWorkspace(
       claims.organizationId,
@@ -1316,6 +1322,7 @@ export class LmsConnectorService implements OnModuleDestroy {
     bearerToken: string,
     dto: CompleteLtiDeepLinkDto,
   ): Promise<CompleteLtiDeepLinkResponseDto> {
+    await this.runtimeFlagsService?.assertFeatureEnabled("lms_auto_issuance_enabled");
     const claims = await this.verifyDeepLinkSessionToken(bearerToken);
     const registration = await this.lmsRepository.findActiveRegistrationInternalById(
       claims.registrationId,
@@ -1387,6 +1394,22 @@ export class LmsConnectorService implements OnModuleDestroy {
     signatureHeader: string | undefined,
   ): Promise<LmsWebhookOutcome> {
     try {
+      if (
+        this.runtimeFlagsService &&
+        !(await this.runtimeFlagsService.isEnabled("lms_auto_issuance_enabled"))
+      ) {
+        return {
+          httpStatus: HttpStatus.SERVICE_UNAVAILABLE,
+          body: {
+            received: false,
+            status: "feature_disabled",
+            code: "FEATURE_DISABLED",
+            flag: "lms_auto_issuance_enabled",
+            retryable: true,
+          },
+        };
+      }
+
       const rule = await this.lmsRepository.findActiveRuleWithRegistrationForWebhook(ruleId);
       if (!rule) {
         return {

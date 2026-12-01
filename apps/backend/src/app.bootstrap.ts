@@ -12,7 +12,8 @@ export const BACKEND_GLOBAL_PREFIX_EXCLUDES: string[] = [
 
 const COOKIE_FREE_CORS_ALLOWED_HEADERS =
   "Authorization, Content-Type, Accept, Credify-Version, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID";
-const COOKIE_FREE_CORS_EXPOSED_HEADERS = "Mcp-Session-Id, WWW-Authenticate";
+const COOKIE_FREE_CORS_EXPOSED_HEADERS =
+  "Mcp-Session-Id, WWW-Authenticate, X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After";
 
 const CREDENTIALED_CORS_ALLOWED_HEADERS = [
   "Authorization",
@@ -27,7 +28,36 @@ const CREDENTIALED_CORS_EXPOSED_HEADERS = [
   "Idempotency-Replayed",
   "Content-Disposition",
   "X-Credify-External-Deduplicated",
+  "X-RateLimit-Limit",
+  "X-RateLimit-Remaining",
+  "Retry-After",
 ].join(", ");
+
+function isLtiIframeExemptPath(rawUrl: string): boolean {
+  const path = (rawUrl.split("?")[0] ?? "").trim();
+  return path === "/api/lti" || path.startsWith("/api/lti/");
+}
+
+function shouldEmitHsts(req: Request): boolean {
+  if (req.secure) {
+    return true;
+  }
+  const forwardedProto = req.headers["x-forwarded-proto"];
+  const protoValue = Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto;
+  if (
+    typeof protoValue === "string" &&
+    protoValue.split(",")[0]?.trim().toLowerCase() === "https"
+  ) {
+    return true;
+  }
+  if (
+    process.env.NODE_ENV === "production" &&
+    (process.env.API_BASE_URL?.trim().toLowerCase().startsWith("https://") ?? false)
+  ) {
+    return true;
+  }
+  return false;
+}
 
 export function isCookieFreePublicCorsPath(rawPath: string): boolean {
   const path = rawPath.split("?")[0] ?? "";
@@ -119,13 +149,30 @@ async function isAllowedCredentialedOrigin(
 }
 
 export function configureBackendApp(app: INestApplication): void {
-  const trustProxy = parseTrustProxySetting(process.env.TRUST_PROXY);
-  if (trustProxy !== null) {
-    const expressInstance = app.getHttpAdapter().getInstance() as express.Express;
-    if (typeof expressInstance?.set === "function") {
-      expressInstance.set("trust proxy", trustProxy);
-    }
+  const expressInstance = app.getHttpAdapter().getInstance() as express.Express;
+  if (typeof expressInstance?.disable === "function") {
+    expressInstance.disable("x-powered-by");
   }
+
+  const trustProxy = parseTrustProxySetting(process.env.TRUST_PROXY);
+  if (trustProxy !== null && typeof expressInstance?.set === "function") {
+    expressInstance.set("trust proxy", trustProxy);
+  }
+
+  // Defense-in-depth HTTP security headers (F019 §4.3), preserving LTI 1.3 iframe launch routes
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.removeHeader("X-Powered-By");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    if (!isLtiIframeExemptPath(req.originalUrl || req.url || "")) {
+      res.setHeader("X-Frame-Options", "DENY");
+    }
+    if (shouldEmitHsts(req)) {
+      res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
+    next();
+  });
 
   // Route-scoped elevated JSON limits ahead of the default 100 KB JSON parser,
   // preserving req.rawBody for HMAC webhook signature verification (F010/F013/F014).

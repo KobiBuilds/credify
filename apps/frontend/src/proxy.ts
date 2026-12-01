@@ -21,6 +21,10 @@ function isAllowedOnCustomDomain(pathname: string): boolean {
  *   All other paths (`/login`, `/register`, `/onboarding`, dashboard routes) -> HTTP 404.
  */
 export function proxy(request: NextRequest): NextResponse {
+  if (request.nextUrl.pathname === "/api/health") {
+    return NextResponse.next();
+  }
+
   const cleanedHeaders = new Headers(request.headers);
   cleanedHeaders.delete("x-credify-portal-host");
 

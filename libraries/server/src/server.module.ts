@@ -115,8 +115,12 @@ import { Lti13Provider } from "./providers/lms/lti13.provider.js";
 import { LmsProviderManager } from "./providers/lms/lms-provider.manager.js";
 import { LmsConnectorService } from "./domains/lms/lms-connector.service.js";
 import { TemporalClientModule } from "./temporal/temporal-client.module.js";
+import { SystemMetaRepository } from "./database/repositories/system-meta.repository.js";
+import { HealthProbeService } from "./domains/health/health-probe.service.js";
+import { RuntimeFlagsService } from "./domains/runtime/runtime-flags.service.js";
 
 const REPOSITORIES = [
+  SystemMetaRepository,
   RoleRepository,
   UserRepository,
   OAuthIdentityRepository,
@@ -218,6 +222,8 @@ const SERVICES = [
   JwtTokenService,
   LearnerJwtService,
   RateLimiterService,
+  HealthProbeService,
+  RuntimeFlagsService,
   BillingService,
   DomainsResolverAdapter,
   {

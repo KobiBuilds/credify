@@ -1,8 +1,14 @@
 import "reflect-metadata";
 import "dotenv/config";
 import { NestFactory } from "@nestjs/core";
-import { ConfigurationChecker } from "@credify/helpers";
-import { SERVER_VERSION, TemporalClientModule, TemporalClientService } from "@credify/server";
+import { ConfigurationChecker, RUNTIME_FLAG_KEYS, isRuntimeFlagKey } from "@credify/helpers";
+import {
+  RuntimeFlagsService,
+  SERVER_VERSION,
+  ServerModule,
+  TemporalClientModule,
+  TemporalClientService,
+} from "@credify/server";
 
 export function runConfigCheck(env: Record<string, string | undefined> = process.env): number {
   const checker = new ConfigurationChecker(env);
@@ -74,19 +80,76 @@ export async function runBillingSyncMeters(
   }
 }
 
+export async function runFlagsList(): Promise<number> {
+  const appCtx = await NestFactory.createApplicationContext(ServerModule, {
+    logger: ["error", "warn"],
+  });
+
+  try {
+    const flagsService = appCtx.get(RuntimeFlagsService);
+    const snapshot = await flagsService.getSnapshot();
+    console.log(JSON.stringify(snapshot, null, 2));
+    return 0;
+  } catch (err) {
+    console.error(
+      `[credify-commands v${SERVER_VERSION}] flags:list failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  } finally {
+    await appCtx.close();
+  }
+}
+
+export async function runFlagsSet(flagKey?: string, rawValue?: string): Promise<number> {
+  if (!flagKey || !isRuntimeFlagKey(flagKey)) {
+    console.error(
+      `Invalid runtime flag key "${flagKey ?? ""}". Allowed keys: ${RUNTIME_FLAG_KEYS.join(", ")}`,
+    );
+    return 1;
+  }
+
+  const normalizedVal = rawValue?.trim().toLowerCase();
+  if (normalizedVal !== "true" && normalizedVal !== "false") {
+    console.error(`Invalid boolean value "${rawValue ?? ""}". Expected "true" or "false".`);
+    return 1;
+  }
+
+  const appCtx = await NestFactory.createApplicationContext(ServerModule, {
+    logger: ["error", "warn"],
+  });
+
+  try {
+    const flagsService = appCtx.get(RuntimeFlagsService);
+    const updated = await flagsService.setFlag(flagKey, normalizedVal === "true");
+    console.log(JSON.stringify(updated, null, 2));
+    return 0;
+  } catch (err) {
+    console.error(
+      `[credify-commands v${SERVER_VERSION}] flags:set failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  } finally {
+    await appCtx.close();
+  }
+}
+
 export async function runCli(argv: string[] = process.argv): Promise<number> {
-  const [, , command = "config:check", arg] = argv;
+  const [, , command = "config:check", arg1, arg2] = argv;
 
   switch (command) {
     case "config:check":
       return runConfigCheck();
     case "temporal:ping":
-      return runTemporalPing(arg);
+      return runTemporalPing(arg1);
     case "billing:sync-meters":
-      return runBillingSyncMeters(process.env, arg);
+      return runBillingSyncMeters(process.env, arg1);
+    case "flags:list":
+      return runFlagsList();
+    case "flags:set":
+      return runFlagsSet(arg1, arg2);
     default:
       console.error(
-        `Unknown command "${command}". Available commands: config:check, temporal:ping, billing:sync-meters`,
+        `Unknown command "${command}". Available commands: config:check, temporal:ping, billing:sync-meters, flags:list, flags:set`,
       );
       return 1;
   }

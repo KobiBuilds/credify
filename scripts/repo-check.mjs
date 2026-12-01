@@ -333,6 +333,7 @@ function checkNodeVersionAlignment() {
     path.join(REPO_ROOT, "apps", "backend", "Dockerfile"),
     path.join(REPO_ROOT, "apps", "orchestrator", "Dockerfile"),
     path.join(REPO_ROOT, "apps", "frontend", "Dockerfile"),
+    path.join(REPO_ROOT, "apps", "commands", "Dockerfile"),
     path.join(REPO_ROOT, "var", "docker", "Dockerfile.allinone"),
   ];
 
@@ -360,10 +361,46 @@ function checkNodeVersionAlignment() {
   }
 }
 
+function checkAppDockerfilesNonRoot() {
+  const appDockerfiles = [
+    path.join(REPO_ROOT, "apps", "backend", "Dockerfile"),
+    path.join(REPO_ROOT, "apps", "orchestrator", "Dockerfile"),
+    path.join(REPO_ROOT, "apps", "frontend", "Dockerfile"),
+    path.join(REPO_ROOT, "apps", "commands", "Dockerfile"),
+  ];
+
+  for (const dfPath of appDockerfiles) {
+    if (!fs.existsSync(dfPath)) {
+      addViolation("F019 (Non-Root Container)", dfPath, "Expected app Dockerfile is missing.");
+      continue;
+    }
+    const content = fs.readFileSync(dfPath, "utf8");
+    const userMatches = [...content.matchAll(/^USER\s+([^\s#]+)/gm)];
+    if (userMatches.length === 0) {
+      addViolation(
+        "F019 (Non-Root Container)",
+        dfPath,
+        'App Dockerfile must declare a non-root "USER <name>" directive (e.g., USER node).',
+      );
+      continue;
+    }
+    const finalUser = (userMatches[userMatches.length - 1]?.[1] ?? "").trim().toLowerCase();
+    const finalUserPart = finalUser.split(":")[0] ?? "";
+    if (!finalUserPart || finalUserPart === "root" || finalUserPart === "0") {
+      addViolation(
+        "F019 (Non-Root Container)",
+        dfPath,
+        `Final Dockerfile USER ("${finalUser}") must not be root or UID 0.`,
+      );
+    }
+  }
+}
+
 checkSensitivePrismaSelects();
 checkDualLicenseMetadata();
 checkRoadmapSpecSync();
 checkNodeVersionAlignment();
+checkAppDockerfilesNonRoot();
 
 if (violations.length > 0) {
   console.error(`\n[repo:check] FAILED with ${violations.length} violation(s):\n`);

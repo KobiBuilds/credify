@@ -154,3 +154,13 @@ export {
   type LtiDeepLinkTemplateSummaryDto,
   type PaginatedLmsIssuanceEventsDto,
 } from "./contracts/lms.contracts.js";
+
+export {
+  RUNTIME_FLAG_KEYS,
+  isRuntimeFlagKey,
+  type DependencyHealthCheck,
+  type HealthComponentStatus,
+  type ReadinessResponse,
+  type RuntimeFlagKey,
+  type RuntimeFlagsSnapshot,
+} from "./contracts/runtime.contracts.js";

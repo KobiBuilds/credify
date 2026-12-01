@@ -1,6 +1,7 @@
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   HeadObjectCommand,
   PutObjectCommand,
   S3Client,
@@ -164,6 +165,14 @@ export class S3StorageProvider implements StorageProvider {
     _access: StorageHttpReadAccess,
   ): Promise<StorageObjectData> {
     throw new NotFoundException("Direct local storage endpoint is disabled when using S3 storage.");
+  }
+
+  async verifyHealth(): Promise<void> {
+    if (!this.customClient && !process.env.S3_REGION?.trim()) {
+      throw new Error("S3_REGION is required when STORAGE_PROVIDER=s3.");
+    }
+    const { bucket, client } = this.resolveClientAndBucket();
+    await client.send(new HeadBucketCommand({ Bucket: bucket }));
   }
 
   private resolveClientAndBucket(): { bucket: string; client: S3ClientLike } {

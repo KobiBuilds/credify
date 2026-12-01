@@ -12,6 +12,34 @@ export class HealthController {
 
   @Get()
   getHealth(@Res({ passthrough: true }) res: HttpStatusResponse) {
+    return this.buildReadinessResponse(res);
+  }
+
+  @Get("live")
+  getLiveness(@Res({ passthrough: true }) res: HttpStatusResponse) {
+    const snapshot = this.temporalWorkerService.getHealthSnapshot();
+
+    if (snapshot.status === "stopping") {
+      res.status(HttpStatus.SERVICE_UNAVAILABLE);
+    } else {
+      res.status(HttpStatus.OK);
+    }
+
+    return {
+      status: snapshot.status,
+      service: "credify-orchestrator",
+      version: SERVER_VERSION,
+      timestamp: new Date().toISOString(),
+      draining: snapshot.status === "stopping",
+    };
+  }
+
+  @Get("ready")
+  getReadiness(@Res({ passthrough: true }) res: HttpStatusResponse) {
+    return this.buildReadinessResponse(res);
+  }
+
+  private buildReadinessResponse(res: HttpStatusResponse) {
     const snapshot = this.temporalWorkerService.getHealthSnapshot();
 
     if (snapshot.status === "ok") {
@@ -25,6 +53,7 @@ export class HealthController {
       service: "credify-orchestrator",
       version: SERVER_VERSION,
       timestamp: new Date().toISOString(),
+      draining: snapshot.status === "stopping",
       temporal: {
         connected: snapshot.connected,
         namespace: snapshot.namespace,

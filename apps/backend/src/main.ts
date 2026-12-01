@@ -2,6 +2,7 @@ import "reflect-metadata";
 import { Logger } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { ConfigurationChecker } from "@credify/helpers";
+import { HealthProbeService } from "@credify/server";
 import { AppModule } from "./app.module.js";
 import { configureBackendApp } from "./app.bootstrap.js";
 
@@ -33,6 +34,7 @@ async function bootstrap(): Promise<void> {
     bodyParser: false,
   });
 
+  app.enableShutdownHooks();
   configureBackendApp(app);
 
   const port = Number(process.env.PORT ?? 4000);
@@ -42,6 +44,13 @@ async function bootstrap(): Promise<void> {
   const server = app.getHttpServer();
   server.keepAliveTimeout = 905_000;
   server.headersTimeout = 906_000;
+
+  const healthProbe = app.get(HealthProbeService);
+  healthProbe.setDrainCallback(() => {
+    if (typeof server.closeIdleConnections === "function") {
+      server.closeIdleConnections();
+    }
+  });
 
   Logger.log(`Credify Backend listening on http://localhost:${port}/api`, "Bootstrap");
   logConfigurationDiagnostics();

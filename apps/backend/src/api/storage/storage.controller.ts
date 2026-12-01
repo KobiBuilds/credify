@@ -1,10 +1,14 @@
-import { Controller, Get, HttpStatus, Param, Query, Req, Res } from "@nestjs/common";
+import { Controller, Get, HttpStatus, Param, Query, Req, Res, UseGuards } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { StorageService } from "@credify/server";
+import { AuthRateLimit } from "../../common/decorators/auth.decorators.js";
+import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
 
 const STORAGE_CSP = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox";
 
 @Controller("storage")
+@UseGuards(AuthRateLimitGuard)
+@AuthRateLimit({ bucket: "public:storage", limit: 180, windowSeconds: 60 })
 export class StorageController {
   constructor(private readonly storageService: StorageService) {}
 

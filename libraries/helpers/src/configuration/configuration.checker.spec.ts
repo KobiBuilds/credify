@@ -489,4 +489,35 @@ describe("ConfigurationChecker", () => {
     });
     expect(validMeterConfig.check()).toEqual([]);
   });
+
+  it("validates F019 runtime hardening variables (SHUTDOWN_GRACE_MS, RATE_LIMIT_MULTIPLIER, CREDIFY_MAINTENANCE_MODE, CREDIFY_FLAG_*)", () => {
+    const invalid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      SHUTDOWN_GRACE_MS: "-500",
+      RATE_LIMIT_MULTIPLIER: "0",
+      CREDIFY_MAINTENANCE_MODE: "yes",
+      CREDIFY_FLAG_BATCH_INGESTION_ENABLED: "disabled",
+    });
+    invalid.check();
+    expect(invalid.hasErrors()).toBe(true);
+    const keys = invalid.getIssues().map((i) => i.key);
+    expect(keys).toContain("SHUTDOWN_GRACE_MS");
+    expect(keys).toContain("RATE_LIMIT_MULTIPLIER");
+    expect(keys).toContain("CREDIFY_MAINTENANCE_MODE");
+    expect(keys).toContain("CREDIFY_FLAG_BATCH_INGESTION_ENABLED");
+
+    const valid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      SHUTDOWN_GRACE_MS: "5000",
+      RATE_LIMIT_MULTIPLIER: "2.5",
+      CREDIFY_MAINTENANCE_MODE: "false",
+      CREDIFY_FLAG_MAINTENANCE_MODE: "false",
+      CREDIFY_FLAG_BATCH_INGESTION_ENABLED: "true",
+      CREDIFY_FLAG_PUBLIC_REGISTRATION_ENABLED: "true",
+      CREDIFY_FLAG_MCP_TRANSPORT_ENABLED: "true",
+      CREDIFY_FLAG_LMS_AUTO_ISSUANCE_ENABLED: "true",
+      CREDIFY_FLAG_WALLET_PASSES_ENABLED: "true",
+    });
+    expect(valid.check()).toEqual([]);
+  });
 });

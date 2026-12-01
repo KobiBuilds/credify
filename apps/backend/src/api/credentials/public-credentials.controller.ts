@@ -134,6 +134,8 @@ export class PublicCredentialsController {
   }
 
   @Get(":id")
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "public:credential-json", limit: 180, windowSeconds: 60 })
   async getPublicCredential(
     @Param("id") id: string,
     @Headers("accept") accept: string | undefined,

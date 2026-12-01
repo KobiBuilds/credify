@@ -1,5 +1,6 @@
 import { SLUG_REGEX } from "../contracts/credentials.contracts.js";
 import { DOMAIN_HOSTNAME_REGEX } from "../contracts/domains.contracts.js";
+import { RUNTIME_FLAG_KEYS } from "../contracts/runtime.contracts.js";
 
 export type ConfigSeverity = "error" | "warning";
 
@@ -60,6 +61,7 @@ export class ConfigurationChecker {
     this.checkBilling();
     this.checkDigitalWallets();
     this.checkTrustProxy();
+    this.checkRuntimeHardening();
 
     return this.getIssues();
   }
@@ -1076,6 +1078,27 @@ export class ConfigurationChecker {
       } else {
         this.validatePemPrivateKey("GOOGLE_WALLET_PRIVATE_KEY_PEM", googlePrivateKey);
       }
+    }
+  }
+
+  private checkRuntimeHardening(): void {
+    this.checkPositiveIntRange("SHUTDOWN_GRACE_MS", 0, 120_000);
+
+    const multiplierRaw = this.get("RATE_LIMIT_MULTIPLIER");
+    if (multiplierRaw) {
+      const parsed = Number(multiplierRaw);
+      if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 100) {
+        this.addIssue(
+          "RATE_LIMIT_MULTIPLIER",
+          "error",
+          "RATE_LIMIT_MULTIPLIER must be a finite number greater than 0 and at most 100.",
+        );
+      }
+    }
+
+    this.checkEnum("CREDIFY_MAINTENANCE_MODE", VALID_BOOLEAN_STRINGS, false);
+    for (const flagKey of RUNTIME_FLAG_KEYS) {
+      this.checkEnum(`CREDIFY_FLAG_${flagKey.toUpperCase()}`, VALID_BOOLEAN_STRINGS, false);
     }
   }
 }

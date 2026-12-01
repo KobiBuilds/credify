@@ -12,6 +12,10 @@ export class EncryptionService implements OnModuleInit {
   constructor(private readonly providerManager: EncryptionProviderManager) {}
 
   async onModuleInit(): Promise<void> {
+    await this.verifyHealth();
+  }
+
+  async verifyHealth(): Promise<void> {
     await this.providerManager.getActiveProvider().verifyHealth();
   }
 

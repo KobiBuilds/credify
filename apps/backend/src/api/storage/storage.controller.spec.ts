@@ -8,10 +8,12 @@ import { INestApplication } from "@nestjs/common";
 import request from "supertest";
 import {
   LocalStorageProvider,
+  RateLimiterService,
   S3StorageProvider,
   StorageProviderManager,
   StorageService,
 } from "@credify/server";
+import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
 import { StorageController } from "./storage.controller.js";
 
 describe("StorageController (Local Delivery, HMAC ACL & CSP Sandbox)", () => {
@@ -29,7 +31,14 @@ describe("StorageController (Local Delivery, HMAC ACL & CSP Sandbox)", () => {
 
     const moduleRef = await Test.createTestingModule({
       controllers: [StorageController],
-      providers: [LocalStorageProvider, S3StorageProvider, StorageProviderManager, StorageService],
+      providers: [
+        LocalStorageProvider,
+        S3StorageProvider,
+        StorageProviderManager,
+        StorageService,
+        RateLimiterService,
+        AuthRateLimitGuard,
+      ],
     }).compile();
 
     app = moduleRef.createNestApplication();

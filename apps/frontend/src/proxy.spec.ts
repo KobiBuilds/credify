@@ -79,4 +79,15 @@ describe("F011 Next.js 16 Host-Aware proxy.ts (AC-3)", () => {
       expect(res.status).toBe(404);
     }
   });
+
+  it("bypasses host classification for /api/health in production across loopback, pod IP, and custom hosts (F019 AC-3)", () => {
+    for (const host of ["127.0.0.1:3000", "10.128.0.42:3000", "certs.acme.edu"]) {
+      const req = new NextRequest(`http://${host}/api/health`, {
+        headers: { host },
+      });
+      const res = proxy(req);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("x-middleware-rewrite")).toBeNull();
+    }
+  });
 });

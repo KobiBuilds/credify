@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from "@nestjs/common";
 import type { CredentialStatusKey } from "@credify/helpers";
@@ -15,6 +16,7 @@ import { ApplePassKitProvider } from "../../providers/wallets/apple-passkit.prov
 import { GoogleWalletProvider } from "../../providers/wallets/google-wallet.provider.js";
 import type { WalletPassRenderInput } from "../../providers/wallets/wallet-provider.interface.js";
 import { AnalyticsService } from "../analytics/analytics.service.js";
+import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 import { PortalUrlService } from "./portal-url.service.js";
 import { PublicPortalService } from "./public-portal.service.js";
 
@@ -79,6 +81,7 @@ export class WalletPassService {
     private readonly googleWalletProvider: GoogleWalletProvider,
     private readonly encryptionService: EncryptionService,
     private readonly analyticsService: AnalyticsService,
+    @Optional() private readonly runtimeFlagsService?: RuntimeFlagsService,
   ) {}
 
   private assertApplePassTypeMatch(passTypeIdentifier: string): void {
@@ -182,6 +185,8 @@ export class WalletPassService {
     hostHeader: string | undefined,
     forwardedPortalHostHeader: string | undefined,
   ): Promise<ApplePassDownloadResult> {
+    await this.runtimeFlagsService?.assertFeatureEnabled("wallet_passes_enabled");
+
     if (!this.applePassKitProvider.isConfigured()) {
       throw new NotFoundException("Apple Wallet passes are not enabled on this deployment.");
     }
@@ -209,6 +214,8 @@ export class WalletPassService {
     hostHeader: string | undefined,
     forwardedPortalHostHeader: string | undefined,
   ): Promise<{ redirectUrl: string }> {
+    await this.runtimeFlagsService?.assertFeatureEnabled("wallet_passes_enabled");
+
     if (!this.googleWalletProvider.isConfigured()) {
       throw new NotFoundException("Google Wallet passes are not enabled on this deployment.");
     }

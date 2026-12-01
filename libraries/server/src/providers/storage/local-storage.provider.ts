@@ -6,6 +6,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  type OnModuleInit,
 } from "@nestjs/common";
 import type {
   StorageGetUrlOptions,
@@ -26,8 +27,25 @@ interface SidecarMetadata {
 }
 
 @Injectable()
-export class LocalStorageProvider implements StorageProvider {
+export class LocalStorageProvider implements StorageProvider, OnModuleInit {
   readonly id = "local" as const;
+
+  async onModuleInit(): Promise<void> {
+    const activeProvider = process.env.STORAGE_PROVIDER?.trim() || "local";
+    if (activeProvider === "local") {
+      const root = this.getRootDirectory();
+      await fs.mkdir(root, { recursive: true });
+    }
+  }
+
+  async verifyHealth(): Promise<void> {
+    const root = this.getRootDirectory();
+    const stat = await fs.lstat(root);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new Error("Configured local upload directory must be a non-symlink directory.");
+    }
+    await fs.access(root, fs.constants.R_OK | fs.constants.W_OK);
+  }
 
   async upload(input: StorageUploadInput): Promise<StorageObjectMetadata> {
     const normalizedKey = canonicalizeStorageKey(input.key);

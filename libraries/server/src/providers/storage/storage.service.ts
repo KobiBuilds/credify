@@ -52,4 +52,8 @@ export class StorageService {
     const normalizedKey = canonicalizeStorageKey(key);
     return this.providerManager.getActiveProvider().readForHttpDelivery(normalizedKey, access);
   }
+
+  async verifyHealth(): Promise<void> {
+    await this.providerManager.getActiveProvider().verifyHealth();
+  }
 }

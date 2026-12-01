@@ -34,6 +34,8 @@ export const RequireWorkspacePermissions = (...permissions: Permission[]) =>
 export const AuthRateLimit = (options: AuthRateLimitOptions) =>
   SetMetadata(AUTH_RATE_LIMIT_KEY, options);
 
+export const RateLimit = AuthRateLimit;
+
 export const CurrentUser = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext): PublicUser => {
     const req = ctx.switchToHttp().getRequest<AuthenticatedRequest>();

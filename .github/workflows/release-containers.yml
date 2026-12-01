@@ -28,6 +28,8 @@ jobs:
             dockerfile: apps/orchestrator/Dockerfile
           - name: credify-frontend
             dockerfile: apps/frontend/Dockerfile
+          - name: credify-commands
+            dockerfile: apps/commands/Dockerfile
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
