@@ -14,6 +14,7 @@ import {
 import { getBitstringBit } from "../credentials/bitstring.util.js";
 import { StatusListService } from "../credentials/status-list.service.js";
 import { DidService, type DidDocument } from "../keys/did.service.js";
+import { MetricsService } from "../../observability/metrics.service.js";
 import { SsrfSafeHttpClient } from "./ssrf-safe-http.client.js";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -64,6 +65,8 @@ export class VerifierService {
     @Optional()
     @Inject(BAKED_CREDENTIAL_EXTRACTOR_PORT)
     private readonly bakedExtractor?: BakedCredentialExtractorPort,
+    @Optional()
+    private readonly metricsService?: MetricsService,
   ) {}
 
   async verifyBakedFile(buffer: Buffer, contentType?: string): Promise<VerificationResultDto> {
@@ -86,6 +89,14 @@ export class VerifierService {
   }
 
   async verifyJsonCredential(payload: Record<string, unknown>): Promise<VerificationResultDto> {
+    const result = await this.runVerifyJsonCredential(payload);
+    this.metricsService?.recordCredentialVerification(result.status);
+    return result;
+  }
+
+  private async runVerifyJsonCredential(
+    payload: Record<string, unknown>,
+  ): Promise<VerificationResultDto> {
     const checks: Array<{ name: string; passed: boolean; detail: string }> = [];
 
     const subject = asRecord(payload.credentialSubject);

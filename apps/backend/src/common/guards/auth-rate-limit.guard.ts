@@ -17,6 +17,18 @@ const DEFAULT_RATE_LIMIT: AuthRateLimitOptions = {
   windowSeconds: 60,
 };
 
+function resolveRateLimitMultiplier(): number {
+  const raw = process.env.RATE_LIMIT_MULTIPLIER?.trim();
+  if (!raw) {
+    return 1;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return 1;
+  }
+  return parsed;
+}
+
 @Injectable()
 export class AuthRateLimitGuard implements CanActivate {
   constructor(
@@ -35,9 +47,14 @@ export class AuthRateLimitGuard implements CanActivate {
     const req = http.getRequest<AuthenticatedRequest>();
     const res = http.getResponse<Response>();
 
+    const multiplier = resolveRateLimitMultiplier();
+    const effectiveLimit = Math.max(1, Math.floor(options.limit * multiplier));
     const ip = req.ip || req.socket.remoteAddress || "unknown";
     const key = `${options.bucket}:${ip}`;
-    const result = await this.rateLimiter.consume(key, options.limit, options.windowSeconds);
+    const result = await this.rateLimiter.consume(key, effectiveLimit, options.windowSeconds);
+
+    res.setHeader("X-RateLimit-Limit", String(effectiveLimit));
+    res.setHeader("X-RateLimit-Remaining", String(result.remaining));
 
     if (!result.allowed) {
       res.setHeader("Retry-After", String(result.retryAfterSeconds));

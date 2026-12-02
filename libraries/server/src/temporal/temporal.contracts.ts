@@ -15,8 +15,13 @@ export const RE_RENDER_CREDENTIAL_WORKFLOW_V1 = "reRenderCredentialWorkflowV1" a
 export const ISSUE_BATCH_WORKFLOW_V1 = "issueBatchWorkflowV1" as const;
 export const ISSUE_BATCH_WORKFLOW_V2 = "issueBatchWorkflowV2" as const;
 export const ISSUE_BATCH_WORKFLOW_V3 = "issueBatchWorkflowV3" as const;
+export const ISSUE_BATCH_WORKFLOW_V4 = "issueBatchWorkflowV4" as const;
 export const DELIVER_WEBHOOK_WORKFLOW_V1 = "deliverWebhookWorkflowV1" as const;
 export const FLUSH_BILLING_METERS_WORKFLOW_V1 = "flushBillingMetersWorkflowV1" as const;
+export const MAINTENANCE_CLEANUP_WORKFLOW_V1 = "maintenanceCleanupWorkflowV1" as const;
+
+export const CANCEL_BATCH_SIGNAL = "cancelBatch" as const;
+export const MAINTENANCE_CLEANUP_SCHEDULE_ID = "credify-maintenance-cleanup-v1" as const;
 
 export const MAX_TEMPORAL_PAYLOAD_BYTES = 65_536;
 
@@ -82,6 +87,13 @@ export interface IssueBatchWorkflowV2Input {
 }
 
 export type IssueBatchWorkflowV3Input = IssueBatchWorkflowV2Input;
+
+export type IssueBatchWorkflowV4Input = IssueBatchWorkflowV2Input;
+
+export interface MaintenanceCleanupWorkflowInput {
+  dryRun?: boolean;
+  batchSize?: number;
+}
 
 export interface DeliverWebhookWorkflowInput {
   deliveryId: string;

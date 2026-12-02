@@ -1,0 +1,158 @@
+name: Live Deployed QA
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_env:
+        description: "Target deployment environment (dev or stage; never mutate prod)"
+        required: true
+        default: "dev"
+        type: choice
+        options:
+          - dev
+          - stage
+      frontend_url:
+        description: "Override deployed frontend URL (blank = use repository variable)"
+        required: false
+        default: ""
+        type: string
+      api_base_url:
+        description: "Override deployed API base URL (blank = use repository variable)"
+        required: false
+        default: ""
+        type: string
+  repository_dispatch:
+    types:
+      - credify-deployed
+  schedule:
+    - cron: "0 3 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-qa-${{ github.event.inputs.target_env || github.event.client_payload.target_env || 'dev' }}
+  cancel-in-progress: false
+
+jobs:
+  live-e2e:
+    name: Deployed-Environment 12-Journey Live E2E
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve live target URLs
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ENV: ${{ github.event.inputs.target_env }}
+          INPUT_FRONTEND: ${{ github.event.inputs.frontend_url }}
+          INPUT_API: ${{ github.event.inputs.api_base_url }}
+          DISPATCH_ENV: ${{ github.event.client_payload.target_env }}
+          DISPATCH_FRONTEND: ${{ github.event.client_payload.frontend_url }}
+          DISPATCH_API: ${{ github.event.client_payload.api_base_url }}
+          DISPATCH_DIGEST: ${{ github.event.client_payload.image_digest }}
+          VAR_DEV_FRONTEND: ${{ vars.DEV_FRONTEND_URL }}
+          VAR_DEV_API: ${{ vars.DEV_API_BASE_URL }}
+          VAR_STAGE_FRONTEND: ${{ vars.STAGE_FRONTEND_URL }}
+          VAR_STAGE_API: ${{ vars.STAGE_API_BASE_URL }}
+        run: |
+          set -euo pipefail
+
+          TARGET_ENV="dev"
+          FRONTEND_URL=""
+          API_BASE_URL=""
+
+          if [ "$EVENT_NAME" = "repository_dispatch" ]; then
+            TARGET_ENV="${DISPATCH_ENV:-dev}"
+            FRONTEND_URL="${DISPATCH_FRONTEND:-}"
+            API_BASE_URL="${DISPATCH_API:-}"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TARGET_ENV="${INPUT_ENV:-dev}"
+            FRONTEND_URL="${INPUT_FRONTEND:-}"
+            API_BASE_URL="${INPUT_API:-}"
+          else
+            TARGET_ENV="dev"
+          fi
+
+          if [ -z "$FRONTEND_URL" ]; then
+            if [ "$TARGET_ENV" = "stage" ]; then
+              FRONTEND_URL="$VAR_STAGE_FRONTEND"
+            else
+              FRONTEND_URL="$VAR_DEV_FRONTEND"
+            fi
+          fi
+
+          if [ -z "$API_BASE_URL" ]; then
+            if [ "$TARGET_ENV" = "stage" ]; then
+              API_BASE_URL="$VAR_STAGE_API"
+            else
+              API_BASE_URL="$VAR_DEV_API"
+            fi
+          fi
+
+          if [ "$TARGET_ENV" = "prod" ] || [ "$TARGET_ENV" = "production" ]; then
+            echo "ERROR: Mutating live QA workflow refuses to target production environment '$TARGET_ENV'." >&2
+            exit 1
+          fi
+
+          if [ -z "$FRONTEND_URL" ] || [ -z "$API_BASE_URL" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Live QA target URLs not configured for target_env=${TARGET_ENV}; skipping cleanly."
+            exit 0
+          fi
+
+          {
+            echo "configured=true"
+            echo "target_env=${TARGET_ENV}"
+            echo "frontend_url=${FRONTEND_URL}"
+            echo "api_base_url=${API_BASE_URL}"
+            echo "image_digest=${DISPATCH_DIGEST:-unknown}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        if: steps.target.outputs.configured == 'true'
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        if: steps.target.outputs.configured == 'true'
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js 24
+        if: steps.target.outputs.configured == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        if: steps.target.outputs.configured == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Build @credify/sdk for live contract checks
+        if: steps.target.outputs.configured == 'true'
+        run: pnpm --filter @credify/sdk run build
+
+      - name: Install Playwright Chromium
+        if: steps.target.outputs.configured == 'true'
+        run: pnpm --filter @credify/frontend exec playwright install --with-deps chromium
+
+      - name: Run deployed-environment 12-journey live E2E suite
+        if: steps.target.outputs.configured == 'true'
+        env:
+          LIVE_FRONTEND_URL: ${{ steps.target.outputs.frontend_url }}
+          LIVE_API_BASE_URL: ${{ steps.target.outputs.api_base_url }}
+          CREDIFY_LIVE_QA_ALLOW_MUTATIONS: "true"
+          LIVE_PROD_HOST_DENYLIST: ${{ vars.LIVE_PROD_HOST_DENYLIST }}
+          LIVE_QA_EMAIL: ${{ secrets.LIVE_QA_EMAIL }}
+          LIVE_QA_PASSWORD: ${{ secrets.LIVE_QA_PASSWORD }}
+          LIVE_WEBHOOK_ECHO_URL: ${{ vars.LIVE_WEBHOOK_ECHO_URL }}
+          LIVE_QA_PUBLIC_USERNAME: ${{ vars.LIVE_QA_PUBLIC_USERNAME }}
+        run: pnpm run test:e2e:live
+
+      - name: Upload live QA Playwright reports & failure traces
+        if: always() && steps.target.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-qa-${{ steps.target.outputs.target_env }}-${{ github.run_id }}
+          path: apps/frontend/test-results/live/
+          if-no-files-found: ignore
+          retention-days: 14

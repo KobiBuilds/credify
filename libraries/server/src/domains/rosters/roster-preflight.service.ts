@@ -5,6 +5,7 @@ import {
   GoneException,
   Injectable,
   NotFoundException,
+  Optional,
   UnprocessableEntityException,
 } from "@nestjs/common";
 import type {
@@ -48,6 +49,7 @@ import {
 } from "../../rendering/credential-render.service.js";
 import { B2bCredentialsService, type StoredBatchItem } from "../b2b/b2b-credentials.service.js";
 import { DidService } from "../keys/did.service.js";
+import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 import { serializeCsvRows } from "./csv-escape.util.js";
 import { RosterDateNormalizer } from "./roster-date.normalizer.js";
 import { RosterFileParser } from "./roster-file.parser.js";
@@ -121,6 +123,8 @@ export class RosterPreflightService {
     private readonly renderService: CredentialRenderService,
     private readonly didService: DidService,
     private readonly b2bCredentialsService: B2bCredentialsService,
+    @Optional()
+    private readonly runtimeFlagsService?: RuntimeFlagsService,
   ) {}
 
   private resolveIsTestLockFilter(apiKeyMode?: ApiKeyModeValue): boolean | undefined {
@@ -725,6 +729,7 @@ export class RosterPreflightService {
     file?: { originalname: string; mimetype: string; buffer: Buffer };
     apiKeyMode?: ApiKeyModeValue;
   }): Promise<RosterPreflightDto> {
+    await this.runtimeFlagsService?.assertFeatureEnabled("batch_ingestion_enabled");
     const isTest = this.b2bCredentialsService.resolveIsTestFlag(input.dto.isTest, input.apiKeyMode);
 
     const org = await this.organizationRepository.findActiveById(input.organizationId);
@@ -1286,6 +1291,7 @@ export class RosterPreflightService {
     dto: DispatchRosterDto;
     apiKeyMode?: ApiKeyModeValue;
   }): Promise<DispatchRosterResponseDto> {
+    await this.runtimeFlagsService?.assertFeatureEnabled("batch_ingestion_enabled");
     const preflight = await this.loadPreflightOrThrow(
       input.organizationId,
       input.workspaceId,

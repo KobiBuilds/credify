@@ -4,13 +4,15 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  Optional,
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from "@nestjs/common";
-import type {
-  DnsInstructionRecord,
-  OrgEmailConfigDto,
-  TestOrgSmtpResponseDto,
+import {
+  AUDIT_ACTIONS,
+  type DnsInstructionRecord,
+  type OrgEmailConfigDto,
+  type TestOrgSmtpResponseDto,
 } from "@credify/helpers";
 import {
   OrgEmailConfigRepository,
@@ -28,6 +30,7 @@ import {
   type EmailIdentityProvider,
 } from "../../providers/mail/email-identity-provider.interface.js";
 import { NodemailerSmtpProvider } from "../../providers/mail/nodemailer-smtp.provider.js";
+import { AuditLogService } from "../governance/audit-log.service.js";
 import { normalizeAndValidateCustomDomainHostname } from "./hostname.util.js";
 
 export function buildOrgSmtpAad(organizationId: string, configId: string): string {
@@ -84,6 +87,7 @@ export class OrgEmailService {
     private readonly nodemailerSmtpProvider: NodemailerSmtpProvider,
     @Inject(EMAIL_IDENTITY_PROVIDER)
     private readonly emailIdentityProvider: EmailIdentityProvider,
+    @Optional() private readonly auditLogService?: AuditLogService,
   ) {}
 
   private toDto(
@@ -224,6 +228,21 @@ export class OrgEmailService {
       smtpSecure: dto.smtpSecure,
       smtpUsername,
       encryptedPassword,
+    });
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId: null,
+      action: AUDIT_ACTIONS.EMAIL_CONFIG_UPDATED,
+      resourceType: "org_email_config",
+      resourceId: saved.id,
+      metadata: {
+        mode: "CUSTOM_SMTP",
+        smtpHost: normalizedHost,
+        smtpPort: dto.smtpPort,
+        smtpSecure: dto.smtpSecure,
+        hasSmtpPassword: saved.hasSmtpPassword,
+      },
     });
 
     return { config: this.toDto(organizationId, saved) };
@@ -372,6 +391,19 @@ export class OrgEmailService {
         sesDkimRecords: provisioned.dnsRecords,
       });
 
+      await this.auditLogService?.recordBestEffort({
+        organizationId,
+        workspaceId: null,
+        action: AUDIT_ACTIONS.EMAIL_CONFIG_UPDATED,
+        resourceType: "org_email_config",
+        resourceId: saved.id,
+        metadata: {
+          mode: "SES_DKIM",
+          sesDomain,
+          step: "init",
+        },
+      });
+
       return { config: this.toDto(organizationId, saved) };
     } catch (err) {
       if (isUniqueConstraintError(err)) {
@@ -417,6 +449,19 @@ export class OrgEmailService {
       lastError: check.errorMessage,
     });
 
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId: null,
+      action: AUDIT_ACTIONS.EMAIL_CONFIG_UPDATED,
+      resourceType: "org_email_config",
+      resourceId: updated.id,
+      metadata: {
+        mode: "SES_DKIM",
+        sesDomain: config.sesDomain,
+        verificationStatus: updated.verificationStatus,
+      },
+    });
+
     return { config: this.toDto(organizationId, updated) };
   }
 
@@ -456,6 +501,18 @@ export class OrgEmailService {
           .catch(() => undefined);
       }
     }
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId: null,
+      action: AUDIT_ACTIONS.EMAIL_CONFIG_UPDATED,
+      resourceType: "org_email_config",
+      resourceId: updated?.id ?? organizationId,
+      metadata: {
+        mode: "PLATFORM_DEFAULT",
+        clearSavedConfig,
+      },
+    });
 
     return { config: this.toDto(organizationId, updated) };
   }

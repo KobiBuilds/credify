@@ -25,7 +25,35 @@ const TEMPLATE_FORMATS = [
 
 const CREDENTIAL_STATUSES = ["PENDING", "PROCESSING", "ACTIVE", "REVOKED", "EXPIRED", "FAILED"];
 
-const BATCH_STATUSES = ["QUEUED", "PROCESSING", "COMPLETED", "PARTIAL_FAILURE", "FAILED"];
+const BATCH_STATUSES = [
+  "QUEUED",
+  "PROCESSING",
+  "COMPLETED",
+  "PARTIAL_FAILURE",
+  "FAILED",
+  "CANCELLED",
+];
+
+const ASYNC_JOB_TYPES = [
+  "BATCH_ISSUANCE",
+  "CREDENTIAL_RENDER",
+  "CREDENTIAL_RERENDER",
+  "RECIPIENT_EMAIL",
+  "WEBHOOK_DELIVERY",
+  "LMS_ISSUANCE",
+  "DATA_EXPORT",
+];
+
+const ASYNC_JOB_STATUSES = [
+  "QUEUED",
+  "RUNNING",
+  "SUCCEEDED",
+  "PARTIAL_FAILURE",
+  "FAILED",
+  "CANCELLED",
+];
+
+const AUDIT_ACTOR_TYPES = ["USER", "API_KEY", "MCP_OAUTH", "SYSTEM", "LMS", "WEBHOOK"];
 
 const CREDENTIAL_EVIDENCE_ITEM_SCHEMA: SchemaObject = {
   type: "object",
@@ -371,6 +399,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       temporalWorkflowId: { type: "string", nullable: true },
       firstViewedAt: { type: "string", format: "date-time", nullable: true },
       claimedAt: { type: "string", format: "date-time", nullable: true },
+      erasedAt: { type: "string", format: "date-time", nullable: true },
       createdAt: { type: "string", format: "date-time" },
       updatedAt: { type: "string", format: "date-time" },
     },
@@ -873,6 +902,146 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       sendRecipientEmail: { type: "boolean" },
     },
   },
+  AsyncJobEventDto: {
+    type: "object",
+    required: ["id", "jobId", "step", "status", "message", "detailJson", "createdAt"],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      jobId: { type: "string", format: "uuid" },
+      step: { type: "string" },
+      status: { type: "string", enum: ["info", "ok", "warning", "error"] },
+      message: { type: "string" },
+      detailJson: { type: "object", additionalProperties: true, nullable: true },
+      createdAt: { type: "string", format: "date-time" },
+    },
+  },
+  AsyncJobDto: {
+    type: "object",
+    required: [
+      "id",
+      "organizationId",
+      "workspaceId",
+      "type",
+      "status",
+      "isTest",
+      "resourceType",
+      "resourceId",
+      "title",
+      "progressCurrent",
+      "progressTotal",
+      "failedCount",
+      "attemptCount",
+      "temporalWorkflowId",
+      "createdByUserId",
+      "errorSummary",
+      "metadataJson",
+      "cancelRequestedAt",
+      "startedAt",
+      "finishedAt",
+      "createdAt",
+      "updatedAt",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      organizationId: { type: "string", format: "uuid" },
+      workspaceId: { type: "string", format: "uuid", nullable: true },
+      type: { type: "string", enum: ASYNC_JOB_TYPES },
+      status: { type: "string", enum: ASYNC_JOB_STATUSES },
+      isTest: { type: "boolean" },
+      resourceType: { type: "string" },
+      resourceId: { type: "string" },
+      title: { type: "string" },
+      progressCurrent: { type: "integer" },
+      progressTotal: { type: "integer" },
+      failedCount: { type: "integer" },
+      attemptCount: { type: "integer" },
+      temporalWorkflowId: { type: "string", nullable: true },
+      createdByUserId: { type: "string", format: "uuid", nullable: true },
+      errorSummary: { type: "string", nullable: true },
+      metadataJson: { type: "object", additionalProperties: true, nullable: true },
+      cancelRequestedAt: { type: "string", format: "date-time", nullable: true },
+      startedAt: { type: "string", format: "date-time", nullable: true },
+      finishedAt: { type: "string", format: "date-time", nullable: true },
+      createdAt: { type: "string", format: "date-time" },
+      updatedAt: { type: "string", format: "date-time" },
+    },
+  },
+  AsyncJobDetailDto: {
+    allOf: [
+      { $ref: "#/components/schemas/AsyncJobDto" },
+      {
+        type: "object",
+        required: ["events"],
+        properties: {
+          events: {
+            type: "array",
+            items: { $ref: "#/components/schemas/AsyncJobEventDto" },
+          },
+        },
+      },
+    ],
+  },
+  PaginatedAsyncJobsDto: {
+    type: "object",
+    required: ["items", "total", "page", "limit"],
+    properties: {
+      items: {
+        type: "array",
+        items: { $ref: "#/components/schemas/AsyncJobDto" },
+      },
+      total: { type: "integer" },
+      page: { type: "integer" },
+      limit: { type: "integer" },
+    },
+  },
+  AuditLogDto: {
+    type: "object",
+    required: [
+      "id",
+      "organizationId",
+      "workspaceId",
+      "actorType",
+      "actorId",
+      "actorLabel",
+      "action",
+      "resourceType",
+      "resourceId",
+      "metadataJson",
+      "ipHash",
+      "requestId",
+      "traceId",
+      "createdAt",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      organizationId: { type: "string", format: "uuid" },
+      workspaceId: { type: "string", format: "uuid", nullable: true },
+      actorType: { type: "string", enum: AUDIT_ACTOR_TYPES },
+      actorId: { type: "string", nullable: true },
+      actorLabel: { type: "string", nullable: true },
+      action: { type: "string" },
+      resourceType: { type: "string" },
+      resourceId: { type: "string", nullable: true },
+      metadataJson: { type: "object", additionalProperties: true, nullable: true },
+      ipHash: { type: "string", nullable: true },
+      requestId: { type: "string", nullable: true },
+      traceId: { type: "string", nullable: true },
+      createdAt: { type: "string", format: "date-time" },
+    },
+  },
+  PaginatedAuditLogsDto: {
+    type: "object",
+    required: ["items", "total", "page", "limit"],
+    properties: {
+      items: {
+        type: "array",
+        items: { $ref: "#/components/schemas/AuditLogDto" },
+      },
+      total: { type: "integer" },
+      page: { type: "integer" },
+      limit: { type: "integer" },
+    },
+  },
 };
 
 interface OperationEnrichment {
@@ -895,6 +1064,44 @@ const LIMIT_QUERY_PARAM: ParameterObject = {
 };
 
 const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
+  V1AuditLogsController_list: {
+    queryParams: [
+      PAGE_QUERY_PARAM,
+      LIMIT_QUERY_PARAM,
+      { name: "action", in: "query", required: false, schema: { type: "string" } },
+      {
+        name: "actorType",
+        in: "query",
+        required: false,
+        schema: { type: "string", enum: AUDIT_ACTOR_TYPES },
+      },
+      {
+        name: "workspaceId",
+        in: "query",
+        required: false,
+        schema: { type: "string", format: "uuid" },
+      },
+      { name: "resourceType", in: "query", required: false, schema: { type: "string" } },
+      {
+        name: "from",
+        in: "query",
+        required: false,
+        schema: { type: "string", format: "date-time" },
+      },
+      {
+        name: "to",
+        in: "query",
+        required: false,
+        schema: { type: "string", format: "date-time" },
+      },
+    ],
+    responses: {
+      "200": {
+        description: "Paginated immutable tenant audit log entries.",
+        schema: { $ref: "#/components/schemas/PaginatedAuditLogsDto" },
+      },
+    },
+  },
   V1CredentialsController_list: {
     queryParams: [
       PAGE_QUERY_PARAM,
@@ -1179,6 +1386,70 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
       "202": {
         description: "Replayed webhook delivery attempt.",
         schema: { $ref: "#/components/schemas/WebhookDeliveryDto" },
+      },
+    },
+  },
+  V1JobsController_list: {
+    queryParams: [
+      PAGE_QUERY_PARAM,
+      LIMIT_QUERY_PARAM,
+      {
+        name: "type",
+        in: "query",
+        required: false,
+        schema: { type: "string", enum: ASYNC_JOB_TYPES },
+      },
+      {
+        name: "status",
+        in: "query",
+        required: false,
+        schema: { type: "string", enum: ASYNC_JOB_STATUSES },
+      },
+      {
+        name: "isTest",
+        in: "query",
+        required: false,
+        schema: { type: "string", enum: ["true", "false"] },
+      },
+      { name: "search", in: "query", required: false, schema: { type: "string" } },
+    ],
+    responses: {
+      "200": {
+        description: "Paginated workspace asynchronous jobs.",
+        schema: { $ref: "#/components/schemas/PaginatedAsyncJobsDto" },
+      },
+    },
+  },
+  V1JobsController_getById: {
+    responses: {
+      "200": {
+        description: "Asynchronous job detail and ordered step timeline.",
+        schema: { $ref: "#/components/schemas/AsyncJobDetailDto" },
+      },
+    },
+  },
+  V1JobsController_retry: {
+    responses: {
+      "202": {
+        description: "Queued retry asynchronous job.",
+        schema: { $ref: "#/components/schemas/AsyncJobDto" },
+      },
+    },
+  },
+  V1JobsController_cancel: {
+    responses: {
+      "202": {
+        description: "Cooperative cancellation signal accepted or job cancelled.",
+        schema: { $ref: "#/components/schemas/AsyncJobDto" },
+      },
+    },
+  },
+  V1JobsController_exportErrorsCsv: {
+    responses: {
+      "200": {
+        description: "Formula-injection-neutralized CSV of failed batch rows.",
+        contentType: "text/csv",
+        schema: { type: "string" },
       },
     },
   },

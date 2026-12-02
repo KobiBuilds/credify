@@ -1,5 +1,10 @@
 import { Global, Module } from "@nestjs/common";
 import { DatabaseModule } from "./database/database.module.js";
+import { AsyncJobRepository } from "./database/repositories/async-job.repository.js";
+import { AsyncJobsService } from "./domains/jobs/async-jobs.service.js";
+import { MaintenanceCleanupService } from "./domains/maintenance/maintenance-cleanup.service.js";
+import { QaSeedService } from "./domains/maintenance/qa-seed.service.js";
+import { MetricsService } from "./observability/metrics.service.js";
 import { RoleRepository } from "./database/repositories/role.repository.js";
 import { UserRepository } from "./database/repositories/user.repository.js";
 import { OAuthIdentityRepository } from "./database/repositories/oauth-identity.repository.js";
@@ -29,10 +34,12 @@ import { GenericOidcProvider } from "./providers/auth/generic-oidc.provider.js";
 import { AuthProviderManager } from "./providers/auth/auth-provider.manager.js";
 import { LocalAesGcmProvider } from "./providers/encryption/local-aes-gcm.provider.js";
 import { AwsKmsProvider } from "./providers/encryption/aws-kms.provider.js";
+import { GcpKmsProvider } from "./providers/encryption/gcp-kms.provider.js";
 import { EncryptionProviderManager } from "./providers/encryption/encryption-provider.manager.js";
 import { EncryptionService } from "./providers/encryption/encryption.service.js";
 import { LocalStorageProvider } from "./providers/storage/local-storage.provider.js";
 import { S3StorageProvider } from "./providers/storage/s3-storage.provider.js";
+import { GcsStorageProvider } from "./providers/storage/gcs-storage.provider.js";
 import { StorageProviderManager } from "./providers/storage/storage-provider.manager.js";
 import { StorageService } from "./providers/storage/storage.service.js";
 import { AUTH_MAILER_PORT } from "./providers/mail/auth-mailer.port.js";
@@ -115,8 +122,17 @@ import { Lti13Provider } from "./providers/lms/lti13.provider.js";
 import { LmsProviderManager } from "./providers/lms/lms-provider.manager.js";
 import { LmsConnectorService } from "./domains/lms/lms-connector.service.js";
 import { TemporalClientModule } from "./temporal/temporal-client.module.js";
+import { SystemMetaRepository } from "./database/repositories/system-meta.repository.js";
+import { AuditLogRepository } from "./database/repositories/audit-log.repository.js";
+import { DataSubjectRequestRepository } from "./database/repositories/data-subject-request.repository.js";
+import { HealthProbeService } from "./domains/health/health-probe.service.js";
+import { RuntimeFlagsService } from "./domains/runtime/runtime-flags.service.js";
+import { AuditLogService } from "./domains/governance/audit-log.service.js";
+import { PrivacyDsarService } from "./domains/governance/privacy-dsar.service.js";
+import { ASYNC_JOBS_SERVICE } from "./domains/jobs/async-jobs.tokens.js";
 
 const REPOSITORIES = [
+  SystemMetaRepository,
   RoleRepository,
   UserRepository,
   OAuthIdentityRepository,
@@ -147,6 +163,9 @@ const REPOSITORIES = [
   McpOAuthRepository,
   LmsRepository,
   AppleWalletRegistrationRepository,
+  AsyncJobRepository,
+  AuditLogRepository,
+  DataSubjectRequestRepository,
 ];
 
 const PROVIDERS = [
@@ -170,10 +189,12 @@ const PROVIDERS = [
   AuthProviderManager,
   LocalAesGcmProvider,
   AwsKmsProvider,
+  GcpKmsProvider,
   EncryptionProviderManager,
   EncryptionService,
   LocalStorageProvider,
   S3StorageProvider,
+  GcsStorageProvider,
   StorageProviderManager,
   StorageService,
   ConsoleEmailProvider,
@@ -214,10 +235,20 @@ const PROVIDERS = [
 ];
 
 const SERVICES = [
+  MetricsService,
+  AsyncJobsService,
+  {
+    provide: ASYNC_JOBS_SERVICE,
+    useExisting: AsyncJobsService,
+  },
+  MaintenanceCleanupService,
+  QaSeedService,
   RolesService,
   JwtTokenService,
   LearnerJwtService,
   RateLimiterService,
+  HealthProbeService,
+  RuntimeFlagsService,
   BillingService,
   DomainsResolverAdapter,
   {
@@ -260,6 +291,8 @@ const SERVICES = [
   McpOAuthService,
   McpServerService,
   LmsConnectorService,
+  AuditLogService,
+  PrivacyDsarService,
 ];
 
 @Global()

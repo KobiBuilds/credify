@@ -489,4 +489,181 @@ describe("ConfigurationChecker", () => {
     });
     expect(validMeterConfig.check()).toEqual([]);
   });
+
+  it("validates F019 runtime hardening variables (SHUTDOWN_GRACE_MS, RATE_LIMIT_MULTIPLIER, CREDIFY_MAINTENANCE_MODE, CREDIFY_FLAG_*)", () => {
+    const invalid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      SHUTDOWN_GRACE_MS: "-500",
+      RATE_LIMIT_MULTIPLIER: "0",
+      CREDIFY_MAINTENANCE_MODE: "yes",
+      CREDIFY_FLAG_BATCH_INGESTION_ENABLED: "disabled",
+    });
+    invalid.check();
+    expect(invalid.hasErrors()).toBe(true);
+    const keys = invalid.getIssues().map((i) => i.key);
+    expect(keys).toContain("SHUTDOWN_GRACE_MS");
+    expect(keys).toContain("RATE_LIMIT_MULTIPLIER");
+    expect(keys).toContain("CREDIFY_MAINTENANCE_MODE");
+    expect(keys).toContain("CREDIFY_FLAG_BATCH_INGESTION_ENABLED");
+
+    const valid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      SHUTDOWN_GRACE_MS: "5000",
+      RATE_LIMIT_MULTIPLIER: "2.5",
+      CREDIFY_MAINTENANCE_MODE: "false",
+      CREDIFY_FLAG_MAINTENANCE_MODE: "false",
+      CREDIFY_FLAG_BATCH_INGESTION_ENABLED: "true",
+      CREDIFY_FLAG_PUBLIC_REGISTRATION_ENABLED: "true",
+      CREDIFY_FLAG_MCP_TRANSPORT_ENABLED: "true",
+      CREDIFY_FLAG_LMS_AUTO_ISSUANCE_ENABLED: "true",
+      CREDIFY_FLAG_WALLET_PASSES_ENABLED: "true",
+    });
+    expect(valid.check()).toEqual([]);
+  });
+
+  it("validates F020 GCP Cloud KMS (gcp-kms) and GCS (gcs) configuration (AC-7)", () => {
+    const invalid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      ENCRYPTION_PROVIDER: "gcp-kms",
+      GCP_KMS_KEY_NAME: "bad-key-path",
+      GCP_KMS_KEY_ALIAS: "invalid alias!",
+      STORAGE_PROVIDER: "gcs",
+      GCS_BUCKET: "goog-reserved..bucket",
+      GCS_PUBLIC_URL: "https://cdn.example.com/",
+      GCS_API_ENDPOINT: "ftp://bad",
+      GCS_SIGNING_SERVICE_ACCOUNT_EMAIL: "not-an-email",
+    });
+    invalid.check();
+    expect(invalid.hasErrors()).toBe(true);
+    const keys = invalid.getIssues().map((i) => i.key);
+    expect(keys).toContain("GCP_KMS_KEY_NAME");
+    expect(keys).toContain("GCP_KMS_KEY_ALIAS");
+    expect(keys).toContain("GCS_BUCKET");
+    expect(keys).toContain("GCS_PUBLIC_URL");
+    expect(keys).toContain("GCS_API_ENDPOINT");
+    expect(keys).toContain("GCS_SIGNING_SERVICE_ACCOUNT_EMAIL");
+
+    const valid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      ENCRYPTION_PROVIDER: "gcp-kms",
+      GCP_KMS_KEY_NAME:
+        "projects/credify-dev-123/locations/europe-west1/keyRings/credify/cryptoKeys/envelope-key",
+      GCP_KMS_KEY_ALIAS: "gcp-main",
+      STORAGE_PROVIDER: "gcs",
+      GCS_BUCKET: "credify-dev-artifacts-eu",
+      GCS_PUBLIC_URL: "https://assets.example.com",
+      GCS_API_ENDPOINT: "http://127.0.0.1:4443",
+      GCS_SIGNING_SERVICE_ACCOUNT_EMAIL: "credify-runtime@credify-dev-123.iam.gserviceaccount.com",
+    });
+    expect(valid.check()).toEqual([]);
+  });
+
+  it("validates all 14 F021 observability env vars including METRICS_PORT collision check (AC-6)", () => {
+    const invalid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      LOG_LEVEL: "verbose",
+      LOG_FORMAT: "xml",
+      GCP_PROJECT_ID: "BAD_PROJECT",
+      OTEL_ENABLED: "true",
+      OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector.example.com/",
+      OTEL_EXPORTER_OTLP_HEADERS: "no-equals-sign,=missing-key",
+      OTEL_TRACES_SAMPLER_RATIO: "1.5",
+      OTEL_SERVICE_NAME: "a".repeat(101),
+      METRICS_ENABLED: "true",
+      METRICS_PORT: "4000",
+      METRICS_HOST: "127.0.0.1 extra",
+      SENTRY_DSN: "ftp://invalid-dsn",
+      SENTRY_ENVIRONMENT: "e".repeat(65),
+      SENTRY_TRACES_SAMPLE_RATE: "-0.1",
+    });
+    invalid.check();
+    expect(invalid.hasErrors()).toBe(true);
+    const keys = invalid.getIssues().map((i) => i.key);
+    for (const expectedKey of [
+      "LOG_LEVEL",
+      "LOG_FORMAT",
+      "GCP_PROJECT_ID",
+      "OTEL_EXPORTER_OTLP_ENDPOINT",
+      "OTEL_EXPORTER_OTLP_HEADERS",
+      "OTEL_TRACES_SAMPLER_RATIO",
+      "OTEL_SERVICE_NAME",
+      "METRICS_PORT",
+      "METRICS_HOST",
+      "SENTRY_DSN",
+      "SENTRY_ENVIRONMENT",
+      "SENTRY_TRACES_SAMPLE_RATE",
+    ]) {
+      expect(keys).toContain(expectedKey);
+    }
+
+    const missingOtlpEndpoint = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      OTEL_ENABLED: "true",
+    });
+    missingOtlpEndpoint.check();
+    expect(missingOtlpEndpoint.getIssues().map((i) => i.key)).toContain(
+      "OTEL_EXPORTER_OTLP_ENDPOINT",
+    );
+
+    const valid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      LOG_LEVEL: "info",
+      LOG_FORMAT: "json",
+      GCP_PROJECT_ID: "credify-prod-123",
+      OTEL_ENABLED: "true",
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:4318",
+      OTEL_EXPORTER_OTLP_HEADERS: "x-api-key=placeholder,x-env=prod",
+      OTEL_TRACES_SAMPLER_RATIO: "0.2",
+      OTEL_SERVICE_NAME: "credify-backend",
+      METRICS_ENABLED: "true",
+      METRICS_PORT: "9090",
+      METRICS_HOST: "127.0.0.1",
+      SENTRY_DSN: "https://public@sentry.example.com/1",
+      SENTRY_ENVIRONMENT: "production",
+      SENTRY_TRACES_SAMPLE_RATE: "0",
+    });
+    expect(valid.check()).toEqual([]);
+  });
+
+  it("validates F022 maintenance cleanup retention floors and cron expression (AC-8)", () => {
+    const invalid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      RETENTION_WEBHOOK_DAYS: "3",
+      RETENTION_JOBS_DAYS: "5000",
+      MAINTENANCE_CLEANUP_ENABLED: "yes",
+      MAINTENANCE_CLEANUP_CRON: "invalid cron",
+    });
+    invalid.check();
+    expect(invalid.hasErrors()).toBe(true);
+    const keys = invalid.getIssues().map((i) => i.key);
+    expect(keys).toContain("RETENTION_WEBHOOK_DAYS");
+    expect(keys).toContain("RETENTION_JOBS_DAYS");
+    expect(keys).toContain("MAINTENANCE_CLEANUP_ENABLED");
+    expect(keys).toContain("MAINTENANCE_CLEANUP_CRON");
+
+    const valid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      RETENTION_WEBHOOK_DAYS: "90",
+      RETENTION_JOBS_DAYS: "90",
+      MAINTENANCE_CLEANUP_ENABLED: "true",
+      MAINTENANCE_CLEANUP_CRON: "0 3 * * *",
+    });
+    expect(valid.check()).toEqual([]);
+  });
+
+  it("validates F023 AUDIT_IP_HASH_SALT length when configured", () => {
+    const tooShort = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      AUDIT_IP_HASH_SALT: "short-salt",
+    });
+    tooShort.check();
+    expect(tooShort.hasErrors()).toBe(true);
+    expect(tooShort.getIssues().map((i) => i.key)).toContain("AUDIT_IP_HASH_SALT");
+
+    const valid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      AUDIT_IP_HASH_SALT: "valid-audit-salt-0123456789abcdef",
+    });
+    expect(valid.check()).toEqual([]);
+  });
 });

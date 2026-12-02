@@ -15,7 +15,10 @@ export type ApiKeyScope =
   | "rosters:write"
   | "webhooks:read"
   | "webhooks:manage"
-  | "analytics:read";
+  | "analytics:read"
+  | "jobs:read"
+  | "jobs:manage"
+  | "audit:read";
 
 export const ALL_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   "credentials:read",
@@ -27,6 +30,9 @@ export const ALL_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   "webhooks:read",
   "webhooks:manage",
   "analytics:read",
+  "jobs:read",
+  "jobs:manage",
+  "audit:read",
 ];
 
 export interface ApiKeyDto {
@@ -112,7 +118,8 @@ export interface PaginatedWebhookDeliveriesDto {
   limit: number;
 }
 
-export type BatchStatusValue = "QUEUED" | "PROCESSING" | "COMPLETED" | "PARTIAL_FAILURE" | "FAILED";
+export type BatchStatusValue =
+  "QUEUED" | "PROCESSING" | "COMPLETED" | "PARTIAL_FAILURE" | "FAILED" | "CANCELLED";
 
 export interface IssuanceBatchErrorItem {
   index: number;

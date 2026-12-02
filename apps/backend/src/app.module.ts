@@ -1,7 +1,9 @@
 import { Module } from "@nestjs/common";
+import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 import { ConfigModule } from "@nestjs/config";
 import { ServerModule } from "@credify/server";
 import { HealthController } from "./health.controller.js";
+import { SystemFlagsController } from "./api/system/system-flags.controller.js";
 import { AuthController } from "./api/auth/auth.controller.js";
 import { OrganizationsController } from "./api/organizations/organizations.controller.js";
 import { WorkspacesController } from "./api/workspaces/workspaces.controller.js";
@@ -17,8 +19,13 @@ import { CredentialsController } from "./api/credentials/credentials.controller.
 import { TemplatesController } from "./api/templates/templates.controller.js";
 import { ApiKeysController } from "./api/api-keys/api-keys.controller.js";
 import { WebhooksController } from "./api/webhooks/webhooks.controller.js";
+import { JobsController } from "./api/jobs/jobs.controller.js";
+import { AuditLogsController } from "./api/governance/audit-logs.controller.js";
+import { PrivacyDsarController } from "./api/governance/privacy-dsar.controller.js";
+import { V1AuditLogsController } from "./api/v1/v1-audit-logs.controller.js";
 import { V1CredentialsController } from "./api/v1/v1-credentials.controller.js";
 import { V1BatchesController } from "./api/v1/v1-batches.controller.js";
+import { V1JobsController } from "./api/v1/v1-jobs.controller.js";
 import { V1TemplatesController } from "./api/v1/v1-templates.controller.js";
 import { V1WebhooksController } from "./api/v1/v1-webhooks.controller.js";
 import { V1OpenApiController } from "./api/v1/v1-openapi.controller.js";
@@ -39,6 +46,7 @@ import { LtiWellKnownController } from "./api/lti/lti-well-known.controller.js";
 import { LtiController } from "./api/lti/lti.controller.js";
 import { LmsWebhooksController } from "./api/lms/lms-webhooks.controller.js";
 import { LmsIntegrationsController } from "./api/lms/lms-integrations.controller.js";
+import { ObservabilityExceptionFilter } from "./common/filters/observability-exception.filter.js";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard.js";
 import { LearnerJwtGuard } from "./common/guards/learner-jwt.guard.js";
 import { OrgContextGuard } from "./common/guards/org-context.guard.js";
@@ -46,6 +54,7 @@ import { OrgRolesGuard } from "./common/guards/org-roles.guard.js";
 import { WorkspaceContextGuard } from "./common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "./common/guards/workspace-roles.guard.js";
 import { AuthRateLimitGuard } from "./common/guards/auth-rate-limit.guard.js";
+import { MaintenanceModeGuard } from "./common/guards/maintenance-mode.guard.js";
 import { PlanGateGuard } from "./common/guards/plan-gate.guard.js";
 import { CombinedAuthGuard } from "./common/guards/combined-auth.guard.js";
 import { ScopesGuard } from "./common/guards/scopes.guard.js";
@@ -61,6 +70,7 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
   imports: [ConfigModule.forRoot({ isGlobal: true }), ServerModule],
   controllers: [
     HealthController,
+    SystemFlagsController,
     AuthController,
     OrganizationsController,
     WorkspacesController,
@@ -91,8 +101,13 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
     TemplatesController,
     ApiKeysController,
     WebhooksController,
+    JobsController,
+    AuditLogsController,
+    PrivacyDsarController,
+    V1AuditLogsController,
     V1CredentialsController,
     V1BatchesController,
+    V1JobsController,
     V1TemplatesController,
     V1WebhooksController,
     V1OpenApiController,
@@ -102,6 +117,14 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
     OrgEmailController,
   ],
   providers: [
+    {
+      provide: APP_FILTER,
+      useClass: ObservabilityExceptionFilter,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: MaintenanceModeGuard,
+    },
     JwtAuthGuard,
     LearnerJwtGuard,
     OrgContextGuard,

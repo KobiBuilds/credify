@@ -25,6 +25,8 @@ import BillingPage from "./billing/page";
 import TeamPage from "./team/page";
 import BatchStudioPage from "./batch/page";
 import DomainsPage from "./domains/page";
+import JobsPage from "./jobs/page";
+import AuditLogsPage from "./audit-logs/page";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -302,5 +304,127 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
 
     expect(container!.textContent).toContain("Batch Studio");
     expect(container!.textContent).toContain("Domains & White-Label Delivery");
+  });
+
+  it("renders F022 /jobs Activity Center with role-gated actions and SWR fallback when stream fails", async () => {
+    const sampleJob = {
+      id: "job-ui-1",
+      organizationId: "org-1",
+      workspaceId: "ws-1",
+      type: "BATCH_ISSUANCE",
+      status: "PARTIAL_FAILURE",
+      isTest: false,
+      resourceType: "batch",
+      resourceId: "batch-ui-1",
+      title: "Spring Cohort Batch",
+      progressCurrent: 4,
+      progressTotal: 5,
+      failedCount: 1,
+      attemptCount: 1,
+      temporalWorkflowId: "issue-batch-v4:batch-ui-1",
+      createdByUserId: "user-1",
+      errorSummary: "1 row failed validation.",
+      metadataJson: null,
+      cancelRequestedAt: null,
+      startedAt: "2026-12-01T10:00:00.000Z",
+      finishedAt: "2026-12-01T10:01:00.000Z",
+      createdAt: "2026-12-01T10:00:00.000Z",
+      updatedAt: "2026-12-01T10:01:00.000Z",
+    };
+
+    const makeFetchMock = () =>
+      vi.fn().mockImplementation((url: string) => {
+        if (url.includes("/jobs/stream")) {
+          return Promise.resolve(new Response(null, { status: 503 }));
+        }
+        if (url.includes("/jobs/job-ui-1")) {
+          return Promise.resolve(
+            jsonResponse({
+              ...sampleJob,
+              events: [
+                {
+                  id: "ev-1",
+                  jobId: "job-ui-1",
+                  step: "queued",
+                  status: "info",
+                  message: "Batch queued.",
+                  detailJson: null,
+                  createdAt: "2026-12-01T10:00:00.000Z",
+                },
+              ],
+            }),
+          );
+        }
+        return Promise.resolve(jsonResponse({ items: [sampleJob], total: 1, page: 1, limit: 20 }));
+      });
+
+    // OWNER sees Retry + Errors CSV
+    mockTenant = makeTenant("OWNER");
+    globalThis.fetch = makeFetchMock();
+    await renderUI(<JobsPage />);
+    await vi.waitFor(() => {
+      expect(container!.textContent).toContain("Spring Cohort Batch");
+    });
+    expect(container!.textContent).toContain("Retry");
+    expect(container!.textContent).toContain("Errors CSV");
+
+    // VIEWER sees job and Errors CSV, but NOT Retry
+    mockTenant = makeTenant("VIEWER");
+    globalThis.fetch = makeFetchMock();
+    await renderUI(<JobsPage />);
+    await vi.waitFor(() => {
+      expect(container!.textContent).toContain("Spring Cohort Batch");
+    });
+    expect(container!.textContent).not.toContain("Retry");
+    expect(container!.textContent).toContain("Errors CSV");
+  });
+
+  it("renders F023 /audit-logs for OWNER and guards MEMBER with Administrator access required", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("/orgs/current/audit-logs")) {
+        return Promise.resolve(
+          jsonResponse({
+            items: [
+              {
+                id: "audit-ui-1",
+                organizationId: "org-1",
+                workspaceId: null,
+                actorType: "USER",
+                actorId: "user-1",
+                actorLabel: "user:user-1",
+                action: "org_key.rotated",
+                resourceType: "organization_key",
+                resourceId: "key-1",
+                metadataJson: { keyFragment: "key-2026" },
+                ipHash: "deadbeef",
+                requestId: "req-1",
+                traceId: "trace-1",
+                createdAt: "2026-12-01T10:00:00.000Z",
+              },
+            ],
+            total: 1,
+            page: 1,
+            limit: 25,
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse({ items: [] }));
+    });
+
+    mockTenant = makeTenant("OWNER");
+    globalThis.fetch = fetchMock;
+    await renderUI(<AuditLogsPage />);
+    await vi.waitFor(() => {
+      expect(container!.textContent).toContain("org_key.rotated");
+    });
+    expect(container!.textContent).toContain("Audit Trail");
+    expect(container!.textContent).toContain("GDPR / Privacy (DSAR)");
+
+    mockTenant = makeTenant("MEMBER");
+    const memberFetch = vi.fn();
+    globalThis.fetch = memberFetch;
+    await renderUI(<AuditLogsPage />);
+    expect(container!.textContent).toContain("Administrator access required");
+    expect(memberFetch).not.toHaveBeenCalled();
   });
 });

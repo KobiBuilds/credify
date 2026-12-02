@@ -81,7 +81,7 @@ export function decryptOAuthTx(ciphertext: string, jwtSecret: string): OAuthTran
   const authTag = raw.subarray(AES_GCM_IV_LEN, AES_GCM_IV_LEN + AES_GCM_TAG_LEN);
   const encrypted = raw.subarray(AES_GCM_IV_LEN + AES_GCM_TAG_LEN);
 
-  const decipher = createDecipheriv("aes-256-gcm", key, iv);
+  const decipher = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: AES_GCM_TAG_LEN });
   decipher.setAuthTag(authTag);
   const plaintext = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
   const parsed: unknown = JSON.parse(plaintext);

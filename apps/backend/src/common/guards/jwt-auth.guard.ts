@@ -1,5 +1,5 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from "@nestjs/common";
-import { JwtTokenService, UserRepository } from "@credify/server";
+import { JwtTokenService, RequestContextStore, UserRepository } from "@credify/server";
 import type { AuthenticatedRequest } from "../types/request-context.js";
 import { ACCESS_TOKEN_COOKIE } from "../utils/auth-cookies.util.js";
 
@@ -25,6 +25,11 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     req.user = user;
+    RequestContextStore.patch({
+      actorType: "USER",
+      actorId: user.id,
+      actorLabel: `user:${user.id}`,
+    });
     return true;
   }
 

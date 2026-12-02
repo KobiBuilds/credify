@@ -119,19 +119,21 @@ const sharedServerEnv: Record<string, string> = {
   ALLOW_HTTP_DID_WEB: process.env.ALLOW_HTTP_DID_WEB ?? "true",
   ALLOW_PRIVATE_WEBHOOK_TARGETS: process.env.ALLOW_PRIVATE_WEBHOOK_TARGETS ?? "true",
   ISSUER_DID_BASE_URL: process.env.ISSUER_DID_BASE_URL ?? "http://localhost:4000",
-  APPLE_WALLET_PASS_TYPE_ID: process.env.APPLE_WALLET_PASS_TYPE_ID ?? "pass.dev.credify.playwright",
-  APPLE_WALLET_TEAM_ID: process.env.APPLE_WALLET_TEAM_ID ?? "AB12CD34EF",
+  APPLE_WALLET_PASS_TYPE_ID:
+    process.env.APPLE_WALLET_PASS_TYPE_ID?.trim() || "pass.dev.credify.playwright",
+  APPLE_WALLET_TEAM_ID: process.env.APPLE_WALLET_TEAM_ID?.trim() || "AB12CD34EF",
   APPLE_WALLET_SIGNER_CERT_PEM:
-    process.env.APPLE_WALLET_SIGNER_CERT_PEM ?? appleSigner.certPem.replace(/\n/g, "\\n"),
+    process.env.APPLE_WALLET_SIGNER_CERT_PEM?.trim() || appleSigner.certPem.replace(/\n/g, "\\n"),
   APPLE_WALLET_SIGNER_KEY_PEM:
-    process.env.APPLE_WALLET_SIGNER_KEY_PEM ?? appleSigner.keyPem.replace(/\n/g, "\\n"),
+    process.env.APPLE_WALLET_SIGNER_KEY_PEM?.trim() || appleSigner.keyPem.replace(/\n/g, "\\n"),
   APPLE_WALLET_WWDR_CERT_PEM:
-    process.env.APPLE_WALLET_WWDR_CERT_PEM ?? appleWwdr.certPem.replace(/\n/g, "\\n"),
-  GOOGLE_WALLET_ISSUER_ID: process.env.GOOGLE_WALLET_ISSUER_ID ?? "3388000000022222222",
+    process.env.APPLE_WALLET_WWDR_CERT_PEM?.trim() || appleWwdr.certPem.replace(/\n/g, "\\n"),
+  GOOGLE_WALLET_ISSUER_ID: process.env.GOOGLE_WALLET_ISSUER_ID?.trim() || "3388000000022222222",
   GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL:
-    process.env.GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL ?? "wallet-pw@credify.iam.gserviceaccount.com",
+    process.env.GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL?.trim() ||
+    "wallet-pw@credify.iam.gserviceaccount.com",
   GOOGLE_WALLET_PRIVATE_KEY_PEM:
-    process.env.GOOGLE_WALLET_PRIVATE_KEY_PEM ?? googleSa.keyPem.replace(/\n/g, "\\n"),
+    process.env.GOOGLE_WALLET_PRIVATE_KEY_PEM?.trim() || googleSa.keyPem.replace(/\n/g, "\\n"),
   MAIN_URL: frontendUrl,
   FRONTEND_URL: frontendUrl,
   API_BASE_URL: apiBaseUrl,

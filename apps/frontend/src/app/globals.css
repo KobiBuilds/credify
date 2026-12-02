@@ -10,9 +10,9 @@
   --credify-muted: #475569;
   --credify-brand: #4f46e5;
   --credify-brand-hover: #4338ca;
-  --credify-danger: #dc2626;
-  --credify-success: #059669;
-  --credify-warning: #d97706;
+  --credify-danger: #b91c1c;
+  --credify-success: #047857;
+  --credify-warning: #92400e;
 }
 
 [data-theme="dark"] {
@@ -22,11 +22,19 @@
   --credify-border: #253048;
   --credify-fg: #f8fafc;
   --credify-muted: #94a3b8;
-  --credify-brand: #6366f1;
-  --credify-brand-hover: #818cf8;
-  --credify-danger: #f43f5e;
-  --credify-success: #10b981;
-  --credify-warning: #f59e0b;
+  --credify-brand: #4f46e5;
+  --credify-brand-hover: #4338ca;
+  --credify-danger: #dc2626;
+  --credify-success: #34d399;
+  --credify-warning: #fbbf24;
+}
+
+[data-theme="dark"] .text-brand {
+  color: #818cf8;
+}
+
+[data-theme="dark"] .text-danger {
+  color: #fb7185;
 }
 
 @theme inline {

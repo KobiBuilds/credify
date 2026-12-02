@@ -5,11 +5,13 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
-import type {
-  CustomDomainDto,
-  DnsInstructionRecord,
-  ListOrgDomainsResponseDto,
+import {
+  AUDIT_ACTIONS,
+  type CustomDomainDto,
+  type DnsInstructionRecord,
+  type ListOrgDomainsResponseDto,
 } from "@credify/helpers";
 import {
   CustomDomainRepository,
@@ -17,6 +19,7 @@ import {
 } from "../../database/repositories/custom-domain.repository.js";
 import type { CreateCustomDomainDto } from "../../dtos/domains/create-custom-domain.dto.js";
 import { DomainProviderManager } from "../../providers/domains/domain-provider.manager.js";
+import { AuditLogService } from "../governance/audit-log.service.js";
 import { DomainsResolverAdapter } from "./domains-resolver.adapter.js";
 import {
   getConfiguredPlatformHostnames,
@@ -64,6 +67,7 @@ export class DomainsService {
     private readonly customDomainRepository: CustomDomainRepository,
     private readonly domainProviderManager: DomainProviderManager,
     private readonly domainsResolverAdapter: DomainsResolverAdapter,
+    @Optional() private readonly auditLogService?: AuditLogService,
   ) {}
 
   async listDomains(organizationId: string): Promise<ListOrgDomainsResponseDto> {
@@ -106,6 +110,18 @@ export class DomainsService {
         verificationToken,
         cnameTarget: provisioned.cnameTarget,
         dnsRecords: provisioned.dnsRecords,
+      });
+
+      await this.auditLogService?.recordBestEffort({
+        organizationId,
+        workspaceId: null,
+        action: AUDIT_ACTIONS.DOMAIN_CREATED,
+        resourceType: "custom_domain",
+        resourceId: created.id,
+        metadata: {
+          hostname: created.hostname,
+          provider: created.provider,
+        },
       });
 
       return { domain: toDomainDto(created) };
@@ -154,6 +170,18 @@ export class DomainsService {
 
     await this.domainsResolverAdapter.invalidateDomainCache(organizationId, [domain.hostname]);
 
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId: null,
+      action: AUDIT_ACTIONS.DOMAIN_VERIFIED,
+      resourceType: "custom_domain",
+      resourceId: updated.id,
+      metadata: {
+        hostname: updated.hostname,
+        status: updated.status,
+      },
+    });
+
     return { domain: toDomainDto(updated) };
   }
 
@@ -197,6 +225,17 @@ export class DomainsService {
 
     await this.customDomainRepository.softDelete(organizationId, domain.id);
     await this.domainsResolverAdapter.invalidateDomainCache(organizationId, [domain.hostname]);
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId: null,
+      action: AUDIT_ACTIONS.DOMAIN_DELETED,
+      resourceType: "custom_domain",
+      resourceId: domain.id,
+      metadata: {
+        hostname: domain.hostname,
+      },
+    });
 
     return { deleted: true };
   }

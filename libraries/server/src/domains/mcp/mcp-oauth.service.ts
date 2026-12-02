@@ -107,12 +107,16 @@ function computeS256Challenge(codeVerifier: string): string {
   return createHash("sha256").update(codeVerifier, "utf8").digest("base64url");
 }
 
+const MCP_GRANTABLE_SCOPES: readonly ApiKeyScope[] = ALL_API_KEY_SCOPES.filter(
+  (scope) => !API_KEY_SCOPE_TO_PERMISSION[scope].startsWith("org:"),
+);
+
 function parseSpaceDelimitedScopes(raw: string | undefined | null): ApiKeyScope[] {
   if (!raw || !raw.trim()) {
     return [];
   }
   const seen = new Set<ApiKeyScope>();
-  const allowed = new Set<string>(ALL_API_KEY_SCOPES);
+  const allowed = new Set<string>(MCP_GRANTABLE_SCOPES);
   for (const part of raw.trim().split(/\s+/)) {
     if (allowed.has(part)) {
       seen.add(part as ApiKeyScope);
@@ -125,7 +129,7 @@ function validateStrictScopeString(raw: string | undefined | null): ApiKeyScope[
   if (!raw || !raw.trim()) {
     return [];
   }
-  const allowed = new Set<string>(ALL_API_KEY_SCOPES);
+  const allowed = new Set<string>(MCP_GRANTABLE_SCOPES);
   const result: ApiKeyScope[] = [];
   for (const part of raw.trim().split(/\s+/)) {
     if (!allowed.has(part)) {
@@ -303,7 +307,7 @@ export class McpOAuthService {
     return {
       resource: `${apiBaseUrl}/mcp`,
       authorization_servers: [apiOrigin],
-      scopes_supported: [...ALL_API_KEY_SCOPES],
+      scopes_supported: [...MCP_GRANTABLE_SCOPES],
       bearer_methods_supported: ["header"],
     };
   }
@@ -322,7 +326,7 @@ export class McpOAuthService {
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"],
-      scopes_supported: [...ALL_API_KEY_SCOPES],
+      scopes_supported: [...MCP_GRANTABLE_SCOPES],
     };
   }
 
@@ -492,7 +496,7 @@ export class McpOAuthService {
               orgCtx.permissions,
             );
             const permSet = new Set<string>(wsCtx.permissions);
-            const allowedScopes = ALL_API_KEY_SCOPES.filter((scope) =>
+            const allowedScopes = MCP_GRANTABLE_SCOPES.filter((scope) =>
               permSet.has(API_KEY_SCOPE_TO_PERMISSION[scope]),
             );
             wsTargets.push({

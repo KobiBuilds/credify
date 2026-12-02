@@ -1,6 +1,120 @@
 {
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/audit-logs": {
+      "get": {
+        "operationId": "V1AuditLogsController_list",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actorType",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "USER",
+                "API_KEY",
+                "MCP_OAUTH",
+                "SYSTEM",
+                "LMS",
+                "WEBHOOK"
+              ]
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "resourceType",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated immutable tenant audit log entries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedAuditLogsDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List immutable tenant audit log entries (workspace-pinned for LIVE API keys, org-admin scoped for JWT)",
+        "tags": [
+          "Governance"
+        ]
+      }
+    },
     "/api/v1/batches": {
       "get": {
         "operationId": "V1BatchesController_list",
@@ -43,7 +157,8 @@
                 "PROCESSING",
                 "COMPLETED",
                 "PARTIAL_FAILURE",
-                "FAILED"
+                "FAILED",
+                "CANCELLED"
               ]
             }
           }
@@ -527,6 +642,298 @@
         "summary": "Revoke a credential via W3C Bitstring Status List and emit credential.revoked webhook",
         "tags": [
           "Credentials"
+        ]
+      }
+    },
+    "/api/v1/jobs": {
+      "get": {
+        "operationId": "V1JobsController_list",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "BATCH_ISSUANCE",
+                "CREDENTIAL_RENDER",
+                "CREDENTIAL_RERENDER",
+                "RECIPIENT_EMAIL",
+                "WEBHOOK_DELIVERY",
+                "LMS_ISSUANCE",
+                "DATA_EXPORT"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "QUEUED",
+                "RUNNING",
+                "SUCCEEDED",
+                "PARTIAL_FAILURE",
+                "FAILED",
+                "CANCELLED"
+              ]
+            }
+          },
+          {
+            "name": "isTest",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated workspace asynchronous jobs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedAsyncJobsDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List workspace asynchronous jobs paginated newest-first",
+        "tags": [
+          "Jobs"
+        ]
+      }
+    },
+    "/api/v1/jobs/{id}": {
+      "get": {
+        "operationId": "V1JobsController_getById",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Asynchronous job detail and ordered step timeline.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncJobDetailDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Inspect an asynchronous job and its ordered step-level event timeline",
+        "tags": [
+          "Jobs"
+        ]
+      }
+    },
+    "/api/v1/jobs/{id}/cancel": {
+      "post": {
+        "operationId": "V1JobsController_cancel",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Cooperative cancellation signal accepted or job cancelled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncJobDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Cooperatively cancel an active queued or running batch issuance job",
+        "tags": [
+          "Jobs"
+        ]
+      }
+    },
+    "/api/v1/jobs/{id}/errors.csv": {
+      "get": {
+        "operationId": "V1JobsController_exportErrorsCsv",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Formula-injection-neutralized CSV of failed batch rows.",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Download formula-injection-neutralized CSV of failed rows for a batch issuance job",
+        "tags": [
+          "Jobs"
+        ]
+      }
+    },
+    "/api/v1/jobs/{id}/retry": {
+      "post": {
+        "operationId": "V1JobsController_retry",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Queued retry asynchronous job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncJobDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Retry a failed batch, render, or webhook delivery job safely without double-charging quota",
+        "tags": [
+          "Jobs"
         ]
       }
     },
@@ -1611,6 +2018,287 @@
       }
     },
     "schemas": {
+      "AsyncJobDetailDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AsyncJobDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "events"
+            ],
+            "properties": {
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AsyncJobEventDto"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "AsyncJobDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "organizationId",
+          "workspaceId",
+          "type",
+          "status",
+          "isTest",
+          "resourceType",
+          "resourceId",
+          "title",
+          "progressCurrent",
+          "progressTotal",
+          "failedCount",
+          "attemptCount",
+          "temporalWorkflowId",
+          "createdByUserId",
+          "errorSummary",
+          "metadataJson",
+          "cancelRequestedAt",
+          "startedAt",
+          "finishedAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspaceId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "BATCH_ISSUANCE",
+              "CREDENTIAL_RENDER",
+              "CREDENTIAL_RERENDER",
+              "RECIPIENT_EMAIL",
+              "WEBHOOK_DELIVERY",
+              "LMS_ISSUANCE",
+              "DATA_EXPORT"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "QUEUED",
+              "RUNNING",
+              "SUCCEEDED",
+              "PARTIAL_FAILURE",
+              "FAILED",
+              "CANCELLED"
+            ]
+          },
+          "isTest": {
+            "type": "boolean"
+          },
+          "resourceType": {
+            "type": "string"
+          },
+          "resourceId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "progressCurrent": {
+            "type": "integer"
+          },
+          "progressTotal": {
+            "type": "integer"
+          },
+          "failedCount": {
+            "type": "integer"
+          },
+          "attemptCount": {
+            "type": "integer"
+          },
+          "temporalWorkflowId": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdByUserId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "errorSummary": {
+            "type": "string",
+            "nullable": true
+          },
+          "metadataJson": {
+            "type": "object",
+            "additionalProperties": true,
+            "nullable": true
+          },
+          "cancelRequestedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AsyncJobEventDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "jobId",
+          "step",
+          "status",
+          "message",
+          "detailJson",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "step": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "info",
+              "ok",
+              "warning",
+              "error"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "detailJson": {
+            "type": "object",
+            "additionalProperties": true,
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AuditLogDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "organizationId",
+          "workspaceId",
+          "actorType",
+          "actorId",
+          "actorLabel",
+          "action",
+          "resourceType",
+          "resourceId",
+          "metadataJson",
+          "ipHash",
+          "requestId",
+          "traceId",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspaceId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "actorType": {
+            "type": "string",
+            "enum": [
+              "USER",
+              "API_KEY",
+              "MCP_OAUTH",
+              "SYSTEM",
+              "LMS",
+              "WEBHOOK"
+            ]
+          },
+          "actorId": {
+            "type": "string",
+            "nullable": true
+          },
+          "actorLabel": {
+            "type": "string",
+            "nullable": true
+          },
+          "action": {
+            "type": "string"
+          },
+          "resourceType": {
+            "type": "string"
+          },
+          "resourceId": {
+            "type": "string",
+            "nullable": true
+          },
+          "metadataJson": {
+            "type": "object",
+            "additionalProperties": true,
+            "nullable": true
+          },
+          "ipHash": {
+            "type": "string",
+            "nullable": true
+          },
+          "requestId": {
+            "type": "string",
+            "nullable": true
+          },
+          "traceId": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "BatchIssueCredentialsDto": {
         "type": "object",
         "required": [
@@ -2175,7 +2863,8 @@
               "PROCESSING",
               "COMPLETED",
               "PARTIAL_FAILURE",
-              "FAILED"
+              "FAILED",
+              "CANCELLED"
             ]
           },
           "isTest": {
@@ -2560,6 +3249,11 @@
             "format": "date-time",
             "nullable": true
           },
+          "erasedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -2595,6 +3289,58 @@
             "items": {
               "$ref": "#/components/schemas/WebhookEndpointDto"
             }
+          }
+        }
+      },
+      "PaginatedAsyncJobsDto": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "limit"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AsyncJobDto"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        }
+      },
+      "PaginatedAuditLogsDto": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "limit"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditLogDto"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
           }
         }
       },

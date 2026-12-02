@@ -4,7 +4,7 @@ title: Enterprise Governance — Immutable Tenant AuditLog (/audit-logs + /v1/au
 milestone: M4
 wedge: W2 / Cloud
 license_zone: AGPL-3.0 + MIT
-status: approved
+status: verified
 depends_on: [F002, F006, F022]
 ---
 

@@ -18,6 +18,11 @@
       flush_interval -1
     }
   }
+  handle /api/jobs/stream {
+    reverse_proxy backend:4000 {
+      flush_interval -1
+    }
+  }
   handle {
     reverse_proxy backend:4000
   }
@@ -32,6 +37,11 @@
     -Server
   }
   handle /api/mcp* {
+    reverse_proxy backend:4000 {
+      flush_interval -1
+    }
+  }
+  handle /api/jobs/stream {
     reverse_proxy backend:4000 {
       flush_interval -1
     }
@@ -63,6 +73,11 @@
     -Server
   }
   handle /api/mcp* {
+    reverse_proxy backend:4000 {
+      flush_interval -1
+    }
+  }
+  handle /api/jobs/stream {
     reverse_proxy backend:4000 {
       flush_interval -1
     }

@@ -15,6 +15,8 @@ export type Permission =
   | "org:domains:manage"
   | "org:email:read"
   | "org:email:manage"
+  | "org:audit:read"
+  | "org:privacy:manage"
   | "workspace:create"
   | "workspace:read"
   | "workspace:update"
@@ -31,7 +33,9 @@ export type Permission =
   | "workspace:webhooks:manage"
   | "workspace:analytics:read"
   | "workspace:integrations:read"
-  | "workspace:integrations:manage";
+  | "workspace:integrations:manage"
+  | "workspace:jobs:read"
+  | "workspace:jobs:manage";
 
 export interface SystemRoleDefinition {
   key: SystemRoleKey;
@@ -68,6 +72,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "org:domains:manage",
       "org:email:read",
       "org:email:manage",
+      "org:audit:read",
+      "org:privacy:manage",
       "workspace:create",
       "workspace:read",
       "workspace:update",
@@ -85,6 +91,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "workspace:analytics:read",
       "workspace:integrations:read",
       "workspace:integrations:manage",
+      "workspace:jobs:read",
+      "workspace:jobs:manage",
     ],
     isSystem: true,
   },
@@ -107,6 +115,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "org:domains:manage",
       "org:email:read",
       "org:email:manage",
+      "org:audit:read",
+      "org:privacy:manage",
       "workspace:create",
       "workspace:read",
       "workspace:update",
@@ -124,6 +134,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "workspace:analytics:read",
       "workspace:integrations:read",
       "workspace:integrations:manage",
+      "workspace:jobs:read",
+      "workspace:jobs:manage",
     ],
     isSystem: true,
   },
@@ -147,6 +159,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "workspace:webhooks:read",
       "workspace:analytics:read",
       "workspace:integrations:read",
+      "workspace:jobs:read",
+      "workspace:jobs:manage",
     ],
     isSystem: true,
   },
@@ -162,6 +176,7 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "workspace:templates:read",
       "workspace:analytics:read",
       "workspace:integrations:read",
+      "workspace:jobs:read",
     ],
     isSystem: true,
   },

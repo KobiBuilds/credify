@@ -22,12 +22,17 @@ jobs:
           fetch-depth: 0
       - name: Classify changed files
         id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF_NAME: ${{ github.base_ref }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          EVENT_SHA: ${{ github.sha }}
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE_REF="origin/${{ github.base_ref }}"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE_REF="origin/${BASE_REF_NAME}"
             CHANGED="$(git diff --name-only "$BASE_REF...HEAD" || true)"
-          elif [ -n "${{ github.event.before }}" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            CHANGED="$(git diff --name-only "${{ github.event.before }}..${{ github.sha }}" 2>/dev/null || true)"
+          elif [ -n "$EVENT_BEFORE" ] && [ "$EVENT_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            CHANGED="$(git diff --name-only "${EVENT_BEFORE}..${EVENT_SHA}" 2>/dev/null || true)"
           else
             CHANGED="$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)"
           fi
@@ -41,7 +46,7 @@ jobs:
           while IFS= read -r file; do
             [ -z "$file" ] && continue
             case "$file" in
-              specs/*|*.md|.github/PULL_REQUEST_TEMPLATE.md) ;;
+              specs/*|*.md) ;;
               *)
                 DOCS_ONLY="false"
                 break

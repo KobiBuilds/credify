@@ -1,4 +1,4 @@
-export type StorageProviderId = "local" | "s3";
+export type StorageProviderId = "local" | "s3" | "gcs";
 
 export interface StorageUploadInput {
   key: string;
@@ -39,4 +39,5 @@ export interface StorageProvider {
   delete(key: string): Promise<void>;
   getUrl(key: string, options?: StorageGetUrlOptions): Promise<string>;
   readForHttpDelivery(key: string, access: StorageHttpReadAccess): Promise<StorageObjectData>;
+  verifyHealth(): Promise<void>;
 }

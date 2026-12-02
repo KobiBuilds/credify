@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { Redis } from "ioredis";
+import type { HealthComponentStatus } from "@credify/helpers";
 
 export interface RateLimitResult {
   allowed: boolean;
@@ -7,10 +8,18 @@ export interface RateLimitResult {
   retryAfterSeconds: number;
 }
 
+export interface RedisHealthCheckResult {
+  status: HealthComponentStatus;
+  mode: "redis" | "memory";
+  detail?: string;
+}
+
 interface MemoryBucket {
   count: number;
   resetAtMs: number;
 }
+
+const REDIS_HEALTH_TIMEOUT_MS = 1_500;
 
 @Injectable()
 export class RateLimiterService implements OnModuleDestroy {
@@ -18,11 +27,13 @@ export class RateLimiterService implements OnModuleDestroy {
   private readonly memoryBuckets = new Map<string, MemoryBucket>();
   private redis: Redis | null = null;
   private redisReady = false;
+  private readonly redisConfigured: boolean;
 
   constructor() {
     const redisUrl = process.env.REDIS_URL?.trim();
     const disableRedisInTests =
       process.env.NODE_ENV === "test" && !process.env.FORCE_REDIS_IN_TESTS;
+    this.redisConfigured = Boolean(redisUrl && !disableRedisInTests);
 
     if (redisUrl && !disableRedisInTests) {
       try {
@@ -31,7 +42,7 @@ export class RateLimiterService implements OnModuleDestroy {
           enableOfflineQueue: false,
           maxRetriesPerRequest: 1,
           connectTimeout: 500,
-          retryStrategy: (times: number) => (times > 10 ? null : Math.min(times * 250, 2_000)),
+          retryStrategy: (times: number) => Math.min(times * 500, 15_000),
         });
 
         client.on("ready", () => {
@@ -54,6 +65,51 @@ export class RateLimiterService implements OnModuleDestroy {
       } catch {
         this.redis = null;
         this.redisReady = false;
+      }
+    }
+  }
+
+  async checkHealth(): Promise<RedisHealthCheckResult> {
+    if (!this.redisConfigured) {
+      return { status: "ok", mode: "memory" };
+    }
+
+    if (!this.redis || this.redis.status !== "ready") {
+      return {
+        status: "error",
+        mode: "redis",
+        detail: "Redis client is not connected.",
+      };
+    }
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const pong = await Promise.race([
+        this.redis.ping(),
+        new Promise<string>((_resolve, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("Redis ping timed out")),
+            REDIS_HEALTH_TIMEOUT_MS,
+          );
+        }),
+      ]);
+      if (pong === "PONG") {
+        return { status: "ok", mode: "redis" };
+      }
+      return {
+        status: "error",
+        mode: "redis",
+        detail: "Unexpected Redis ping response.",
+      };
+    } catch {
+      return {
+        status: "error",
+        mode: "redis",
+        detail: "Redis connectivity check failed.",
+      };
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
       }
     }
   }

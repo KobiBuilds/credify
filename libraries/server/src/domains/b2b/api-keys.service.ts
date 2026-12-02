@@ -1,12 +1,15 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from "@nestjs/common";
 import {
   ALL_API_KEY_SCOPES,
+  AUDIT_ACTIONS,
   CREDIFY_API_VERSION,
   SUPPORTED_CREDIFY_API_VERSIONS,
   type ApiKeyDto,
@@ -21,6 +24,7 @@ import {
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { WorkspaceRepository } from "../../database/repositories/workspace.repository.js";
 import type { CreateApiKeyDto } from "../../dtos/b2b/create-api-key.dto.js";
+import { AuditLogService } from "../governance/audit-log.service.js";
 import type { OrganizationContext } from "../organizations/organizations.service.js";
 import type { Permission } from "../rbac/rbac.constants.js";
 import type { WorkspaceContext } from "../workspaces/workspaces.service.js";
@@ -35,6 +39,9 @@ export const API_KEY_SCOPE_TO_PERMISSION: Record<ApiKeyScope, Permission> = {
   "webhooks:read": "workspace:webhooks:read",
   "webhooks:manage": "workspace:webhooks:manage",
   "analytics:read": "workspace:analytics:read",
+  "jobs:read": "workspace:jobs:read",
+  "jobs:manage": "workspace:jobs:manage",
+  "audit:read": "org:audit:read",
 };
 
 export interface AuthenticatedApiKeyContext {
@@ -58,6 +65,7 @@ export class ApiKeysService {
     private readonly apiKeyRepository: ApiKeyRepository,
     private readonly organizationRepository: OrganizationRepository,
     private readonly workspaceRepository: WorkspaceRepository,
+    @Optional() private readonly auditLogService?: AuditLogService,
   ) {}
 
   toDto(row: ApiKeyPublicRecord): ApiKeyDto {
@@ -88,6 +96,7 @@ export class ApiKeysService {
     workspaceId: string,
     createdByUserId: string | null,
     dto: CreateApiKeyDto,
+    orgPermissions?: readonly string[],
   ): Promise<CreateApiKeyResponseDto> {
     const mode: ApiKeyModeValue = dto.mode ?? "LIVE";
     const apiVersion = dto.apiVersion ?? CREDIFY_API_VERSION;
@@ -100,6 +109,18 @@ export class ApiKeysService {
     );
     if (dedupedScopes.length === 0) {
       throw new BadRequestException("At least one valid API key scope is required.");
+    }
+
+    // F023 §4.1 Anti-escalation boundary: `audit:read` requires org-level `org:audit:read` AND `LIVE` mode!
+    if (dedupedScopes.includes("audit:read")) {
+      if (mode !== "LIVE") {
+        throw new ForbiddenException('The "audit:read" scope is restricted to LIVE mode API keys.');
+      }
+      if (!orgPermissions?.includes("org:audit:read")) {
+        throw new ForbiddenException(
+          'Creating an API key with "audit:read" requires organization-level org:audit:read permission (OWNER or ADMIN).',
+        );
+      }
     }
 
     const expiresAt = dto.expiresAt ? new Date(dto.expiresAt) : null;
@@ -126,6 +147,20 @@ export class ApiKeysService {
       expiresAt,
     });
 
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId,
+      action: AUDIT_ACTIONS.API_KEY_CREATED,
+      resourceType: "api_key",
+      resourceId: created.id,
+      metadata: {
+        name: created.name,
+        mode,
+        keyPrefix,
+        scopes: dedupedScopes,
+      },
+    });
+
     return {
       apiKey: this.toDto(created),
       rawKey,
@@ -145,6 +180,19 @@ export class ApiKeysService {
       return this.toDto(existing);
     }
     const revoked = await this.apiKeyRepository.revoke(existing.id);
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId,
+      action: AUDIT_ACTIONS.API_KEY_REVOKED,
+      resourceType: "api_key",
+      resourceId: revoked.id,
+      metadata: {
+        name: revoked.name,
+        keyPrefix: revoked.keyPrefix,
+      },
+    });
+
     return this.toDto(revoked);
   }
 

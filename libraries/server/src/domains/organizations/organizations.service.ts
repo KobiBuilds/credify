@@ -7,7 +7,11 @@ import {
   NotFoundException,
   Optional,
 } from "@nestjs/common";
-import { BRAND_HEX_COLOR_REGEX, type OrganizationBrandingDto } from "@credify/helpers";
+import {
+  AUDIT_ACTIONS,
+  BRAND_HEX_COLOR_REGEX,
+  type OrganizationBrandingDto,
+} from "@credify/helpers";
 import {
   OrganizationRepository,
   type OrganizationRecord,
@@ -23,6 +27,7 @@ import type { SystemRoleKey } from "../rbac/rbac.constants.js";
 import type { CreateOrganizationDto } from "../../dtos/organizations/create-org.dto.js";
 import type { UpdateOrgBrandingDto } from "../../dtos/organizations/update-org-branding.dto.js";
 import type { UpdateOrganizationDto } from "../../dtos/organizations/update-org.dto.js";
+import { AuditLogService } from "../governance/audit-log.service.js";
 import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "../keys/domain-resolver.port.js";
 
 export interface OrganizationContext {
@@ -74,6 +79,8 @@ export class OrganizationsService {
     @Optional()
     @Inject(DOMAIN_RESOLVER_PORT)
     private readonly domainResolver?: DomainResolverPort,
+    @Optional()
+    private readonly auditLogService?: AuditLogService,
   ) {}
 
   async listUserOrganizations(userId: string): Promise<UserOrganizationSummary[]> {
@@ -141,11 +148,26 @@ export class OrganizationsService {
       }
     }
 
-    return this.organizationRepository.updateActive(organizationId, {
+    const updated = await this.organizationRepository.updateActive(organizationId, {
       ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
       ...(dto.slug !== undefined ? { slug: dto.slug } : {}),
       ...(dto.logoUrl !== undefined ? { logoUrl: dto.logoUrl } : {}),
     });
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId: null,
+      action: AUDIT_ACTIONS.ORG_UPDATED,
+      resourceType: "organization",
+      resourceId: organizationId,
+      metadata: {
+        fieldsChanged: Object.keys(dto).filter(
+          (k) => (dto as Record<string, unknown>)[k] !== undefined,
+        ),
+      },
+    });
+
+    return updated;
   }
 
   async getBranding(organizationId: string): Promise<{ branding: OrganizationBrandingDto }> {
@@ -221,6 +243,18 @@ export class OrganizationsService {
     }
 
     const updated = await this.organizationRepository.updateBranding(organizationId, patch);
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId: null,
+      action: AUDIT_ACTIONS.ORG_UPDATED,
+      resourceType: "organization_branding",
+      resourceId: organizationId,
+      metadata: {
+        fieldsChanged: Object.keys(patch),
+      },
+    });
+
     return { branding: updated };
   }
 
@@ -265,7 +299,25 @@ export class OrganizationsService {
     }
 
     const newRole = await this.rolesService.getRequiredRoleByKey(newRoleKey);
-    return this.orgMemberRepository.updateRole(organizationId, targetUserId, newRole.id);
+    const updated = await this.orgMemberRepository.updateRole(
+      organizationId,
+      targetUserId,
+      newRole.id,
+    );
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId: null,
+      action: AUDIT_ACTIONS.MEMBER_ROLE_UPDATED,
+      resourceType: "org_member",
+      resourceId: targetUserId,
+      metadata: {
+        previousRoleKey: targetMembership.role.key,
+        newRoleKey,
+      },
+    });
+
+    return updated;
   }
 
   async removeMember(
@@ -291,6 +343,18 @@ export class OrganizationsService {
     }
 
     await this.orgMemberRepository.removeMemberAndWorkspaceMembers(organizationId, targetUserId);
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId: null,
+      action: AUDIT_ACTIONS.MEMBER_REMOVED,
+      resourceType: "org_member",
+      resourceId: targetUserId,
+      metadata: {
+        removedRoleKey: targetMembership.role.key,
+      },
+    });
+
     return { removed: true };
   }
 }

@@ -5,6 +5,8 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Optional,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from "@nestjs/common";
 import { PrismaService } from "../../database/prisma.service.js";
@@ -23,6 +25,7 @@ import { OrgInvitesService } from "../organizations/org-invites.service.js";
 import { WorkspacesService } from "../workspaces/workspaces.service.js";
 import { BillingService } from "../billing/billing.service.js";
 import { RolesService } from "../rbac/roles.service.js";
+import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 import { JwtTokenService } from "./jwt.service.js";
 import {
   decryptOAuthTx,
@@ -91,11 +94,19 @@ export class AuthService {
     private readonly rolesService: RolesService,
     private readonly billingService: BillingService,
     @Inject(AUTH_MAILER_PORT) private readonly authMailer: AuthMailerPort,
+    @Optional() private readonly runtimeFlagsService?: RuntimeFlagsService,
   ) {}
 
-  getProvidersInfo(): { registrationEnabled: boolean; providers: PublicAuthProviderInfo[] } {
+  async getProvidersInfo(): Promise<{
+    registrationEnabled: boolean;
+    providers: PublicAuthProviderInfo[];
+  }> {
+    const envDisabled = this.isRegistrationDisabled();
+    const flagEnabled = this.runtimeFlagsService
+      ? await this.runtimeFlagsService.isEnabled("public_registration_enabled")
+      : true;
     return {
-      registrationEnabled: process.env.DISABLE_REGISTRATION?.trim() !== "true",
+      registrationEnabled: !envDisabled && flagEnabled,
       providers: this.authProviderManager.listEnabledProviders(),
     };
   }
@@ -111,6 +122,19 @@ export class AuthService {
         throw new ForbiddenException(
           "Registration is disabled. A valid organization invite is required.",
         );
+      }
+    } else if (
+      this.runtimeFlagsService &&
+      !(await this.runtimeFlagsService.isEnabled("public_registration_enabled"))
+    ) {
+      const activeUserCount = await this.userRepository.countActiveUsers();
+      if (activeUserCount >= 1) {
+        throw new ServiceUnavailableException({
+          statusCode: 503,
+          code: "FEATURE_DISABLED",
+          flag: "public_registration_enabled",
+          message: 'Feature "public_registration_enabled" is temporarily disabled.',
+        });
       }
     }
 
@@ -395,6 +419,20 @@ export class AuthService {
             throw new ForbiddenException(
               "Registration is disabled. A valid organization invite is required.",
             );
+          }
+        } else if (
+          !provider.supportsJitProvisioning &&
+          this.runtimeFlagsService &&
+          !(await this.runtimeFlagsService.isEnabled("public_registration_enabled"))
+        ) {
+          const activeUserCount = await this.userRepository.countActiveUsers();
+          if (activeUserCount >= 1) {
+            throw new ServiceUnavailableException({
+              statusCode: 503,
+              code: "FEATURE_DISABLED",
+              flag: "public_registration_enabled",
+              message: 'Feature "public_registration_enabled" is temporarily disabled.',
+            });
           }
         }
 

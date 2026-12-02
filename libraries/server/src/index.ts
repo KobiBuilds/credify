@@ -726,3 +726,124 @@ export {
   type ApplePassRefreshResult,
 } from "./domains/portal/wallet-pass.service.js";
 export { AppleWalletLogDto, RegisterAppleWalletDeviceDto } from "./dtos/portal/apple-wallet.dto.js";
+
+// F019 — Production Runtime Hardening, Probes & Runtime Feature Flags
+export {
+  SYSTEM_META_SELECT,
+  SystemMetaRepository,
+  type SystemMetaRecord,
+} from "./database/repositories/system-meta.repository.js";
+export { HealthProbeService } from "./domains/health/health-probe.service.js";
+export { RuntimeFlagsService } from "./domains/runtime/runtime-flags.service.js";
+export type { RedisHealthCheckResult } from "./domains/auth/rate-limiter.service.js";
+
+// F020 — GCP-Native Cloud KMS & Keyless GCS Providers
+export { computeCrc32c } from "./providers/encryption/crc32c.util.js";
+export {
+  GCP_KMS_KEY_NAME_REGEX,
+  GcpKmsProvider,
+  type GcpKmsClientLike,
+  type GcpKmsCryptoKeyResponse,
+  type GcpKmsDecryptResponse,
+  type GcpKmsEncryptResponse,
+} from "./providers/encryption/gcp-kms.provider.js";
+export {
+  GCS_BUCKET_NAME_REGEX,
+  GcsStorageProvider,
+  isValidGcsBucketName,
+  type GcsBucketLike,
+  type GcsFileLike,
+} from "./providers/storage/gcs-storage.provider.js";
+
+// F021 — Observability Spine (OTel, Structured JSON Logging, Prometheus /metrics & Optional Sentry)
+export { isSensitiveKey, redactSensitiveData, redactString } from "./observability/redact.util.js";
+export {
+  RequestContextStore,
+  type RequestContextData,
+} from "./observability/request-context.store.js";
+export {
+  CredifyLoggerService,
+  createCredifyLogger,
+  type CredifyLogFormat,
+  type CredifyLogLevel,
+  type CredifyLoggerOptions,
+} from "./observability/structured-logger.service.js";
+export {
+  getActiveObservabilityHandle,
+  initObservability,
+  parseOtlpHeaders,
+  resolveOtlpTracesUrl,
+  type InitObservabilityOptions,
+  type ObservabilityHandle,
+} from "./observability/otel.bootstrap.js";
+export {
+  MetricsService,
+  normalizeExpressRoute,
+  toStatusClass,
+  type MetricsServiceOptions,
+} from "./observability/metrics.service.js";
+export {
+  startMetricsServer,
+  type MetricsServerHandle,
+  type StartMetricsServerOptions,
+} from "./observability/metrics-server.js";
+export {
+  captureSentryException,
+  initSentry,
+  isSentryInitialized,
+  scrubSentryEvent,
+  shutdownSentry,
+  type InitSentryOptions,
+} from "./observability/sentry.bootstrap.js";
+
+// F022 — Async Jobs Center & Scheduled Data-Hygiene Cleanup Cron
+export {
+  ASYNC_JOB_EVENT_SELECT,
+  ASYNC_JOB_SELECT,
+  AsyncJobRepository,
+  type AsyncJobEventRecord,
+  type AsyncJobRecord,
+} from "./database/repositories/async-job.repository.js";
+export { ListJobsQueryDto } from "./dtos/jobs/list-jobs-query.dto.js";
+export { AsyncJobsService, type AsyncJobScopeContext } from "./domains/jobs/async-jobs.service.js";
+export { MaintenanceCleanupService } from "./domains/maintenance/maintenance-cleanup.service.js";
+export {
+  CANCEL_BATCH_SIGNAL,
+  ISSUE_BATCH_WORKFLOW_V4,
+  MAINTENANCE_CLEANUP_SCHEDULE_ID,
+  MAINTENANCE_CLEANUP_WORKFLOW_V1,
+  type IssueBatchWorkflowV4Input,
+  type MaintenanceCleanupWorkflowInput,
+} from "./temporal/temporal.contracts.js";
+
+// F023 — Enterprise Governance: Immutable AuditLog & GDPR DSAR Export / OBv3-Safe Erasure
+export {
+  AUDIT_LOG_SELECT,
+  AuditLogRepository,
+  type AuditLogRecord,
+} from "./database/repositories/audit-log.repository.js";
+export {
+  DSAR_REQUEST_SELECT,
+  DataSubjectRequestRepository,
+  type DataSubjectRequestRecord,
+} from "./database/repositories/data-subject-request.repository.js";
+export {
+  DsarEraseRequestDto,
+  DsarExportRequestDto,
+  ExportAuditLogsQueryDto,
+  ListAuditLogsQueryDto,
+} from "./dtos/governance/governance.dto.js";
+export {
+  AuditLogService,
+  computeKeyedIpHash,
+  type RecordAuditLogInput,
+} from "./domains/governance/audit-log.service.js";
+export { PrivacyDsarService, sha256Hex } from "./domains/governance/privacy-dsar.service.js";
+
+// F024 — 4-Pillar QA & DevSecOps Platform (qa:seed)
+export {
+  QaSeedService,
+  assertQaSeedAllowed,
+  type QaSeedOptions,
+  type QaSeedResult,
+} from "./domains/maintenance/qa-seed.service.js";

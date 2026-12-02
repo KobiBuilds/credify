@@ -10,7 +10,7 @@ export interface CredifyRuntimeVars {
   selfHosted: boolean;
   genericOauthEnabled: boolean;
   oauthDisplayName: string;
-  storageProvider: "local" | "s3";
+  storageProvider: "local" | "s3" | "gcs";
   disableRegistration: boolean;
   version: string;
 }

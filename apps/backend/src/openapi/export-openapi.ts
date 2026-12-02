@@ -7,6 +7,8 @@ import { Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import {
   ApiKeysService,
+  AsyncJobsService,
+  AuditLogService,
   B2bCredentialsService,
   BillingService,
   IdempotencyService,
@@ -19,8 +21,10 @@ import {
   WebhooksService,
   WorkspacesService,
 } from "@credify/server";
+import { V1AuditLogsController } from "../api/v1/v1-audit-logs.controller.js";
 import { V1BatchesController } from "../api/v1/v1-batches.controller.js";
 import { V1CredentialsController } from "../api/v1/v1-credentials.controller.js";
+import { V1JobsController } from "../api/v1/v1-jobs.controller.js";
 import { V1OpenApiController } from "../api/v1/v1-openapi.controller.js";
 import { V1RostersController } from "../api/v1/v1-rosters.controller.js";
 import { V1TemplatesController } from "../api/v1/v1-templates.controller.js";
@@ -40,8 +44,10 @@ import { buildV1OpenApiDocument } from "./v1-openapi.builder.js";
 
 @Module({
   controllers: [
+    V1AuditLogsController,
     V1CredentialsController,
     V1BatchesController,
+    V1JobsController,
     V1TemplatesController,
     V1WebhooksController,
     V1RostersController,
@@ -59,6 +65,8 @@ import { buildV1OpenApiDocument } from "./v1-openapi.builder.js";
     IdempotencyInterceptor,
     CredifyVersionInterceptor,
     { provide: ApiKeysService, useValue: {} },
+    { provide: AsyncJobsService, useValue: {} },
+    { provide: AuditLogService, useValue: {} },
     { provide: JwtTokenService, useValue: {} },
     { provide: UserRepository, useValue: {} },
     { provide: OrganizationsService, useValue: {} },

@@ -1,13 +1,24 @@
 import { randomUUID } from "node:crypto";
 import { BadRequestException, Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
-import { Client, Connection, type WorkflowHandleWithFirstExecutionRunId } from "@temporalio/client";
 import {
+  Client,
+  Connection,
+  ScheduleOverlapPolicy,
+  type WorkflowHandleWithFirstExecutionRunId,
+} from "@temporalio/client";
+import { OpenTelemetryWorkflowClientInterceptor } from "@temporalio/interceptors-opentelemetry";
+import type { MaintenanceCleanupResultDto } from "@credify/helpers";
+import {
+  CANCEL_BATCH_SIGNAL,
   DELIVER_WEBHOOK_WORKFLOW_V1,
   FLUSH_BILLING_METERS_WORKFLOW_V1,
   ISSUE_BATCH_WORKFLOW_V1,
   ISSUE_BATCH_WORKFLOW_V2,
   ISSUE_BATCH_WORKFLOW_V3,
+  ISSUE_BATCH_WORKFLOW_V4,
   ISSUE_CREDENTIAL_WORKFLOW_V1,
+  MAINTENANCE_CLEANUP_SCHEDULE_ID,
+  MAINTENANCE_CLEANUP_WORKFLOW_V1,
   MAX_TEMPORAL_PAYLOAD_BYTES,
   RE_RENDER_CREDENTIAL_WORKFLOW_V1,
   SYSTEM_PING_WORKFLOW_V1,
@@ -18,7 +29,9 @@ import {
   type IssueBatchWorkflowInput,
   type IssueBatchWorkflowV2Input,
   type IssueBatchWorkflowV3Input,
+  type IssueBatchWorkflowV4Input,
   type IssueCredentialWorkflowInput,
+  type MaintenanceCleanupWorkflowInput,
   type ReRenderCredentialWorkflowInput,
   type SystemPingInput,
   type SystemPingResult,
@@ -119,6 +132,7 @@ export class TemporalClientService implements OnModuleDestroy {
     const namespace = this.getNamespace();
     const tlsEnabled = process.env.TEMPORAL_TLS?.trim() === "true";
     const apiKey = process.env.TEMPORAL_API_KEY?.trim() || undefined;
+    const otelEnabled = process.env.OTEL_ENABLED?.trim() === "true";
 
     const pending = (async (): Promise<Client> => {
       const connection = await Connection.connect({
@@ -137,6 +151,13 @@ export class TemporalClientService implements OnModuleDestroy {
       return new Client({
         connection,
         namespace,
+        ...(otelEnabled
+          ? {
+              interceptors: {
+                workflow: [new OpenTelemetryWorkflowClientInterceptor()],
+              },
+            }
+          : {}),
       });
     })();
 
@@ -213,8 +234,12 @@ export class TemporalClientService implements OnModuleDestroy {
 
   async startReRenderCredentialWorkflow(
     input: ReRenderCredentialWorkflowInput,
+    options?: { workflowIdSuffix?: string },
   ): Promise<{ workflowId: string }> {
-    const workflowId = `re-render-credential:${input.credentialId}:r${input.revision}`;
+    const suffix = options?.workflowIdSuffix?.trim();
+    const workflowId = suffix
+      ? `re-render-credential:${input.credentialId}:r${input.revision}:${suffix}`
+      : `re-render-credential:${input.credentialId}:r${input.revision}`;
     await this.startWorkflow<[ReRenderCredentialWorkflowInput]>({
       workflowType: RE_RENDER_CREDENTIAL_WORKFLOW_V1,
       taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
@@ -263,6 +288,94 @@ export class TemporalClientService implements OnModuleDestroy {
       workflowExecutionTimeout: "4h",
     });
     return { workflowId };
+  }
+
+  async startIssueBatchWorkflowV4(
+    input: IssueBatchWorkflowV4Input,
+  ): Promise<{ workflowId: string }> {
+    const workflowId = `issue-batch-v4:${input.batchId}`;
+    await this.startWorkflow<[IssueBatchWorkflowV4Input]>({
+      workflowType: ISSUE_BATCH_WORKFLOW_V4,
+      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
+      workflowId,
+      args: [input],
+      workflowExecutionTimeout: "4h",
+    });
+    return { workflowId };
+  }
+
+  async signalCancelBatchWorkflow(workflowId: string): Promise<void> {
+    const client = await this.getClient();
+    const handle = client.workflow.getHandle(workflowId);
+    await handle.signal(CANCEL_BATCH_SIGNAL);
+  }
+
+  async cancelWorkflow(workflowId: string): Promise<void> {
+    const client = await this.getClient();
+    const handle = client.workflow.getHandle(workflowId);
+    await handle.cancel();
+  }
+
+  async executeMaintenanceCleanup(
+    input: MaintenanceCleanupWorkflowInput = {},
+  ): Promise<MaintenanceCleanupResultDto> {
+    const workflowId = `maintenance-cleanup:${randomUUID()}`;
+    return this.executeWorkflow<MaintenanceCleanupResultDto, [MaintenanceCleanupWorkflowInput]>({
+      workflowType: MAINTENANCE_CLEANUP_WORKFLOW_V1,
+      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
+      workflowId,
+      args: [input],
+      workflowExecutionTimeout: "30m",
+    });
+  }
+
+  async ensureMaintenanceCleanupSchedule(
+    cronExpression = process.env.MAINTENANCE_CLEANUP_CRON?.trim() || "0 3 * * *",
+  ): Promise<{ scheduleId: string; status: "created" | "updated" }> {
+    const client = await this.getClient();
+    const scheduleSpec = {
+      cronExpressions: [cronExpression],
+    };
+
+    try {
+      await client.schedule.create({
+        scheduleId: MAINTENANCE_CLEANUP_SCHEDULE_ID,
+        spec: scheduleSpec,
+        action: {
+          type: "startWorkflow",
+          workflowType: MAINTENANCE_CLEANUP_WORKFLOW_V1,
+          taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
+          args: [{ dryRun: false, batchSize: 500 }],
+          workflowExecutionTimeout: "30m",
+        },
+        policies: {
+          overlap: ScheduleOverlapPolicy.SKIP,
+        },
+      });
+      return { scheduleId: MAINTENANCE_CLEANUP_SCHEDULE_ID, status: "created" };
+    } catch (err) {
+      const name = err instanceof Error ? err.name : "";
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        name === "ScheduleAlreadyRunning" ||
+        msg.toLowerCase().includes("already exists") ||
+        msg.toLowerCase().includes("already running")
+      ) {
+        const handle = client.schedule.getHandle(MAINTENANCE_CLEANUP_SCHEDULE_ID);
+        await handle.update((prev) => ({
+          ...prev,
+          spec: {
+            cronExpressions: [cronExpression],
+          },
+          policies: {
+            ...prev.policies,
+            overlap: ScheduleOverlapPolicy.SKIP,
+          },
+        }));
+        return { scheduleId: MAINTENANCE_CLEANUP_SCHEDULE_ID, status: "updated" };
+      }
+      throw err;
+    }
   }
 
   async startDeliverWebhookWorkflow(

@@ -60,4 +60,40 @@ describe("VariableContextComponent", () => {
     expect(capturedFromHook).toBe("https://certs.acme.edu/api");
     expect(capturedInMountEffect).toBe("https://certs.acme.edu/api");
   });
+
+  it("preserves storageProvider='gcs' across useVariables() and loadVars() (F020 AC-6)", async () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    let capturedStorage = "";
+
+    function StorageProbe() {
+      const vars = useVariables();
+      capturedStorage = vars.storageProvider;
+      return null;
+    }
+
+    await act(async () => {
+      root!.render(
+        <VariableContextComponent
+          mainUrl="https://app.credify.example"
+          frontendUrl="https://app.credify.example"
+          apiBaseUrl="https://api.credify.example/api"
+          billingEnabled={true}
+          selfHosted={false}
+          genericOauthEnabled={false}
+          oauthDisplayName="SSO"
+          storageProvider="gcs"
+          disableRegistration={false}
+          version="0.1.0"
+        >
+          <StorageProbe />
+        </VariableContextComponent>,
+      );
+    });
+
+    expect(capturedStorage).toBe("gcs");
+    expect(loadVars().storageProvider).toBe("gcs");
+  });
 });

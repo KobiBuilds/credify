@@ -164,6 +164,17 @@ export default tseslint.config(
     },
   },
   {
+    files: ["tests/load/**/*.k6.js"],
+    languageOptions: {
+      globals: {
+        __ENV: "readonly",
+        __VU: "readonly",
+        __ITER: "readonly",
+        console: "readonly",
+      },
+    },
+  },
+  {
     rules: {
       "@typescript-eslint/no-unused-vars": [
         "error",

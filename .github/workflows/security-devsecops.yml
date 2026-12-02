@@ -1,0 +1,309 @@
+name: Security & DevSecOps Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-devsecops-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect Changed Scope
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.detect.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Classify changed files
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF_NAME: ${{ github.base_ref }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "schedule" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE_REF="origin/${BASE_REF_NAME}"
+            CHANGED="$(git diff --name-only "$BASE_REF...HEAD" || true)"
+          elif [ -n "$EVENT_BEFORE" ] && [ "$EVENT_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            CHANGED="$(git diff --name-only "${EVENT_BEFORE}..${EVENT_SHA}" 2>/dev/null || true)"
+          else
+            CHANGED="$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)"
+          fi
+
+          if [ -z "$CHANGED" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          DOCS_ONLY="true"
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              specs/*|*.md) ;;
+              *)
+                DOCS_ONLY="false"
+                break
+                ;;
+            esac
+          done <<< "$CHANGED"
+
+          echo "docs_only=$DOCS_ONLY" >> "$GITHUB_OUTPUT"
+          echo "Detected docs_only=$DOCS_ONLY"
+
+  trivy-fs-and-config:
+    name: Trivy SCA (pnpm-lock) & IaC Config Scan
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Trivy filesystem SCA scan (CRITICAL fixable)
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: sarif
+          output: trivy-fs.sarif
+          severity: CRITICAL
+          limit-severities-for-sarif: true
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Trivy Dockerfile & Compose IaC config scan (CRITICAL)
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          scan-type: config
+          scan-ref: .
+          format: sarif
+          output: trivy-config.sarif
+          severity: CRITICAL
+          limit-severities-for-sarif: true
+          exit-code: "1"
+
+      - name: Upload Trivy FS SARIF to GitHub Code Scanning (public same-repo)
+        if: >-
+          always() &&
+          hashFiles('trivy-fs.sarif') != '' &&
+          github.event.repository.private == false &&
+          (github.event_name != 'pull_request' ||
+            github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
+
+      - name: Upload Trivy Config SARIF to GitHub Code Scanning (public same-repo)
+        if: >-
+          always() &&
+          hashFiles('trivy-config.sarif') != '' &&
+          github.event.repository.private == false &&
+          (github.event_name != 'pull_request' ||
+            github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config
+
+      - name: Upload Trivy SARIF artifacts (fallback for private repos / forks)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-fs-config-sarif
+          path: |
+            trivy-fs.sarif
+            trivy-config.sarif
+          if-no-files-found: ignore
+          retention-days: 14
+
+  trivy-images:
+    name: Trivy Container Image Scan (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: credify-backend
+            dockerfile: apps/backend/Dockerfile
+          - name: credify-orchestrator
+            dockerfile: apps/orchestrator/Dockerfile
+          - name: credify-frontend
+            dockerfile: apps/frontend/Dockerfile
+          - name: credify-commands
+            dockerfile: apps/commands/Dockerfile
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Build local ${{ matrix.name }} image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          load: true
+          push: false
+          tags: credify-scan/${{ matrix.name }}:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Scan ${{ matrix.name }} image with Trivy (CRITICAL fixable)
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          image-ref: credify-scan/${{ matrix.name }}:ci
+          format: table
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  semgrep:
+    name: Semgrep SAST (OWASP + TypeScript + Credify Rules)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep:1.119.0
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run Semgrep SAST
+        run: |
+          semgrep scan \
+            --config p/typescript \
+            --config p/nodejs \
+            --config p/owasp-top-ten \
+            --config .semgrep/credify-rules.yml \
+            --severity ERROR \
+            --error \
+            --metrics=off \
+            --exclude "libraries/server/src/database/generated" \
+            --exclude "apps/frontend/.next" \
+            --exclude "dist" \
+            --exclude "node_modules"
+
+  sonarcloud:
+    name: SonarCloud Quality Gate & LCOV Coverage
+    needs: changes
+    if: >-
+      needs.changes.outputs.docs_only != 'true' &&
+      (github.event_name != 'pull_request' ||
+        (github.actor != 'dependabot[bot]' &&
+          github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check SONAR_TOKEN availability
+        id: check
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -z "${SONAR_TOKEN:-}" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "SONAR_TOKEN secret is not configured; skipping SonarCloud scan cleanly."
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout full history for SonarCloud blame
+        if: steps.check.outputs.enabled == 'true'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        if: steps.check.outputs.enabled == 'true'
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js 24
+        if: steps.check.outputs.enabled == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Install dependencies & generate Prisma client
+        if: steps.check.outputs.enabled == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run db:generate
+
+      - name: Run Vitest unit suites with V8 LCOV coverage
+        if: steps.check.outputs.enabled == 'true'
+        run: pnpm -r exec vitest run --passWithNoTests --coverage --coverage.provider=v8 --coverage.reporter=lcov
+
+      - name: Run SonarCloud Scan
+        if: steps.check.outputs.enabled == 'true'
+        uses: SonarSource/sonarqube-scan-action@v5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  owasp-zap-dast:
+    name: OWASP ZAP OpenAPI DAST (dev only)
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      vars.DEV_API_BASE_URL != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Verify DEV_API_BASE_URL is non-production and derive origin
+        id: validate
+        env:
+          DEV_API_BASE_URL: ${{ vars.DEV_API_BASE_URL }}
+          LIVE_PROD_HOST_DENYLIST: ${{ vars.LIVE_PROD_HOST_DENYLIST }}
+        run: |
+          set -euo pipefail
+          HOST="$(node -e 'console.log(new URL(process.env.DEV_API_BASE_URL).hostname.toLowerCase())')"
+          ORIGIN="$(node -e 'console.log(new URL(process.env.DEV_API_BASE_URL).origin)')"
+          if [[ "$HOST" == "api."* ]] && [[ "$HOST" != *dev* ]] && [[ "$HOST" != *stage* ]]; then
+            echo "ERROR: Refusing to run OWASP ZAP against production-looking host: ${HOST}" >&2
+            exit 1
+          fi
+          IFS=',' read -ra DENY <<< "${LIVE_PROD_HOST_DENYLIST:-}"
+          for entry in "${DENY[@]}"; do
+            trimmed="$(echo "$entry" | xargs | tr '[:upper:]' '[:lower:]')"
+            if [ -n "$trimmed" ] && [ "$HOST" = "$trimmed" ]; then
+              echo "ERROR: Refusing to run OWASP ZAP against denylisted host: ${HOST}" >&2
+              exit 1
+            fi
+          done
+          echo "api_origin=${ORIGIN}" >> "$GITHUB_OUTPUT"
+
+      - name: Run OWASP ZAP OpenAPI baseline scan against dev
+        uses: zaproxy/action-api-scan@v0.9.0
+        with:
+          target: specs/openapi/v1.openapi.json
+          format: openapi
+          cmd_options: "-O ${{ steps.validate.outputs.api_origin }}"
+          fail_action: false
+          allow_issue_writing: false
+
+      - name: Upload OWASP ZAP DAST report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: owasp-zap-dev-report-${{ github.run_id }}
+          path: |
+            report_html.html
+            report_md.md
+            report_json.json
+          if-no-files-found: ignore
+          retention-days: 14

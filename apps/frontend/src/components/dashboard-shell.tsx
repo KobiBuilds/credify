@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useSWRConfig } from "swr";
 import {
+  Activity,
   Award,
   BarChart3,
   CreditCard,
@@ -18,6 +19,7 @@ import {
   Menu,
   Plus,
   Settings,
+  ShieldCheck,
   Users,
   Webhook,
 } from "lucide-react";
@@ -52,11 +54,13 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: "/credentials", label: "Credentials", icon: Award },
   { href: "/analytics", label: "Analytics", icon: BarChart3 },
   { href: "/batch", label: "Batch Studio", icon: FileSpreadsheet },
+  { href: "/jobs", label: "Jobs", icon: Activity },
   { href: "/domains", label: "Domains", icon: Globe },
   { href: "/integrations/lms", label: "LMS (LTI 1.3)", icon: GraduationCap },
   { href: "/webhooks", label: "Webhooks", icon: Webhook },
   { href: "/api-keys", label: "API Keys", icon: KeyRound },
   { href: "/team", label: "Team", icon: Users },
+  { href: "/audit-logs", label: "Audit Logs", icon: ShieldCheck, adminOnly: true },
   { href: "/billing", label: "Billing", icon: CreditCard, adminOnly: true },
   { href: "/settings", label: "Settings", icon: Settings },
 ];

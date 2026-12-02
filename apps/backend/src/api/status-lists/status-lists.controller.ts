@@ -1,7 +1,11 @@
-import { Controller, Get, Header, Param } from "@nestjs/common";
+import { Controller, Get, Header, Param, UseGuards } from "@nestjs/common";
 import { StatusListService } from "@credify/server";
+import { AuthRateLimit } from "../../common/decorators/auth.decorators.js";
+import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
 
 @Controller("orgs/:slug/status-lists")
+@UseGuards(AuthRateLimitGuard)
+@AuthRateLimit({ bucket: "public:status-list", limit: 300, windowSeconds: 60 })
 export class StatusListsController {
   constructor(private readonly statusListService: StatusListService) {}
 

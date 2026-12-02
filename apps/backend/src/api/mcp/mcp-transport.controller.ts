@@ -6,6 +6,7 @@ import {
   Get,
   Headers,
   NotFoundException,
+  Optional,
   Post,
   Req,
   Res,
@@ -15,6 +16,7 @@ import type { Response } from "express";
 import {
   McpServerService,
   McpSessionService,
+  RuntimeFlagsService,
   type AuthenticatedMcpPrincipal,
   type McpSessionMetadata,
 } from "@credify/server";
@@ -32,6 +34,7 @@ export class McpTransportController {
   constructor(
     private readonly mcpServerService: McpServerService,
     private readonly mcpSessionService: McpSessionService,
+    @Optional() private readonly runtimeFlagsService?: RuntimeFlagsService,
   ) {}
 
   private assertSessionOwnership(
@@ -69,6 +72,7 @@ export class McpTransportController {
     @Res() res: Response,
     @Headers("mcp-session-id") sessionIdHeader?: string,
   ): Promise<void> {
+    await this.runtimeFlagsService?.assertFeatureEnabled("mcp_transport_enabled");
     const principal = req.mcpPrincipal!;
     const explicitSessionId = sessionIdHeader?.trim();
     if (explicitSessionId) {
@@ -103,6 +107,7 @@ export class McpTransportController {
     @Res() res: Response,
     @Headers("mcp-session-id") sessionIdHeader?: string,
   ): Promise<void> {
+    await this.runtimeFlagsService?.assertFeatureEnabled("mcp_transport_enabled");
     const principal = req.mcpPrincipal!;
     const sessionId = sessionIdHeader?.trim();
     if (!sessionId) {
@@ -146,6 +151,7 @@ export class McpTransportController {
     @Res() res: Response,
     @Headers("mcp-session-id") sessionIdHeader?: string,
   ): Promise<void> {
+    await this.runtimeFlagsService?.assertFeatureEnabled("mcp_transport_enabled");
     const principal = req.mcpPrincipal!;
     const sessionId = sessionIdHeader?.trim();
     if (!sessionId) {
@@ -161,6 +167,7 @@ export class McpTransportController {
   @Get("sse")
   @AuthRateLimit({ bucket: "mcp:sse", limit: 180, windowSeconds: 60 })
   async handleLegacySse(@Req() req: AuthenticatedRequest, @Res() res: Response): Promise<void> {
+    await this.runtimeFlagsService?.assertFeatureEnabled("mcp_transport_enabled");
     const principal = req.mcpPrincipal!;
     const session = await this.mcpSessionService.createSession({
       organizationId: principal.orgContext.organization.id,
@@ -208,6 +215,7 @@ export class McpTransportController {
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
   ): Promise<void> {
+    await this.runtimeFlagsService?.assertFeatureEnabled("mcp_transport_enabled");
     const principal = req.mcpPrincipal!;
     const rawSessionId = req.query?.["sessionId"];
     const sessionId = typeof rawSessionId === "string" ? rawSessionId.trim() : "";

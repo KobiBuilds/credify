@@ -6,6 +6,7 @@ import {
   NotFoundException,
   Optional,
 } from "@nestjs/common";
+import { AUDIT_ACTIONS } from "@credify/helpers";
 import type { Prisma } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
 import {
@@ -20,6 +21,7 @@ import {
   BillingWebhookEventRepository,
   sanitizeWebhookErrorMessage,
 } from "../../database/repositories/billing-webhook-event.repository.js";
+import { MetricsService } from "../../observability/metrics.service.js";
 import {
   type BillingProvider,
   type PaidPlanTierKey,
@@ -32,6 +34,7 @@ import { BillingProviderManager } from "../../providers/billing/billing-provider
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
 import type { CreateBillingCheckoutDto } from "../../dtos/billing/create-billing-checkout.dto.js";
 import type { CreateBillingPortalDto } from "../../dtos/billing/create-billing-portal.dto.js";
+import { AuditLogService } from "../governance/audit-log.service.js";
 import { PlanLimitExceededException } from "./plan-limit-exceeded.exception.js";
 
 const ANNUAL_WINDOW_MS = 365 * 24 * 60 * 60 * 1000;
@@ -130,6 +133,8 @@ export class BillingService {
     private readonly orgInviteRepository: OrgInviteRepository,
     private readonly webhookEventRepository: BillingWebhookEventRepository,
     @Optional() private readonly temporalClient?: TemporalClientService,
+    @Optional() private readonly metricsService?: MetricsService,
+    @Optional() private readonly auditLogService?: AuditLogService,
   ) {}
 
   isBillingEnabled(): boolean {
@@ -519,6 +524,7 @@ export class BillingService {
           select: { id: true },
         });
         reportedCount += 1;
+        this.metricsService?.recordBillingMeterDelivery("reported");
       } catch (err) {
         const sanitized = sanitizeWebhookErrorMessage(err).slice(0, 500);
         await this.prisma.billingMeterDelivery.update({
@@ -531,6 +537,7 @@ export class BillingService {
           select: { id: true },
         });
         failedCount += 1;
+        this.metricsService?.recordBillingMeterDelivery("failed");
       }
     }
 
@@ -1030,6 +1037,27 @@ export class BillingService {
       select: { id: true },
     });
 
+    if (planTier && planTier !== org.planTier) {
+      await this.auditLogService?.record(
+        {
+          organizationId: org.id,
+          workspaceId: null,
+          actorType: "WEBHOOK",
+          actorId: "stripe",
+          actorLabel: "webhook:stripe",
+          action: AUDIT_ACTIONS.BILLING_PLAN_CHANGED,
+          resourceType: "organization",
+          resourceId: org.id,
+          metadata: {
+            previousPlanTier: org.planTier,
+            newPlanTier: planTier,
+            source: "checkout.session.completed",
+          },
+        },
+        tx,
+      );
+    }
+
     return org.id;
   }
 
@@ -1062,6 +1090,26 @@ export class BillingService {
         },
         select: { id: true },
       });
+      if (org.planTier !== "FREE") {
+        await this.auditLogService?.record(
+          {
+            organizationId: org.id,
+            workspaceId: null,
+            actorType: "WEBHOOK",
+            actorId: "stripe",
+            actorLabel: "webhook:stripe",
+            action: AUDIT_ACTIONS.BILLING_PLAN_CHANGED,
+            resourceType: "organization",
+            resourceId: org.id,
+            metadata: {
+              previousPlanTier: org.planTier,
+              newPlanTier: "FREE",
+              source: `subscription.${subStatus}`,
+            },
+          },
+          tx,
+        );
+      }
       return org.id;
     }
 
@@ -1085,6 +1133,27 @@ export class BillingService {
       },
       select: { id: true },
     });
+
+    if (resolvedTier !== org.planTier) {
+      await this.auditLogService?.record(
+        {
+          organizationId: org.id,
+          workspaceId: null,
+          actorType: "WEBHOOK",
+          actorId: "stripe",
+          actorLabel: "webhook:stripe",
+          action: AUDIT_ACTIONS.BILLING_PLAN_CHANGED,
+          resourceType: "organization",
+          resourceId: org.id,
+          metadata: {
+            previousPlanTier: org.planTier,
+            newPlanTier: resolvedTier,
+            source: "subscription.updated",
+          },
+        },
+        tx,
+      );
+    }
 
     return org.id;
   }
@@ -1115,6 +1184,27 @@ export class BillingService {
       },
       select: { id: true },
     });
+
+    if (org.planTier !== "FREE") {
+      await this.auditLogService?.record(
+        {
+          organizationId: org.id,
+          workspaceId: null,
+          actorType: "WEBHOOK",
+          actorId: "stripe",
+          actorLabel: "webhook:stripe",
+          action: AUDIT_ACTIONS.BILLING_PLAN_CHANGED,
+          resourceType: "organization",
+          resourceId: org.id,
+          metadata: {
+            previousPlanTier: org.planTier,
+            newPlanTier: "FREE",
+            source: "customer.subscription.deleted",
+          },
+        },
+        tx,
+      );
+    }
 
     return org.id;
   }

@@ -1,7 +1,11 @@
-import { Controller, Get, Header, Headers, Param } from "@nestjs/common";
+import { Controller, Get, Header, Headers, Param, UseGuards } from "@nestjs/common";
 import { DidService, type DidDocument } from "@credify/server";
+import { AuthRateLimit } from "../../common/decorators/auth.decorators.js";
+import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
 
 @Controller()
+@UseGuards(AuthRateLimitGuard)
+@AuthRateLimit({ bucket: "public:did", limit: 300, windowSeconds: 60 })
 export class DidController {
   constructor(private readonly didService: DidService) {}
 

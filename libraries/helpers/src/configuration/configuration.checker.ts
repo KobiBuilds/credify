@@ -1,5 +1,6 @@
 import { SLUG_REGEX } from "../contracts/credentials.contracts.js";
 import { DOMAIN_HOSTNAME_REGEX } from "../contracts/domains.contracts.js";
+import { RUNTIME_FLAG_KEYS } from "../contracts/runtime.contracts.js";
 
 export type ConfigSeverity = "error" | "warning";
 
@@ -16,8 +17,8 @@ const KNOWN_PLACEHOLDER_SECRETS = new Set([
   "localdevsecretkeychangeinprod123!",
 ]);
 
-const VALID_STORAGE_PROVIDERS = new Set(["local", "s3"]);
-const VALID_ENCRYPTION_PROVIDERS = new Set(["local", "aws-kms"]);
+const VALID_STORAGE_PROVIDERS = new Set(["local", "s3", "gcs"]);
+const VALID_ENCRYPTION_PROVIDERS = new Set(["local", "aws-kms", "gcp-kms"]);
 const VALID_EMAIL_PROVIDERS = new Set(["console", "nodemailer", "resend", "ses"]);
 const VALID_DOMAIN_PROVIDERS = new Set(["caddy", "cloudflare"]);
 const VALID_GENERIC_OIDC_DEFAULT_ROLES = new Set(["MEMBER", "VIEWER"]);
@@ -25,7 +26,13 @@ const VALID_BOOLEAN_STRINGS = new Set(["true", "false"]);
 const HEX_64_REGEX = /^[0-9a-fA-F]{64}$/;
 const ALL_ZEROS_64_REGEX = /^0{64}$/;
 const ENCRYPTION_KEY_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
+const GCP_KMS_KEY_NAME_REGEX =
+  /^projects\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/locations\/[a-z0-9-]+\/keyRings\/[a-zA-Z0-9_-]{1,63}\/cryptoKeys\/[a-zA-Z0-9_-]{1,63}$/;
+const GCS_BUCKET_NAME_REGEX = /^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/;
 const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const VALID_LOG_LEVELS = new Set(["debug", "info", "warn", "error"]);
+const VALID_LOG_FORMATS = new Set(["json", "pretty"]);
+const GCP_PROJECT_ID_REGEX = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const TEMPORAL_NAMESPACE_REGEX = /^[a-zA-Z0-9._-]{1,128}$/;
 
 export class ConfigurationChecker {
@@ -60,6 +67,8 @@ export class ConfigurationChecker {
     this.checkBilling();
     this.checkDigitalWallets();
     this.checkTrustProxy();
+    this.checkRuntimeHardening();
+    this.checkObservability();
 
     return this.getIssues();
   }
@@ -262,6 +271,36 @@ export class ConfigurationChecker {
 
   private checkStorageProvider(): void {
     const storage = this.get("STORAGE_PROVIDER") ?? "local";
+    if (storage === "gcs") {
+      const bucket = this.get("GCS_BUCKET");
+      if (!bucket) {
+        this.addIssue("GCS_BUCKET", "error", "GCS_BUCKET is required when STORAGE_PROVIDER=gcs.");
+      } else if (
+        !GCS_BUCKET_NAME_REGEX.test(bucket) ||
+        bucket.includes("..") ||
+        bucket.startsWith("goog")
+      ) {
+        this.addIssue(
+          "GCS_BUCKET",
+          "error",
+          'GCS_BUCKET must be 3-63 lowercase letters, digits, dots, hyphens, or underscores without ".." or a "goog" prefix.',
+        );
+      }
+
+      this.checkUrl("GCS_PUBLIC_URL", false);
+      this.checkUrl("GCS_API_ENDPOINT", false);
+
+      const signingSa = this.get("GCS_SIGNING_SERVICE_ACCOUNT_EMAIL");
+      if (signingSa && !SIMPLE_EMAIL_REGEX.test(signingSa)) {
+        this.addIssue(
+          "GCS_SIGNING_SERVICE_ACCOUNT_EMAIL",
+          "error",
+          "GCS_SIGNING_SERVICE_ACCOUNT_EMAIL must be a valid email address.",
+        );
+      }
+      return;
+    }
+
     if (storage !== "s3") {
       return;
     }
@@ -414,6 +453,30 @@ export class ConfigurationChecker {
           "AWS_REGION",
           "error",
           "AWS_REGION is required when ENCRYPTION_PROVIDER=aws-kms.",
+        );
+      }
+    } else if (encryption === "gcp-kms") {
+      const kmsKeyName = this.get("GCP_KMS_KEY_NAME");
+      if (!kmsKeyName) {
+        this.addIssue(
+          "GCP_KMS_KEY_NAME",
+          "error",
+          "GCP_KMS_KEY_NAME is required when ENCRYPTION_PROVIDER=gcp-kms.",
+        );
+      } else if (!GCP_KMS_KEY_NAME_REGEX.test(kmsKeyName)) {
+        this.addIssue(
+          "GCP_KMS_KEY_NAME",
+          "error",
+          "GCP_KMS_KEY_NAME must match projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>.",
+        );
+      }
+
+      const keyAlias = this.get("GCP_KMS_KEY_ALIAS");
+      if (keyAlias && !ENCRYPTION_KEY_ID_REGEX.test(keyAlias)) {
+        this.addIssue(
+          "GCP_KMS_KEY_ALIAS",
+          "error",
+          "GCP_KMS_KEY_ALIAS must match /^[a-zA-Z0-9_-]{1,64}$/.",
         );
       }
     }
@@ -1076,6 +1139,218 @@ export class ConfigurationChecker {
       } else {
         this.validatePemPrivateKey("GOOGLE_WALLET_PRIVATE_KEY_PEM", googlePrivateKey);
       }
+    }
+  }
+
+  private checkRuntimeHardening(): void {
+    this.checkPositiveIntRange("SHUTDOWN_GRACE_MS", 0, 120_000);
+
+    const multiplierRaw = this.get("RATE_LIMIT_MULTIPLIER");
+    if (multiplierRaw) {
+      const parsed = Number(multiplierRaw);
+      if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 100) {
+        this.addIssue(
+          "RATE_LIMIT_MULTIPLIER",
+          "error",
+          "RATE_LIMIT_MULTIPLIER must be a finite number greater than 0 and at most 100.",
+        );
+      }
+    }
+
+    this.checkEnum("CREDIFY_MAINTENANCE_MODE", VALID_BOOLEAN_STRINGS, false);
+    for (const flagKey of RUNTIME_FLAG_KEYS) {
+      this.checkEnum(`CREDIFY_FLAG_${flagKey.toUpperCase()}`, VALID_BOOLEAN_STRINGS, false);
+    }
+  }
+
+  private checkObservability(): void {
+    this.checkEnum("LOG_LEVEL", VALID_LOG_LEVELS, false);
+    this.checkEnum("LOG_FORMAT", VALID_LOG_FORMATS, false);
+
+    const gcpProjectId = this.get("GCP_PROJECT_ID");
+    if (gcpProjectId && !GCP_PROJECT_ID_REGEX.test(gcpProjectId)) {
+      this.addIssue(
+        "GCP_PROJECT_ID",
+        "error",
+        "GCP_PROJECT_ID must be a valid Google Cloud project ID matching /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.",
+      );
+    }
+
+    this.checkEnum("OTEL_ENABLED", VALID_BOOLEAN_STRINGS, false);
+    const otelEnabled = this.get("OTEL_ENABLED") === "true";
+    const otlpEndpoint = this.get("OTEL_EXPORTER_OTLP_ENDPOINT");
+    if (otelEnabled && !otlpEndpoint) {
+      this.addIssue(
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        "error",
+        "OTEL_EXPORTER_OTLP_ENDPOINT is required when OTEL_ENABLED=true.",
+      );
+    } else if (otlpEndpoint) {
+      if (otlpEndpoint.endsWith("/")) {
+        this.addIssue(
+          "OTEL_EXPORTER_OTLP_ENDPOINT",
+          "error",
+          "OTEL_EXPORTER_OTLP_ENDPOINT must not end with a trailing slash.",
+        );
+      } else {
+        try {
+          const parsed = new URL(otlpEndpoint);
+          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            this.addIssue(
+              "OTEL_EXPORTER_OTLP_ENDPOINT",
+              "error",
+              "OTEL_EXPORTER_OTLP_ENDPOINT must use http:// or https://.",
+            );
+          }
+        } catch {
+          this.addIssue(
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "error",
+            "OTEL_EXPORTER_OTLP_ENDPOINT is not a valid URL.",
+          );
+        }
+      }
+    }
+
+    const otlpHeaders = this.get("OTEL_EXPORTER_OTLP_HEADERS");
+    if (otlpHeaders) {
+      const entries = otlpHeaders.split(",");
+      for (const entry of entries) {
+        const eqIdx = entry.indexOf("=");
+        const key = eqIdx > 0 ? entry.slice(0, eqIdx).trim() : "";
+        if (eqIdx <= 0 || key.length === 0) {
+          this.addIssue(
+            "OTEL_EXPORTER_OTLP_HEADERS",
+            "error",
+            "OTEL_EXPORTER_OTLP_HEADERS must be comma-separated key=value pairs with non-empty keys.",
+          );
+          break;
+        }
+      }
+    }
+
+    const otelRatio = this.get("OTEL_TRACES_SAMPLER_RATIO");
+    if (otelRatio) {
+      const parsed = Number(otelRatio);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+        this.addIssue(
+          "OTEL_TRACES_SAMPLER_RATIO",
+          "error",
+          "OTEL_TRACES_SAMPLER_RATIO must be a finite number between 0 and 1.",
+        );
+      }
+    }
+
+    const otelServiceName = this.get("OTEL_SERVICE_NAME");
+    if (otelServiceName && otelServiceName.length > 100) {
+      this.addIssue(
+        "OTEL_SERVICE_NAME",
+        "error",
+        "OTEL_SERVICE_NAME must be at most 100 characters.",
+      );
+    }
+
+    this.checkEnum("METRICS_ENABLED", VALID_BOOLEAN_STRINGS, false);
+    const metricsEnabled = this.get("METRICS_ENABLED") === "true";
+    const metricsPortRaw = this.get("METRICS_PORT");
+    let parsedMetricsPort: number | null = null;
+    if (metricsPortRaw) {
+      const parsed = Number(metricsPortRaw);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+        this.addIssue(
+          "METRICS_PORT",
+          "error",
+          "METRICS_PORT must be a valid integer between 1 and 65535.",
+        );
+      } else {
+        parsedMetricsPort = parsed;
+      }
+    }
+
+    if (metricsEnabled) {
+      const isOrchestrator = otelServiceName === "credify-orchestrator";
+      const portRaw = this.get("PORT");
+      const appPort = portRaw ? Number(portRaw) : isOrchestrator ? 4100 : 4000;
+      const effectiveMetricsPort = parsedMetricsPort ?? (isOrchestrator ? 9091 : 9090);
+      if (Number.isInteger(appPort) && effectiveMetricsPort === appPort) {
+        this.addIssue(
+          "METRICS_PORT",
+          "error",
+          `METRICS_PORT (${effectiveMetricsPort}) must not collide with the HTTP server PORT (${appPort}).`,
+        );
+      }
+    }
+
+    const metricsHost = this.get("METRICS_HOST");
+    if (metricsHost && /\s/.test(metricsHost)) {
+      this.addIssue(
+        "METRICS_HOST",
+        "error",
+        "METRICS_HOST must be a valid bind host without whitespace.",
+      );
+    }
+
+    const sentryDsn = this.get("SENTRY_DSN");
+    if (sentryDsn) {
+      try {
+        const parsed = new URL(sentryDsn);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          this.addIssue("SENTRY_DSN", "error", "SENTRY_DSN must use http:// or https://.");
+        }
+      } catch {
+        this.addIssue("SENTRY_DSN", "error", "SENTRY_DSN is not a valid URL.");
+      }
+    }
+
+    const sentryEnv = this.get("SENTRY_ENVIRONMENT");
+    if (sentryEnv && sentryEnv.length > 64) {
+      this.addIssue(
+        "SENTRY_ENVIRONMENT",
+        "error",
+        "SENTRY_ENVIRONMENT must be at most 64 characters.",
+      );
+    }
+
+    const sentryRate = this.get("SENTRY_TRACES_SAMPLE_RATE");
+    if (sentryRate) {
+      const parsed = Number(sentryRate);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+        this.addIssue(
+          "SENTRY_TRACES_SAMPLE_RATE",
+          "error",
+          "SENTRY_TRACES_SAMPLE_RATE must be a finite number between 0 and 1.",
+        );
+      }
+    }
+
+    this.checkMaintenanceCleanup();
+  }
+
+  private checkMaintenanceCleanup(): void {
+    this.checkPositiveIntRange("RETENTION_WEBHOOK_DAYS", 7, 3650);
+    this.checkPositiveIntRange("RETENTION_JOBS_DAYS", 7, 3650);
+    this.checkEnum("MAINTENANCE_CLEANUP_ENABLED", VALID_BOOLEAN_STRINGS, false);
+
+    const cronExpr = this.get("MAINTENANCE_CLEANUP_CRON");
+    if (cronExpr) {
+      const fields = cronExpr.split(/\s+/).filter(Boolean);
+      const validCronField = /^[0-9*,/-]+$/;
+      if (fields.length !== 5 || !fields.every((field) => validCronField.test(field))) {
+        this.addIssue(
+          "MAINTENANCE_CLEANUP_CRON",
+          "error",
+          "MAINTENANCE_CLEANUP_CRON must be a valid 5-field UTC cron expression (e.g. '0 3 * * *').",
+        );
+      }
+    }
+
+    const auditIpSalt = this.get("AUDIT_IP_HASH_SALT");
+    if (auditIpSalt && auditIpSalt.length < 16) {
+      this.addIssue(
+        "AUDIT_IP_HASH_SALT",
+        "error",
+        "AUDIT_IP_HASH_SALT must be at least 16 characters when configured.",
+      );
     }
   }
 }

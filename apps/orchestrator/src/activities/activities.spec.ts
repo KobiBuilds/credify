@@ -6,6 +6,7 @@ import {
   BillingService,
   CredentialArtifactService,
   EmailProviderManager,
+  MaintenanceCleanupService,
   RoleRepository,
   StorageProviderManager,
   WebhooksService,
@@ -73,8 +74,13 @@ describe("Orchestrator DI Activity Classes", () => {
             loadBatchSlice: vi.fn(),
             signSingleBatchItem: vi.fn(),
             finalizeBatch: vi.fn(),
+            markBatchCancelled: vi.fn(),
             sendCredentialEmail: vi.fn(),
           },
+        },
+        {
+          provide: MaintenanceCleanupService,
+          useValue: { runCleanup: vi.fn() },
         },
         {
           provide: StorageProviderManager,

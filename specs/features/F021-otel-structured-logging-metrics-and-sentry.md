@@ -4,7 +4,7 @@ title: Observability Spine — OpenTelemetry Tracing & Temporal Interceptors, St
 milestone: M4
 wedge: Core / Cloud
 license_zone: AGPL-3.0
-status: approved
+status: verified
 depends_on: [F019]
 ---
 

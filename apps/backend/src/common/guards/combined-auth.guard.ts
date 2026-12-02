@@ -1,5 +1,5 @@
 import { CanActivate, ExecutionContext, Injectable } from "@nestjs/common";
-import { ApiKeysService, isCredifyApiKeyToken } from "@credify/server";
+import { ApiKeysService, RequestContextStore, isCredifyApiKeyToken } from "@credify/server";
 import type { AuthenticatedRequest } from "../types/request-context.js";
 import { JwtAuthGuard } from "./jwt-auth.guard.js";
 import { OrgContextGuard } from "./org-context.guard.js";
@@ -27,6 +27,13 @@ export class CombinedAuthGuard implements CanActivate {
         req.apiKeyMode = auth.mode;
         req.orgContext = auth.orgContext;
         req.workspaceContext = auth.workspaceContext;
+        RequestContextStore.patch({
+          actorType: "API_KEY",
+          actorId: auth.apiKey.id,
+          actorLabel: `api_key:${auth.apiKey.keyPrefix}`,
+          orgId: auth.orgContext.organization.id,
+          workspaceId: auth.workspaceContext.workspace.id,
+        });
         return true;
       }
     }
@@ -35,6 +42,10 @@ export class CombinedAuthGuard implements CanActivate {
     await this.orgContextGuard.canActivate(context);
     await this.workspaceContextGuard.canActivate(context);
     req.authKind = "jwt";
+    RequestContextStore.patch({
+      orgId: req.orgContext?.organization.id,
+      workspaceId: req.workspaceContext?.workspace.id,
+    });
     return true;
   }
 }

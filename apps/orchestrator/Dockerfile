@@ -1,4 +1,8 @@
-FROM node:24-bookworm-slim
+# syntax=docker/dockerfile:1.7
+FROM node:24-bookworm-slim AS builder
+
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
 
 RUN npm install -g pnpm@12.22.0
 WORKDIR /app
@@ -15,8 +19,33 @@ COPY libraries/server ./libraries/server
 COPY apps/orchestrator ./apps/orchestrator
 
 RUN pnpm run db:generate
-RUN pnpm --filter @credify/orchestrator... run build
+RUN pnpm --filter @credify/helpers run build \
+ && pnpm --filter @credify/server run build \
+ && pnpm --filter @credify/orchestrator run build
+RUN pnpm prune --prod --ignore-scripts
+
+FROM node:24-bookworm-slim AS runner
 
 ENV NODE_ENV=production
+WORKDIR /app
+
+COPY --from=builder --chown=node:node /app/package.json /app/pnpm-workspace.yaml ./
+COPY --from=builder --chown=node:node /app/node_modules ./node_modules
+COPY --from=builder --chown=node:node /app/libraries/helpers/package.json ./libraries/helpers/
+COPY --from=builder --chown=node:node /app/libraries/helpers/dist ./libraries/helpers/dist
+COPY --from=builder --chown=node:node /app/libraries/server/package.json ./libraries/server/
+COPY --from=builder --chown=node:node /app/libraries/server/node_modules ./libraries/server/node_modules
+COPY --from=builder --chown=node:node /app/libraries/server/dist ./libraries/server/dist
+COPY --from=builder --chown=node:node /app/apps/orchestrator/package.json ./apps/orchestrator/
+COPY --from=builder --chown=node:node /app/apps/orchestrator/node_modules ./apps/orchestrator/node_modules
+COPY --from=builder --chown=node:node /app/apps/orchestrator/dist ./apps/orchestrator/dist
+
+RUN mkdir -p /app/uploads && chown -R node:node /app/uploads
+
+USER node
 EXPOSE 4100
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||'4100')+'/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
 CMD ["node", "apps/orchestrator/dist/main.js"]

@@ -42,6 +42,7 @@ export const ISSUED_CREDENTIAL_ISSUER_SELECT = {
   temporalWorkflowId: true,
   firstViewedAt: true,
   claimedAt: true,
+  erasedAt: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -76,6 +77,7 @@ export const ISSUED_CREDENTIAL_PUBLIC_SELECT = {
   svgKey: true,
   ogImageKey: true,
   isTest: true,
+  erasedAt: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -219,6 +221,7 @@ export interface IssuedCredentialIssuerRecord {
   temporalWorkflowId: string | null;
   firstViewedAt: Date | null;
   claimedAt: Date | null;
+  erasedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -249,6 +252,7 @@ export interface IssuedCredentialPublicRecord {
   svgKey: string | null;
   ogImageKey: string | null;
   isTest: boolean;
+  erasedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }

@@ -8,6 +8,7 @@ import {
   Optional,
 } from "@nestjs/common";
 import {
+  AUDIT_ACTIONS,
   BRAND_HEX_COLOR_REGEX,
   type ApiKeyModeValue,
   type BatchStatusValue,
@@ -43,9 +44,12 @@ import {
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
 import { BillingService } from "../billing/billing.service.js";
 import { CredentialsService } from "../credentials/credentials.service.js";
+import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
 import { PortalUrlService } from "../portal/portal-url.service.js";
 import { generateCredentialClaimToken } from "../analytics/claim-token.util.js";
+import { AsyncJobsService } from "../jobs/async-jobs.service.js";
+import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 
 export interface StoredBatchItem {
   index: number;
@@ -87,6 +91,12 @@ export class B2bCredentialsService {
     private readonly temporalClient: TemporalClientService,
     @Optional()
     private readonly portalUrlService?: PortalUrlService,
+    @Optional()
+    private readonly runtimeFlagsService?: RuntimeFlagsService,
+    @Optional()
+    private readonly asyncJobsService?: AsyncJobsService,
+    @Optional()
+    private readonly auditLogService?: AuditLogService,
   ) {}
 
   resolveIsTestFlag(requestedIsTest: boolean | undefined, apiKeyMode?: ApiKeyModeValue): boolean {
@@ -365,6 +375,33 @@ export class B2bCredentialsService {
       return { credential: issued, deduplicated };
     }
 
+    let renderJobId: string | null = null;
+    if (this.asyncJobsService) {
+      try {
+        const job = await this.asyncJobsService.createJob({
+          organizationId,
+          workspaceId,
+          type: "CREDENTIAL_RENDER",
+          status: "QUEUED",
+          isTest,
+          resourceType: "credential",
+          resourceId: issued.id,
+          title: `Render & deliver — ${issued.achievementName}`,
+          progressCurrent: 0,
+          progressTotal: 1,
+          metadataJson: { revision: issued.revision, sendRecipientEmail },
+          initialStep: {
+            step: "signed",
+            status: "ok",
+            message: "Credential signed with Ed25519; queued for rendering and delivery.",
+          },
+        });
+        renderJobId = job.id;
+      } catch {
+        renderJobId = null;
+      }
+    }
+
     try {
       const { workflowId } = await this.temporalClient.startIssueCredentialWorkflow({
         organizationId,
@@ -376,6 +413,9 @@ export class B2bCredentialsService {
         sendRecipientEmail,
       });
       await this.issuedCredentialRepository.updateTemporalWorkflowId(issued.id, workflowId);
+      if (renderJobId && this.asyncJobsService) {
+        await this.asyncJobsService.setWorkflowId(renderJobId, workflowId).catch(() => undefined);
+      }
       return { credential: { ...issued, temporalWorkflowId: workflowId }, deduplicated: false };
     } catch (err) {
       this.logger.warn(
@@ -396,6 +436,7 @@ export class B2bCredentialsService {
     dto: BatchIssueCredentialsDto,
     apiKeyMode?: ApiKeyModeValue,
   ): Promise<EnqueueBatchResponseDto> {
+    await this.runtimeFlagsService?.assertFeatureEnabled("batch_ingestion_enabled");
     const isTest = this.resolveIsTestFlag(dto.isTest, apiKeyMode);
     if (!Array.isArray(dto.items) || dto.items.length < 1 || dto.items.length > 500) {
       throw new BadRequestException("Batch items must contain between 1 and 500 entries.");
@@ -524,9 +565,32 @@ export class B2bCredentialsService {
       contentType: "application/json",
     });
 
-    // 3. Dispatch immutable versioned Temporal issueBatchWorkflowV3 (F015 Law #7)
+    let batchJobId: string | null = null;
+    if (this.asyncJobsService) {
+      try {
+        const job = await this.asyncJobsService.createJob({
+          organizationId,
+          workspaceId,
+          type: "BATCH_ISSUANCE",
+          status: "QUEUED",
+          isTest,
+          resourceType: "batch",
+          resourceId: batchId,
+          title: `Batch Issuance (${normalizedItems.length} credentials)`,
+          progressCurrent: 0,
+          progressTotal: normalizedItems.length,
+          createdByUserId,
+          metadataJson: { templateId: tpl?.id ?? null },
+        });
+        batchJobId = job.id;
+      } catch {
+        batchJobId = null;
+      }
+    }
+
+    // 3. Dispatch immutable versioned Temporal issueBatchWorkflowV4 (F022 Law #7)
     try {
-      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV3({
+      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV4({
         organizationId,
         workspaceId,
         batchId,
@@ -535,11 +599,27 @@ export class B2bCredentialsService {
         itemsStorageKey,
       });
       await this.batchRepository.setWorkflowId(batchId, workflowId);
+      if (batchJobId && this.asyncJobsService) {
+        await this.asyncJobsService.setWorkflowId(batchJobId, workflowId).catch(() => undefined);
+      }
     } catch (err) {
       this.logger.warn(
-        `Batch ${batchId} persisted, but Temporal V3 dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Batch ${batchId} persisted, but Temporal V4 dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId,
+      action: AUDIT_ACTIONS.BATCH_DISPATCHED,
+      resourceType: "issuance_batch",
+      resourceId: batchId,
+      metadata: {
+        totalCount: normalizedItems.length,
+        isTest,
+        templateId: tpl?.id ?? null,
+      },
+    });
 
     return {
       batchId,
@@ -552,7 +632,7 @@ export class B2bCredentialsService {
   /**
    * High-scale V2 batch enqueue used by F010 RosterPreflightService (up to 5,000 items).
    * Fast-fail quota pre-check -> Storage upload -> atomic tx (preflight claim + quota reservation + batch create)
-   * with best-effort storage cleanup on rollback -> Temporal issueBatchWorkflowV2 dispatch.
+   * with best-effort storage cleanup on rollback -> Temporal issueBatchWorkflowV4 dispatch.
    */
   async enqueuePreparedBatchV2(input: {
     organizationId: string;
@@ -637,9 +717,37 @@ export class B2bCredentialsService {
       this.billingService.triggerMeterFlushBestEffort();
     }
 
-    // 4. Dispatch durable Temporal issueBatchWorkflowV2
+    let preparedJobId: string | null = null;
+    if (this.asyncJobsService) {
+      try {
+        const job = await this.asyncJobsService.createJob({
+          organizationId: input.organizationId,
+          workspaceId: input.workspaceId,
+          type: "BATCH_ISSUANCE",
+          status: "QUEUED",
+          isTest: input.isTest,
+          resourceType: "batch",
+          resourceId: batchId,
+          title: input.sourceFileName
+            ? `Roster Batch (${input.items.length}) — ${input.sourceFileName}`
+            : `Roster Batch (${input.items.length} credentials)`,
+          progressCurrent: 0,
+          progressTotal: input.items.length,
+          createdByUserId: input.createdByUserId,
+          metadataJson: {
+            templateId: input.templateId,
+            sourceFileName: input.sourceFileName,
+          },
+        });
+        preparedJobId = job.id;
+      } catch {
+        preparedJobId = null;
+      }
+    }
+
+    // 4. Dispatch durable Temporal issueBatchWorkflowV4 (cooperative cancellation + AsyncJob sync)
     try {
-      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV2({
+      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV4({
         organizationId: input.organizationId,
         workspaceId: input.workspaceId,
         batchId,
@@ -648,11 +756,28 @@ export class B2bCredentialsService {
         itemsStorageKey,
       });
       await this.batchRepository.setWorkflowId(batchId, workflowId);
+      if (preparedJobId && this.asyncJobsService) {
+        await this.asyncJobsService.setWorkflowId(preparedJobId, workflowId).catch(() => undefined);
+      }
     } catch (err) {
       this.logger.warn(
-        `Batch V2 ${batchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Batch V4 ${batchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId: input.organizationId,
+      workspaceId: input.workspaceId,
+      action: AUDIT_ACTIONS.BATCH_DISPATCHED,
+      resourceType: "issuance_batch",
+      resourceId: batchId,
+      metadata: {
+        totalCount: input.items.length,
+        isTest: input.isTest,
+        templateId: input.templateId,
+        sourceFileName: input.sourceFileName,
+      },
+    });
 
     return {
       batchId,
@@ -694,11 +819,32 @@ export class B2bCredentialsService {
     processedCount: number,
     failedCount: number,
   ): Promise<void> {
-    await this.batchRepository.updateProgress(batchId, {
+    const batch = await this.batchRepository.updateProgress(batchId, {
       status: "PROCESSING",
       processedCount,
       failedCount,
     });
+    if (this.asyncJobsService && batch?.organizationId) {
+      const job = await this.asyncJobsService
+        .findLatestByResource({
+          organizationId: batch.organizationId,
+          workspaceId: batch.workspaceId,
+          type: "BATCH_ISSUANCE",
+          resourceType: "batch",
+          resourceId: batchId,
+        })
+        .catch(() => null);
+      if (job) {
+        await this.asyncJobsService
+          .updateProgress(job.id, {
+            progressCurrent: processedCount,
+            progressTotal: batch.totalCount,
+            failedCount,
+            status: "RUNNING",
+          })
+          .catch(() => undefined);
+      }
+    }
   }
 
   async getBatch(
@@ -790,6 +936,22 @@ export class B2bCredentialsService {
 
   async markBatchProcessing(batchId: string): Promise<{ totalCount: number }> {
     const batch = await this.batchRepository.updateProgress(batchId, { status: "PROCESSING" });
+    if (this.asyncJobsService && batch?.organizationId) {
+      const job = await this.asyncJobsService
+        .findLatestByResource({
+          organizationId: batch.organizationId,
+          workspaceId: batch.workspaceId,
+          type: "BATCH_ISSUANCE",
+          resourceType: "batch",
+          resourceId: batchId,
+        })
+        .catch(() => null);
+      if (job) {
+        await this.asyncJobsService
+          .markRunning(job.id, `Processing ${batch.totalCount} batch items.`)
+          .catch(() => undefined);
+      }
+    }
     return { totalCount: batch.totalCount };
   }
 
@@ -904,6 +1066,77 @@ export class B2bCredentialsService {
     };
   }
 
+  private async mergeAndPersistBatchErrors(
+    organizationId: string,
+    batchId: string,
+    incomingErrors: IssuanceBatchErrorItem[],
+  ): Promise<{ key: string | null; mergedErrors: IssuanceBatchErrorItem[] }> {
+    const key = `private/batches/${organizationId}/${batchId}/errors.json`;
+    let existingErrors: IssuanceBatchErrorItem[] = [];
+
+    if (typeof this.storageService?.get === "function") {
+      try {
+        const prevObj = await this.storageService.get(key);
+        const parsed: unknown = JSON.parse(prevObj.body.toString("utf8"));
+        if (Array.isArray(parsed)) {
+          existingErrors = parsed as IssuanceBatchErrorItem[];
+        }
+      } catch {
+        existingErrors = [];
+      }
+    }
+
+    const byIndex = new Map<number, IssuanceBatchErrorItem>();
+    for (const item of existingErrors) {
+      byIndex.set(item.index, item);
+    }
+    for (const item of incomingErrors) {
+      byIndex.set(item.index, item);
+    }
+    const mergedErrors = [...byIndex.values()].sort((a, b) => a.index - b.index);
+    if (mergedErrors.length === 0) {
+      return { key: null, mergedErrors };
+    }
+
+    try {
+      await this.storageService.upload({
+        key,
+        body: Buffer.from(JSON.stringify(mergedErrors), "utf8"),
+        contentType: "application/json",
+      });
+      return { key, mergedErrors };
+    } catch (err) {
+      this.logger.warn(
+        `Failed to persist full errors.json for batch ${batchId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { key: null, mergedErrors };
+    }
+  }
+
+  async appendBatchErrors(input: {
+    organizationId: string;
+    batchId: string;
+    errors: IssuanceBatchErrorItem[];
+  }): Promise<{ errorsStorageKey: string | null; totalErrors: number }> {
+    if (input.errors.length === 0) {
+      return { errorsStorageKey: null, totalErrors: 0 };
+    }
+    const { key, mergedErrors } = await this.mergeAndPersistBatchErrors(
+      input.organizationId,
+      input.batchId,
+      input.errors,
+    );
+    if (key) {
+      await this.batchRepository
+        .updateProgress(input.batchId, {
+          errorsStorageKey: key,
+          errorsJson: mergedErrors.slice(0, 100) as unknown as Prisma.InputJsonValue,
+        })
+        .catch(() => undefined);
+    }
+    return { errorsStorageKey: key, totalErrors: mergedErrors.length };
+  }
+
   async finalizeBatch(input: {
     batchId: string;
     processedCount: number;
@@ -917,17 +1150,126 @@ export class B2bCredentialsService {
           ? "FAILED"
           : "PARTIAL_FAILURE";
 
-    await this.batchRepository.updateProgress(input.batchId, {
+    const existing =
+      typeof this.batchRepository.findById === "function"
+        ? await this.batchRepository.findById(input.batchId).catch(() => null)
+        : null;
+    const shouldMergeErrors =
+      existing !== null && (input.errors.length > 0 || Boolean(existing.errorsStorageKey));
+    const merged = shouldMergeErrors
+      ? await this.mergeAndPersistBatchErrors(existing.organizationId, input.batchId, input.errors)
+      : { key: null, mergedErrors: input.errors };
+    const errorsStorageKey = merged.key ?? existing?.errorsStorageKey ?? null;
+    const finalErrors = merged.mergedErrors;
+
+    const batch = await this.batchRepository.updateProgress(input.batchId, {
       status,
       processedCount: input.processedCount,
       failedCount: input.failedCount,
+      ...(errorsStorageKey ? { errorsStorageKey } : {}),
       errorsJson:
-        input.errors.length > 0
-          ? (input.errors.slice(0, 100) as unknown as Prisma.InputJsonValue)
+        finalErrors.length > 0
+          ? (finalErrors.slice(0, 100) as unknown as Prisma.InputJsonValue)
           : Prisma.JsonNull,
     });
 
+    if (this.asyncJobsService && batch?.organizationId) {
+      const job = await this.asyncJobsService
+        .findLatestByResource({
+          organizationId: batch.organizationId,
+          workspaceId: batch.workspaceId,
+          type: "BATCH_ISSUANCE",
+          resourceType: "batch",
+          resourceId: input.batchId,
+        })
+        .catch(() => null);
+      if (job) {
+        if (status === "COMPLETED") {
+          await this.asyncJobsService
+            .markSucceeded(job.id, {
+              progressCurrent: input.processedCount,
+              progressTotal: batch.totalCount,
+              message: `Issued ${input.processedCount} of ${batch.totalCount} credentials.`,
+            })
+            .catch(() => undefined);
+        } else if (status === "PARTIAL_FAILURE") {
+          await this.asyncJobsService
+            .markPartialFailure(job.id, {
+              progressCurrent: input.processedCount,
+              progressTotal: batch.totalCount,
+              failedCount: input.failedCount,
+              summary: `Issued ${input.processedCount} credentials; ${input.failedCount} row(s) failed.`,
+            })
+            .catch(() => undefined);
+        } else {
+          await this.asyncJobsService
+            .markFailed(
+              job.id,
+              finalErrors[0]?.reason ?? `Batch failed (${input.failedCount} failed rows).`,
+              {
+                progressCurrent: input.processedCount,
+                failedCount: input.failedCount,
+              },
+            )
+            .catch(() => undefined);
+        }
+      }
+    }
+
     return { status };
+  }
+
+  async markBatchCancelled(input: {
+    batchId: string;
+    processedCount: number;
+    failedCount: number;
+    errors: IssuanceBatchErrorItem[];
+  }): Promise<{ status: BatchStatusValue }> {
+    const existing =
+      typeof this.batchRepository.findById === "function"
+        ? await this.batchRepository.findById(input.batchId).catch(() => null)
+        : null;
+    const shouldMergeErrors =
+      existing !== null && (input.errors.length > 0 || Boolean(existing.errorsStorageKey));
+    const merged = shouldMergeErrors
+      ? await this.mergeAndPersistBatchErrors(existing.organizationId, input.batchId, input.errors)
+      : { key: null, mergedErrors: input.errors };
+    const errorsStorageKey = merged.key ?? existing?.errorsStorageKey ?? null;
+    const finalErrors = merged.mergedErrors;
+
+    const batch = await this.batchRepository.updateProgress(input.batchId, {
+      status: "CANCELLED",
+      processedCount: input.processedCount,
+      failedCount: input.failedCount,
+      ...(errorsStorageKey ? { errorsStorageKey } : {}),
+      errorsJson:
+        finalErrors.length > 0
+          ? (finalErrors.slice(0, 100) as unknown as Prisma.InputJsonValue)
+          : Prisma.JsonNull,
+    });
+
+    if (this.asyncJobsService && batch?.organizationId) {
+      const job = await this.asyncJobsService
+        .findLatestByResource({
+          organizationId: batch.organizationId,
+          workspaceId: batch.workspaceId,
+          type: "BATCH_ISSUANCE",
+          resourceType: "batch",
+          resourceId: input.batchId,
+        })
+        .catch(() => null);
+      if (job) {
+        await this.asyncJobsService
+          .markCancelled(job.id, {
+            progressCurrent: input.processedCount,
+            failedCount: input.failedCount,
+            reason: `Batch cancelled cleanly after processing ${input.processedCount} row(s).`,
+          })
+          .catch(() => undefined);
+      }
+    }
+
+    return { status: "CANCELLED" };
   }
 
   async sendCredentialEmail(input: {
@@ -950,6 +1292,30 @@ export class B2bCredentialsService {
 
     if (credential.isTest || !credential.sendRecipientEmail) {
       return { sent: false };
+    }
+
+    let emailJobId: string | null = null;
+    if (this.asyncJobsService) {
+      const createdJob = await this.asyncJobsService
+        .createJob({
+          organizationId: input.organizationId,
+          workspaceId: input.workspaceId,
+          type: "RECIPIENT_EMAIL",
+          status: "RUNNING",
+          isTest: credential.isTest,
+          resourceType: "credential",
+          resourceId: credential.id,
+          title: `Recipient Email — ${credential.achievementName}`,
+          progressCurrent: 0,
+          progressTotal: 1,
+          initialStep: {
+            step: "queued",
+            status: "info",
+            message: "Preparing recipient claim email notification.",
+          },
+        })
+        .catch(() => null);
+      emailJobId = createdJob?.id ?? null;
     }
 
     const basePortalUrl = this.portalUrlService
@@ -1004,13 +1370,59 @@ export class B2bCredentialsService {
       `</div>`,
     ].join("");
 
-    const result = await this.emailService.sendForOrganization(input.organizationId, {
-      to: credential.recipientEmail,
-      subject: `You earned "${credential.achievementName}" from ${org.name}`,
-      text: `Hello ${credential.recipientName},\n\n${org.name} has issued you the digital credential "${credential.achievementName}".\n\nView, verify, and share your credential: ${portalUrl}`,
-      html,
-    });
+    try {
+      const result = await this.emailService.sendForOrganization(input.organizationId, {
+        to: credential.recipientEmail,
+        subject: `You earned "${credential.achievementName}" from ${org.name}`,
+        text: `Hello ${credential.recipientName},\n\n${org.name} has issued you the digital credential "${credential.achievementName}".\n\nView, verify, and share your credential: ${portalUrl}`,
+        html,
+      });
 
-    return { sent: true, messageId: result.messageId };
+      if (this.asyncJobsService) {
+        if (emailJobId) {
+          await this.asyncJobsService
+            .recordStep(emailJobId, "email_sent", "ok", "Recipient notification email delivered.")
+            .catch(() => undefined);
+          await this.asyncJobsService
+            .markSucceeded(emailJobId, {
+              progressCurrent: 1,
+              progressTotal: 1,
+              message: "Recipient email sent.",
+            })
+            .catch(() => undefined);
+        }
+        const renderJob = await this.asyncJobsService
+          .findLatestByResource({
+            organizationId: input.organizationId,
+            workspaceId: input.workspaceId,
+            type: "CREDENTIAL_RENDER",
+            resourceType: "credential",
+            resourceId: credential.id,
+          })
+          .catch(() => null);
+        if (renderJob) {
+          await this.asyncJobsService
+            .recordStep(
+              renderJob.id,
+              "email_sent",
+              "ok",
+              "Recipient claim email sent via workspace email provider.",
+            )
+            .catch(() => undefined);
+        }
+      }
+
+      return { sent: true, messageId: result.messageId };
+    } catch (err) {
+      if (this.asyncJobsService && emailJobId) {
+        await this.asyncJobsService
+          .markFailed(emailJobId, err instanceof Error ? err.message : String(err), {
+            progressCurrent: 0,
+            failedCount: 1,
+          })
+          .catch(() => undefined);
+      }
+      throw err;
+    }
   }
 }

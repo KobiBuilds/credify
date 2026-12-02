@@ -1,4 +1,4 @@
-export type EncryptionProviderId = "local" | "aws-kms";
+export type EncryptionProviderId = "local" | "aws-kms" | "gcp-kms";
 
 export interface EncryptionProvider {
   readonly id: EncryptionProviderId;

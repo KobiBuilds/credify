@@ -1,12 +1,13 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { Injectable, Logger, NotFoundException } from "@nestjs/common";
-import type {
-  CreateWebhookEndpointResponseDto,
-  PaginatedWebhookDeliveriesDto,
-  WebhookDeliveryDto,
-  WebhookDeliveryStatusValue,
-  WebhookEndpointDto,
-  WebhookEventType,
+import { Inject, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
+import {
+  AUDIT_ACTIONS,
+  type CreateWebhookEndpointResponseDto,
+  type PaginatedWebhookDeliveriesDto,
+  type WebhookDeliveryDto,
+  type WebhookDeliveryStatusValue,
+  type WebhookEndpointDto,
+  type WebhookEventType,
 } from "@credify/helpers";
 import type { Prisma, WebhookDelivery } from "../../database/generated/prisma/client.js";
 import { WebhookDeliveryRepository } from "../../database/repositories/webhook-delivery.repository.js";
@@ -17,8 +18,12 @@ import {
 import type { CreateWebhookEndpointDto } from "../../dtos/b2b/create-webhook-endpoint.dto.js";
 import type { ListWebhookDeliveriesQueryDto } from "../../dtos/b2b/list-webhook-deliveries-query.dto.js";
 import type { UpdateWebhookEndpointDto } from "../../dtos/b2b/update-webhook-endpoint.dto.js";
+import { MetricsService } from "../../observability/metrics.service.js";
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
+import { AuditLogService } from "../governance/audit-log.service.js";
+import type { AsyncJobsService } from "../jobs/async-jobs.service.js";
+import { ASYNC_JOBS_SERVICE } from "../jobs/async-jobs.tokens.js";
 import { SsrfSafeHttpClient } from "../verifier/ssrf-safe-http.client.js";
 
 const MAX_PREVIEW_CHARS = 1024;
@@ -58,6 +63,11 @@ export class WebhooksService {
     private readonly encryptionService: EncryptionService,
     private readonly ssrfSafeHttpClient: SsrfSafeHttpClient,
     private readonly temporalClient: TemporalClientService,
+    @Optional() private readonly metricsService?: MetricsService,
+    @Optional()
+    @Inject(ASYNC_JOBS_SERVICE)
+    private readonly asyncJobsService?: AsyncJobsService,
+    @Optional() private readonly auditLogService?: AuditLogService,
   ) {}
 
   allowPrivateWebhookTargets(): boolean {
@@ -142,6 +152,18 @@ export class WebhooksService {
       isActive: dto.isActive ?? true,
     });
 
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId,
+      action: AUDIT_ACTIONS.WEBHOOK_CREATED,
+      resourceType: "webhook_endpoint",
+      resourceId: created.id,
+      metadata: {
+        url: created.url,
+        events: created.events,
+      },
+    });
+
     return {
       endpoint: this.toEndpointDto(created),
       secret: rawSecret,
@@ -216,6 +238,18 @@ export class WebhooksService {
       throw new NotFoundException("Webhook endpoint not found.");
     }
     await this.endpointRepository.softDelete(existing.id);
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId,
+      action: AUDIT_ACTIONS.WEBHOOK_DELETED,
+      resourceType: "webhook_endpoint",
+      resourceId: existing.id,
+      metadata: {
+        url: existing.url,
+      },
+    });
+
     return { deleted: true };
   }
 
@@ -296,6 +330,27 @@ export class WebhooksService {
         payloadJson: envelope as Prisma.InputJsonValue,
       });
       createdIds.push(delivery.id);
+      if (this.asyncJobsService) {
+        await this.asyncJobsService
+          .createJob({
+            organizationId: input.organizationId,
+            workspaceId: input.workspaceId,
+            type: "WEBHOOK_DELIVERY",
+            status: "QUEUED",
+            isTest: input.isTest,
+            resourceType: "webhook_delivery",
+            resourceId: delivery.id,
+            title: `Webhook — ${input.eventType}`,
+            progressCurrent: 0,
+            progressTotal: 1,
+            metadataJson: {
+              eventType: input.eventType,
+              eventId,
+              webhookEndpointId: endpoint.id,
+            },
+          })
+          .catch(() => undefined);
+      }
     }
 
     return createdIds;
@@ -373,8 +428,37 @@ export class WebhooksService {
       replayedFromDeliveryId: original.id,
     });
 
+    let replayJobId: string | null = null;
+    if (this.asyncJobsService) {
+      const createdJob = await this.asyncJobsService
+        .createJob({
+          organizationId: original.organizationId,
+          workspaceId: original.workspaceId,
+          type: "WEBHOOK_DELIVERY",
+          status: "QUEUED",
+          isTest: original.isTest,
+          resourceType: "webhook_delivery",
+          resourceId: replayed.id,
+          title: `Replay Webhook — ${original.eventType}`,
+          progressCurrent: 0,
+          progressTotal: 1,
+          metadataJson: {
+            eventType: original.eventType,
+            replayedFromDeliveryId: original.id,
+            webhookEndpointId: original.webhookEndpointId,
+          },
+        })
+        .catch(() => null);
+      replayJobId = createdJob?.id ?? null;
+    }
+
     try {
-      await this.temporalClient.startDeliverWebhookWorkflow({ deliveryId: replayed.id });
+      const { workflowId } = await this.temporalClient.startDeliverWebhookWorkflow({
+        deliveryId: replayed.id,
+      });
+      if (replayJobId && this.asyncJobsService) {
+        await this.asyncJobsService.setWorkflowId(replayJobId, workflowId).catch(() => undefined);
+      }
     } catch (err) {
       this.logger.warn(
         `Failed to dispatch deliverWebhookWorkflowV1 for replay ${replayed.id}: ${err instanceof Error ? err.message : String(err)}`,
@@ -382,6 +466,81 @@ export class WebhooksService {
     }
 
     return this.toDeliveryDto(replayed);
+  }
+
+  private async syncWebhookDeliveryJob(
+    delivery: {
+      id: string;
+      organizationId: string;
+      workspaceId: string;
+      eventType: string;
+      isTest: boolean;
+      webhookEndpointId: string;
+    },
+    outcome:
+      | { kind: "running"; attemptNumber: number }
+      | { kind: "succeeded"; attemptNumber: number; httpStatus: number }
+      | { kind: "retryable"; attemptNumber: number; message: string }
+      | { kind: "failed"; attemptNumber: number; message: string },
+  ): Promise<void> {
+    if (!this.asyncJobsService) return;
+    try {
+      let job = await this.asyncJobsService.findLatestByResource({
+        organizationId: delivery.organizationId,
+        workspaceId: delivery.workspaceId,
+        type: "WEBHOOK_DELIVERY",
+        resourceType: "webhook_delivery",
+        resourceId: delivery.id,
+      });
+      if (!job) {
+        job = await this.asyncJobsService.createJob({
+          organizationId: delivery.organizationId,
+          workspaceId: delivery.workspaceId,
+          type: "WEBHOOK_DELIVERY",
+          status: "RUNNING",
+          isTest: delivery.isTest,
+          resourceType: "webhook_delivery",
+          resourceId: delivery.id,
+          title: `Webhook — ${delivery.eventType}`,
+          progressCurrent: 0,
+          progressTotal: 1,
+          metadataJson: {
+            eventType: delivery.eventType,
+            webhookEndpointId: delivery.webhookEndpointId,
+          },
+        });
+      }
+
+      if (outcome.kind === "running") {
+        await this.asyncJobsService.markRunning(job.id);
+      } else if (outcome.kind === "succeeded") {
+        await this.asyncJobsService.recordStep(
+          job.id,
+          "webhook_dispatched",
+          "ok",
+          `Delivered HTTP ${outcome.httpStatus} on attempt ${outcome.attemptNumber}.`,
+        );
+        await this.asyncJobsService.markSucceeded(job.id, {
+          progressCurrent: 1,
+          progressTotal: 1,
+          message: `Webhook delivered (HTTP ${outcome.httpStatus}).`,
+        });
+      } else if (outcome.kind === "retryable") {
+        await this.asyncJobsService.recordStep(
+          job.id,
+          "webhook_dispatched",
+          "warning",
+          `Attempt ${outcome.attemptNumber} failed (${outcome.message}); retry scheduled.`,
+        );
+      } else {
+        await this.asyncJobsService.markFailed(job.id, outcome.message, {
+          progressCurrent: 0,
+          failedCount: 1,
+        });
+      }
+    } catch {
+      // Never violate Law #8 webhook no-throw discipline
+    }
   }
 
   /**
@@ -393,6 +552,7 @@ export class WebhooksService {
     attemptNumber: number,
     nextAttemptAt: Date | null = null,
   ): Promise<WebhookAttemptResult> {
+    let loadedDelivery: WebhookDelivery | null = null;
     try {
       const delivery = await this.deliveryRepository.findById(deliveryId);
       if (!delivery) {
@@ -404,6 +564,8 @@ export class WebhooksService {
           errorMessage: "Webhook delivery record not found.",
         };
       }
+      loadedDelivery = delivery;
+      await this.syncWebhookDeliveryJob(delivery, { kind: "running", attemptNumber });
 
       const endpoint = await this.endpointRepository.findForDeliveryById(
         delivery.webhookEndpointId,
@@ -415,6 +577,12 @@ export class WebhooksService {
           attemptCount: attemptNumber,
           errorMessage: msg,
           nextAttemptAt: null,
+        });
+        this.metricsService?.recordWebhookDelivery("failed");
+        await this.syncWebhookDeliveryJob(delivery, {
+          kind: "failed",
+          attemptNumber,
+          message: msg,
         });
         return {
           deliveryId,
@@ -461,6 +629,12 @@ export class WebhooksService {
           nextAttemptAt: null,
           deliveredAt: new Date(),
         });
+        this.metricsService?.recordWebhookDelivery("succeeded");
+        await this.syncWebhookDeliveryJob(delivery, {
+          kind: "succeeded",
+          attemptNumber,
+          httpStatus: response.status,
+        });
         return {
           deliveryId,
           delivered: true,
@@ -480,6 +654,14 @@ export class WebhooksService {
         responseBodyPreview: bodyPreview,
         errorMessage: errMsg,
         nextAttemptAt: retryable ? nextAttemptAt : null,
+      });
+      this.metricsService?.recordWebhookDelivery(
+        retryable && nextAttemptAt ? "retryable_failed" : "failed",
+      );
+      await this.syncWebhookDeliveryJob(delivery, {
+        kind: retryable && nextAttemptAt ? "retryable" : "failed",
+        attemptNumber,
+        message: errMsg ?? `Receiver returned HTTP ${response.status}.`,
       });
 
       return {
@@ -509,6 +691,18 @@ export class WebhooksService {
         this.logger.error(
           `Failed to persist webhook failure state for ${deliveryId}: ${dbErr instanceof Error ? dbErr.message : String(dbErr)}`,
         );
+      }
+
+      this.metricsService?.recordWebhookDelivery(
+        retryable && nextAttemptAt ? "retryable_failed" : "failed",
+      );
+
+      if (loadedDelivery) {
+        await this.syncWebhookDeliveryJob(loadedDelivery, {
+          kind: retryable && nextAttemptAt ? "retryable" : "failed",
+          attemptNumber,
+          message: errMsg ?? "Webhook delivery attempt failed.",
+        });
       }
 
       return {
