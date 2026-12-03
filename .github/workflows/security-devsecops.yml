@@ -288,7 +288,7 @@ jobs:
           echo "api_origin=${ORIGIN}" >> "$GITHUB_OUTPUT"
 
       - name: Run OWASP ZAP OpenAPI baseline scan against dev
-        uses: zaproxy/action-api-scan@v0.9.0
+        uses: zaproxy/action-api-scan@v0.10.0
         with:
           target: specs/openapi/v1.openapi.json
           format: openapi
