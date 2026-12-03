@@ -80,7 +80,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Trivy filesystem SCA scan (CRITICAL fixable)
-        uses: aquasecurity/trivy-action@0.35.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -92,7 +92,7 @@ jobs:
           exit-code: "1"
 
       - name: Trivy Dockerfile & Compose IaC config scan (CRITICAL)
-        uses: aquasecurity/trivy-action@0.35.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: config
           scan-ref: .
@@ -168,7 +168,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Scan ${{ matrix.name }} image with Trivy (CRITICAL fixable)
-        uses: aquasecurity/trivy-action@0.35.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: credify-scan/${{ matrix.name }}:ci
           format: table
