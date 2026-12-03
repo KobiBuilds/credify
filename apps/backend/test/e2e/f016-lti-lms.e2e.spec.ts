@@ -5,7 +5,7 @@ import {
   createVerify,
   generateKeyPairSync,
   randomUUID,
-  type JsonWebKey,
+  type JsonWebKeyInput,
 } from "node:crypto";
 import http from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -43,7 +43,7 @@ function verifyRs256JwtWithJwks(
   if (!jwk) {
     throw new Error(`No JWK found for kid=${String(header.kid)}`);
   }
-  const pubKey = createPublicKey({ key: jwk as JsonWebKey, format: "jwk" });
+  const pubKey = createPublicKey({ key: jwk as JsonWebKeyInput["key"], format: "jwk" });
   const verifier = createVerify("RSA-SHA256");
   verifier.update(`${headerB64}.${payloadB64}`);
   verifier.end();

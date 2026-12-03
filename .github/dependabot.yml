@@ -24,6 +24,10 @@ updates:
         patterns:
           - "@types/react"
           - "@types/react-dom"
+    ignore:
+      # Keep @types/node aligned with pinned Node.js 24 LTS (.nvmrc & node:24-bookworm-slim)
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

@@ -30,9 +30,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run repo:check
       - run: pnpm run lint
-      - run: pnpm --filter "./sdks/*" run typecheck
-      - run: pnpm --filter "./sdks/*" run test
-      - run: pnpm --filter "./sdks/*" run build
+      - run: pnpm exec turbo run typecheck test build --filter="./sdks/*"
       - name: Check npm publish credentials
         id: npm-auth
         env:
