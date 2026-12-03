@@ -27,7 +27,7 @@
     "openapi:types": "openapi-typescript ../../specs/openapi/v1.openapi.json -o src/generated/v1-openapi.ts"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
+    "@types/node": "^25.9.12",
     "openapi-typescript": "^7.10.1",
     "tsup": "^9.0.0",
     "typescript": "^5.9.3",

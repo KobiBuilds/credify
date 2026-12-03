@@ -35,7 +35,7 @@
     "sucrase": "^3.35.1"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
+    "@types/node": "^25.9.12",
     "@types/react": "^19.3.3",
     "tsup": "^9.0.0",
     "typescript": "^5.9.3",
