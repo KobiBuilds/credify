@@ -1,7 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { CertifierCompatClient, CredifyClient } from "@credify/sdk";
-import { resolveAndValidateLiveTarget, type LiveTargetConfig } from "./live-safety.util";
+import {
+  isExpectedUnauthConsoleError,
+  resolveAndValidateLiveTarget,
+  type LiveTargetConfig,
+} from "./live-safety.util";
 
 interface CleanupState {
   cookie: string;
@@ -86,12 +90,7 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
       if (msg.type() === "error") {
         const text = msg.text();
         const url = msg.location().url ?? "";
-        const isExpectedUnauthProbe =
-          text.includes("401 (Unauthorized)") &&
-          (url.endsWith("/api/auth/me") ||
-            url.endsWith("/api/auth/refresh") ||
-            url.endsWith("/api/learner/backpack"));
-        if (!isExpectedUnauthProbe) {
+        if (!isExpectedUnauthConsoleError(text, url)) {
           consoleErrors.push(`${text}${url ? ` (${url})` : ""}`);
         }
       }

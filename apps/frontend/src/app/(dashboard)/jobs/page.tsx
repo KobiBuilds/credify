@@ -304,7 +304,7 @@ export default function JobsPage() {
             size="sm"
             variant="ghost"
             onClick={() => setSelectedJobId(job.id)}
-            aria-label={`Inspect job ${job.title}`}
+            aria-label={`Timeline for ${job.title}`}
           >
             <Eye className="h-3.5 w-3.5" aria-hidden="true" />
             Timeline
