@@ -367,6 +367,11 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     });
     expect(container!.textContent).toContain("Retry");
     expect(container!.textContent).toContain("Errors CSV");
+    const timelineBtn = container!.querySelector(
+      'button[aria-label="Timeline for Spring Cohort Batch"]',
+    );
+    expect(timelineBtn).not.toBeNull();
+    expect(timelineBtn?.textContent).toContain("Timeline");
 
     // VIEWER sees job and Errors CSV, but NOT Retry
     mockTenant = makeTenant("VIEWER");

@@ -85,3 +85,32 @@ export function resolveAndValidateLiveTarget(
     apiOrigin: api.origin,
   };
 }
+
+const EXPECTED_UNAUTH_PROBE_PATHS = new Set([
+  "/api/auth/me",
+  "/api/auth/refresh",
+  "/api/learner/backpack",
+]);
+
+const EXPECTED_401_CONSOLE_RE =
+  /^Failed to load resource:.*\bstatus of 401(?:\s*\((?:Unauthorized)?\))?\s*$/;
+
+/**
+ * Matches expected browser console 401 network errors on unauthenticated session probes
+ * across both HTTP/1.1 ("status of 401 (Unauthorized)") and HTTP/2/HTTP/3 ("status of 401 ()").
+ */
+export function isExpectedUnauthConsoleError(text: string, url: string): boolean {
+  if (!EXPECTED_401_CONSOLE_RE.test(text)) {
+    return false;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return false;
+  }
+  return EXPECTED_UNAUTH_PROBE_PATHS.has(parsed.pathname);
+}

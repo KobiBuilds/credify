@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { resetFrontendE2eState } from "./helpers/db-reset";
+import { isExpectedUnauthConsoleError } from "./live/live-safety.util";
 
 const API_BASE = (process.env.API_BASE_URL ?? "http://localhost:4000/api").replace(/\/+$/, "");
 
@@ -18,8 +19,27 @@ async function assertRouteAccessibleAndFitsViewport(
   // Use "load" (not "networkidle") because /jobs keeps an active SSE stream open
   await page.goto(path, { waitUntil: "load" });
   await expect(page.locator("h1, main").first()).toBeVisible({ timeout: 15_000 });
-  // Allow client SWR initial hydration to settle without waiting on long-lived SSE connections
-  await page.waitForTimeout(350);
+
+  // Wait for SWR-hydrated domain controls so axe scans real UI instead of loading skeletons
+  if (path === "/templates") {
+    await expect(page.getByRole("link", { name: "Open Studio" }).first()).toBeVisible({
+      timeout: 15_000,
+    });
+  } else if (path.startsWith("/templates/")) {
+    await expect(page.getByRole("button", { name: "Remove selected element" })).toBeVisible({
+      timeout: 15_000,
+    });
+  } else if (path === "/billing") {
+    await expect(page.getByText(/Self-Hosted · Unlimited/i).first()).toBeVisible({
+      timeout: 15_000,
+    });
+  } else if (path === "/jobs") {
+    await expect(page.locator('button[aria-label^="Timeline for "]').first()).toBeVisible({
+      timeout: 15_000,
+    });
+  } else {
+    await page.waitForTimeout(350);
+  }
 
   // Verify zero horizontal overflow across the viewport
   const overflow = await page.evaluate(() => ({
@@ -60,9 +80,10 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
     await resetFrontendE2eState();
   });
 
-  test("scans auth, public verifier, public /c/[id], dashboard /, /jobs, and /audit-logs across desktop, mobile & themes", async ({
+  test("scans auth, public verifier, public /c/[id], dashboard /, /templates, /templates/[id], /billing, /jobs, and /audit-logs across desktop, mobile & themes", async ({
     page,
   }) => {
+    test.slow();
     const consoleErrors: string[] = [];
     const pageErrors: string[] = [];
 
@@ -70,10 +91,7 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
       if (msg.type() === "error") {
         const text = msg.text();
         const url = msg.location().url ?? "";
-        const isExpectedUnauthProbe =
-          text.includes("401 (Unauthorized)") &&
-          (url.endsWith("/api/auth/me") || url.endsWith("/api/auth/refresh"));
-        if (!isExpectedUnauthProbe) {
+        if (!isExpectedUnauthConsoleError(text, url)) {
           consoleErrors.push(`${text}${url ? ` (${url})` : ""}`);
         }
       }
@@ -103,7 +121,7 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("heading", { name: /Welcome back, A11y Auditor/i })).toBeVisible();
 
-    // Retrieve org & workspace via authenticated session cookies and issue a real credential
+    // Retrieve org & workspace via authenticated session cookies and create a template + credential
     const meRes = await page.request.get(`${API_BASE}/auth/me`);
     expect(meRes.status()).toBe(200);
     const meBody = (await meRes.json()) as {
@@ -114,11 +132,26 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
     expect(orgId).toBeTruthy();
     expect(workspaceId).toBeTruthy();
 
-    const issueRes = await page.request.post(`${API_BASE}/credentials`, {
-      headers: {
-        "x-credify-org": orgId!,
-        "x-credify-workspace": workspaceId!,
+    const tenantHeaders = {
+      "x-credify-org": orgId!,
+      "x-credify-workspace": workspaceId!,
+    };
+
+    const templateRes = await page.request.post(`${API_BASE}/templates`, {
+      headers: tenantHeaders,
+      data: {
+        name: "WCAG Regression Certificate",
+        format: "CERTIFICATE_A4_LANDSCAPE",
+        defaultAchievementName: "WCAG 2.1 AA Excellence",
+        defaultAchievementDescription: "Template used for automated WCAG 2.1 AA regression scans.",
       },
+    });
+    expect(templateRes.status()).toBe(201);
+    const createdTemplate = (await templateRes.json()) as { id: string };
+    expect(createdTemplate.id).toBeTruthy();
+
+    const issueRes = await page.request.post(`${API_BASE}/credentials`, {
+      headers: tenantHeaders,
       data: {
         recipientName: "Accessible Learner",
         recipientEmail: "learner-a11y@acme.edu",
@@ -130,8 +163,35 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
     const issuedCred = (await issueRes.json()) as { id: string };
     expect(issuedCred.id).toBeTruthy();
 
+    // Seed an async job row so /jobs renders table action buttons ("Timeline") during axe scans
+    const preflightRes = await page.request.post(`${API_BASE}/v1/rosters/preflight`, {
+      headers: tenantHeaders,
+      data: {
+        fileName: "a11y-roster.csv",
+        csvText:
+          "Full Name,Email Address,Course Title,Description\nA11y Row,a11y-row@acme.edu,WCAG 2.1 AA Excellence,Async job row for a11y scan",
+        templateId: createdTemplate.id,
+        isTest: true,
+      },
+    });
+    expect(preflightRes.status()).toBe(201);
+    const preflight = (await preflightRes.json()) as { id: string };
+    const dispatchRes = await page.request.post(`${API_BASE}/v1/rosters/${preflight.id}/dispatch`, {
+      headers: { ...tenantHeaders, "Idempotency-Key": "a11y-visual-roster-1" },
+      data: { sendRecipientEmail: false },
+    });
+    expect(dispatchRes.status()).toBe(202);
+
     // 3. Scan authenticated + public credential routes in Light mode across Desktop & Mobile
-    const postAuthRoutes = ["/", "/jobs", "/audit-logs", `/c/${issuedCred.id}`];
+    const postAuthRoutes = [
+      "/",
+      "/templates",
+      `/templates/${createdTemplate.id}`,
+      "/billing",
+      "/jobs",
+      "/audit-logs",
+      `/c/${issuedCred.id}`,
+    ];
     for (const vp of VIEWPORTS) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       for (const route of postAuthRoutes) {
@@ -145,7 +205,16 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
     await page.getByRole("button", { name: "Use Dark theme" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
-    for (const route of ["/", "/jobs", "/audit-logs", `/c/${issuedCred.id}`, "/verify"]) {
+    for (const route of [
+      "/",
+      "/templates",
+      `/templates/${createdTemplate.id}`,
+      "/billing",
+      "/jobs",
+      "/audit-logs",
+      `/c/${issuedCred.id}`,
+      "/verify",
+    ]) {
       await assertRouteAccessibleAndFitsViewport(page, route, "desktop", "dark");
     }
 

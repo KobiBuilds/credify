@@ -10,8 +10,9 @@
   --credify-muted: #475569;
   --credify-brand: #4f46e5;
   --credify-brand-hover: #4338ca;
+  --credify-brand-fg: #ffffff;
   --credify-danger: #b91c1c;
-  --credify-success: #047857;
+  --credify-success: #065f46;
   --credify-warning: #92400e;
 }
 
@@ -24,6 +25,7 @@
   --credify-muted: #94a3b8;
   --credify-brand: #4f46e5;
   --credify-brand-hover: #4338ca;
+  --credify-brand-fg: #ffffff;
   --credify-danger: #dc2626;
   --credify-success: #34d399;
   --credify-warning: #fbbf24;
@@ -46,6 +48,7 @@
   --color-muted: var(--credify-muted);
   --color-brand: var(--credify-brand);
   --color-brand-hover: var(--credify-brand-hover);
+  --color-brand-fg: var(--credify-brand-fg);
   --color-danger: var(--credify-danger);
   --color-success: var(--credify-success);
   --color-warning: var(--credify-warning);

@@ -474,7 +474,12 @@ export default function TemplateStudioPage() {
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-fg">Field Inspector</h2>
             {canManage && selectedElement && (
-              <Button variant="ghost" size="sm" onClick={removeSelectedElement}>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label="Remove selected element"
+                onClick={removeSelectedElement}
+              >
                 <Trash2 className="h-4 w-4 text-danger" aria-hidden="true" />
               </Button>
             )}
