@@ -1,3 +1,4 @@
+import type { CredentialCryptosuiteKey } from "./credentials.contracts.js";
 import type { AchievementMetadataDto, AttachedEndorsementRecord } from "./obv3-rich.contracts.js";
 
 export type TemplateFormatValue =
@@ -72,6 +73,8 @@ export interface CredentialTemplateDto {
   achievementType?: string | null;
   achievementMetadata?: AchievementMetadataDto | null;
   attachedEndorsements?: AttachedEndorsementRecord[];
+  defaultCryptosuite?: CredentialCryptosuiteKey;
+  defaultMandatoryPointers?: string[] | null;
   publicAchievementUrl?: string;
   canonicalAchievementId?: string;
   createdAt: string;

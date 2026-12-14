@@ -167,6 +167,21 @@ export {
   type OrgEndorsementsListResponseDto,
   type PaginatedEndorsementsDto,
   type PublicEndorsementResponseDto,
+  ALL_OBV3_OAUTH_SCOPES,
+  OBV3_OAUTH_SCOPES,
+  type CredentialCryptosuiteKey,
+  type DeriveSelectiveDisclosureRequestDto,
+  type DeriveSelectiveDisclosureResponseDto,
+  type GetOpenBadgeCredentialsResponseDto,
+  type LearnerExternalCredentialDto,
+  type Obv3AuthorizeContextDto,
+  type Obv3ConnectedAppGrantDto,
+  type Obv3ImsxStatusInfoDto,
+  type Obv3OAuthClientSummaryDto,
+  type Obv3OAuthScope,
+  type P256PublicJwk,
+  type SelectiveDisclosureVerificationSummary,
+  type SigningKeyAlgorithm,
 } from "@credify/helpers";
 
 export type SystemRoleKey = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";

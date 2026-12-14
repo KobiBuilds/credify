@@ -5,18 +5,21 @@ import {
   IsArray,
   IsBoolean,
   IsEmail,
+  IsIn,
   IsISO8601,
   IsObject,
   IsOptional,
   IsString,
   IsUrl,
   IsUUID,
+  Matches,
   MaxLength,
   MinLength,
   Validate,
   ValidateNested,
 } from "class-validator";
-import type { CredentialEvidenceItem } from "@credify/helpers";
+import type { CredentialCryptosuiteKey, CredentialEvidenceItem } from "@credify/helpers";
+import { RFC6901_POINTER_PATTERN } from "../templates/create-template.dto.js";
 import {
   AchievementMetadataInputDto,
   AchievementSubjectMetadataInputDto,
@@ -32,6 +35,20 @@ export class BatchCredentialItemDto {
   @IsEmail()
   @MaxLength(320)
   recipientEmail!: string;
+
+  @IsOptional()
+  @IsIn(["eddsa-rdfc-2022", "ecdsa-sd-2023"])
+  cryptosuite?: CredentialCryptosuiteKey;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @IsString({ each: true })
+  @Matches(RFC6901_POINTER_PATTERN, {
+    each: true,
+    message: "Each mandatoryPointers entry must be a valid RFC 6901 JSON Pointer.",
+  })
+  mandatoryPointers?: string[];
 
   @IsOptional()
   @IsString()

@@ -406,8 +406,27 @@ export class PrivacyDsarService {
     let scrubbedBatchErrorsCount = 0;
 
     try {
-      // Ensure active Ed25519 key exists and resolve issuer profile URLs before transaction
-      const signingKey = await this.signingKeyService.getActiveSigningMaterial(organizationId);
+      // Resolve issuer profile URLs before transaction; lazily cache signing keys per algorithm
+      const signingKeyCache = new Map<
+        "Ed25519" | "P-256",
+        Awaited<ReturnType<SigningKeyService["getActiveSigningMaterial"]>>
+      >();
+      const getSigningKeyForAlg = async (algorithm: "Ed25519" | "P-256") => {
+        const cached = signingKeyCache.get(algorithm);
+        if (cached) {
+          return cached;
+        }
+        const resolved = await this.signingKeyService.getActiveSigningMaterial(
+          organizationId,
+          undefined,
+          algorithm,
+        );
+        signingKeyCache.set(algorithm, resolved);
+        return resolved;
+      };
+      // Preserve pre-transaction check for default Ed25519 signing material
+      await getSigningKeyForAlg("Ed25519");
+
       const baseOrigin = this.didService.getConfiguredBaseOrigin();
       const issuerProfileUrl = this.portalUrlService
         ? await this.portalUrlService.resolveIssuerProfileUrl(organizationId, org.issuerWebsiteUrl)
@@ -429,6 +448,8 @@ export class PrivacyDsarService {
           select: {
             id: true,
             standardType: true,
+            cryptosuite: true,
+            mandatoryPointersJson: true,
             revision: true,
             templateId: true,
             statusListId: true,
@@ -464,6 +485,15 @@ export class PrivacyDsarService {
             cred.achievementImageUrl,
             baseOrigin,
           );
+
+          const credCryptosuite =
+            cred.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
+          const signingKey = await getSigningKeyForAlg(
+            credCryptosuite === "ecdsa-sd-2023" ? "P-256" : "Ed25519",
+          );
+          const storedMandatoryPointers = Array.isArray(cred.mandatoryPointersJson)
+            ? cred.mandatoryPointersJson.filter((p): p is string => typeof p === "string")
+            : undefined;
 
           const provider = this.credentialStandardManager.getProvider(
             cred.standardType as CredentialStandardKey,
@@ -519,6 +549,13 @@ export class PrivacyDsarService {
             credentialId: cred.id,
             credentialUri,
             refreshServiceUrl: credentialUri,
+            cryptosuite: credCryptosuite,
+            ...(storedMandatoryPointers
+              ? {
+                  mandatoryPointers: storedMandatoryPointers,
+                  ignoreMissingMandatoryPointers: true,
+                }
+              : {}),
             issuer: {
               did: signingKey.issuerDid,
               name: org.name,
@@ -560,7 +597,7 @@ export class PrivacyDsarService {
           });
 
           // Law #5: NEVER touch status, statusListId, statusListIndex, revokedAt, revocationReason, or deletedAt!
-          // F027 §4.2: Scrub recipient PII in subjectMetadataJson while retaining non-PII achievement metadata.
+          // F027 §4.2 / F028 §4.2: Scrub recipient PII while regenerating ecdsa-sd-2023 hmacKey & publicSignedPayloadJson.
           await tx.issuedCredential.update({
             where: { id: cred.id },
             data: {
@@ -572,7 +609,14 @@ export class PrivacyDsarService {
               evidenceJson: Prisma.JsonNull,
               subjectMetadataJson: Prisma.JsonNull,
               claimedAt: null,
+              mandatoryPointersJson:
+                envelope.mandatoryPointers && envelope.mandatoryPointers.length > 0
+                  ? (envelope.mandatoryPointers as unknown as Prisma.InputJsonValue)
+                  : Prisma.JsonNull,
               signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
+              publicSignedPayloadJson: envelope.publicSignedPayloadJson
+                ? (envelope.publicSignedPayloadJson as Prisma.InputJsonValue)
+                : Prisma.JsonNull,
               proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
               revision: cred.revision + 1,
               erasedAt: now,

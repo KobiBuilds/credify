@@ -14,6 +14,7 @@ import {
   type AchievementSubjectMetadataDto,
   type ApiKeyModeValue,
   type BatchStatusValue,
+  type CredentialCryptosuiteKey,
   type DryRunCredentialResponseDto,
   type EnqueueBatchResponseDto,
   type IssuanceBatchDto,
@@ -98,6 +99,8 @@ export interface StoredBatchItemV2 extends StoredBatchItem {
   issuedAt?: string;
   revokedAt?: string;
   revocationReason?: string;
+  cryptosuite?: CredentialCryptosuiteKey;
+  mandatoryPointers?: string[];
 }
 
 @Injectable()
@@ -199,6 +202,8 @@ export class B2bCredentialsService {
       achievementCriteriaNarrative?: string;
       achievementType?: string;
       achievementMetadata?: AchievementMetadataDto;
+      cryptosuite?: CredentialCryptosuiteKey;
+      mandatoryPointers?: string[];
     },
   ): Promise<{
     templateConfig: RenderTemplateConfig;
@@ -208,6 +213,8 @@ export class B2bCredentialsService {
     achievementCriteriaNarrative?: string;
     achievementType?: string;
     achievementMetadata?: AchievementMetadataDto;
+    cryptosuite: CredentialCryptosuiteKey;
+    mandatoryPointers?: string[];
   }> {
     if (input.templateId) {
       const tpl = await this.templateRepository.findActiveByIdInWorkspace(
@@ -229,6 +236,14 @@ export class B2bCredentialsService {
         (tpl.achievementMetadataJson as AchievementMetadataDto | null) ?? null,
         input.achievementMetadata,
       );
+      const cryptosuite: CredentialCryptosuiteKey =
+        input.cryptosuite ??
+        (tpl.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022");
+      const templatePointers = Array.isArray(tpl.defaultMandatoryPointersJson)
+        ? tpl.defaultMandatoryPointersJson.filter((p): p is string => typeof p === "string")
+        : undefined;
+      const mandatoryPointers =
+        input.mandatoryPointers !== undefined ? input.mandatoryPointers : templatePointers;
 
       return {
         templateId: tpl.id,
@@ -245,6 +260,8 @@ export class B2bCredentialsService {
         achievementCriteriaNarrative,
         achievementType,
         achievementMetadata,
+        cryptosuite,
+        mandatoryPointers,
       };
     }
 
@@ -264,6 +281,8 @@ export class B2bCredentialsService {
       achievementCriteriaNarrative: input.achievementCriteriaNarrative?.trim() || undefined,
       achievementType: input.achievementType?.trim() || undefined,
       achievementMetadata: input.achievementMetadata,
+      cryptosuite: input.cryptosuite ?? "eddsa-rdfc-2022",
+      mandatoryPointers: input.mandatoryPointers,
     };
   }
 
@@ -445,6 +464,7 @@ export class B2bCredentialsService {
       valid: true,
       isTest,
       standardType: "OBV3",
+      cryptosuite: resolved.cryptosuite,
       issuerDid,
       templateId: resolved.templateId,
       warnings,
@@ -496,6 +516,8 @@ export class B2bCredentialsService {
         workspaceId,
         {
           standardType: dto.standardType ?? "OBV3",
+          cryptosuite: resolved.cryptosuite,
+          mandatoryPointers: resolved.mandatoryPointers,
           recipientName: dto.recipientName,
           recipientEmail: dto.recipientEmail,
           achievementName: resolved.achievementName,
@@ -530,6 +552,10 @@ export class B2bCredentialsService {
     let renderJobId: string | null = null;
     if (this.asyncJobsService) {
       try {
+        const algLabel =
+          issued.cryptosuite === "ecdsa-sd-2023"
+            ? "P-256 (ecdsa-sd-2023)"
+            : "Ed25519 (eddsa-rdfc-2022)";
         const job = await this.asyncJobsService.createJob({
           organizationId,
           workspaceId,
@@ -545,7 +571,7 @@ export class B2bCredentialsService {
           initialStep: {
             step: "signed",
             status: "ok",
-            message: "Credential signed with Ed25519; queued for rendering and delivery.",
+            message: `Credential signed with ${algLabel}; queued for rendering and delivery.`,
           },
         });
         renderJobId = job.id;
@@ -647,6 +673,14 @@ export class B2bCredentialsService {
           (tpl?.achievementMetadataJson as AchievementMetadataDto | null) ?? null,
           item.achievementMetadata as AchievementMetadataDto | undefined,
         );
+        const itemCryptosuite: CredentialCryptosuiteKey | undefined =
+          item.cryptosuite ??
+          (tpl?.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : undefined);
+        const itemMandatoryPointers =
+          item.mandatoryPointers ??
+          (Array.isArray(tpl?.defaultMandatoryPointersJson)
+            ? tpl.defaultMandatoryPointersJson.filter((p): p is string => typeof p === "string")
+            : undefined);
         return {
           index,
           recipientName: item.recipientName.trim(),
@@ -659,6 +693,8 @@ export class B2bCredentialsService {
           achievementType: item.achievementType?.trim() || tpl?.achievementType || undefined,
           achievementMetadata: mergedAchievementMeta,
           subjectMetadata: item.subjectMetadata as AchievementSubjectMetadataDto | undefined,
+          ...(itemCryptosuite ? { cryptosuite: itemCryptosuite } : {}),
+          ...(itemMandatoryPointers ? { mandatoryPointers: itemMandatoryPointers } : {}),
           issuedAt: item.issuedAt ? historical.issuedAt.toISOString() : undefined,
           expiresAt: historical.expiresAt ? historical.expiresAt.toISOString() : undefined,
           externalId: historical.externalId ?? undefined,
@@ -1199,6 +1235,10 @@ export class B2bCredentialsService {
         input.workspaceId,
         {
           standardType: "OBV3",
+          ...(input.item.cryptosuite ? { cryptosuite: input.item.cryptosuite } : {}),
+          ...(input.item.mandatoryPointers
+            ? { mandatoryPointers: input.item.mandatoryPointers }
+            : {}),
           recipientName: input.item.recipientName,
           recipientEmail: input.item.recipientEmail,
           achievementName: input.item.achievementName,

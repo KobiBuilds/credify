@@ -176,7 +176,8 @@ export class CredentialArtifactService {
             (credential.customFieldsJson as Record<string, string | number | boolean> | null) ??
             null,
         },
-        signedPayloadJson: credential.signedPayloadJson as Record<string, unknown>,
+        signedPayloadJson: (credential.publicSignedPayloadJson ??
+          credential.signedPayloadJson) as Record<string, unknown>,
         isTest: effectiveIsTest,
       });
 

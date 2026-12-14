@@ -21,6 +21,8 @@ export const CREDENTIAL_TEMPLATE_SELECT = {
   achievementType: true,
   achievementMetadataJson: true,
   attachedEndorsementsJson: true,
+  defaultCryptosuite: true,
+  defaultMandatoryPointersJson: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -49,6 +51,8 @@ export interface CredentialTemplateRecord {
   achievementType: string | null;
   achievementMetadataJson: Prisma.JsonValue | null;
   attachedEndorsementsJson: Prisma.JsonValue | null;
+  defaultCryptosuite: string;
+  defaultMandatoryPointersJson: Prisma.JsonValue | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -120,6 +124,8 @@ export class CredentialTemplateRepository {
       achievementType?: string | null;
       achievementMetadataJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       attachedEndorsementsJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      defaultCryptosuite?: string;
+      defaultMandatoryPointersJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
     },
     db: DbClient = this.prisma,
   ): Promise<CredentialTemplateRecord> {
@@ -146,6 +152,8 @@ export class CredentialTemplateRepository {
       achievementType?: string | null;
       achievementMetadataJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       attachedEndorsementsJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      defaultCryptosuite?: string;
+      defaultMandatoryPointersJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
     },
     db: DbClient = this.prisma,
   ): Promise<CredentialTemplateRecord> {

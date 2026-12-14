@@ -6,12 +6,16 @@ import { useSearchParams } from "next/navigation";
 import {
   Award,
   Bookmark,
+  Copy,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
   Globe,
+  Link2,
   LogOut,
   Mail,
+  Shield,
   ShieldCheck,
   Trash2,
   User,
@@ -22,15 +26,21 @@ import {
   Dialog,
   EmptyState,
   Input,
+  deleteExternalCredential,
   deleteLearnerProfile,
+  deriveSelectiveDisclosureCredential,
   logoutLearner,
   requestLearnerMagicLink,
+  revokeObv3OAuthGrant,
   setLearnerCredentialVisibility,
   updateLearnerProfile,
   useLearnerBackpack,
+  useObv3OAuthGrants,
   useToast,
   useVariables,
+  type DeriveSelectiveDisclosureResponseDto,
   type LearnerBackpackCredentialDto,
+  type LearnerExternalCredentialDto,
 } from "@credify/react-shared";
 
 function formatUtcDate(iso: string | null): string {
@@ -45,6 +55,21 @@ function formatUtcDate(iso: string | null): string {
   });
 }
 
+function shortenScopeLabel(scope: string): string {
+  if (scope.endsWith("/credential.readonly")) return "credential.readonly";
+  if (scope.endsWith("/credential.upsert")) return "credential.upsert";
+  if (scope.endsWith("/profile.readonly")) return "profile.readonly";
+  if (scope.endsWith("/profile.update")) return "profile.update";
+  return scope;
+}
+
+interface DeriveModalTarget {
+  kind: "credify" | "external";
+  id: string;
+  title: string;
+  disclosablePointers: string[];
+}
+
 function BackpackInner() {
   const { apiBaseUrl } = useVariables();
   const { toast } = useToast();
@@ -52,6 +77,7 @@ function BackpackInner() {
   const initialCredentialId = searchParams.get("credentialId") || undefined;
 
   const { data, error, isLoading, mutate } = useLearnerBackpack(true);
+  const grantsQuery = useObv3OAuthGrants(Boolean(data?.profile));
 
   // Magic-link form state (signed out)
   const [emailInput, setEmailInput] = useState("");
@@ -65,12 +91,23 @@ function BackpackInner() {
   const [bio, setBio] = useState("");
   const [linkedinUrl, setLinkedinUrl] = useState("");
   const [websiteUrl, setWebsiteUrl] = useState("");
+  const [learnerDid, setLearnerDid] = useState("");
   const [isPublic, setIsPublic] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [togglingCredId, setTogglingCredId] = useState<string | null>(null);
+  const [deletingExternalId, setDeletingExternalId] = useState<string | null>(null);
+  const [revokingFamilyId, setRevokingFamilyId] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deletingProfile, setDeletingProfile] = useState(false);
+
+  // Selective Disclosure ("Share Redacted Copy") modal state
+  const [deriveTarget, setDeriveTarget] = useState<DeriveModalTarget | null>(null);
+  const [selectedPointers, setSelectedPointers] = useState<string[]>([]);
+  const [deriving, setDeriving] = useState(false);
+  const [derivedResult, setDerivedResult] = useState<DeriveSelectiveDisclosureResponseDto | null>(
+    null,
+  );
 
   useEffect(() => {
     if (!data?.profile) return;
@@ -80,8 +117,81 @@ function BackpackInner() {
     setBio(data.profile.bio ?? "");
     setLinkedinUrl(data.profile.linkedinUrl ?? "");
     setWebsiteUrl(data.profile.websiteUrl ?? "");
+    setLearnerDid(data.profile.learnerDid ?? "");
     setIsPublic(Boolean(data.profile.isPublic));
   }, [data?.profile]);
+
+  function openDeriveModal(target: DeriveModalTarget) {
+    setDeriveTarget(target);
+    setSelectedPointers([]);
+    setDerivedResult(null);
+  }
+
+  function closeDeriveModal() {
+    setDeriveTarget(null);
+    setSelectedPointers([]);
+    setDerivedResult(null);
+  }
+
+  function togglePointer(pointer: string) {
+    setSelectedPointers((prev) =>
+      prev.includes(pointer) ? prev.filter((p) => p !== pointer) : [...prev, pointer],
+    );
+  }
+
+  async function handleDeriveRedactedCopy() {
+    if (!deriveTarget) return;
+    setDeriving(true);
+    try {
+      const res = await deriveSelectiveDisclosureCredential(
+        {
+          kind: deriveTarget.kind,
+          id: deriveTarget.id,
+          selectivePointers: selectedPointers,
+        },
+        apiBaseUrl,
+      );
+      setDerivedResult(res);
+      toast({
+        title: "Redacted copy derived",
+        description: `Revealed ${res.revealedPointers.length} optional field(s) alongside mandatory claims.`,
+        variant: "success",
+      });
+    } catch (err) {
+      toast({
+        title: "Derivation failed",
+        description: err instanceof Error ? err.message : "Unable to derive redacted copy.",
+        variant: "error",
+      });
+    } finally {
+      setDeriving(false);
+    }
+  }
+
+  async function handleCopyDerivedJson() {
+    if (!derivedResult) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(derivedResult.derivedCredential, null, 2));
+      toast({ title: "Derived JSON-LD copied to clipboard", variant: "success" });
+    } catch {
+      toast({ title: "Unable to copy to clipboard", variant: "error" });
+    }
+  }
+
+  function handleDownloadDerivedJson() {
+    if (!derivedResult || !deriveTarget) return;
+    const blob = new Blob([JSON.stringify(derivedResult.derivedCredential, null, 2)], {
+      type: "application/vc+ld+json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `redacted-credential-${deriveTarget.id}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
 
   async function handleRequestMagicLink(e: React.FormEvent) {
     e.preventDefault();
@@ -132,6 +242,7 @@ function BackpackInner() {
           bio: bio.trim() || null,
           linkedinUrl: linkedinUrl.trim() || null,
           websiteUrl: websiteUrl.trim() || null,
+          learnerDid: learnerDid.trim() || null,
           isPublic,
         },
         apiBaseUrl,
@@ -199,6 +310,59 @@ function BackpackInner() {
       });
     } finally {
       setTogglingCredId(null);
+    }
+  }
+
+  async function handleDeleteExternal(ext: LearnerExternalCredentialDto) {
+    setDeletingExternalId(ext.id);
+    try {
+      await deleteExternalCredential(ext.id, apiBaseUrl);
+      await mutate(
+        (prev) =>
+          prev
+            ? {
+                ...prev,
+                externalCredentials: (prev.externalCredentials ?? []).filter(
+                  (item) => item.id !== ext.id,
+                ),
+              }
+            : prev,
+        { revalidate: true },
+      );
+      toast({
+        title: "External credential removed",
+        description: ext.achievementName ?? ext.credentialUri,
+        variant: "info",
+      });
+    } catch (err) {
+      toast({
+        title: "Delete failed",
+        description: err instanceof Error ? err.message : "Unable to delete external credential.",
+        variant: "error",
+      });
+    } finally {
+      setDeletingExternalId(null);
+    }
+  }
+
+  async function handleRevokeGrant(familyId: string, clientName: string) {
+    setRevokingFamilyId(familyId);
+    try {
+      await revokeObv3OAuthGrant(familyId, apiBaseUrl);
+      await grantsQuery.mutate();
+      toast({
+        title: "App access revoked",
+        description: `${clientName} can no longer access your OB 3.0 Backpack API.`,
+        variant: "info",
+      });
+    } catch (err) {
+      toast({
+        title: "Revocation failed",
+        description: err instanceof Error ? err.message : "Unable to revoke app access.",
+        variant: "error",
+      });
+    } finally {
+      setRevokingFamilyId(null);
     }
   }
 
@@ -319,6 +483,8 @@ function BackpackInner() {
   }
 
   const { profile, credentials } = data;
+  const externalCredentials = data.externalCredentials ?? [];
+  const connectedGrants = grantsQuery.data?.items ?? [];
   const publicUrlPath = profile.username ? `/p/${profile.username}` : null;
 
   return (
@@ -328,7 +494,8 @@ function BackpackInner() {
           <h1 className="text-2xl font-bold tracking-tight text-fg">Learner Backpack</h1>
           <p className="mt-1 text-sm text-muted">
             Signed in as <span className="font-medium text-fg">{profile.email}</span>. Choose which
-            verified credentials appear on your optional public portfolio.
+            verified credentials appear on your optional public portfolio, manage OB 3.0 connected
+            apps, or share selectively redacted proofs.
           </p>
         </div>
 
@@ -353,14 +520,16 @@ function BackpackInner() {
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Profile & Handle Settings */}
-        <section className="lg:col-span-5 space-y-4">
+        <section className="lg:col-span-5 space-y-6">
           <form
             onSubmit={handleSaveProfile}
             className="rounded-2xl border border-border bg-surface p-6 shadow-sm space-y-4"
           >
             <div className="flex items-center gap-2">
               <User className="h-4 w-4 text-brand" aria-hidden="true" />
-              <h2 className="text-base font-semibold text-fg">Public Portfolio Settings</h2>
+              <h2 className="text-base font-semibold text-fg">
+                Public Portfolio &amp; OB 3.0 Profile
+              </h2>
             </div>
 
             <Input
@@ -416,6 +585,14 @@ function BackpackInner() {
               placeholder="https://example.com"
             />
 
+            <Input
+              label="Learner DID (Optional)"
+              value={learnerDid}
+              onChange={(e) => setLearnerDid(e.target.value)}
+              placeholder="did:key:z6Mk... or did:web:example.com"
+              hint="Optional did:key, did:web, or did:jwk emitted on GET /ims/ob/v3p0/profile and matched on external imports."
+            />
+
             <label className="flex items-start gap-2.5 rounded-xl border border-border bg-surface-elevated/60 p-3 text-sm cursor-pointer">
               <input
                 type="checkbox"
@@ -427,7 +604,7 @@ function BackpackInner() {
                 <span className="font-medium text-fg">Enable public portfolio page</span>
                 <span className="block text-xs text-muted">
                   Only credentials you explicitly mark as Public below will be displayed. Your email
-                  address is never exposed.
+                  and DID are never exposed publicly.
                 </span>
               </span>
             </label>
@@ -447,10 +624,73 @@ function BackpackInner() {
               </Button>
             </div>
           </form>
+
+          {/* Connected OB 3.0 Apps */}
+          <div
+            data-testid="backpack-connected-apps"
+            className="rounded-2xl border border-border bg-surface p-6 shadow-sm space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Link2 className="h-4 w-4 text-brand" aria-hidden="true" />
+                <h2 className="text-base font-semibold text-fg">
+                  Connected OB 3.0 Apps ({connectedGrants.length})
+                </h2>
+              </div>
+              <Badge variant="neutral">OAuth 2.0</Badge>
+            </div>
+
+            {connectedGrants.length === 0 ? (
+              <p className="text-xs text-muted">
+                No external Open Badges 3.0 wallets or LMS platforms are currently connected to your
+                backpack.
+              </p>
+            ) : (
+              <ul className="space-y-3">
+                {connectedGrants.map((grant) => (
+                  <li
+                    key={grant.familyId}
+                    className="rounded-xl border border-border bg-surface-elevated/50 p-3.5 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <p className="text-sm font-semibold text-fg">{grant.clientName}</p>
+                        <p className="break-all font-mono text-[11px] text-muted">
+                          {grant.clientUri}
+                        </p>
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {grant.scopes.map((scope) => (
+                            <Badge key={scope} variant="neutral">
+                              {shortenScopeLabel(scope)}
+                            </Badge>
+                          ))}
+                        </div>
+                        <p className="text-[11px] text-muted">
+                          Connected {formatUtcDate(grant.createdAt)}
+                          {grant.lastUsedAt
+                            ? ` · Last used ${formatUtcDate(grant.lastUsedAt)}`
+                            : ""}
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="danger"
+                        size="sm"
+                        loading={revokingFamilyId === grant.familyId}
+                        onClick={() => handleRevokeGrant(grant.familyId, grant.clientName)}
+                      >
+                        Revoke Access
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </section>
 
-        {/* Earned Credentials List */}
-        <section className="lg:col-span-7 space-y-4">
+        {/* Earned & Imported Credentials */}
+        <section className="lg:col-span-7 space-y-6">
           <div className="rounded-2xl border border-border bg-surface p-6 shadow-sm space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -487,6 +727,9 @@ function BackpackInner() {
                             >
                               {isRevoked ? "REVOKED" : isExpired ? "EXPIRED" : "VERIFIED"}
                             </Badge>
+                            {cred.cryptosuite === "ecdsa-sd-2023" && (
+                              <Badge variant="neutral">ecdsa-sd-2023</Badge>
+                            )}
                           </div>
                           <p className="text-xs text-muted">
                             Issued by <span className="font-medium text-fg">{cred.issuerName}</span>{" "}
@@ -497,7 +740,26 @@ function BackpackInner() {
                           </p>
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {cred.canDeriveSelectiveDisclosure && !isRevoked && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              data-testid={`share-redacted-${cred.id}`}
+                              onClick={() =>
+                                openDeriveModal({
+                                  kind: "credify",
+                                  id: cred.id,
+                                  title: cred.achievementName,
+                                  disclosablePointers: cred.disclosablePointers ?? [],
+                                })
+                              }
+                            >
+                              <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+                              Share Redacted Copy
+                            </Button>
+                          )}
                           <Button
                             type="button"
                             size="sm"
@@ -542,8 +804,191 @@ function BackpackInner() {
               </ul>
             )}
           </div>
+
+          {/* Imported External Credentials */}
+          <div
+            data-testid="backpack-external-credentials"
+            className="rounded-2xl border border-border bg-surface p-6 shadow-sm space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Globe className="h-4 w-4 text-brand" aria-hidden="true" />
+                <h2 className="text-base font-semibold text-fg">
+                  Imported External Credentials ({externalCredentials.length})
+                </h2>
+              </div>
+              <Badge variant="neutral">OB 3.0 Wallet API</Badge>
+            </div>
+
+            {externalCredentials.length === 0 ? (
+              <p className="text-xs text-muted">
+                Verified Open Badges 3.0 credentials pushed by external issuers via{" "}
+                <code className="font-mono text-fg">POST /ims/ob/v3p0/credentials</code> will appear
+                here.
+              </p>
+            ) : (
+              <ul className="space-y-3">
+                {externalCredentials.map((ext) => (
+                  <li
+                    key={ext.id}
+                    className="rounded-xl border border-border bg-surface-elevated/50 p-4 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-semibold text-fg">
+                            {ext.achievementName ?? "External Open Badge Credential"}
+                          </p>
+                          <Badge variant="neutral">External issuer</Badge>
+                          <Badge variant={ext.recipientVerified ? "success" : "warning"}>
+                            {ext.recipientVerified ? "Verified email" : "External email"}
+                          </Badge>
+                          {ext.cryptosuite === "ecdsa-sd-2023" && (
+                            <Badge variant="neutral">ecdsa-sd-2023</Badge>
+                          )}
+                        </div>
+                        <p className="text-xs text-muted">
+                          Issuer:{" "}
+                          <span className="font-medium text-fg">
+                            {ext.issuerName ?? ext.issuerId}
+                          </span>
+                          {ext.validFrom ? ` · ${formatUtcDate(ext.validFrom)}` : ""}
+                        </p>
+                        <p className="break-all font-mono text-[11px] text-muted">
+                          {ext.credentialUri}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {ext.canDeriveSelectiveDisclosure && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() =>
+                              openDeriveModal({
+                                kind: "external",
+                                id: ext.id,
+                                title: ext.achievementName ?? "External Credential",
+                                disclosablePointers: ext.disclosablePointers,
+                              })
+                            }
+                          >
+                            <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+                            Share Redacted Copy
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="danger"
+                          loading={deletingExternalId === ext.id}
+                          onClick={() => handleDeleteExternal(ext)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          Delete
+                        </Button>
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </section>
       </div>
+
+      {/* Selective Disclosure ("Share Redacted Copy") Modal */}
+      <Dialog
+        open={Boolean(deriveTarget)}
+        onClose={closeDeriveModal}
+        title={`Share Redacted Copy — ${deriveTarget?.title ?? ""}`}
+        description="Select optional credential fields to reveal in a derived W3C ecdsa-sd-2023 proof. Core identity, achievement title, and revocation status remain mandatory; unselected fields and your base proof key are completely excluded."
+        maxWidthClass="max-w-2xl"
+      >
+        <div className="space-y-4">
+          {deriveTarget && deriveTarget.disclosablePointers.length > 0 ? (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                Optional Disclosable Fields ({selectedPointers.length}/
+                {deriveTarget.disclosablePointers.length} selected)
+              </p>
+              <div className="max-h-48 overflow-y-auto rounded-xl border border-border bg-bg p-3 space-y-2">
+                {deriveTarget.disclosablePointers.map((pointer) => (
+                  <label
+                    key={pointer}
+                    className="flex items-center gap-2.5 text-xs text-fg cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selectedPointers.includes(pointer)}
+                      onChange={() => togglePointer(pointer)}
+                      className="h-4 w-4 rounded border-border accent-brand"
+                    />
+                    <code className="font-mono">{pointer}</code>
+                  </label>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-muted">
+              Only mandatory claims are present on this credential. You can still generate a
+              holder-derived proof without exposing the base hmacKey.
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={closeDeriveModal}>
+              Close
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              loading={deriving}
+              onClick={handleDeriveRedactedCopy}
+            >
+              <Shield className="h-4 w-4" aria-hidden="true" />
+              Derive Redacted Copy
+            </Button>
+          </div>
+
+          {derivedResult && (
+            <div className="space-y-2 border-t border-border pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-fg">
+                  Derived Verifiable Credential ({derivedResult.cryptosuite})
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={handleCopyDerivedJson}
+                  >
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    Copy JSON-LD
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={handleDownloadDerivedJson}
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    Download
+                  </Button>
+                </div>
+              </div>
+              <pre
+                data-testid="derived-credential-json"
+                className="max-h-56 overflow-auto rounded-xl border border-border bg-bg p-3 font-mono text-[11px] text-fg"
+              >
+                {JSON.stringify(derivedResult.derivedCredential, null, 2)}
+              </pre>
+            </div>
+          )}
+        </div>
+      </Dialog>
 
       {/* Delete Profile Confirmation Dialog */}
       <Dialog
@@ -554,8 +999,9 @@ function BackpackInner() {
       >
         <div className="space-y-4">
           <p className="text-sm text-muted">
-            This removes your public portfolio handle, clears your profile metadata, and signs you
-            out immediately. Your underlying verified credentials issued by organizations are never
+            This removes your public portfolio handle, clears your profile metadata and DID, removes
+            imported external credentials, revokes all connected OB 3.0 apps, and signs you out
+            immediately. Your underlying verified credentials issued by organizations are never
             deleted and remain accessible via their direct links.
           </p>
           <div className="flex justify-end gap-2">

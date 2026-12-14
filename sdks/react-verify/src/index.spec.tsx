@@ -305,6 +305,70 @@ describe("@credify/react-verify", () => {
     expect(v7.container.textContent).toContain("did:web:acme.edu");
     expect(v7.container.textContent).toContain("Verified institution");
     await v7.unmount();
+
+    // 8. F028: ecdsa-sd-2023 selectiveDisclosure propagated on both credentialId & credentialJson branches
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          credential: { id: "cred-sd-portal", achievementName: "Privacy Badge" },
+          verification: {
+            valid: true,
+            status: "VALID",
+            cryptosuite: "ecdsa-sd-2023",
+            selectiveDisclosure: {
+              isBaseProof: false,
+              isDerivedProof: true,
+              mandatoryPointersCount: 10,
+              revealedStatementCount: 14,
+            },
+            checks: [],
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const sdStates: VerifierState[] = [];
+    const v8 = await renderVerifier({
+      credentialId: "cred-sd-portal",
+      onVerified: (s) => sdStates.push(s),
+    });
+    expect(
+      v8.container.querySelector("[data-credify-selective-disclosure='derived']"),
+    ).not.toBeNull();
+    expect(v8.container.textContent).toContain("Selective Disclosure");
+    const lastSd = sdStates[sdStates.length - 1];
+    expect(lastSd?.state).toBe("verified");
+    if (lastSd?.state === "verified") {
+      expect(lastSd.data.cryptosuite).toBe("ecdsa-sd-2023");
+      expect(lastSd.data.selectiveDisclosure?.isDerivedProof).toBe(true);
+    }
+    await v8.unmount();
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          valid: true,
+          status: "VALID",
+          cryptosuite: "ecdsa-sd-2023",
+          selectiveDisclosure: {
+            isBaseProof: false,
+            isDerivedProof: true,
+            revealedStatementCount: 12,
+          },
+          achievementName: "Derived Badge",
+          checks: [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const v9 = await renderVerifier({
+      credentialJson: { id: "urn:uuid:derived-sd" },
+      apiBaseUrl: "https://api.acme.edu/api",
+    });
+    expect(
+      v9.container.querySelector("[data-credify-selective-disclosure='derived']"),
+    ).not.toBeNull();
+    await v9.unmount();
   });
 
   it("verifies detached Ed25519 signatures via WebCrypto", async () => {

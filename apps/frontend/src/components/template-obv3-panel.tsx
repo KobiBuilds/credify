@@ -16,6 +16,7 @@ import {
   useToast,
   useVariables,
   type AchievementMetadataDto,
+  type CredentialCryptosuiteKey,
   type CredentialTemplateDto,
   type Obv3AlignmentItem,
   type Obv3ResultDescriptionItem,
@@ -32,6 +33,10 @@ export interface TemplateObv3PanelProps {
   onAchievementTypeChange: (next: string) => void;
   metadata: AchievementMetadataDto;
   onMetadataChange: (next: AchievementMetadataDto) => void;
+  defaultCryptosuite: CredentialCryptosuiteKey;
+  onDefaultCryptosuiteChange: (next: CredentialCryptosuiteKey) => void;
+  defaultMandatoryPointersText: string;
+  onDefaultMandatoryPointersTextChange: (next: string) => void;
   onEndorsementsMutated: () => Promise<unknown>;
 }
 
@@ -56,6 +61,10 @@ export function TemplateObv3Panel({
   onAchievementTypeChange,
   metadata,
   onMetadataChange,
+  defaultCryptosuite,
+  onDefaultCryptosuiteChange,
+  defaultMandatoryPointersText,
+  onDefaultMandatoryPointersTextChange,
   onEndorsementsMutated,
 }: TemplateObv3PanelProps) {
   const { apiBaseUrl } = useVariables();
@@ -253,6 +262,9 @@ export function TemplateObv3Panel({
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {defaultCryptosuite === "ecdsa-sd-2023" ? (
+            <Badge variant="warning">ecdsa-sd-2023</Badge>
+          ) : null}
           {achievementType ? <Badge variant="neutral">{achievementType}</Badge> : null}
           {attachedEndorsements.length > 0 ? (
             <Badge variant="success">
@@ -265,6 +277,57 @@ export function TemplateObv3Panel({
 
       {expanded && (
         <div className="space-y-6 border-t border-border pt-4">
+          {/* Opt-in W3C ecdsa-sd-2023 Selective Disclosure */}
+          <div className="rounded-xl border border-border bg-bg p-4 space-y-3">
+            <label className="flex items-start gap-2.5 text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="template-selective-disclosure-toggle"
+                disabled={!canManage}
+                checked={defaultCryptosuite === "ecdsa-sd-2023"}
+                onChange={(e) =>
+                  onDefaultCryptosuiteChange(e.target.checked ? "ecdsa-sd-2023" : "eddsa-rdfc-2022")
+                }
+                className="mt-1 h-4 w-4 rounded border-border accent-brand"
+              />
+              <span>
+                <span className="font-semibold text-fg">
+                  Selective Disclosure (W3C <code>ecdsa-sd-2023</code>)
+                </span>
+                <span className="block text-xs text-muted">
+                  Opt in to P-256 selective disclosure so learners can derive redacted copies in
+                  their Backpack. Default remains <code>eddsa-rdfc-2022</code> (Ed25519).
+                </span>
+              </span>
+            </label>
+
+            {defaultCryptosuite === "ecdsa-sd-2023" && (
+              <div className="space-y-1.5 pt-1">
+                <label
+                  htmlFor="template-mandatory-pointers"
+                  className="block text-xs font-medium text-fg"
+                >
+                  Extra Mandatory JSON Pointers (optional, one RFC 6901 pointer per line)
+                </label>
+                <textarea
+                  id="template-mandatory-pointers"
+                  data-testid="template-mandatory-pointers-input"
+                  rows={3}
+                  disabled={!canManage}
+                  value={defaultMandatoryPointersText}
+                  onChange={(e) => onDefaultMandatoryPointersTextChange(e.target.value)}
+                  placeholder="/credentialSubject/achievement/description"
+                  className="w-full rounded-lg border border-border bg-surface px-3 py-2 font-mono text-xs text-fg focus:border-brand focus:outline-none"
+                />
+                <p className="text-[11px] text-muted">
+                  Core pointers (<code>/id</code>, <code>/type</code>, <code>/issuer</code>,{" "}
+                  <code>/validFrom</code>, <code>/credentialStatus</code>,{" "}
+                  <code>/credentialSchema</code>, and achievement name/id) are always mandatory.
+                </p>
+              </div>
+            )}
+          </div>
+
           {/* Core Rich OB 3.0 Achievement Metadata */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Select

@@ -2,7 +2,9 @@ import type {
   AchievementMetadataDto,
   AchievementSubjectMetadataDto,
   AttachedEndorsementRecord,
+  CredentialCryptosuiteKey,
   CredentialStandardKey,
+  SigningKeyAlgorithm,
 } from "@credify/helpers";
 
 export interface SigningKeyMaterial {
@@ -11,6 +13,7 @@ export interface SigningKeyMaterial {
   issuerDid: string;
   publicKeyMultibase: string;
   privateKeyPkcs8Pem: string;
+  algorithm?: SigningKeyAlgorithm;
 }
 
 export interface CredentialSubjectInput {
@@ -45,6 +48,9 @@ export interface CredentialSignRequest {
   credentialId: string;
   credentialUri: string;
   refreshServiceUrl?: string;
+  cryptosuite?: CredentialCryptosuiteKey;
+  mandatoryPointers?: string[];
+  ignoreMissingMandatoryPointers?: boolean;
   issuer: {
     did: string;
     name: string;
@@ -86,7 +92,10 @@ export interface EndorsementSignRequest {
 
 export interface SignedCredentialEnvelope {
   standardType: CredentialStandardKey;
+  cryptosuite?: CredentialCryptosuiteKey;
+  mandatoryPointers?: string[] | null;
   signedPayloadJson: Record<string, unknown>;
+  publicSignedPayloadJson?: Record<string, unknown> | null;
   proofSummaryJson: {
     type: "DataIntegrityProof";
     cryptosuite: string;
@@ -156,6 +165,12 @@ export interface CredentialVerificationOutput {
   signatureValid: boolean;
   untrustedIssuer?: boolean;
   cryptosuite: string | null;
+  selectiveDisclosure?: {
+    isBaseProof: boolean;
+    isDerivedProof: boolean;
+    mandatoryPointersCount?: number;
+    revealedStatementCount?: number;
+  } | null;
   issuerDid: string | null;
   verificationMethodId: string | null;
   expired: boolean;
@@ -163,6 +178,13 @@ export interface CredentialVerificationOutput {
   proofFormat: "DATA_INTEGRITY" | "VC_JWT" | null;
   normalizedPayload?: Record<string, unknown>;
   checks: CredentialVerificationCheck[];
+}
+
+export interface DerivedSelectiveDisclosureResult {
+  derivedDocument: Record<string, unknown>;
+  cryptosuite: "ecdsa-sd-2023";
+  revealedPointers: string[];
+  mandatoryPointers: string[];
 }
 
 export interface CredentialStandardProvider {
@@ -176,5 +198,9 @@ export interface CredentialStandardProvider {
   };
   sign(request: CredentialSignRequest): Promise<SignedCredentialEnvelope>;
   signEndorsement?(request: EndorsementSignRequest): Promise<SignedEndorsementEnvelope>;
+  deriveSelectiveDisclosure?(
+    baseDocument: Record<string, unknown>,
+    selectivePointers: string[],
+  ): Promise<DerivedSelectiveDisclosureResult>;
   verifyProof(input: CredentialVerificationInput): Promise<CredentialVerificationOutput>;
 }

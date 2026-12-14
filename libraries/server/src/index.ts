@@ -931,3 +931,97 @@ export {
   normalizeEndorsementTargetUri,
   parseAttachedEndorsementsJson,
 } from "./domains/endorsements/endorsements.service.js";
+
+// F028 — OB 3.0 Host / Wallet OAuth 2.0 REST API & W3C ecdsa-sd-2023 Selective Disclosure
+export {
+  LEARNER_EXTERNAL_CREDENTIAL_SELECT,
+  LearnerExternalCredentialRepository,
+  type LearnerExternalCredentialRecord,
+} from "./database/repositories/learner-external-credential.repository.js";
+export {
+  OBV3_OAUTH_CLIENT_PUBLIC_SELECT,
+  Obv3OAuthRepository,
+  type Obv3OAuthAuthorizationCodeRecord,
+  type Obv3OAuthClientAuthRecord,
+  type Obv3OAuthClientPublicRecord,
+  type Obv3OAuthTokenAuthRecord,
+  type Obv3OAuthTokenRecord,
+  type Obv3OAuthTokenWithClientRecord,
+} from "./database/repositories/obv3-oauth.repository.js";
+export {
+  DeriveSelectiveDisclosureDto,
+  ListObv3HostCredentialsQueryDto,
+  Obv3AuthorizeDecisionDto,
+  Obv3OAuthRevokeRequestDto,
+  Obv3OAuthTokenRequestDto,
+  RegisterObv3OAuthClientDto,
+} from "./dtos/obv3-host/obv3-host.dto.js";
+export {
+  P256_COMPRESSED_PUBLIC_KEY_BYTES,
+  P256_MULTICODEC_PREFIX,
+  P256_MULTIKEY_HEADER_AND_KEY_BYTES,
+  compressP256PublicKey,
+  decodeP256PublicKeyMultibase,
+  decodeP256PublicKeyMulticodecBytes,
+  encodeP256PublicKeyMultibase,
+  encodeP256PublicKeyMulticodecBytes,
+  extractP256PublicMaterial,
+  p256PublicKeyObjectFromJwk,
+  p256PublicKeyObjectFromMultibase,
+  parseP256PrivateKeyFromJwk,
+  parseP256PrivateKeyFromPem,
+} from "./providers/credentials/p256-multikey.util.js";
+export {
+  CORE_ECDSA_SD_MANDATORY_POINTERS,
+  ECDSA_SD_BASE_PROOF_HEADER,
+  ECDSA_SD_DERIVED_PROOF_HEADER,
+  MAX_ECDSA_SD_PROOF_BYTES,
+  MAX_ECDSA_SD_SELECTIVE_POINTERS,
+  MAX_ECDSA_SD_SIGNATURES,
+  SelectiveDisclosurePointerError,
+  decodeEcdsaSdProofValue,
+  deriveDocumentEcdsaSd2023,
+  escapeJsonPointerSegment,
+  isEcdsaSd2023BaseProof,
+  isEcdsaSd2023DerivedProof,
+  listDisclosablePointers,
+  resolveEffectiveMandatoryPointers,
+  selectPaths,
+  signDocumentEcdsaSd2023Base,
+  validateJsonPointerSyntax,
+  verifyDocumentEcdsaRdfc2019,
+  verifyDocumentEcdsaSd2023,
+  type DecodedBaseProofValue,
+  type DecodedDerivedProofValue,
+  type EcdsaDataIntegrityProofObject,
+  type JsonLdDocumentLoader,
+  type SelectiveDisclosureVerificationMeta,
+} from "./providers/credentials/data-integrity-ecdsa-sd.util.js";
+export {
+  OBV3_GET_CREDENTIALS_SCHEMA_URL,
+  OBV3_SDD_SCHEMA_URL,
+  validateEcdsaSdDerivedConformance,
+  validateGetOpenBadgeCredentialsResponse,
+  validateObv3Profile,
+  validateServiceDescriptionDocument,
+} from "./providers/credentials/obv3-schema-validator.util.js";
+export type { DerivedSelectiveDisclosureResult } from "./providers/credentials/credential-standard-provider.interface.js";
+export {
+  Obv3OAuthProtocolException,
+  type Obv3OAuthErrorCode,
+} from "./domains/obv3-host/obv3-oauth.exception.js";
+export { Obv3ApiException } from "./domains/obv3-host/obv3-api.exception.js";
+export {
+  OBV3_ACCESS_TOKEN_PREFIX,
+  OBV3_AUTH_CODE_PREFIX,
+  OBV3_CLIENT_ID_PREFIX,
+  OBV3_CLIENT_SECRET_PREFIX,
+  OBV3_REFRESH_TOKEN_PREFIX,
+  Obv3OAuthService,
+  type AuthenticatedObv3TokenContext,
+} from "./domains/obv3-host/obv3-oauth.service.js";
+export {
+  Obv3HostApiService,
+  normalizeObv3IdentityUri,
+  validateLearnerDidValue,
+} from "./domains/obv3-host/obv3-host-api.service.js";

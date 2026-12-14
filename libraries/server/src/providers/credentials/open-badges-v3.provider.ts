@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import type {
   AttachedEndorsementRecord,
+  CredentialCryptosuiteKey,
   Obv3AlignmentItem,
   Obv3ResultDescriptionItem,
   Obv3ResultItem,
@@ -13,6 +14,7 @@ import type {
   CredentialVerificationCheck,
   CredentialVerificationInput,
   CredentialVerificationOutput,
+  DerivedSelectiveDisclosureResult,
   EndorsementSignRequest,
   NormalizedCredentialPayload,
   SignedCredentialEnvelope,
@@ -24,9 +26,18 @@ import {
   verifyDocumentDataIntegrityEddsa,
 } from "./data-integrity-eddsa.util.js";
 import {
+  deriveDocumentEcdsaSd2023,
+  isEcdsaSd2023DerivedProof,
+  resolveEffectiveMandatoryPointers,
+  signDocumentEcdsaSd2023Base,
+  verifyDocumentEcdsaRdfc2019,
+  verifyDocumentEcdsaSd2023,
+} from "./data-integrity-ecdsa-sd.util.js";
+import {
   OBV3_ACHIEVEMENT_SCHEMA_URL,
   OBV3_ENDORSEMENT_SCHEMA_URL,
   validateAchievementForVerifier,
+  validateEcdsaSdDerivedConformance,
   validateEndorsementForVerifier,
 } from "./obv3-schema-validator.util.js";
 import {
@@ -287,6 +298,19 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
     const checks: CredentialVerificationCheck[] = [];
     let valid = true;
     const isEndorsement = isEndorsementPayload(payload);
+
+    // F028 §4.2: Derived ecdsa-sd-2023 proofs intentionally redact optional & subject-identifier fields.
+    if (!isEndorsement && isEcdsaSd2023DerivedProof(payload)) {
+      const derivedCheck = validateEcdsaSdDerivedConformance(payload);
+      checks.push({
+        name: "selective_disclosure_conformance",
+        passed: derivedCheck.valid,
+        detail: derivedCheck.valid
+          ? "Passed OB 3.0 structural conformance for ecdsa-sd-2023 derived proof."
+          : `OB 3.0 derived-proof conformance failed: ${derivedCheck.errors.join("; ")}`,
+      });
+      return { valid: derivedCheck.valid, checks };
+    }
 
     // 1. Offline 1EdTechJsonSchemaValidator2019 conformance (OB-30 §9.1 / §9.2 Step 1)
     const rawSchemas = payload.credentialSchema;
@@ -578,6 +602,59 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
 
     attachEndorsementsToEntity(document, request.subject.credentialEndorsements);
 
+    const requestedCryptosuite: CredentialCryptosuiteKey = request.cryptosuite ?? "eddsa-rdfc-2022";
+
+    if (requestedCryptosuite === "ecdsa-sd-2023") {
+      if (request.signingKey.algorithm && request.signingKey.algorithm !== "P-256") {
+        throw new Error(
+          `Cryptosuite "ecdsa-sd-2023" requires a "P-256" signing key, received "${request.signingKey.algorithm}".`,
+        );
+      }
+
+      const mandatoryPointers = resolveEffectiveMandatoryPointers({
+        document,
+        extraMandatoryPointers: request.mandatoryPointers,
+        ignoreMissingExtras: request.ignoreMissingMandatoryPointers,
+      });
+
+      const { signedDocument, proof } = await signDocumentEcdsaSd2023Base({
+        document,
+        verificationMethodId: request.signingKey.verificationMethodId,
+        privateKeyPkcs8Pem: request.signingKey.privateKeyPkcs8Pem,
+        mandatoryPointers,
+      });
+
+      // F028 §4.2: Pre-derive mandatory-only public artifact (0xd9 0x5d 0x01, zero hmacKey)
+      const publicDerived = await deriveDocumentEcdsaSd2023({
+        baseDocument: signedDocument,
+        selectivePointers: [],
+      });
+
+      return {
+        standardType: this.id,
+        cryptosuite: "ecdsa-sd-2023",
+        mandatoryPointers,
+        signedPayloadJson: signedDocument,
+        publicSignedPayloadJson: publicDerived.derivedDocument,
+        proofSummaryJson: {
+          type: proof.type,
+          cryptosuite: proof.cryptosuite,
+          verificationMethod: proof.verificationMethod,
+          created: proof.created ?? new Date().toISOString(),
+          proofPurpose: proof.proofPurpose,
+          issuerDid: request.issuer.did,
+        },
+        identitySalt,
+        recipientIdentityHash,
+      };
+    }
+
+    if (request.signingKey.algorithm && request.signingKey.algorithm !== "Ed25519") {
+      throw new Error(
+        `Cryptosuite "eddsa-rdfc-2022" requires an "Ed25519" signing key, received "${request.signingKey.algorithm}".`,
+      );
+    }
+
     const { signedDocument, proof } = await signDocumentEddsaRdfc2022({
       document,
       verificationMethodId: request.signingKey.verificationMethodId,
@@ -586,7 +663,10 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
 
     return {
       standardType: this.id,
+      cryptosuite: "eddsa-rdfc-2022",
+      mandatoryPointers: null,
       signedPayloadJson: signedDocument,
+      publicSignedPayloadJson: null,
       proofSummaryJson: {
         type: proof.type,
         cryptosuite: proof.cryptosuite,
@@ -597,6 +677,22 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
       },
       identitySalt,
       recipientIdentityHash,
+    };
+  }
+
+  async deriveSelectiveDisclosure(
+    baseDocument: Record<string, unknown>,
+    selectivePointers: string[],
+  ): Promise<DerivedSelectiveDisclosureResult> {
+    const derived = await deriveDocumentEcdsaSd2023({
+      baseDocument,
+      selectivePointers,
+    });
+    return {
+      derivedDocument: derived.derivedDocument,
+      cryptosuite: "ecdsa-sd-2023",
+      revealedPointers: derived.revealedPointers,
+      mandatoryPointers: derived.mandatoryPointers,
     };
   }
 
@@ -715,6 +811,7 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
         signatureValid: jwtResult.signatureValid,
         untrustedIssuer: jwtResult.keyResolutionFailed,
         cryptosuite: jwtResult.cryptosuite,
+        selectiveDisclosure: null,
         issuerDid: jwtResult.issuerDid,
         verificationMethodId: jwtResult.verificationMethodId,
         expired: flags.expired,
@@ -727,6 +824,143 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
 
     const payloadObj = input.payload;
     const issuerId = extractIssuerDid(payloadObj);
+    const flags = evaluateValidityFlags(payloadObj);
+
+    const rawProof = payloadObj.proof;
+    const proofList = Array.isArray(rawProof) ? rawProof : rawProof ? [rawProof] : [];
+    const dataIntegrityProofs = proofList
+      .map((item) => asRecord(item))
+      .filter(
+        (item): item is Record<string, unknown> =>
+          item !== null && item.type === "DataIntegrityProof",
+      );
+
+    const supportedOrder = [
+      "ecdsa-sd-2023",
+      "eddsa-rdfc-2022",
+      "eddsa-jcs-2022",
+      "ecdsa-rdfc-2019",
+    ];
+    const matchedProof = dataIntegrityProofs.find(
+      (p) => typeof p.cryptosuite === "string" && supportedOrder.includes(p.cryptosuite),
+    );
+    const matchedSuite =
+      matchedProof && typeof matchedProof.cryptosuite === "string"
+        ? matchedProof.cryptosuite
+        : null;
+
+    if (matchedSuite === "ecdsa-sd-2023") {
+      const resolveVmP256 = (verificationMethodId: string) =>
+        input.resolvePublicKey
+          ? input.resolvePublicKey({
+              verificationMethodId,
+              issuerId,
+              expectedAlg: "ES256",
+            })
+          : input.resolveVerificationMethod(verificationMethodId);
+
+      const result = await verifyDocumentEcdsaSd2023({
+        payload: payloadObj,
+        resolveVerificationMethod: resolveVmP256,
+      });
+
+      const untrustedIssuer =
+        !result.signatureValid &&
+        result.checks.some(
+          (c) =>
+            !c.passed &&
+            (c.name === "verification_method" ||
+              c.name === "verification_method_controller" ||
+              c.name === "verification_method_status"),
+        );
+
+      return {
+        standardType: this.id,
+        signatureValid: result.signatureValid,
+        untrustedIssuer,
+        cryptosuite: result.cryptosuite,
+        selectiveDisclosure: result.selectiveDisclosure,
+        issuerDid: result.issuerDid,
+        verificationMethodId: result.verificationMethodId,
+        expired: flags.expired,
+        notYetValid: flags.notYetValid,
+        proofFormat: "DATA_INTEGRITY",
+        normalizedPayload: payloadObj,
+        checks: result.checks,
+      };
+    }
+
+    if (matchedSuite === "ecdsa-rdfc-2019") {
+      const resolveVmP256 = (verificationMethodId: string) =>
+        input.resolvePublicKey
+          ? input.resolvePublicKey({
+              verificationMethodId,
+              issuerId,
+              expectedAlg: "ES256",
+            })
+          : input.resolveVerificationMethod(verificationMethodId);
+
+      const result = await verifyDocumentEcdsaRdfc2019({
+        payload: payloadObj,
+        resolveVerificationMethod: resolveVmP256,
+      });
+
+      const untrustedIssuer =
+        !result.signatureValid &&
+        result.checks.some(
+          (c) =>
+            !c.passed &&
+            (c.name === "verification_method" ||
+              c.name === "verification_method_controller" ||
+              c.name === "verification_method_status"),
+        );
+
+      return {
+        standardType: this.id,
+        signatureValid: result.signatureValid,
+        untrustedIssuer,
+        cryptosuite: result.cryptosuite,
+        selectiveDisclosure: null,
+        issuerDid: result.issuerDid,
+        verificationMethodId: result.verificationMethodId,
+        expired: flags.expired,
+        notYetValid: flags.notYetValid,
+        proofFormat: "DATA_INTEGRITY",
+        normalizedPayload: payloadObj,
+        checks: result.checks,
+      };
+    }
+
+    if (!matchedSuite && dataIntegrityProofs.length > 0) {
+      const foundSuite =
+        typeof dataIntegrityProofs[0].cryptosuite === "string"
+          ? dataIntegrityProofs[0].cryptosuite
+          : "(missing)";
+      return {
+        standardType: this.id,
+        signatureValid: false,
+        untrustedIssuer: false,
+        cryptosuite: foundSuite,
+        selectiveDisclosure: null,
+        issuerDid: issuerId,
+        verificationMethodId:
+          typeof dataIntegrityProofs[0].verificationMethod === "string"
+            ? dataIntegrityProofs[0].verificationMethod
+            : null,
+        expired: flags.expired,
+        notYetValid: flags.notYetValid,
+        proofFormat: "DATA_INTEGRITY",
+        normalizedPayload: payloadObj,
+        checks: [
+          {
+            name: "proof_presence",
+            passed: false,
+            detail: `Unsupported DataIntegrityProof cryptosuite "${foundSuite}". Supported cryptosuites: eddsa-rdfc-2022, eddsa-jcs-2022, ecdsa-sd-2023, ecdsa-rdfc-2019 (P-256).`,
+          },
+        ],
+      };
+    }
+
     const resolveVm = (verificationMethodId: string) =>
       input.resolvePublicKey
         ? input.resolvePublicKey({
@@ -751,13 +985,12 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
             c.name === "verification_method_status"),
       );
 
-    const flags = evaluateValidityFlags(payloadObj);
-
     return {
       standardType: this.id,
       signatureValid: result.signatureValid,
       untrustedIssuer,
       cryptosuite: result.cryptosuite,
+      selectiveDisclosure: null,
       issuerDid: result.issuerDid,
       verificationMethodId: result.verificationMethodId,
       expired: flags.expired,

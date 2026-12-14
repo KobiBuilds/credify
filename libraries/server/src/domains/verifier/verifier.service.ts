@@ -4,6 +4,7 @@ import { BadRequestException, Inject, Injectable, Optional } from "@nestjs/commo
 import type {
   EndorsementTargetType,
   EndorsementVerificationSummary,
+  SelectiveDisclosureVerificationSummary,
   VerificationResultDto,
   VerificationStatusKey,
 } from "@credify/helpers";
@@ -24,6 +25,10 @@ import {
   extractIssuerDid,
   verifyDocumentDataIntegrityEddsa,
 } from "../../providers/credentials/data-integrity-eddsa.util.js";
+import {
+  isEcdsaSd2023DerivedProof,
+  verifyDocumentEcdsaRdfc2019,
+} from "../../providers/credentials/data-integrity-ecdsa-sd.util.js";
 import {
   isCompactJws,
   parseVcJwtUnverified,
@@ -595,18 +600,33 @@ export class VerifierService {
         refreshed: false,
         originalValidFrom: null,
         proofFormat: proofResult.proofFormat ?? activeProofFormat,
+        cryptosuite: proofResult.cryptosuite,
+        selectiveDisclosure: proofResult.selectiveDisclosure ?? null,
         checks,
       });
     }
 
     let activeIssuerDid = proofResult.issuerDid ?? meta.issuerDid;
+    let activeCryptosuite = proofResult.cryptosuite;
+    let activeSelectiveDisclosure: SelectiveDisclosureVerificationSummary | null =
+      proofResult.selectiveDisclosure ?? null;
 
     // Step 3: Single Credential Refresh (1EdTechCredentialRefresh, OB-30 §9.1 Step 3 & §10)
+    // F028 §4.2: Skip automatic refresh on ecdsa-sd-2023 derived proofs (0xd9 0x5d 0x01)
+    // so refresh never strips holder-selected optional claims; still run Step 4 revocation check!
     let refreshed = false;
     let originalValidFrom: string | null = null;
+    const isDerivedSelectiveDisclosure = isEcdsaSd2023DerivedProof(activePayload);
     const refreshUrl = options?.skipRefresh === true ? null : findRefreshServiceUrl(activePayload);
 
-    if (refreshUrl) {
+    if (refreshUrl && isDerivedSelectiveDisclosure) {
+      checks.push({
+        name: "credential_refresh",
+        passed: true,
+        detail:
+          "Skipped automatic 1EdTechCredentialRefresh for ecdsa-sd-2023 derived proof to preserve holder selective disclosure.",
+      });
+    } else if (refreshUrl) {
       const refreshOutcome = await this.attemptSingleRefresh({
         refreshUrl,
         originalRaw: credential,
@@ -620,6 +640,11 @@ export class VerifierService {
         originalValidFrom = meta.issuedAt;
         activePayload = refreshOutcome.payload;
         activeProofFormat = refreshOutcome.proofFormat ?? activeProofFormat;
+        activeCryptosuite = refreshOutcome.cryptosuite ?? activeCryptosuite;
+        activeSelectiveDisclosure =
+          refreshOutcome.selectiveDisclosure !== undefined
+            ? refreshOutcome.selectiveDisclosure
+            : activeSelectiveDisclosure;
         meta = extractMetadata(activePayload);
         activeIssuerDid = refreshOutcome.issuerDid ?? meta.issuerDid;
       }
@@ -661,6 +686,8 @@ export class VerifierService {
             refreshed,
             originalValidFrom,
             proofFormat: activeProofFormat,
+            cryptosuite: activeCryptosuite,
+            selectiveDisclosure: activeSelectiveDisclosure,
             checks,
           });
         }
@@ -683,6 +710,8 @@ export class VerifierService {
             refreshed,
             originalValidFrom,
             proofFormat: activeProofFormat,
+            cryptosuite: activeCryptosuite,
+            selectiveDisclosure: activeSelectiveDisclosure,
             checks,
           });
         }
@@ -731,6 +760,8 @@ export class VerifierService {
             refreshed,
             originalValidFrom,
             proofFormat: activeProofFormat,
+            cryptosuite: activeCryptosuite,
+            selectiveDisclosure: activeSelectiveDisclosure,
             checks,
           });
         }
@@ -757,6 +788,8 @@ export class VerifierService {
               refreshed,
               originalValidFrom,
               proofFormat: activeProofFormat,
+              cryptosuite: activeCryptosuite,
+              selectiveDisclosure: activeSelectiveDisclosure,
               checks,
             });
           }
@@ -849,6 +882,8 @@ export class VerifierService {
             refreshed,
             originalValidFrom,
             proofFormat: activeProofFormat,
+            cryptosuite: activeCryptosuite,
+            selectiveDisclosure: activeSelectiveDisclosure,
             checks,
           });
         }
@@ -868,6 +903,8 @@ export class VerifierService {
         refreshed,
         originalValidFrom,
         proofFormat: activeProofFormat,
+        cryptosuite: activeCryptosuite,
+        selectiveDisclosure: activeSelectiveDisclosure,
         checks,
       });
     }
@@ -883,6 +920,8 @@ export class VerifierService {
         refreshed,
         originalValidFrom,
         proofFormat: activeProofFormat,
+        cryptosuite: activeCryptosuite,
+        selectiveDisclosure: activeSelectiveDisclosure,
         checks,
       });
     }
@@ -906,6 +945,8 @@ export class VerifierService {
         refreshed,
         originalValidFrom,
         proofFormat: activeProofFormat,
+        cryptosuite: activeCryptosuite,
+        selectiveDisclosure: activeSelectiveDisclosure,
         checks,
       });
     }
@@ -927,6 +968,8 @@ export class VerifierService {
         refreshed,
         originalValidFrom,
         proofFormat: activeProofFormat,
+        cryptosuite: activeCryptosuite,
+        selectiveDisclosure: activeSelectiveDisclosure,
         checks,
       });
     }
@@ -972,6 +1015,8 @@ export class VerifierService {
               originalValidFrom,
               recipientVerified: false,
               proofFormat: activeProofFormat,
+              cryptosuite: activeCryptosuite,
+              selectiveDisclosure: activeSelectiveDisclosure,
               checks,
             });
           }
@@ -1005,6 +1050,8 @@ export class VerifierService {
             originalValidFrom,
             recipientVerified: false,
             proofFormat: activeProofFormat,
+            cryptosuite: activeCryptosuite,
+            selectiveDisclosure: activeSelectiveDisclosure,
             checks,
           });
         }
@@ -1057,6 +1104,8 @@ export class VerifierService {
       originalValidFrom,
       recipientVerified,
       proofFormat: activeProofFormat,
+      cryptosuite: activeCryptosuite,
+      selectiveDisclosure: activeSelectiveDisclosure,
       endorsements,
       checks,
     });
@@ -1264,6 +1313,8 @@ export class VerifierService {
     originalValidFrom: string | null;
     recipientVerified?: boolean | null;
     proofFormat: "DATA_INTEGRITY" | "VC_JWT" | null;
+    cryptosuite?: string | null;
+    selectiveDisclosure?: SelectiveDisclosureVerificationSummary | null;
     endorsements?: EndorsementVerificationSummary[];
     checks: CredentialVerificationCheck[];
   }): VerificationResultDto {
@@ -1287,6 +1338,8 @@ export class VerifierService {
       originalValidFrom: input.originalValidFrom,
       recipientVerified: input.recipientVerified ?? null,
       proofFormat: input.proofFormat,
+      cryptosuite: input.cryptosuite ?? null,
+      selectiveDisclosure: input.selectiveDisclosure ?? null,
       ...(input.endorsements !== undefined ? { endorsements: input.endorsements } : {}),
       checks: input.checks,
     };
@@ -1302,6 +1355,8 @@ export class VerifierService {
     refreshed: boolean;
     payload?: Record<string, unknown>;
     proofFormat?: "DATA_INTEGRITY" | "VC_JWT";
+    cryptosuite?: string | null;
+    selectiveDisclosure?: SelectiveDisclosureVerificationSummary | null;
     issuerDid?: string | null;
     check: CredentialVerificationCheck;
   }> {
@@ -1360,7 +1415,10 @@ export class VerifierService {
                 },
               };
             }
-            candidateRaw = row.signedPayloadJson as Record<string, unknown>;
+            candidateRaw = (row.publicSignedPayloadJson ?? row.signedPayloadJson) as Record<
+              string,
+              unknown
+            >;
           } else if (localEndorsementMatch && this.issuedEndorsementRepository) {
             const endorsementId = decodeURIComponent(localEndorsementMatch[1]);
             const row = await this.issuedEndorsementRepository.findPublicById(endorsementId);
@@ -1573,6 +1631,8 @@ export class VerifierService {
       refreshed: true,
       payload: refreshedNorm.normalizedPayload,
       proofFormat: refreshedProof.proofFormat ?? refreshedNorm.proofFormat,
+      cryptosuite: refreshedProof.cryptosuite,
+      selectiveDisclosure: refreshedProof.selectiveDisclosure ?? null,
       issuerDid: refreshedProof.issuerDid ?? nextIssuer,
       check: {
         name: "credential_refresh",
@@ -1613,17 +1673,56 @@ export class VerifierService {
       listDocument = jwtRes.normalizedPayload;
     } else {
       const listIssuer = extractIssuerDid(rawList);
-      const listProof = await verifyDocumentDataIntegrityEddsa({
-        payload: rawList,
-        resolveVerificationMethod: (vmId) =>
-          input.resolvePublicKey({
-            verificationMethodId: vmId,
-            issuerId: listIssuer,
-            expectedAlg: "EdDSA",
-            timeoutMs: input.fetchTimeoutMs,
-          }),
-      });
-      if (!listProof.signatureValid) {
+      const rawProof = rawList.proof;
+      const proofList = (Array.isArray(rawProof) ? rawProof : rawProof ? [rawProof] : [])
+        .map((p) => asRecord(p))
+        .filter((p): p is Record<string, unknown> => p !== null && p.type === "DataIntegrityProof");
+      const hasEcdsaRdfc2019 = proofList.some((p) => p.cryptosuite === "ecdsa-rdfc-2019");
+      const hasEddsa = proofList.some(
+        (p) => p.cryptosuite === "eddsa-rdfc-2022" || p.cryptosuite === "eddsa-jcs-2022",
+      );
+
+      let listProofValid: boolean;
+      if (hasEcdsaRdfc2019 && !hasEddsa) {
+        const ecdsaProof = await verifyDocumentEcdsaRdfc2019({
+          payload: rawList,
+          resolveVerificationMethod: (vmId) =>
+            input.resolvePublicKey({
+              verificationMethodId: vmId,
+              issuerId: listIssuer,
+              expectedAlg: "ES256",
+              timeoutMs: input.fetchTimeoutMs,
+            }),
+        });
+        listProofValid = ecdsaProof.signatureValid;
+      } else {
+        const eddsaProof = await verifyDocumentDataIntegrityEddsa({
+          payload: rawList,
+          resolveVerificationMethod: (vmId) =>
+            input.resolvePublicKey({
+              verificationMethodId: vmId,
+              issuerId: listIssuer,
+              expectedAlg: "EdDSA",
+              timeoutMs: input.fetchTimeoutMs,
+            }),
+        });
+        listProofValid = eddsaProof.signatureValid;
+        if (!listProofValid && hasEcdsaRdfc2019) {
+          const ecdsaProof = await verifyDocumentEcdsaRdfc2019({
+            payload: rawList,
+            resolveVerificationMethod: (vmId) =>
+              input.resolvePublicKey({
+                verificationMethodId: vmId,
+                issuerId: listIssuer,
+                expectedAlg: "ES256",
+                timeoutMs: input.fetchTimeoutMs,
+              }),
+          });
+          listProofValid = ecdsaProof.signatureValid;
+        }
+      }
+
+      if (!listProofValid) {
         return {
           ok: false,
           checkName: "status_list_signature",

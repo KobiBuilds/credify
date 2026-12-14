@@ -6,6 +6,7 @@ export {
 
 export {
   SLUG_REGEX,
+  type CredentialCryptosuiteKey,
   type CredentialEvidenceItem,
   type CredentialStandardKey,
   type CredentialStatusKey,
@@ -14,9 +15,11 @@ export {
   type OrgKeyOriginKey,
   type OrgKeyStatusKey,
   type OrganizationDidSummaryDto,
+  type P256PublicJwk,
   type PaginatedCredentialsDto,
   type PublicCredentialResponseDto,
   type PublicOrganizationKeyDto,
+  type SigningKeyAlgorithm,
   type VerificationResultDto,
   type VerificationStatusKey,
 } from "./contracts/credentials.contracts.js";
@@ -222,3 +225,18 @@ export {
   type PaginatedEndorsementsDto,
   type PublicEndorsementResponseDto,
 } from "./contracts/obv3-rich.contracts.js";
+
+export {
+  ALL_OBV3_OAUTH_SCOPES,
+  OBV3_OAUTH_SCOPES,
+  type DeriveSelectiveDisclosureRequestDto,
+  type DeriveSelectiveDisclosureResponseDto,
+  type GetOpenBadgeCredentialsResponseDto,
+  type LearnerExternalCredentialDto,
+  type Obv3AuthorizeContextDto,
+  type Obv3ConnectedAppGrantDto,
+  type Obv3ImsxStatusInfoDto,
+  type Obv3OAuthClientSummaryDto,
+  type Obv3OAuthScope,
+  type SelectiveDisclosureVerificationSummary,
+} from "./contracts/obv3-host.contracts.js";

@@ -1,10 +1,12 @@
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
   IsArray,
   IsIn,
   IsInt,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -12,7 +14,11 @@ import {
   Validate,
   ValidateNested,
 } from "class-validator";
-import type { TemplateFormatValue, TemplateOverlayElement } from "@credify/helpers";
+import type {
+  CredentialCryptosuiteKey,
+  TemplateFormatValue,
+  TemplateOverlayElement,
+} from "@credify/helpers";
 import {
   AchievementMetadataInputDto,
   IsObv3AchievementTypeConstraint,
@@ -25,6 +31,8 @@ export const ALLOWED_TEMPLATE_FORMATS: readonly TemplateFormatValue[] = [
   "CUSTOM_SVG",
   "CUSTOM_PNG",
 ];
+
+export const RFC6901_POINTER_PATTERN = /^(\/([^/~]|~0|~1)*)+$/;
 
 export class CreateTemplateDto {
   @IsString()
@@ -94,4 +102,18 @@ export class CreateTemplateDto {
   @ValidateNested()
   @Type(() => AchievementMetadataInputDto)
   achievementMetadata?: AchievementMetadataInputDto;
+
+  @IsOptional()
+  @IsIn(["eddsa-rdfc-2022", "ecdsa-sd-2023"])
+  defaultCryptosuite?: CredentialCryptosuiteKey;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @IsString({ each: true })
+  @Matches(RFC6901_POINTER_PATTERN, {
+    each: true,
+    message: "Each defaultMandatoryPointers entry must be a valid RFC 6901 JSON Pointer.",
+  })
+  defaultMandatoryPointers?: string[];
 }

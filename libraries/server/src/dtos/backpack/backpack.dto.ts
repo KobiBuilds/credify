@@ -27,6 +27,16 @@ export class RequestLearnerMagicLinkDto {
   @IsOptional()
   @IsUUID("4", { message: "credentialId must be a valid UUID." })
   credentialId?: string;
+
+  @IsOptional()
+  @IsString({ message: "oauthClientId must be a string." })
+  @MaxLength(256, { message: "oauthClientId must be at most 256 characters." })
+  oauthClientId?: string;
+
+  @IsOptional()
+  @IsString({ message: "returnTo must be a string." })
+  @MaxLength(2048, { message: "returnTo must be at most 2048 characters." })
+  returnTo?: string;
 }
 
 export class VerifyLearnerMagicLinkDto {
@@ -78,6 +88,12 @@ export class UpdateLearnerProfileDto {
   @IsString({ message: "websiteUrl must be a string or null." })
   @MaxLength(2048, { message: "websiteUrl must be at most 2048 characters." })
   websiteUrl?: string | null;
+
+  @IsOptional()
+  @Transform(emptyStringToNull)
+  @IsString({ message: "learnerDid must be a string or null." })
+  @MaxLength(512, { message: "learnerDid must be at most 512 characters." })
+  learnerDid?: string | null;
 
   @IsOptional()
   @IsBoolean({ message: "isPublic must be a boolean." })

@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomUUID, type KeyObject } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
@@ -11,7 +11,9 @@ import {
   AUDIT_ACTIONS,
   type Ed25519PublicJwk,
   type OrganizationDidSummaryDto,
+  type P256PublicJwk,
   type PublicOrganizationKeyDto,
+  type SigningKeyAlgorithm,
 } from "@credify/helpers";
 import type { Prisma } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
@@ -26,6 +28,11 @@ import {
   parseEd25519PrivateKeyFromJwk,
   parseEd25519PrivateKeyFromPem,
 } from "../../providers/credentials/ed25519-multikey.util.js";
+import {
+  extractP256PublicMaterial,
+  parseP256PrivateKeyFromJwk,
+  parseP256PrivateKeyFromPem,
+} from "../../providers/credentials/p256-multikey.util.js";
 import type { SigningKeyMaterial } from "../../providers/credentials/credential-standard-provider.interface.js";
 import type { ImportByokKeyDto } from "../../dtos/keys/import-byok-key.dto.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
@@ -37,13 +44,14 @@ function buildKeyAad(organizationId: string, keyId: string): string {
   return `org:${organizationId}:signing-key:${keyId}`;
 }
 
-function generateDefaultKeyFragment(): string {
+function generateDefaultKeyFragment(algorithm: SigningKeyAlgorithm = "Ed25519"): string {
   const now = new Date();
   const y = now.getUTCFullYear();
   const m = String(now.getUTCMonth() + 1).padStart(2, "0");
   const d = String(now.getUTCDate()).padStart(2, "0");
   const suffix = randomBytes(3).toString("hex");
-  return `key-${y}${m}${d}-${suffix}`;
+  const prefix = algorithm === "P-256" ? "p256" : "key";
+  return `${prefix}-${y}${m}${d}-${suffix}`;
 }
 
 function isUniqueConstraintError(err: unknown): boolean {
@@ -59,7 +67,21 @@ function toPublicKeyDto(
   row: OrganizationKeyPublicRecord,
   didUri: string,
 ): PublicOrganizationKeyDto {
-  const jwk = row.publicKeyJwkJson as unknown as Ed25519PublicJwk;
+  const jwk = row.publicKeyJwkJson as unknown as Record<string, unknown>;
+  const publicKeyJwk: Ed25519PublicJwk | P256PublicJwk =
+    row.algorithm === "P-256"
+      ? {
+          kty: "EC",
+          crv: "P-256",
+          x: String(jwk.x ?? ""),
+          y: String(jwk.y ?? ""),
+        }
+      : {
+          kty: "OKP",
+          crv: "Ed25519",
+          x: String(jwk.x ?? ""),
+        };
+
   return {
     id: row.id,
     organizationId: row.organizationId,
@@ -68,11 +90,7 @@ function toPublicKeyDto(
     origin: row.origin,
     status: row.status,
     publicKeyMultibase: row.publicKeyMultibase,
-    publicKeyJwk: {
-      kty: jwk.kty,
-      crv: jwk.crv,
-      x: jwk.x,
-    },
+    publicKeyJwk,
     fingerprint: row.fingerprint,
     didUri,
     verificationMethodId: `${didUri}#${row.keyFragment}`,
@@ -150,8 +168,13 @@ export class SigningKeyService {
   async ensureOrganizationHasActiveKey(
     organizationId: string,
     tx?: Prisma.TransactionClient,
+    algorithm: SigningKeyAlgorithm = "Ed25519",
   ): Promise<PublicOrganizationKeyDto> {
-    const existing = await this.organizationKeyRepository.findActivePublicByOrg(organizationId, tx);
+    const existing = await this.organizationKeyRepository.findActivePublicByOrg(
+      organizationId,
+      tx,
+      algorithm,
+    );
     const activeDidUri = await this.didService.resolveActiveIssuerDid(organizationId);
 
     if (existing) {
@@ -160,9 +183,9 @@ export class SigningKeyService {
 
     try {
       const created = tx
-        ? await this.generateAndInsertActiveKeyTx(tx, organizationId)
+        ? await this.generateAndInsertActiveKeyTx(tx, organizationId, undefined, algorithm)
         : await this.prisma.$transaction((innerTx) =>
-            this.generateAndInsertActiveKeyTx(innerTx, organizationId),
+            this.generateAndInsertActiveKeyTx(innerTx, organizationId, undefined, algorithm),
           );
       if (!tx) {
         await this.auditLogService?.recordBestEffort({
@@ -173,6 +196,7 @@ export class SigningKeyService {
           resourceId: created.id,
           metadata: {
             keyFragment: created.keyFragment,
+            algorithm: created.algorithm,
             fingerprint: created.fingerprint,
           },
         });
@@ -180,7 +204,11 @@ export class SigningKeyService {
       return toPublicKeyDto(created, activeDidUri);
     } catch (err) {
       if (!tx && isUniqueConstraintError(err)) {
-        const winner = await this.organizationKeyRepository.findActivePublicByOrg(organizationId);
+        const winner = await this.organizationKeyRepository.findActivePublicByOrg(
+          organizationId,
+          undefined,
+          algorithm,
+        );
         if (winner) {
           return toPublicKeyDto(winner, activeDidUri);
         }
@@ -189,9 +217,13 @@ export class SigningKeyService {
     }
   }
 
-  async rotateKey(organizationId: string, keyFragment?: string): Promise<PublicOrganizationKeyDto> {
+  async rotateKey(
+    organizationId: string,
+    keyFragment?: string,
+    algorithm: SigningKeyAlgorithm = "Ed25519",
+  ): Promise<PublicOrganizationKeyDto> {
     const activeDidUri = await this.didService.resolveActiveIssuerDid(organizationId);
-    const fragment = keyFragment?.trim() || generateDefaultKeyFragment();
+    const fragment = keyFragment?.trim() || generateDefaultKeyFragment(algorithm);
 
     const created = await this.prisma.$transaction(async (tx) => {
       const existingFragment = await this.organizationKeyRepository.findByFragmentInOrg(
@@ -205,10 +237,21 @@ export class SigningKeyService {
         );
       }
 
-      await this.organizationKeyRepository.retireActiveKeys(organizationId, new Date(), tx);
-      const inserted = await this.generateAndInsertActiveKeyTx(tx, organizationId, fragment);
+      await this.organizationKeyRepository.retireActiveKeys(
+        organizationId,
+        new Date(),
+        tx,
+        algorithm,
+      );
+      const inserted = await this.generateAndInsertActiveKeyTx(
+        tx,
+        organizationId,
+        fragment,
+        algorithm,
+      );
 
-      if (this.keyLifecyclePort) {
+      // Gate KeyLifecyclePort strictly to Ed25519 so P-256 key rotation never touches StatusLists.
+      if (algorithm === "Ed25519" && this.keyLifecyclePort) {
         await this.keyLifecyclePort.onSigningKeyChanged(tx, organizationId);
       }
 
@@ -223,6 +266,7 @@ export class SigningKeyService {
       resourceId: created.id,
       metadata: {
         keyFragment: created.keyFragment,
+        algorithm: created.algorithm,
         fingerprint: created.fingerprint,
       },
     });
@@ -234,12 +278,13 @@ export class SigningKeyService {
     organizationId: string,
     dto: ImportByokKeyDto,
   ): Promise<PublicOrganizationKeyDto> {
+    const algorithm: SigningKeyAlgorithm = dto.algorithm ?? "Ed25519";
     const activeDidUri = await this.didService.resolveActiveIssuerDid(organizationId);
     const activateImmediately = dto.activateImmediately !== false;
-    const fragment = dto.keyFragment?.trim() || generateDefaultKeyFragment();
+    const fragment = dto.keyFragment?.trim() || generateDefaultKeyFragment(algorithm);
 
     let parsed: {
-      publicKey: ReturnType<typeof parseEd25519PrivateKeyFromPem>["publicKey"];
+      publicKey: KeyObject;
       pkcs8Pem: string;
     };
 
@@ -248,22 +293,29 @@ export class SigningKeyService {
         if (!dto.privateKeyJwk) {
           throw new Error('privateKeyJwk is required when format is "jwk".');
         }
-        parsed = parseEd25519PrivateKeyFromJwk(dto.privateKeyJwk);
+        parsed =
+          algorithm === "P-256"
+            ? parseP256PrivateKeyFromJwk(dto.privateKeyJwk)
+            : parseEd25519PrivateKeyFromJwk(dto.privateKeyJwk);
       } else {
         if (!dto.privateKeyPem || dto.privateKeyPem.trim().length === 0) {
           throw new Error('privateKeyPem is required when format is "pem".');
         }
-        parsed = parseEd25519PrivateKeyFromPem(dto.privateKeyPem);
+        parsed =
+          algorithm === "P-256"
+            ? parseP256PrivateKeyFromPem(dto.privateKeyPem)
+            : parseEd25519PrivateKeyFromPem(dto.privateKeyPem);
       }
     } catch (err) {
       throw new BadRequestException(
-        err instanceof Error ? err.message : "Invalid Ed25519 private key.",
+        err instanceof Error ? err.message : `Invalid ${algorithm} private key.`,
       );
     }
 
-    const { publicKeyMultibase, publicKeyJwk, fingerprint } = extractEd25519PublicMaterial(
-      parsed.publicKey,
-    );
+    const { publicKeyMultibase, publicKeyJwk, fingerprint } =
+      algorithm === "P-256"
+        ? extractP256PublicMaterial(parsed.publicKey)
+        : extractEd25519PublicMaterial(parsed.publicKey);
 
     const keyId = randomUUID();
     const aad = buildKeyAad(organizationId, keyId);
@@ -294,12 +346,17 @@ export class SigningKeyService {
       );
       if (existingFingerprint) {
         throw new ConflictException(
-          "An identical Ed25519 key (matching fingerprint) is already imported in this organization.",
+          `An identical ${algorithm} key (matching fingerprint) is already imported in this organization.`,
         );
       }
 
       if (activateImmediately) {
-        await this.organizationKeyRepository.retireActiveKeys(organizationId, new Date(), tx);
+        await this.organizationKeyRepository.retireActiveKeys(
+          organizationId,
+          new Date(),
+          tx,
+          algorithm,
+        );
       }
 
       const inserted = await this.organizationKeyRepository.create(
@@ -307,7 +364,7 @@ export class SigningKeyService {
           id: keyId,
           organizationId,
           keyFragment: fragment,
-          algorithm: "Ed25519",
+          algorithm,
           origin: "BYOK",
           status: activateImmediately ? "ACTIVE" : "RETIRED",
           publicKeyMultibase,
@@ -318,7 +375,8 @@ export class SigningKeyService {
         tx,
       );
 
-      if (activateImmediately && this.keyLifecyclePort) {
+      // Gate KeyLifecyclePort strictly to Ed25519 so P-256 BYOK import never re-signs StatusLists.
+      if (activateImmediately && algorithm === "Ed25519" && this.keyLifecyclePort) {
         await this.keyLifecyclePort.onSigningKeyChanged(tx, organizationId);
       }
 
@@ -333,6 +391,7 @@ export class SigningKeyService {
       resourceId: created.id,
       metadata: {
         keyFragment: created.keyFragment,
+        algorithm: created.algorithm,
         fingerprint: created.fingerprint,
         format: dto.format,
         activateImmediately,
@@ -369,6 +428,8 @@ export class SigningKeyService {
         throw new ConflictException("Signing key is already revoked.");
       }
 
+      const keyAlgorithm: SigningKeyAlgorithm =
+        existing.algorithm === "P-256" ? "P-256" : "Ed25519";
       const wasActive = existing.status === "ACTIVE";
       const revokedKey = await this.organizationKeyRepository.markRevoked(
         existing.id,
@@ -379,10 +440,16 @@ export class SigningKeyService {
 
       let replacementKey: OrganizationKeyPublicRecord | undefined;
       if (wasActive) {
-        replacementKey = await this.generateAndInsertActiveKeyTx(tx, organizationId);
+        replacementKey = await this.generateAndInsertActiveKeyTx(
+          tx,
+          organizationId,
+          undefined,
+          keyAlgorithm,
+        );
       }
 
-      if (this.keyLifecyclePort) {
+      // Gate KeyLifecyclePort strictly to Ed25519 so revoking a P-256 key never touches StatusLists.
+      if (keyAlgorithm === "Ed25519" && this.keyLifecyclePort) {
         await this.keyLifecyclePort.onSigningKeyChanged(tx, organizationId);
       }
 
@@ -397,6 +464,7 @@ export class SigningKeyService {
       resourceId: result.revokedKey.id,
       metadata: {
         keyFragment: result.revokedKey.keyFragment,
+        algorithm: result.revokedKey.algorithm,
         reason: trimmedReason,
         replacementKeyId: result.replacementKey?.id ?? null,
       },
@@ -413,15 +481,26 @@ export class SigningKeyService {
   async getActiveSigningMaterial(
     organizationId: string,
     tx?: Prisma.TransactionClient,
+    algorithm: SigningKeyAlgorithm = "Ed25519",
   ): Promise<SigningKeyMaterial> {
-    let signingRow = await this.organizationKeyRepository.findActiveSigningKey(organizationId, tx);
+    let signingRow = await this.organizationKeyRepository.findActiveSigningKey(
+      organizationId,
+      tx,
+      algorithm,
+    );
     if (!signingRow) {
-      await this.ensureOrganizationHasActiveKey(organizationId, tx);
-      signingRow = await this.organizationKeyRepository.findActiveSigningKey(organizationId, tx);
+      await this.ensureOrganizationHasActiveKey(organizationId, tx, algorithm);
+      signingRow = await this.organizationKeyRepository.findActiveSigningKey(
+        organizationId,
+        tx,
+        algorithm,
+      );
     }
 
     if (!signingRow) {
-      throw new NotFoundException("Unable to provision an active signing key for organization.");
+      throw new NotFoundException(
+        `Unable to provision an active ${algorithm} signing key for organization.`,
+      );
     }
 
     const issuerDid = await this.didService.resolveActiveIssuerDid(organizationId);
@@ -437,6 +516,7 @@ export class SigningKeyService {
       issuerDid,
       publicKeyMultibase: signingRow.publicKeyMultibase,
       privateKeyPkcs8Pem,
+      algorithm: (signingRow.algorithm === "P-256" ? "P-256" : "Ed25519") as SigningKeyAlgorithm,
     };
   }
 
@@ -444,13 +524,19 @@ export class SigningKeyService {
     tx: Prisma.TransactionClient,
     organizationId: string,
     explicitFragment?: string,
+    algorithm: SigningKeyAlgorithm = "Ed25519",
   ): Promise<OrganizationKeyPublicRecord> {
     const keyId = randomUUID();
-    const fragment = explicitFragment || generateDefaultKeyFragment();
+    const fragment = explicitFragment || generateDefaultKeyFragment(algorithm);
 
-    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const { publicKey, privateKey } =
+      algorithm === "P-256"
+        ? generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+        : generateKeyPairSync("ed25519");
     const { publicKeyMultibase, publicKeyJwk, fingerprint } =
-      extractEd25519PublicMaterial(publicKey);
+      algorithm === "P-256"
+        ? extractP256PublicMaterial(publicKey)
+        : extractEd25519PublicMaterial(publicKey);
 
     const pkcs8PemBuffer = Buffer.from(
       privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
@@ -473,7 +559,7 @@ export class SigningKeyService {
         id: keyId,
         organizationId,
         keyFragment: fragment,
-        algorithm: "Ed25519",
+        algorithm,
         origin: "GENERATED",
         status: "ACTIVE",
         publicKeyMultibase,

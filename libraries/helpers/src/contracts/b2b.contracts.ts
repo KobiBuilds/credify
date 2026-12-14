@@ -156,6 +156,7 @@ export interface DryRunCredentialResponseDto {
   valid: true;
   isTest: boolean;
   standardType: "OBV3";
+  cryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
   issuerDid: string;
   templateId: string | null;
   warnings: RenderWarningDto[];

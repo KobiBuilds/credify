@@ -32,6 +32,13 @@ export interface EndorsementVerificationSummary {
   checks: VerificationCheck[];
 }
 
+export interface SelectiveDisclosureVerificationSummary {
+  isBaseProof: boolean;
+  isDerivedProof: boolean;
+  mandatoryPointersCount?: number;
+  revealedStatementCount?: number;
+}
+
 export interface VerifiedCredentialData {
   valid: boolean;
   status: VerificationStatus;
@@ -52,6 +59,8 @@ export interface VerifiedCredentialData {
   originalValidFrom?: string | null;
   recipientVerified?: boolean | null;
   proofFormat?: "DATA_INTEGRITY" | "VC_JWT" | null;
+  cryptosuite?: string | null;
+  selectiveDisclosure?: SelectiveDisclosureVerificationSummary | null;
   credentialType?: "AchievementCredential" | "EndorsementCredential" | null;
   endorsedTargetId?: string | null;
   endorsementComment?: string | null;
@@ -241,6 +250,8 @@ interface RawVerifyApiResponse {
   originalValidFrom?: string | null;
   recipientVerified?: boolean | null;
   proofFormat?: "DATA_INTEGRITY" | "VC_JWT" | null;
+  cryptosuite?: string | null;
+  selectiveDisclosure?: SelectiveDisclosureVerificationSummary | null;
   credentialType?: "AchievementCredential" | "EndorsementCredential" | null;
   endorsedTargetId?: string | null;
   endorsementComment?: string | null;
@@ -343,6 +354,8 @@ export function useCredentialVerification({
             originalValidFrom: v?.originalValidFrom ?? null,
             recipientVerified: v?.recipientVerified ?? null,
             proofFormat: v?.proofFormat ?? null,
+            cryptosuite: v?.cryptosuite ?? null,
+            selectiveDisclosure: v?.selectiveDisclosure ?? null,
             credentialType: v?.credentialType ?? null,
             endorsedTargetId: v?.endorsedTargetId ?? null,
             endorsementComment: v?.endorsementComment ?? null,
@@ -431,6 +444,8 @@ export function useCredentialVerification({
           originalValidFrom: v.originalValidFrom ?? null,
           recipientVerified: v.recipientVerified ?? null,
           proofFormat: v.proofFormat ?? null,
+          cryptosuite: v.cryptosuite ?? null,
+          selectiveDisclosure: v.selectiveDisclosure ?? null,
           credentialType: v.credentialType ?? null,
           endorsedTargetId: v.endorsedTargetId ?? null,
           endorsementComment: v.endorsementComment ?? null,
@@ -578,21 +593,39 @@ export function CredentialVerifier({
               flexWrap: "wrap",
             }}
           >
-            <span
-              data-credify-status={result.data.status}
-              style={{
-                display: "inline-block",
-                padding: "3px 10px",
-                borderRadius: "9999px",
-                fontSize: "11px",
-                fontWeight: 700,
-                letterSpacing: "0.04em",
-                backgroundColor: STATUS_BADGE_STYLES[result.data.status].bg,
-                color: STATUS_BADGE_STYLES[result.data.status].fg,
-              }}
-            >
-              {STATUS_BADGE_STYLES[result.data.status].label}
-            </span>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <span
+                data-credify-status={result.data.status}
+                style={{
+                  display: "inline-block",
+                  padding: "3px 10px",
+                  borderRadius: "9999px",
+                  fontSize: "11px",
+                  fontWeight: 700,
+                  letterSpacing: "0.04em",
+                  backgroundColor: STATUS_BADGE_STYLES[result.data.status].bg,
+                  color: STATUS_BADGE_STYLES[result.data.status].fg,
+                }}
+              >
+                {STATUS_BADGE_STYLES[result.data.status].label}
+              </span>
+              {result.data.selectiveDisclosure?.isDerivedProof ? (
+                <span
+                  data-credify-selective-disclosure="derived"
+                  style={{
+                    display: "inline-block",
+                    padding: "3px 9px",
+                    borderRadius: "9999px",
+                    fontSize: "11px",
+                    fontWeight: 600,
+                    backgroundColor: isLight ? "#eef2ff" : "#1e1b4b",
+                    color: isLight ? "#3730a3" : "#c7d2fe",
+                  }}
+                >
+                  Selective Disclosure
+                </span>
+              ) : null}
+            </div>
             {result.data.issuerLogoUrl ? (
               <img
                 src={result.data.issuerLogoUrl}

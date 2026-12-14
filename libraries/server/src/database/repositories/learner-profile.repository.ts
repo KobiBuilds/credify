@@ -17,6 +17,7 @@ export const LEARNER_PROFILE_SELF_SELECT = {
   avatarUrl: true,
   linkedinUrl: true,
   websiteUrl: true,
+  learnerDid: true,
   isPublic: true,
   createdAt: true,
   updatedAt: true,
@@ -24,7 +25,7 @@ export const LEARNER_PROFILE_SELF_SELECT = {
 
 /**
  * Unauthenticated public portfolio projection (/p/[username]).
- * Strictly omits `email` and `emailVerifiedAt` (CONSTITUTION.md Law #4).
+ * Strictly omits `email`, `emailVerifiedAt`, and `learnerDid` (CONSTITUTION.md Law #4).
  */
 export const LEARNER_PROFILE_PUBLIC_SELECT = {
   id: true,
@@ -59,6 +60,7 @@ export interface LearnerProfileSelfRecord {
   avatarUrl: string | null;
   linkedinUrl: string | null;
   websiteUrl: string | null;
+  learnerDid: string | null;
   isPublic: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -156,6 +158,7 @@ export class LearnerProfileRepository {
       avatarUrl?: string | null;
       linkedinUrl?: string | null;
       websiteUrl?: string | null;
+      learnerDid?: string | null;
       isPublic?: boolean;
     },
     db: DbClient = this.prisma,
@@ -179,6 +182,7 @@ export class LearnerProfileRepository {
         avatarUrl: null,
         linkedinUrl: null,
         websiteUrl: null,
+        learnerDid: null,
       },
       select: { id: true },
     });

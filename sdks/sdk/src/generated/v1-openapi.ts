@@ -780,6 +780,9 @@ export interface components {
                     name?: string;
                     narrative?: string;
                 }[];
+                /** @enum {string} */
+                cryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+                mandatoryPointers?: string[];
                 sendRecipientEmail?: boolean;
             }[];
         };
@@ -861,6 +864,9 @@ export interface components {
                     }[];
                 }[];
             };
+            /** @enum {string} */
+            defaultCryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            defaultMandatoryPointers?: string[];
         };
         CreateWebhookEndpointDto: {
             /** Format: uri */
@@ -936,6 +942,9 @@ export interface components {
                     }[];
                 }[];
             } | null;
+            /** @enum {string} */
+            defaultCryptosuite: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            defaultMandatoryPointers: string[] | null;
             attachedEndorsements: components["schemas"]["AttachedEndorsementRecordDto"][];
             /** Format: uri */
             publicAchievementUrl: string;
@@ -980,6 +989,8 @@ export interface components {
             isTest: boolean;
             /** @enum {string} */
             standardType: "OBV3";
+            /** @enum {string} */
+            cryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
             issuerDid: string;
             /** Format: uuid */
             templateId: string | null;
@@ -1124,6 +1135,9 @@ export interface components {
                 name?: string;
                 narrative?: string;
             }[];
+            /** @enum {string} */
+            cryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            mandatoryPointers?: string[];
             isTest?: boolean;
             sendRecipientEmail?: boolean;
         };
@@ -1136,6 +1150,9 @@ export interface components {
             workspaceId: string;
             /** @enum {string} */
             standardType: "OBV3";
+            /** @enum {string} */
+            cryptosuite: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            mandatoryPointers?: string[] | null;
             /** @enum {string} */
             status: "PENDING" | "PROCESSING" | "ACTIVE" | "REVOKED" | "EXPIRED" | "FAILED";
             /** @enum {string} */
@@ -1676,6 +1693,9 @@ export interface components {
                     }[];
                 }[];
             } | null;
+            /** @enum {string} */
+            defaultCryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            defaultMandatoryPointers?: string[] | null;
         };
         UpdateWebhookEndpointDto: {
             /** Format: uri */

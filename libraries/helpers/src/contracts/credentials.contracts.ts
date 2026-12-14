@@ -3,10 +3,15 @@ import type {
   AchievementSubjectMetadataDto,
   EndorsementVerificationSummary,
 } from "./obv3-rich.contracts.js";
+import type { SelectiveDisclosureVerificationSummary } from "./obv3-host.contracts.js";
 
 export const SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$/;
 
 export type CredentialStandardKey = "OBV3";
+
+export type SigningKeyAlgorithm = "Ed25519" | "P-256";
+
+export type CredentialCryptosuiteKey = "eddsa-rdfc-2022" | "ecdsa-sd-2023";
 
 export type OrgKeyStatusKey = "ACTIVE" | "RETIRED" | "REVOKED";
 
@@ -18,6 +23,13 @@ export interface Ed25519PublicJwk {
   x: string;
 }
 
+export interface P256PublicJwk {
+  kty: "EC";
+  crv: "P-256";
+  x: string;
+  y: string;
+}
+
 export interface PublicOrganizationKeyDto {
   id: string;
   organizationId: string;
@@ -26,7 +38,7 @@ export interface PublicOrganizationKeyDto {
   origin: OrgKeyOriginKey;
   status: OrgKeyStatusKey;
   publicKeyMultibase: string;
-  publicKeyJwk: Ed25519PublicJwk;
+  publicKeyJwk: Ed25519PublicJwk | P256PublicJwk;
   fingerprint: string;
   didUri: string;
   verificationMethodId: string;
@@ -61,6 +73,8 @@ export interface IssuedCredentialDto {
   organizationId: string;
   workspaceId: string;
   standardType: CredentialStandardKey;
+  cryptosuite?: CredentialCryptosuiteKey;
+  mandatoryPointers?: string[] | null;
   status: CredentialStatusKey;
   effectiveStatus: CredentialStatusKey;
   revision: number;
@@ -112,6 +126,7 @@ export interface PublicCredentialResponseDto {
   organizationId: string;
   workspaceId: string;
   standardType: CredentialStandardKey;
+  cryptosuite?: CredentialCryptosuiteKey;
   status: CredentialStatusKey;
   effectiveStatus: CredentialStatusKey;
   revision: number;
@@ -174,5 +189,7 @@ export interface VerificationResultDto {
   originalValidFrom?: string | null;
   recipientVerified?: boolean | null;
   proofFormat?: "DATA_INTEGRITY" | "VC_JWT" | null;
+  cryptosuite?: string | null;
+  selectiveDisclosure?: SelectiveDisclosureVerificationSummary | null;
   checks: Array<{ name: string; passed: boolean; detail: string }>;
 }

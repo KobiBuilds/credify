@@ -48,6 +48,7 @@ export {
   type PatchRosterRowResponse,
   type PreviewTemplateInput,
   type RosterPreflight,
+  type SelectiveDisclosureVerificationSummary,
   type TemplatePreviewResponse,
   type UpdateRosterMappingInput,
   type UpdateTemplateInput,

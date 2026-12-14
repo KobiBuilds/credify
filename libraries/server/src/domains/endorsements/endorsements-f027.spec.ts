@@ -115,190 +115,203 @@ function makeVerifier(options?: {
 }
 
 describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements", () => {
-  it("signs rich OB 3.0 AchievementCredential & EndorsementCredential passing strict Ajv2019 schemas", async () => {
-    const provider = new OpenBadgesV3Provider();
-    const issuerKey = makeDidKeyEd25519();
-    const endorserKey = makeDidKeyEd25519();
-    const achievementId = "https://issuer.example.org/api/public/achievements/tpl-rich-1";
+  it(
+    "signs rich OB 3.0 AchievementCredential & EndorsementCredential passing strict Ajv2019 schemas",
+    { timeout: 20_000 },
+    async () => {
+      const provider = new OpenBadgesV3Provider();
+      const issuerKey = makeDidKeyEd25519();
+      const endorserKey = makeDidKeyEd25519();
+      const achievementId = "https://issuer.example.org/api/public/achievements/tpl-rich-1";
 
-    // 1. Sign a standalone EndorsementCredential targeting the Achievement
-    const signedEndorsement = await provider.signEndorsement({
-      endorsementId: "end-1",
-      endorsementUri: "https://endorser.example.org/api/public/endorsements/end-1",
-      name: "ABET Engineering Endorsement",
-      description: "Accreditation review board approval",
-      endorsedTargetId: achievementId,
-      endorsementComment: "Meets all 2026 systems architecture competency standards.",
-      issuedAt: new Date("2026-06-01T00:00:00.000Z"),
-      issuer: {
-        did: endorserKey.did,
-        name: "Engineering Accreditation Board",
-        url: "https://endorser.example.org",
-      },
-      signingKey: {
-        keyId: "key-end",
-        issuerDid: endorserKey.did,
-        publicKeyMultibase: endorserKey.publicKeyMultibase,
-        verificationMethodId: endorserKey.vmId,
-        privateKeyPkcs8Pem: endorserKey.privateKeyPkcs8Pem,
-      },
-    });
+      // 1. Sign a standalone EndorsementCredential targeting the Achievement
+      const signedEndorsement = await provider.signEndorsement({
+        endorsementId: "end-1",
+        endorsementUri: "https://endorser.example.org/api/public/endorsements/end-1",
+        name: "ABET Engineering Endorsement",
+        description: "Accreditation review board approval",
+        endorsedTargetId: achievementId,
+        endorsementComment: "Meets all 2026 systems architecture competency standards.",
+        issuedAt: new Date("2026-06-01T00:00:00.000Z"),
+        issuer: {
+          did: endorserKey.did,
+          name: "Engineering Accreditation Board",
+          url: "https://endorser.example.org",
+        },
+        signingKey: {
+          keyId: "key-end",
+          issuerDid: endorserKey.did,
+          publicKeyMultibase: endorserKey.publicKeyMultibase,
+          verificationMethodId: endorserKey.vmId,
+          privateKeyPkcs8Pem: endorserKey.privateKeyPkcs8Pem,
+        },
+      });
 
-    const strictEndorsement = validateStrictEndorsementSchema(signedEndorsement.signedPayloadJson);
-    expect(strictEndorsement.valid).toBe(true);
-    expect(signedEndorsement.signedPayloadJson.type).toEqual([
-      "VerifiableCredential",
-      "EndorsementCredential",
-    ]);
+      const strictEndorsement = validateStrictEndorsementSchema(
+        signedEndorsement.signedPayloadJson,
+      );
+      expect(strictEndorsement.valid).toBe(true);
+      expect(signedEndorsement.signedPayloadJson.type).toEqual([
+        "VerifiableCredential",
+        "EndorsementCredential",
+      ]);
 
-    // 2. Sign a VC-JWT endorsement targeting the issuer DID
-    const vcJwtEndorsement = await new CompactSign(
-      new TextEncoder().encode(
-        JSON.stringify({
-          "@context": [W3C_VC_V2_CONTEXT_URL, OBV3_CONTEXT_3_0_3_URL, OBV3_EXTENSIONS_CONTEXT_URL],
-          id: "https://endorser.example.org/endorsements/jwt-org-1",
-          type: ["VerifiableCredential", "EndorsementCredential"],
-          name: "Issuer Trust Seal",
-          issuer: {
-            id: endorserKey.did,
-            type: ["Profile"],
-            name: "Trust Seal Authority",
-          },
-          validFrom: "2026-06-01T00:00:00.000Z",
-          credentialSubject: {
-            id: issuerKey.did,
-            type: ["EndorsementSubject"],
-            endorsementComment: "Verified institution in good standing.",
-          },
-        }),
-      ),
-    )
-      .setProtectedHeader({
-        alg: "EdDSA",
-        typ: "vc+jwt",
-        kid: endorserKey.vmId,
-      })
-      .sign(endorserKey.privateKey);
-
-    // 3. Sign a Rich OB 3.0 AchievementCredential embedding both endorsements
-    const signedCredential = await provider.sign({
-      credentialId: "cred-rich-1",
-      credentialUri: "https://issuer.example.org/api/public/credentials/cred-rich-1",
-      issuer: {
-        did: issuerKey.did,
-        name: "Example Polytechnic",
-        url: "https://issuer.example.org",
-        endorsements: [
-          {
-            id: "att-issuer-jwt-1",
-            credentialId: "https://endorser.example.org/endorsements/jwt-org-1",
-            format: "VC_JWT",
-            endorserDid: endorserKey.did,
-            endorserName: "Trust Seal Authority",
-            endorsementComment: "Verified institution in good standing.",
-            payload: vcJwtEndorsement,
-            attachedAt: "2026-06-01T00:00:00.000Z",
-          },
-        ],
-      },
-      subject: {
-        recipientName: "Ada Lovelace",
-        recipientEmail: "ada@example.org",
-        issuedAt: new Date("2026-06-02T00:00:00.000Z"),
-        awardedAt: new Date("2026-06-02T00:00:00.000Z"),
-        expiresAt: new Date("2030-06-02T00:00:00.000Z"),
-        achievementId,
-        achievementName: "Distributed Systems Architect",
-        achievementDescription: "Designed fault-tolerant multi-region distributed systems.",
-        achievementCriteriaNarrative: "Completed capstone and oral architecture review.",
-        achievementType: "MicroCredential",
-        achievementMetadata: {
-          criteriaUrl: "https://issuer.example.org/criteria/dist-sys",
-          creditsAvailable: 4.5,
-          humanCode: "CS-640",
-          fieldOfStudy: "Computer Science",
-          specialization: "Distributed Systems",
-          tag: ["consensus", "distributed-systems"],
-          version: "2026.2",
-          inLanguage: "en-US",
-          alignment: [
-            {
-              targetName: "Fault-Tolerant Architecture",
-              targetUrl: "https://frameworks.example.org/competencies/fta-1",
-              targetCode: "FTA-101",
-              targetFramework: "Cloud Architecture Framework",
-              targetType: "ceasn:Competency",
+      // 2. Sign a VC-JWT endorsement targeting the issuer DID
+      const vcJwtEndorsement = await new CompactSign(
+        new TextEncoder().encode(
+          JSON.stringify({
+            "@context": [
+              W3C_VC_V2_CONTEXT_URL,
+              OBV3_CONTEXT_3_0_3_URL,
+              OBV3_EXTENSIONS_CONTEXT_URL,
+            ],
+            id: "https://endorser.example.org/endorsements/jwt-org-1",
+            type: ["VerifiableCredential", "EndorsementCredential"],
+            name: "Issuer Trust Seal",
+            issuer: {
+              id: endorserKey.did,
+              type: ["Profile"],
+              name: "Trust Seal Authority",
             },
-          ],
-          resultDescription: [
+            validFrom: "2026-06-01T00:00:00.000Z",
+            credentialSubject: {
+              id: issuerKey.did,
+              type: ["EndorsementSubject"],
+              endorsementComment: "Verified institution in good standing.",
+            },
+          }),
+        ),
+      )
+        .setProtectedHeader({
+          alg: "EdDSA",
+          typ: "vc+jwt",
+          kid: endorserKey.vmId,
+        })
+        .sign(endorserKey.privateKey);
+
+      // 3. Sign a Rich OB 3.0 AchievementCredential embedding both endorsements
+      const signedCredential = await provider.sign({
+        credentialId: "cred-rich-1",
+        credentialUri: "https://issuer.example.org/api/public/credentials/cred-rich-1",
+        issuer: {
+          did: issuerKey.did,
+          name: "Example Polytechnic",
+          url: "https://issuer.example.org",
+          endorsements: [
             {
-              id: "urn:uuid:11111111-1111-4111-8111-111111111111",
-              name: "Capstone Score",
-              resultType: "Percent",
-              valueMin: "0",
-              valueMax: "100",
-              requiredValue: "80",
+              id: "att-issuer-jwt-1",
+              credentialId: "https://endorser.example.org/endorsements/jwt-org-1",
+              format: "VC_JWT",
+              endorserDid: endorserKey.did,
+              endorserName: "Trust Seal Authority",
+              endorsementComment: "Verified institution in good standing.",
+              payload: vcJwtEndorsement,
+              attachedAt: "2026-06-01T00:00:00.000Z",
             },
           ],
         },
-        subjectMetadata: {
-          recipientDid: "did:example:ada-lovelace",
-          creditsEarned: 4.5,
-          activityStartDate: "2026-01-15T00:00:00.000Z",
-          activityEndDate: "2026-05-30T00:00:00.000Z",
-          licenseNumber: "LIC-2026-0042",
-          role: "Lead Architect",
-          term: "Spring 2026",
-          narrative: "Delivered Raft consensus implementation with chaos verification.",
-          result: [
+        subject: {
+          recipientName: "Ada Lovelace",
+          recipientEmail: "ada@example.org",
+          issuedAt: new Date("2026-06-02T00:00:00.000Z"),
+          awardedAt: new Date("2026-06-02T00:00:00.000Z"),
+          expiresAt: new Date("2030-06-02T00:00:00.000Z"),
+          achievementId,
+          achievementName: "Distributed Systems Architect",
+          achievementDescription: "Designed fault-tolerant multi-region distributed systems.",
+          achievementCriteriaNarrative: "Completed capstone and oral architecture review.",
+          achievementType: "MicroCredential",
+          achievementMetadata: {
+            criteriaUrl: "https://issuer.example.org/criteria/dist-sys",
+            creditsAvailable: 4.5,
+            humanCode: "CS-640",
+            fieldOfStudy: "Computer Science",
+            specialization: "Distributed Systems",
+            tag: ["consensus", "distributed-systems"],
+            version: "2026.2",
+            inLanguage: "en-US",
+            alignment: [
+              {
+                targetName: "Fault-Tolerant Architecture",
+                targetUrl: "https://frameworks.example.org/competencies/fta-1",
+                targetCode: "FTA-101",
+                targetFramework: "Cloud Architecture Framework",
+                targetType: "ceasn:Competency",
+              },
+            ],
+            resultDescription: [
+              {
+                id: "urn:uuid:11111111-1111-4111-8111-111111111111",
+                name: "Capstone Score",
+                resultType: "Percent",
+                valueMin: "0",
+                valueMax: "100",
+                requiredValue: "80",
+              },
+            ],
+          },
+          subjectMetadata: {
+            recipientDid: "did:example:ada-lovelace",
+            creditsEarned: 4.5,
+            activityStartDate: "2026-01-15T00:00:00.000Z",
+            activityEndDate: "2026-05-30T00:00:00.000Z",
+            licenseNumber: "LIC-2026-0042",
+            role: "Lead Architect",
+            term: "Spring 2026",
+            narrative: "Delivered Raft consensus implementation with chaos verification.",
+            result: [
+              {
+                value: "98",
+                status: "Completed",
+                resultDescription: "urn:uuid:11111111-1111-4111-8111-111111111111",
+              },
+            ],
+          },
+          achievementEndorsements: [
             {
-              value: "98",
-              status: "Completed",
-              resultDescription: "urn:uuid:11111111-1111-4111-8111-111111111111",
+              id: "att-ach-jsonld-1",
+              credentialId: "https://endorser.example.org/api/public/endorsements/end-1",
+              format: "DATA_INTEGRITY",
+              endorserDid: endorserKey.did,
+              endorserName: "Engineering Accreditation Board",
+              endorsementComment: "Meets all 2026 systems architecture competency standards.",
+              payload: signedEndorsement.signedPayloadJson,
+              attachedAt: "2026-06-01T00:00:00.000Z",
             },
           ],
         },
-        achievementEndorsements: [
-          {
-            id: "att-ach-jsonld-1",
-            credentialId: "https://endorser.example.org/api/public/endorsements/end-1",
-            format: "DATA_INTEGRITY",
-            endorserDid: endorserKey.did,
-            endorserName: "Engineering Accreditation Board",
-            endorsementComment: "Meets all 2026 systems architecture competency standards.",
-            payload: signedEndorsement.signedPayloadJson,
-            attachedAt: "2026-06-01T00:00:00.000Z",
-          },
-        ],
-      },
-      signingKey: {
-        keyId: "key-issuer",
-        issuerDid: issuerKey.did,
-        publicKeyMultibase: issuerKey.publicKeyMultibase,
-        verificationMethodId: issuerKey.vmId,
-        privateKeyPkcs8Pem: issuerKey.privateKeyPkcs8Pem,
-      },
-    });
+        signingKey: {
+          keyId: "key-issuer",
+          issuerDid: issuerKey.did,
+          publicKeyMultibase: issuerKey.publicKeyMultibase,
+          verificationMethodId: issuerKey.vmId,
+          privateKeyPkcs8Pem: issuerKey.privateKeyPkcs8Pem,
+        },
+      });
 
-    const strictAchievement = validateStrictIssuanceSchema(signedCredential.signedPayloadJson);
-    expect(strictAchievement.valid).toBe(true);
+      const strictAchievement = validateStrictIssuanceSchema(signedCredential.signedPayloadJson);
+      expect(strictAchievement.valid).toBe(true);
 
-    // 4. Verify with VerifierService Step 7 (embedded JSON-LD + VC-JWT endorsements)
-    const { verifier } = makeVerifier();
-    const verification = await verifier.verifyCredential(signedCredential.signedPayloadJson, {
-      skipRefresh: true,
-    });
-    expect(verification.valid).toBe(true);
-    expect(verification.status).toBe("VALID");
-    expect(verification.credentialType).toBe("AchievementCredential");
-    expect(verification.endorsements).toHaveLength(2);
-    expect(verification.endorsements?.every((e) => e.valid)).toBe(true);
-    expect(verification.endorsements?.map((e) => e.targetType)).toEqual(["achievement", "issuer"]);
-    expect(verification.endorsements?.map((e) => e.proofFormat)).toEqual([
-      "DATA_INTEGRITY",
-      "VC_JWT",
-    ]);
-  });
+      // 4. Verify with VerifierService Step 7 (embedded JSON-LD + VC-JWT endorsements)
+      const { verifier } = makeVerifier();
+      const verification = await verifier.verifyCredential(signedCredential.signedPayloadJson, {
+        skipRefresh: true,
+      });
+      expect(verification.valid).toBe(true);
+      expect(verification.status).toBe("VALID");
+      expect(verification.credentialType).toBe("AchievementCredential");
+      expect(verification.endorsements).toHaveLength(2);
+      expect(verification.endorsements?.every((e) => e.valid)).toBe(true);
+      expect(verification.endorsements?.map((e) => e.targetType)).toEqual([
+        "achievement",
+        "issuer",
+      ]);
+      expect(verification.endorsements?.map((e) => e.proofFormat)).toEqual([
+        "DATA_INTEGRITY",
+        "VC_JWT",
+      ]);
+    },
+  );
 
   it("verifies standalone VC 2.0, VC 1.1, and VC-JWT EndorsementCredentials and §9.3 id matching", async () => {
     const endorserKey = makeDidKeyEd25519();

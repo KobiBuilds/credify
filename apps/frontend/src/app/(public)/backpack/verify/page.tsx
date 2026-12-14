@@ -6,11 +6,22 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { CheckCircle2, Loader2, ShieldAlert } from "lucide-react";
 import { useVariables, verifyLearnerMagicLink } from "@credify/react-shared";
 
+function isSafeOAuthReturnTo(value: string): boolean {
+  return (
+    value.startsWith("/backpack/oauth/authorize?") &&
+    !value.includes("://") &&
+    !value.startsWith("//") &&
+    !/[\r\n]/.test(value)
+  );
+}
+
 function VerifyMagicLinkInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { apiBaseUrl } = useVariables();
   const token = searchParams.get("token")?.trim() ?? "";
+  const rawReturnTo = searchParams.get("returnTo")?.trim() ?? "";
+  const safeDestination = isSafeOAuthReturnTo(rawReturnTo) ? rawReturnTo : "/backpack";
 
   const [status, setStatus] = useState<"verifying" | "success" | "error">("verifying");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -29,7 +40,7 @@ function VerifyMagicLinkInner() {
     void verifyLearnerMagicLink(token, apiBaseUrl)
       .then(() => {
         setStatus("success");
-        router.replace("/backpack");
+        router.replace(safeDestination);
       })
       .catch((err) => {
         setStatus("error");
@@ -39,7 +50,7 @@ function VerifyMagicLinkInner() {
             : "This sign-in link is invalid or has expired. Please request a new one.",
         );
       });
-  }, [apiBaseUrl, router, token]);
+  }, [apiBaseUrl, router, safeDestination, token]);
 
   return (
     <div className="mx-auto max-w-md py-16">
@@ -54,7 +65,11 @@ function VerifyMagicLinkInner() {
           <>
             <CheckCircle2 className="mx-auto h-8 w-8 text-success" aria-hidden="true" />
             <h1 className="text-lg font-semibold text-fg">Signed in!</h1>
-            <p className="text-sm text-muted">Redirecting to your Learner Backpack…</p>
+            <p className="text-sm text-muted">
+              {safeDestination.startsWith("/backpack/oauth/authorize?")
+                ? "Returning you to the application authorization screen…"
+                : "Redirecting to your Learner Backpack…"}
+            </p>
           </>
         ) : (
           <>

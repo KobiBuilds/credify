@@ -16,6 +16,7 @@ import {
   useToast,
   useVariables,
   type AchievementMetadataDto,
+  type CredentialCryptosuiteKey,
   type TemplateElementAlign,
   type TemplateFontFamily,
   type TemplateOverlayElement,
@@ -76,6 +77,9 @@ export default function TemplateStudioPage() {
   const [elements, setElements] = useState<TemplateOverlayElement[]>([]);
   const [achievementType, setAchievementType] = useState("");
   const [achievementMetadata, setAchievementMetadata] = useState<AchievementMetadataDto>({});
+  const [defaultCryptosuite, setDefaultCryptosuite] =
+    useState<CredentialCryptosuiteKey>("eddsa-rdfc-2022");
+  const [defaultMandatoryPointersText, setDefaultMandatoryPointersText] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -93,6 +97,10 @@ export default function TemplateStudioPage() {
     setElements(template.elements);
     setAchievementType(template.achievementType ?? "");
     setAchievementMetadata(template.achievementMetadata ?? {});
+    setDefaultCryptosuite(
+      template.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022",
+    );
+    setDefaultMandatoryPointersText((template.defaultMandatoryPointers ?? []).join("\n"));
     setSelectedId((prev) =>
       prev && template.elements.some((el) => el.id === prev)
         ? prev
@@ -221,11 +229,18 @@ export default function TemplateStudioPage() {
 
   function buildSavePayload() {
     const hasMeta = Object.keys(achievementMetadata).length > 0;
+    const parsedPointers = defaultMandatoryPointersText
+      .split(/[\r\n,]+/)
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0);
     return {
       name: name.trim() || template!.name,
       elements,
       achievementType: achievementType.trim() ? achievementType.trim() : null,
       achievementMetadata: hasMeta ? achievementMetadata : null,
+      defaultCryptosuite,
+      defaultMandatoryPointers:
+        defaultCryptosuite === "ecdsa-sd-2023" && parsedPointers.length > 0 ? parsedPointers : null,
     };
   }
 
@@ -479,6 +494,10 @@ export default function TemplateStudioPage() {
             onAchievementTypeChange={setAchievementType}
             metadata={achievementMetadata}
             onMetadataChange={setAchievementMetadata}
+            defaultCryptosuite={defaultCryptosuite}
+            onDefaultCryptosuiteChange={setDefaultCryptosuite}
+            defaultMandatoryPointersText={defaultMandatoryPointersText}
+            onDefaultMandatoryPointersTextChange={setDefaultMandatoryPointersText}
             onEndorsementsMutated={() => templateQuery.mutate()}
           />
         </div>

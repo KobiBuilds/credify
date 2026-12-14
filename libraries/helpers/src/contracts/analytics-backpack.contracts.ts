@@ -1,4 +1,5 @@
-import type { CredentialStatusKey } from "./credentials.contracts.js";
+import type { CredentialCryptosuiteKey, CredentialStatusKey } from "./credentials.contracts.js";
+import type { LearnerExternalCredentialDto } from "./obv3-host.contracts.js";
 import type { PublicIssuerProfileDto } from "./portal.contracts.js";
 
 export type AnalyticsEventType = "VIEW" | "CLAIM" | "DOWNLOAD" | "SHARE" | "VERIFY";
@@ -90,6 +91,7 @@ export interface LearnerProfileSelfDto {
   avatarUrl: string | null;
   linkedinUrl: string | null;
   websiteUrl: string | null;
+  learnerDid?: string | null;
   isPublic: boolean;
   createdAt: string;
   updatedAt: string;
@@ -104,6 +106,9 @@ export interface LearnerBackpackCredentialDto {
   achievementDescription: string;
   status: CredentialStatusKey;
   effectiveStatus: CredentialStatusKey;
+  cryptosuite?: CredentialCryptosuiteKey;
+  canDeriveSelectiveDisclosure?: boolean;
+  disclosablePointers?: string[];
   issuedAt: string;
   expiresAt: string | null;
   portalUrl: string;
@@ -115,6 +120,7 @@ export interface LearnerBackpackCredentialDto {
 export interface LearnerBackpackResponseDto {
   profile: LearnerProfileSelfDto;
   credentials: LearnerBackpackCredentialDto[];
+  externalCredentials?: LearnerExternalCredentialDto[];
 }
 
 export interface PublicLearnerCredentialCardDto {

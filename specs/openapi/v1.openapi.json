@@ -3151,6 +3151,21 @@
                     }
                   }
                 },
+                "cryptosuite": {
+                  "type": "string",
+                  "enum": [
+                    "eddsa-rdfc-2022",
+                    "ecdsa-sd-2023"
+                  ]
+                },
+                "mandatoryPointers": {
+                  "type": "array",
+                  "maxItems": 30,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(/([^/~]|~0|~1)*)+$"
+                  }
+                },
                 "sendRecipientEmail": {
                   "type": "boolean"
                 }
@@ -3485,6 +3500,21 @@
                 }
               }
             }
+          },
+          "defaultCryptosuite": {
+            "type": "string",
+            "enum": [
+              "eddsa-rdfc-2022",
+              "ecdsa-sd-2023"
+            ]
+          },
+          "defaultMandatoryPointers": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "string",
+              "pattern": "^(/([^/~]|~0|~1)*)+$"
+            }
           }
         }
       },
@@ -3560,6 +3590,8 @@
           "defaultBadgeImageKey",
           "achievementType",
           "achievementMetadata",
+          "defaultCryptosuite",
+          "defaultMandatoryPointers",
           "attachedEndorsements",
           "publicAchievementUrl",
           "canonicalAchievementId",
@@ -3815,6 +3847,22 @@
             },
             "nullable": true
           },
+          "defaultCryptosuite": {
+            "type": "string",
+            "enum": [
+              "eddsa-rdfc-2022",
+              "ecdsa-sd-2023"
+            ]
+          },
+          "defaultMandatoryPointers": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "string",
+              "pattern": "^(/([^/~]|~0|~1)*)+$"
+            },
+            "nullable": true
+          },
           "attachedEndorsements": {
             "type": "array",
             "items": {
@@ -3960,6 +4008,13 @@
             "type": "string",
             "enum": [
               "OBV3"
+            ]
+          },
+          "cryptosuite": {
+            "type": "string",
+            "enum": [
+              "eddsa-rdfc-2022",
+              "ecdsa-sd-2023"
             ]
           },
           "issuerDid": {
@@ -4501,6 +4556,21 @@
               }
             }
           },
+          "cryptosuite": {
+            "type": "string",
+            "enum": [
+              "eddsa-rdfc-2022",
+              "ecdsa-sd-2023"
+            ]
+          },
+          "mandatoryPointers": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "string",
+              "pattern": "^(/([^/~]|~0|~1)*)+$"
+            }
+          },
           "isTest": {
             "type": "boolean"
           },
@@ -4516,6 +4586,7 @@
           "organizationId",
           "workspaceId",
           "standardType",
+          "cryptosuite",
           "status",
           "effectiveStatus",
           "revision",
@@ -4563,6 +4634,22 @@
             "enum": [
               "OBV3"
             ]
+          },
+          "cryptosuite": {
+            "type": "string",
+            "enum": [
+              "eddsa-rdfc-2022",
+              "ecdsa-sd-2023"
+            ]
+          },
+          "mandatoryPointers": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "string",
+              "pattern": "^(/([^/~]|~0|~1)*)+$"
+            },
+            "nullable": true
           },
           "status": {
             "type": "string",
@@ -6726,6 +6813,22 @@
                   }
                 }
               }
+            },
+            "nullable": true
+          },
+          "defaultCryptosuite": {
+            "type": "string",
+            "enum": [
+              "eddsa-rdfc-2022",
+              "ecdsa-sd-2023"
+            ]
+          },
+          "defaultMandatoryPointers": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "string",
+              "pattern": "^(/([^/~]|~0|~1)*)+$"
             },
             "nullable": true
           }

@@ -6,42 +6,63 @@ import {
   HttpStatus,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from "@nestjs/common";
 import {
   RESERVED_LEARNER_USERNAMES,
   SLUG_REGEX,
+  type CredentialCryptosuiteKey,
   type CredentialStatusKey,
+  type DeriveSelectiveDisclosureResponseDto,
   type LearnerBackpackCredentialDto,
   type LearnerBackpackResponseDto,
+  type LearnerExternalCredentialDto,
   type LearnerProfileSelfDto,
   type PublicLearnerCredentialCardDto,
   type PublicLearnerProfileDto,
 } from "@credify/helpers";
 import { PrismaService } from "../../database/prisma.service.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
+import { LearnerExternalCredentialRepository } from "../../database/repositories/learner-external-credential.repository.js";
 import { LearnerMagicLinkRepository } from "../../database/repositories/learner-magic-link.repository.js";
 import {
   LearnerProfileRepository,
   type LearnerProfileSelfRecord,
 } from "../../database/repositories/learner-profile.repository.js";
 import { LearnerVisibilityRepository } from "../../database/repositories/learner-visibility.repository.js";
+import { Obv3OAuthRepository } from "../../database/repositories/obv3-oauth.repository.js";
 import type {
   RequestLearnerMagicLinkDto,
   SetLearnerCredentialVisibilityDto,
   UpdateLearnerProfileDto,
 } from "../../dtos/backpack/backpack.dto.js";
+import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
+import {
+  isEcdsaSd2023BaseProof,
+  listDisclosablePointers,
+  SelectiveDisclosurePointerError,
+} from "../../providers/credentials/data-integrity-ecdsa-sd.util.js";
 import { EmailService } from "../../providers/mail/email.service.js";
 import { AnalyticsService } from "../analytics/analytics.service.js";
 import { normalizeEmail } from "../auth/auth.crypto.js";
 import { RateLimiterService } from "../auth/rate-limiter.service.js";
 import { computeEffectiveCredentialStatus } from "../credentials/credentials.service.js";
+import { validateLearnerDidValue } from "../obv3-host/obv3-host-api.service.js";
+import { Obv3OAuthService } from "../obv3-host/obv3-oauth.service.js";
 import { PortalUrlService } from "../portal/portal-url.service.js";
 import { PublicPortalService } from "../portal/public-portal.service.js";
 import { LearnerJwtService } from "./learner-jwt.service.js";
 
 const MAGIC_LINK_TTL_MS = 15 * 60 * 1000;
 const RESERVED_USERNAME_SET = new Set<string>(RESERVED_LEARNER_USERNAMES);
+const SAFE_OAUTH_RETURN_TO_REGEX = /^\/backpack\/oauth\/authorize\?/;
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
 
 function sha256Hex(raw: string): string {
   return createHash("sha256").update(raw, "utf8").digest("hex");
@@ -122,6 +143,14 @@ export class LearnerBackpackService {
     private readonly analyticsService: AnalyticsService,
     private readonly portalUrlService: PortalUrlService,
     private readonly publicPortalService: PublicPortalService,
+    @Optional()
+    private readonly learnerExternalCredentialRepository?: LearnerExternalCredentialRepository,
+    @Optional()
+    private readonly obv3OAuthRepository?: Obv3OAuthRepository,
+    @Optional()
+    private readonly obv3OAuthService?: Obv3OAuthService,
+    @Optional()
+    private readonly credentialStandardManager?: CredentialStandardManager,
   ) {}
 
   toSelfDto(record: LearnerProfileSelfRecord): LearnerProfileSelfDto {
@@ -135,6 +164,7 @@ export class LearnerBackpackService {
       avatarUrl: record.avatarUrl,
       linkedinUrl: record.linkedinUrl,
       websiteUrl: record.websiteUrl,
+      learnerDid: record.learnerDid ?? null,
       isPublic: record.isPublic,
       createdAt: record.createdAt.toISOString(),
       updatedAt: record.updatedAt.toISOString(),
@@ -146,6 +176,21 @@ export class LearnerBackpackService {
   ): Promise<{ sent: true; message: string }> {
     const normalizedEmail = normalizeEmail(dto.email);
     const emailHash = sha256Hex(normalizedEmail);
+
+    let safeReturnTo: string | null = null;
+    if (dto.returnTo !== undefined && dto.returnTo.trim().length > 0) {
+      const trimmedReturnTo = dto.returnTo.trim();
+      if (
+        !SAFE_OAUTH_RETURN_TO_REGEX.test(trimmedReturnTo) ||
+        trimmedReturnTo.includes("://") ||
+        trimmedReturnTo.startsWith("//")
+      ) {
+        throw new BadRequestException(
+          'returnTo must be a relative "/backpack/oauth/authorize?..." path.',
+        );
+      }
+      safeReturnTo = trimmedReturnTo;
+    }
 
     // Uniform pre-lookup rate limit preserving anti-enumeration (F012 §4.3, AC-5)
     const rl = await this.rateLimiter.consume(`learner-magic-link:email:${emailHash}`, 3, 900);
@@ -160,12 +205,16 @@ export class LearnerBackpackService {
       );
     }
 
-    const [hasCredentials, existingProfile] = await Promise.all([
+    const [hasCredentials, existingProfile, isValidOAuthClient] = await Promise.all([
       this.issuedCredentialRepository.hasNonTestForRecipientEmail(normalizedEmail),
       this.learnerProfileRepository.findActiveByEmail(normalizedEmail),
+      dto.oauthClientId && this.obv3OAuthService
+        ? this.obv3OAuthService.isRegisteredActiveClient(dto.oauthClientId.trim())
+        : Promise.resolve(false),
     ]);
 
-    if (hasCredentials || existingProfile) {
+    // F028 §4.3: Allow brand-new learners signing in through a registered OB 3.0 OAuth client
+    if (hasCredentials || existingProfile || isValidOAuthClient) {
       const rawToken = randomBytes(32).toString("base64url");
       const tokenHash = sha256Hex(rawToken);
       const expiresAt = new Date(Date.now() + MAGIC_LINK_TTL_MS);
@@ -178,7 +227,13 @@ export class LearnerBackpackService {
       });
 
       // Strictly anchor magic link to configured FRONTEND_URL (zero Origin/Host spoofing)
-      const verifyUrl = `${getCanonicalFrontendOrigin()}/backpack/verify?token=${encodeURIComponent(rawToken)}`;
+      const verifyUrlObj = new URL(`${getCanonicalFrontendOrigin()}/backpack/verify`);
+      verifyUrlObj.searchParams.set("token", rawToken);
+      if (safeReturnTo) {
+        verifyUrlObj.searchParams.set("returnTo", safeReturnTo);
+      }
+      const verifyUrl = verifyUrlObj.toString();
+
       const escapeHtml = (value: string): string =>
         value
           .replace(/&/g, "&amp;")
@@ -273,9 +328,12 @@ export class LearnerBackpackService {
       throw new UnauthorizedException("Learner profile not found.");
     }
 
-    const [credentials, visibilities] = await Promise.all([
+    const [credentials, visibilities, externalRows] = await Promise.all([
       this.issuedCredentialRepository.listNonTestForRecipientEmail(profile.email),
       this.learnerVisibilityRepository.listByLearnerProfileId(profile.id),
+      this.learnerExternalCredentialRepository
+        ? this.learnerExternalCredentialRepository.listActiveByLearner(profile.id)
+        : Promise.resolve([]),
     ]);
 
     const visByCredId = new Map(visibilities.map((v) => [v.credentialId, v]));
@@ -296,6 +354,12 @@ export class LearnerBackpackService {
       const effectiveStatus = computeEffectiveCredentialStatus(status, cred.expiresAt);
       const portalOrigin =
         originByOrgId.get(cred.organizationId) ?? this.portalUrlService.getPlatformFrontendOrigin();
+      const cryptosuite: CredentialCryptosuiteKey =
+        cred.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
+      const signedDoc = asRecord(cred.signedPayloadJson);
+      const canDeriveSelectiveDisclosure = signedDoc !== null && isEcdsaSd2023BaseProof(signedDoc);
+      const disclosablePointers =
+        canDeriveSelectiveDisclosure && signedDoc ? listDisclosablePointers(signedDoc) : [];
 
       return {
         id: cred.id,
@@ -306,6 +370,9 @@ export class LearnerBackpackService {
         achievementDescription: cred.achievementDescription,
         status,
         effectiveStatus,
+        cryptosuite,
+        canDeriveSelectiveDisclosure,
+        disclosablePointers,
         issuedAt: cred.issuedAt.toISOString(),
         expiresAt: cred.expiresAt ? cred.expiresAt.toISOString() : null,
         portalUrl: this.portalUrlService.formatCredentialPortalUrl(portalOrigin, cred.id),
@@ -318,9 +385,35 @@ export class LearnerBackpackService {
       };
     });
 
+    const externalCredentials: LearnerExternalCredentialDto[] = externalRows.map((ext) => {
+      const rawDoc = ext.proofFormat === "DATA_INTEGRITY" ? asRecord(ext.rawPayloadJson) : null;
+      const canDeriveSelectiveDisclosure = rawDoc !== null && isEcdsaSd2023BaseProof(rawDoc);
+      const disclosablePointers =
+        canDeriveSelectiveDisclosure && rawDoc ? listDisclosablePointers(rawDoc) : [];
+      return {
+        id: ext.id,
+        credentialUri: ext.credentialUri,
+        issuerId: ext.issuerId,
+        issuerName: ext.issuerName,
+        achievementName: ext.achievementName,
+        proofFormat: ext.proofFormat === "VC_JWT" ? "VC_JWT" : "DATA_INTEGRITY",
+        cryptosuite: ext.cryptosuite,
+        recipientVerified: ext.recipientVerified,
+        isVisible: ext.isVisible,
+        canDeriveSelectiveDisclosure,
+        disclosablePointers,
+        validFrom: ext.validFrom ? ext.validFrom.toISOString() : null,
+        validUntil: ext.validUntil ? ext.validUntil.toISOString() : null,
+        sourceClientId: ext.sourceClientId,
+        createdAt: ext.createdAt.toISOString(),
+        updatedAt: ext.updatedAt.toISOString(),
+      };
+    });
+
     return {
       profile: this.toSelfDto(profile),
       credentials: items,
+      externalCredentials,
     };
   }
 
@@ -341,6 +434,7 @@ export class LearnerBackpackService {
       avatarUrl?: string | null;
       linkedinUrl?: string | null;
       websiteUrl?: string | null;
+      learnerDid?: string | null;
       isPublic?: boolean;
     } = {};
 
@@ -393,6 +487,19 @@ export class LearnerBackpackService {
     if (dto.websiteUrl !== undefined) {
       patch.websiteUrl =
         dto.websiteUrl === null ? null : validateLearnerProfileUrl("websiteUrl", dto.websiteUrl);
+    }
+    if (dto.learnerDid !== undefined) {
+      if (dto.learnerDid === null) {
+        patch.learnerDid = null;
+      } else {
+        try {
+          patch.learnerDid = validateLearnerDidValue(dto.learnerDid);
+        } catch (err) {
+          throw new BadRequestException(
+            err instanceof Error ? err.message : "Invalid learner DID.",
+          );
+        }
+      }
     }
     if (dto.isPublic !== undefined) {
       patch.isPublic = dto.isPublic;
@@ -448,6 +555,117 @@ export class LearnerBackpackService {
     };
   }
 
+  async deleteExternalCredential(
+    learnerProfileId: string,
+    externalCredentialId: string,
+  ): Promise<{ deleted: true }> {
+    const profile = await this.learnerProfileRepository.findActiveById(learnerProfileId);
+    if (!profile) {
+      throw new UnauthorizedException("Learner profile not found.");
+    }
+    if (!this.learnerExternalCredentialRepository) {
+      throw new NotFoundException("External credential not found.");
+    }
+    const deleted = await this.learnerExternalCredentialRepository.softDeleteAndScrubById(
+      externalCredentialId,
+      profile.id,
+      new Date(),
+    );
+    if (!deleted) {
+      throw new NotFoundException("Imported external credential not found.");
+    }
+    return { deleted: true };
+  }
+
+  private async runSelectiveDisclosureDerivation(
+    baseDocument: Record<string, unknown>,
+    selectivePointers: string[],
+  ): Promise<DeriveSelectiveDisclosureResponseDto> {
+    if (!isEcdsaSd2023BaseProof(baseDocument)) {
+      throw new BadRequestException(
+        'Selective disclosure derivation requires an "ecdsa-sd-2023" base proof (0xd9 0x5d 0x00).',
+      );
+    }
+
+    const provider = this.credentialStandardManager?.getProvider("OBV3");
+    if (!provider || !provider.deriveSelectiveDisclosure) {
+      throw new BadRequestException("Selective disclosure derivation is not enabled.");
+    }
+
+    try {
+      const derived = await provider.deriveSelectiveDisclosure(baseDocument, selectivePointers);
+      return {
+        derivedCredential: derived.derivedDocument,
+        cryptosuite: derived.cryptosuite,
+        revealedPointers: derived.revealedPointers,
+        mandatoryPointers: derived.mandatoryPointers,
+      };
+    } catch (err) {
+      if (err instanceof SelectiveDisclosurePointerError) {
+        throw new BadRequestException(err.message);
+      }
+      throw err;
+    }
+  }
+
+  async deriveOwnCredential(
+    learnerProfileId: string,
+    credentialId: string,
+    selectivePointers: string[],
+  ): Promise<DeriveSelectiveDisclosureResponseDto> {
+    const profile = await this.learnerProfileRepository.findActiveById(learnerProfileId);
+    if (!profile) {
+      throw new UnauthorizedException("Learner profile not found.");
+    }
+
+    const credential = await this.issuedCredentialRepository.findNonTestByIdForRecipientEmail(
+      credentialId,
+      profile.email,
+    );
+    if (!credential) {
+      throw new NotFoundException("Credential not found in your backpack.");
+    }
+
+    const baseDoc = asRecord(credential.signedPayloadJson);
+    if (!baseDoc) {
+      throw new BadRequestException("Credential does not have a JSON-LD payload.");
+    }
+
+    return this.runSelectiveDisclosureDerivation(baseDoc, selectivePointers);
+  }
+
+  async deriveExternalCredential(
+    learnerProfileId: string,
+    externalCredentialId: string,
+    selectivePointers: string[],
+  ): Promise<DeriveSelectiveDisclosureResponseDto> {
+    const profile = await this.learnerProfileRepository.findActiveById(learnerProfileId);
+    if (!profile) {
+      throw new UnauthorizedException("Learner profile not found.");
+    }
+    if (!this.learnerExternalCredentialRepository) {
+      throw new NotFoundException("Imported external credential not found.");
+    }
+
+    const external = await this.learnerExternalCredentialRepository.findActiveByIdForLearner(
+      externalCredentialId,
+      profile.id,
+    );
+    if (!external) {
+      throw new NotFoundException("Imported external credential not found.");
+    }
+
+    const baseDoc =
+      external.proofFormat === "DATA_INTEGRITY" ? asRecord(external.rawPayloadJson) : null;
+    if (!baseDoc) {
+      throw new BadRequestException(
+        'Selective disclosure derivation requires a JSON-LD "ecdsa-sd-2023" base proof.',
+      );
+    }
+
+    return this.runSelectiveDisclosureDerivation(baseDoc, selectivePointers);
+  }
+
   async deleteProfile(learnerProfileId: string): Promise<{ deleted: true }> {
     const profile = await this.learnerProfileRepository.findActiveById(learnerProfileId);
     if (!profile) {
@@ -457,6 +675,16 @@ export class LearnerBackpackService {
     const now = new Date();
     await this.prisma.$transaction(async (tx) => {
       await this.learnerVisibilityRepository.deleteAllForProfile(profile.id, tx);
+      if (this.learnerExternalCredentialRepository) {
+        await this.learnerExternalCredentialRepository.softDeleteAndScrubAllForLearner(
+          profile.id,
+          now,
+          tx,
+        );
+      }
+      if (this.obv3OAuthRepository) {
+        await this.obv3OAuthRepository.revokeAllForLearner(profile.id, now, tx);
+      }
       await this.learnerProfileRepository.softDeleteAndScrub(profile.id, now, tx);
     });
 

@@ -112,4 +112,6 @@ export interface MaintenanceCleanupResultDto {
   webhookDeliveriesCompacted: number;
   asyncJobsDeleted: number;
   dsarExportsDeleted: number;
+  obv3AuthCodesDeleted?: number;
+  obv3TokensDeleted?: number;
 }

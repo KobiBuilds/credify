@@ -25,7 +25,10 @@ export const ISSUED_CREDENTIAL_ISSUER_SELECT = {
   subjectMetadataJson: true,
   evidenceJson: true,
   customFieldsJson: true,
+  cryptosuite: true,
+  mandatoryPointersJson: true,
   signedPayloadJson: true,
+  publicSignedPayloadJson: true,
   proofSummaryJson: true,
   statusListId: true,
   statusListIndex: true,
@@ -70,7 +73,9 @@ export const ISSUED_CREDENTIAL_PUBLIC_SELECT = {
   achievementMetadataJson: true,
   subjectMetadataJson: true,
   evidenceJson: true,
+  cryptosuite: true,
   signedPayloadJson: true,
+  publicSignedPayloadJson: true,
   proofSummaryJson: true,
   statusListId: true,
   statusListIndex: true,
@@ -132,8 +137,11 @@ export const ISSUED_CREDENTIAL_LEARNER_SELECT = {
   achievementDescription: true,
   status: true,
   revision: true,
+  cryptosuite: true,
+  signedPayloadJson: true,
   issuedAt: true,
   expiresAt: true,
+  updatedAt: true,
   pngKey: true,
   isTest: true,
   organization: {
@@ -180,8 +188,11 @@ export interface IssuedCredentialLearnerRecord {
   achievementDescription: string;
   status: CredentialStatus;
   revision: number;
+  cryptosuite: string;
+  signedPayloadJson: Prisma.JsonValue;
   issuedAt: Date;
   expiresAt: Date | null;
+  updatedAt: Date;
   pngKey: string | null;
   isTest: boolean;
   organization: {
@@ -210,7 +221,10 @@ export interface IssuedCredentialIssuerRecord {
   subjectMetadataJson: Prisma.JsonValue | null;
   evidenceJson: Prisma.JsonValue | null;
   customFieldsJson: Prisma.JsonValue | null;
+  cryptosuite: string;
+  mandatoryPointersJson: Prisma.JsonValue | null;
   signedPayloadJson: Prisma.JsonValue;
+  publicSignedPayloadJson: Prisma.JsonValue | null;
   proofSummaryJson: Prisma.JsonValue;
   statusListId: string;
   statusListIndex: number;
@@ -251,7 +265,9 @@ export interface IssuedCredentialPublicRecord {
   achievementMetadataJson: Prisma.JsonValue | null;
   subjectMetadataJson: Prisma.JsonValue | null;
   evidenceJson: Prisma.JsonValue | null;
+  cryptosuite: string;
   signedPayloadJson: Prisma.JsonValue;
+  publicSignedPayloadJson: Prisma.JsonValue | null;
   proofSummaryJson: Prisma.JsonValue;
   statusListId: string;
   statusListIndex: number;
@@ -300,7 +316,10 @@ export class IssuedCredentialRepository {
       subjectMetadataJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       evidenceJson: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       customFieldsJson: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      cryptosuite?: string;
+      mandatoryPointersJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       signedPayloadJson: Prisma.InputJsonValue;
+      publicSignedPayloadJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       proofSummaryJson: Prisma.InputJsonValue;
       statusListId: string;
       statusListIndex: number;
@@ -520,7 +539,10 @@ export class IssuedCredentialRepository {
       subjectMetadataJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       evidenceJson: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       customFieldsJson: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      cryptosuite?: string;
+      mandatoryPointersJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       signedPayloadJson: Prisma.InputJsonValue;
+      publicSignedPayloadJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       proofSummaryJson: Prisma.InputJsonValue;
       expiresAt: Date | null;
       claimedAt?: Date | null;

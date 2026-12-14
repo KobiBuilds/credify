@@ -62,6 +62,8 @@ export class MaintenanceCleanupService {
     let idempotencyRecordsDeleted = 0;
     let learnerMagicLinksDeleted = 0;
     let mcpAuthCodesDeleted = 0;
+    let obv3AuthCodesDeleted = 0;
+    let obv3TokensDeleted = 0;
     let rosterPreflightsExpired = 0;
     let rosterPreflightObjectsDeleted = 0;
     let rosterPreflightsDeleted = 0;
@@ -169,6 +171,54 @@ export class MaintenanceCleanupService {
           where: { id: { in: rows.map((r) => r.id) } },
         });
         mcpAuthCodesDeleted = res.count;
+      }
+    }
+
+    // 5b. Obv3OAuthAuthorizationCode: expiresAt < now - 1d OR usedAt < now - 1d (F028 §4.3)
+    if (this.prisma.obv3OAuthAuthorizationCode) {
+      const obv3CodeWhere = {
+        OR: [{ expiresAt: { lt: cutoff1d } }, { usedAt: { lt: cutoff1d } }],
+      };
+      if (dryRun) {
+        obv3AuthCodesDeleted = await this.prisma.obv3OAuthAuthorizationCode.count({
+          where: obv3CodeWhere,
+        });
+      } else {
+        const rows = await this.prisma.obv3OAuthAuthorizationCode.findMany({
+          where: obv3CodeWhere,
+          take: batchSize,
+          select: { id: true },
+        });
+        if (rows.length > 0) {
+          const res = await this.prisma.obv3OAuthAuthorizationCode.deleteMany({
+            where: { id: { in: rows.map((r) => r.id) } },
+          });
+          obv3AuthCodesDeleted = res.count;
+        }
+      }
+    }
+
+    // 5c. Obv3OAuthToken: refreshExpiresAt < now - 7d OR revokedAt < now - 7d (F028 §4.3)
+    if (this.prisma.obv3OAuthToken) {
+      const obv3TokenWhere = {
+        OR: [{ refreshExpiresAt: { lt: cutoff7d } }, { revokedAt: { lt: cutoff7d } }],
+      };
+      if (dryRun) {
+        obv3TokensDeleted = await this.prisma.obv3OAuthToken.count({
+          where: obv3TokenWhere,
+        });
+      } else {
+        const rows = await this.prisma.obv3OAuthToken.findMany({
+          where: obv3TokenWhere,
+          take: batchSize,
+          select: { id: true },
+        });
+        if (rows.length > 0) {
+          const res = await this.prisma.obv3OAuthToken.deleteMany({
+            where: { id: { in: rows.map((r) => r.id) } },
+          });
+          obv3TokensDeleted = res.count;
+        }
       }
     }
 
@@ -306,6 +356,8 @@ export class MaintenanceCleanupService {
       idempotencyRecordsDeleted,
       learnerMagicLinksDeleted,
       mcpAuthCodesDeleted,
+      obv3AuthCodesDeleted,
+      obv3TokensDeleted,
       rosterPreflightsExpired,
       rosterPreflightObjectsDeleted,
       rosterPreflightsDeleted,

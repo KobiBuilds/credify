@@ -33,6 +33,10 @@ import {
   OBV3_EXTENSIONS_CONTEXT_URL,
   W3C_VC_V2_CONTEXT_URL,
 } from "../../providers/credentials/offline-context-loader.js";
+import {
+  SelectiveDisclosurePointerError,
+  validateJsonPointerSyntax,
+} from "../../providers/credentials/data-integrity-ecdsa-sd.util.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 import { BillingService } from "../billing/billing.service.js";
 import {
@@ -218,6 +222,11 @@ export class TemplatesService {
       defaultBadgeImageKey: row.defaultBadgeImageKey,
       achievementType: row.achievementType ?? null,
       achievementMetadata,
+      defaultCryptosuite:
+        row.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022",
+      defaultMandatoryPointers: Array.isArray(row.defaultMandatoryPointersJson)
+        ? row.defaultMandatoryPointersJson.filter((p): p is string => typeof p === "string")
+        : null,
       attachedEndorsements,
       publicAchievementUrl,
       canonicalAchievementId,
@@ -408,6 +417,7 @@ export class TemplatesService {
       achievementType: dto.achievementType,
       achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | undefined,
     });
+    this.validateMandatoryPointersInput(dto.defaultMandatoryPointers);
 
     const bgSources = [
       Boolean(dto.backgroundSvg),
@@ -509,6 +519,11 @@ export class TemplatesService {
             achievementMetadataJson: dto.achievementMetadata
               ? (dto.achievementMetadata as unknown as Prisma.InputJsonValue)
               : Prisma.JsonNull,
+            defaultCryptosuite: dto.defaultCryptosuite ?? "eddsa-rdfc-2022",
+            defaultMandatoryPointersJson:
+              dto.defaultMandatoryPointers && dto.defaultMandatoryPointers.length > 0
+                ? (dto.defaultMandatoryPointers as unknown as Prisma.InputJsonValue)
+                : Prisma.JsonNull,
           },
           tx,
         );
@@ -523,6 +538,22 @@ export class TemplatesService {
     return this.toDto(created);
   }
 
+  private validateMandatoryPointersInput(pointers?: string[] | null): void {
+    if (!pointers) {
+      return;
+    }
+    for (const ptr of pointers) {
+      try {
+        validateJsonPointerSyntax(ptr);
+      } catch (err) {
+        if (err instanceof SelectiveDisclosurePointerError) {
+          throw new BadRequestException(err.message);
+        }
+        throw err;
+      }
+    }
+  }
+
   async updateTemplate(
     organizationId: string,
     workspaceId: string,
@@ -533,6 +564,7 @@ export class TemplatesService {
       achievementType: dto.achievementType,
       achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | null | undefined,
     });
+    this.validateMandatoryPointersInput(dto.defaultMandatoryPointers);
 
     const bgSources = [
       Boolean(dto.backgroundSvg),
@@ -648,6 +680,17 @@ export class TemplatesService {
               dto.achievementMetadata === null
                 ? Prisma.JsonNull
                 : (dto.achievementMetadata as unknown as Prisma.InputJsonValue),
+          }
+        : {}),
+      ...(dto.defaultCryptosuite !== undefined
+        ? { defaultCryptosuite: dto.defaultCryptosuite }
+        : {}),
+      ...(dto.defaultMandatoryPointers !== undefined
+        ? {
+            defaultMandatoryPointersJson:
+              dto.defaultMandatoryPointers === null || dto.defaultMandatoryPointers.length === 0
+                ? Prisma.JsonNull
+                : (dto.defaultMandatoryPointers as unknown as Prisma.InputJsonValue),
           }
         : {}),
     });

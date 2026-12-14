@@ -19,12 +19,13 @@ export const BACKEND_GLOBAL_PREFIX_EXCLUDES: string[] = [
   "/.well-known/{*path}",
   "/orgs/:slug/did.json",
   "/orgs/:slug/status-lists/:listId",
+  "/ims/ob/v3p0/{*path}",
 ];
 
 const COOKIE_FREE_CORS_ALLOWED_HEADERS =
   "Authorization, Content-Type, Accept, Credify-Version, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID, X-Request-Id";
 const COOKIE_FREE_CORS_EXPOSED_HEADERS =
-  "Mcp-Session-Id, WWW-Authenticate, X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After, X-Request-Id";
+  "Mcp-Session-Id, WWW-Authenticate, X-Total-Count, Link, X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After, X-Request-Id";
 
 const CREDENTIALED_CORS_ALLOWED_HEADERS = [
   "Authorization",
@@ -76,6 +77,7 @@ function shouldEmitHsts(req: Request): boolean {
 export function isCookieFreePublicCorsPath(rawPath: string): boolean {
   const path = rawPath.split("?")[0] ?? "";
   if (path.startsWith("/.well-known/oauth-")) return true;
+  if (path.startsWith("/ims/ob/v3p0/")) return true;
   if (
     path === "/api/oauth/register" ||
     path === "/api/oauth/token" ||
@@ -283,8 +285,8 @@ export function configureBackendApp(app: INestApplication): void {
     next();
   });
 
-  // Route-scoped elevated JSON limits ahead of the default 100 KB JSON parser,
-  // preserving req.rawBody for HMAC webhook signature verification (F010/F013/F014/F027).
+  // Route-scoped elevated JSON & custom Content-Type limits ahead of the default 100 KB JSON parser,
+  // preserving req.rawBody for HMAC webhook signature verification (F010/F013/F014/F027/F028).
   const json10mb = express.json({ limit: "10mb", verify: captureRawBody });
   const json8mb = express.json({ limit: "8mb", verify: captureRawBody });
   app.use("/api/v1/rosters/preflight", json10mb);
@@ -293,6 +295,29 @@ export function configureBackendApp(app: INestApplication): void {
   app.use("/api/v1/templates", json8mb);
   app.use("/api/templates", json8mb);
   app.use("/api/verify", express.json({ limit: "512kb", verify: captureRawBody }));
+  app.use(
+    "/ims/ob/v3p0/credentials",
+    express.json({
+      type: ["application/json", "application/vc+ld+json", "application/ld+json"],
+      limit: "512kb",
+      verify: captureRawBody,
+    }),
+  );
+  app.use(
+    "/ims/ob/v3p0/credentials",
+    express.text({
+      type: ["text/plain", "application/vc+jwt", "application/jwt"],
+      limit: "256kb",
+    }),
+  );
+  app.use(
+    "/ims/ob/v3p0/profile",
+    express.json({
+      type: ["application/json", "application/ld+json"],
+      limit: "100kb",
+      verify: captureRawBody,
+    }),
+  );
 
   app.use(express.json({ limit: "100kb", verify: captureRawBody }));
   app.use(express.urlencoded({ extended: true, limit: "100kb", verify: captureRawBody }));
@@ -306,15 +331,15 @@ export function configureBackendApp(app: INestApplication): void {
     domainResolver = null;
   }
 
-  // Path-dispatched CORS wrapper (F013 §5 & F014 §4.1):
-  // - Cookie-free wildcard CORS on OAuth 2.1, MCP, and public embed/verify endpoints
+  // Path-dispatched CORS wrapper (F013 §5, F014 §4.1 & F028 §4.3):
+  // - Cookie-free wildcard CORS on OAuth 2.1, MCP, OB 3.0 Host API, and public embed/verify endpoints
   //   (strictly omitting Access-Control-Allow-Credentials, returning 204 on OPTIONS).
   // - Credentialed dynamic CORS on first-party dashboard & custom-domain portal routes.
   app.use((req: Request, res: Response, next: NextFunction) => {
     const requestPath = req.originalUrl || req.url || "";
     if (isCookieFreePublicCorsPath(requestPath)) {
       res.setHeader("Access-Control-Allow-Origin", "*");
-      res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
       res.setHeader("Access-Control-Allow-Headers", COOKIE_FREE_CORS_ALLOWED_HEADERS);
       res.setHeader("Access-Control-Expose-Headers", COOKIE_FREE_CORS_EXPOSED_HEADERS);
       res.removeHeader("Access-Control-Allow-Credentials");

@@ -289,6 +289,12 @@ function VerifyPageContent() {
                       EndorsementCredential
                     </Badge>
                   )}
+                  {result.selectiveDisclosure && (
+                    <Badge variant="neutral" data-testid="verification-selective-disclosure-badge">
+                      Selective Disclosure (ecdsa-sd-2023)
+                      {result.selectiveDisclosure.isDerivedProof ? " · Derived" : " · Base"}
+                    </Badge>
+                  )}
                 </div>
                 <p className="text-xs text-muted">
                   {result.achievementName ?? "Verifiable Credential"}
@@ -304,6 +310,29 @@ function VerifyPageContent() {
             </div>
             <Badge variant={statusBadgeVariant(result.status)}>{result.status}</Badge>
           </div>
+
+          {result.selectiveDisclosure && (
+            <div
+              role="status"
+              data-testid="verification-selective-disclosure-summary"
+              className="rounded-xl border border-brand/40 bg-brand/10 p-3.5 text-xs text-fg space-y-1"
+            >
+              <p className="font-semibold">
+                W3C Selective Disclosure ({result.cryptosuite ?? "ecdsa-sd-2023"})
+              </p>
+              <p className="text-muted">
+                {result.selectiveDisclosure.isDerivedProof
+                  ? "Holder-derived privacy-preserving proof (zero base hmacKey exposed)."
+                  : "Issuer base selective-disclosure proof."}
+                {typeof result.selectiveDisclosure.revealedStatementCount === "number"
+                  ? ` Revealed statements: ${result.selectiveDisclosure.revealedStatementCount}.`
+                  : ""}
+                {typeof result.selectiveDisclosure.mandatoryPointersCount === "number"
+                  ? ` Mandatory pointers: ${result.selectiveDisclosure.mandatoryPointersCount}.`
+                  : ""}
+              </p>
+            </div>
+          )}
 
           {result.credentialType === "EndorsementCredential" && (
             <div
@@ -415,6 +444,7 @@ function VerifyPageContent() {
                   : result.proofFormat === "DATA_INTEGRITY"
                     ? "DataIntegrityProof"
                     : "—"}
+                {result.cryptosuite ? ` (${result.cryptosuite})` : ""}
               </dd>
             </div>
             <div>

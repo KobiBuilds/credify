@@ -214,6 +214,17 @@ const ACHIEVEMENT_SUBJECT_METADATA_SCHEMA: SchemaObject = {
   },
 };
 
+const CREDENTIAL_CRYPTOSUITES = ["eddsa-rdfc-2022", "ecdsa-sd-2023"];
+
+const MANDATORY_POINTERS_SCHEMA: SchemaObject = {
+  type: "array",
+  maxItems: 30,
+  items: {
+    type: "string",
+    pattern: "^(/([^/~]|~0|~1)*)+$",
+  },
+};
+
 const BATCH_CREDENTIAL_ITEM_SCHEMA: SchemaObject = {
   type: "object",
   required: ["recipientName", "recipientEmail"],
@@ -234,6 +245,8 @@ const BATCH_CREDENTIAL_ITEM_SCHEMA: SchemaObject = {
     revocationReason: { type: "string", minLength: 1, maxLength: 500 },
     customFields: CUSTOM_FIELDS_SCHEMA,
     evidence: { type: "array", items: CREDENTIAL_EVIDENCE_ITEM_SCHEMA },
+    cryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+    mandatoryPointers: MANDATORY_POINTERS_SCHEMA,
     sendRecipientEmail: { type: "boolean" },
   },
 };
@@ -406,6 +419,8 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       defaultCriteriaNarrative: { type: "string", maxLength: 4000 },
       achievementType: { type: "string", maxLength: 100 },
       achievementMetadata: ACHIEVEMENT_METADATA_SCHEMA,
+      defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      defaultMandatoryPointers: MANDATORY_POINTERS_SCHEMA,
     },
   },
   UpdateTemplateDto: {
@@ -429,6 +444,8 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       defaultCriteriaNarrative: { type: "string", maxLength: 4000, nullable: true },
       achievementType: { type: "string", maxLength: 100, nullable: true },
       achievementMetadata: { ...ACHIEVEMENT_METADATA_SCHEMA, nullable: true },
+      defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      defaultMandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
     },
   },
   PreviewTemplateDto: {
@@ -463,6 +480,8 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "defaultBadgeImageKey",
       "achievementType",
       "achievementMetadata",
+      "defaultCryptosuite",
+      "defaultMandatoryPointers",
       "attachedEndorsements",
       "publicAchievementUrl",
       "canonicalAchievementId",
@@ -491,6 +510,8 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       defaultBadgeImageKey: { type: "string", nullable: true },
       achievementType: { type: "string", nullable: true },
       achievementMetadata: { ...ACHIEVEMENT_METADATA_SCHEMA, nullable: true },
+      defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      defaultMandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
       attachedEndorsements: {
         type: "array",
         items: { $ref: "#/components/schemas/AttachedEndorsementRecordDto" },
@@ -552,6 +573,8 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       revocationReason: { type: "string", minLength: 1, maxLength: 500 },
       customFields: CUSTOM_FIELDS_SCHEMA,
       evidence: { type: "array", items: CREDENTIAL_EVIDENCE_ITEM_SCHEMA },
+      cryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      mandatoryPointers: MANDATORY_POINTERS_SCHEMA,
       isTest: { type: "boolean" },
       sendRecipientEmail: { type: "boolean" },
     },
@@ -563,6 +586,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "organizationId",
       "workspaceId",
       "standardType",
+      "cryptosuite",
       "status",
       "effectiveStatus",
       "revision",
@@ -597,6 +621,8 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       organizationId: { type: "string", format: "uuid" },
       workspaceId: { type: "string", format: "uuid" },
       standardType: { type: "string", enum: ["OBV3"] },
+      cryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      mandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
       status: { type: "string", enum: CREDENTIAL_STATUSES },
       effectiveStatus: { type: "string", enum: CREDENTIAL_STATUSES },
       revision: { type: "integer" },
@@ -663,6 +689,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       valid: { type: "boolean", enum: [true] },
       isTest: { type: "boolean" },
       standardType: { type: "string", enum: ["OBV3"] },
+      cryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
       issuerDid: { type: "string" },
       templateId: { type: "string", format: "uuid", nullable: true },
       warnings: { type: "array", items: { $ref: "#/components/schemas/RenderWarningDto" } },

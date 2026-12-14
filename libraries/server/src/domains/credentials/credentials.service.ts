@@ -12,6 +12,7 @@ import {
   type AchievementMetadataDto,
   type AchievementSubjectMetadataDto,
   type AttachedEndorsementRecord,
+  type CredentialCryptosuiteKey,
   type CredentialEvidenceItem,
   type CredentialStandardKey,
   type CredentialStatusKey,
@@ -31,6 +32,7 @@ import { LearnerVisibilityRepository } from "../../database/repositories/learner
 import { MetricsService } from "../../observability/metrics.service.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
+import { SelectiveDisclosurePointerError } from "../../providers/credentials/data-integrity-ecdsa-sd.util.js";
 import {
   OBV3_CONTEXT_3_0_3_URL,
   OBV3_EXTENSIONS_CONTEXT_URL,
@@ -182,11 +184,17 @@ export class CredentialsService {
 
   toIssuerDto(row: IssuedCredentialIssuerRecord, portalOrigin?: string): IssuedCredentialDto {
     const status = row.status as CredentialStatusKey;
+    const cryptosuite: CredentialCryptosuiteKey =
+      row.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
     return {
       id: row.id,
       organizationId: row.organizationId,
       workspaceId: row.workspaceId,
       standardType: row.standardType as CredentialStandardKey,
+      cryptosuite,
+      mandatoryPointers: Array.isArray(row.mandatoryPointersJson)
+        ? row.mandatoryPointersJson.filter((p): p is string => typeof p === "string")
+        : null,
       status,
       effectiveStatus: computeEffectiveCredentialStatus(status, row.expiresAt),
       revision: row.revision,
@@ -233,11 +241,20 @@ export class CredentialsService {
     portalOrigin?: string,
   ): PublicCredentialResponseDto {
     const status = row.status as CredentialStatusKey;
+    const cryptosuite: CredentialCryptosuiteKey =
+      row.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
+    const isSelectiveDisclosure = cryptosuite === "ecdsa-sd-2023";
+    // F028 §4.2: Public endpoints NEVER serve an ecdsa-sd-2023 base proof (0xd9 0x5d 0x00 / hmacKey).
+    const publicPayload = (row.publicSignedPayloadJson ?? row.signedPayloadJson) as Record<
+      string,
+      unknown
+    >;
     return {
       id: row.id,
       organizationId: row.organizationId,
       workspaceId: row.workspaceId,
       standardType: row.standardType as CredentialStandardKey,
+      cryptosuite,
       status,
       effectiveStatus: computeEffectiveCredentialStatus(status, row.expiresAt),
       revision: row.revision,
@@ -248,9 +265,13 @@ export class CredentialsService {
       achievementImageUrl: row.achievementImageUrl,
       achievementType: row.achievementType ?? null,
       achievementMetadata: (row.achievementMetadataJson as AchievementMetadataDto | null) ?? null,
-      subjectMetadata: (row.subjectMetadataJson as AchievementSubjectMetadataDto | null) ?? null,
-      evidence: (row.evidenceJson as CredentialEvidenceItem[] | null) ?? null,
-      signedPayloadJson: row.signedPayloadJson as Record<string, unknown>,
+      subjectMetadata: isSelectiveDisclosure
+        ? null
+        : ((row.subjectMetadataJson as AchievementSubjectMetadataDto | null) ?? null),
+      evidence: isSelectiveDisclosure
+        ? null
+        : ((row.evidenceJson as CredentialEvidenceItem[] | null) ?? null),
+      signedPayloadJson: publicPayload,
       proofSummaryJson: row.proofSummaryJson as Record<string, unknown>,
       publicCredentialUrl: this.buildPublicCredentialUrl(row.id),
       portalUrl: this.formatPortalUrl(row.id, portalOrigin),
@@ -459,6 +480,19 @@ export class CredentialsService {
     const resolvedSubjectMeta =
       (dto.subjectMetadata as AchievementSubjectMetadataDto | undefined) ?? null;
 
+    const templateDefaultCryptosuite: CredentialCryptosuiteKey =
+      templateRow?.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
+    const resolvedCryptosuite: CredentialCryptosuiteKey =
+      dto.cryptosuite ?? templateDefaultCryptosuite;
+    const explicitPointersProvided = dto.mandatoryPointers !== undefined;
+    const templateDefaultPointers = Array.isArray(templateRow?.defaultMandatoryPointersJson)
+      ? templateRow.defaultMandatoryPointersJson.filter((p): p is string => typeof p === "string")
+      : undefined;
+    const resolvedMandatoryPointers = explicitPointersProvided
+      ? dto.mandatoryPointers
+      : templateDefaultPointers;
+    const requiredAlgorithm = resolvedCryptosuite === "ecdsa-sd-2023" ? "P-256" : "Ed25519";
+
     const rawOrgEndorsements = parseAttachedEndorsementsJson(
       orgEndorsementsRow?.attachedEndorsementsJson,
     );
@@ -512,6 +546,7 @@ export class CredentialsService {
         const signingKey = await this.signingKeyService.getActiveSigningMaterial(
           organizationId,
           tx,
+          requiredAlgorithm,
         );
         const matchedOrgEndorsements = filterAttachedEndorsementsForTarget(
           rawOrgEndorsements,
@@ -522,6 +557,13 @@ export class CredentialsService {
           credentialId,
           credentialUri,
           refreshServiceUrl: credentialUri,
+          cryptosuite: resolvedCryptosuite,
+          ...(resolvedMandatoryPointers
+            ? {
+                mandatoryPointers: resolvedMandatoryPointers,
+                ignoreMissingMandatoryPointers: !explicitPointersProvided,
+              }
+            : {}),
           issuer: {
             did: signingKey.issuerDid,
             name: org.name,
@@ -572,6 +614,11 @@ export class CredentialsService {
             workspaceId,
             signingKeyId: signingKey.keyId,
             standardType,
+            cryptosuite: envelope.cryptosuite ?? resolvedCryptosuite,
+            mandatoryPointersJson:
+              envelope.mandatoryPointers && envelope.mandatoryPointers.length > 0
+                ? (envelope.mandatoryPointers as unknown as Prisma.InputJsonValue)
+                : Prisma.JsonNull,
             status: isPreRevoked ? "REVOKED" : "ACTIVE",
             revision: 1,
             recipientName: dto.recipientName.trim(),
@@ -595,6 +642,9 @@ export class CredentialsService {
               ? (dto.customFields as Prisma.InputJsonValue)
               : Prisma.JsonNull,
             signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
+            publicSignedPayloadJson: envelope.publicSignedPayloadJson
+              ? (envelope.publicSignedPayloadJson as Prisma.InputJsonValue)
+              : Prisma.JsonNull,
             proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
             statusListId: slot.statusListId,
             statusListIndex: slot.statusListIndex,
@@ -612,6 +662,9 @@ export class CredentialsService {
         );
       });
     } catch (err) {
+      if (err instanceof SelectiveDisclosurePointerError) {
+        throw new BadRequestException(err.message);
+      }
       // Concurrent P2002 unique violation on issued_credentials_active_workspace_external_id_uidx
       if (
         historical.externalId &&
@@ -920,10 +973,21 @@ export class CredentialsService {
           : ((existing.customFieldsJson as Record<string, string | number | boolean> | null) ??
             null);
 
+      const existingCryptosuite: CredentialCryptosuiteKey =
+        existing.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
+      const existingMandatoryPointers = Array.isArray(existing.mandatoryPointersJson)
+        ? existing.mandatoryPointersJson.filter((p): p is string => typeof p === "string")
+        : undefined;
+      const patchAlgorithm = existingCryptosuite === "ecdsa-sd-2023" ? "P-256" : "Ed25519";
+
       const provider = this.credentialStandardManager.getProvider(
         existing.standardType as CredentialStandardKey,
       );
-      const signingKey = await this.signingKeyService.getActiveSigningMaterial(organizationId, tx);
+      const signingKey = await this.signingKeyService.getActiveSigningMaterial(
+        organizationId,
+        tx,
+        patchAlgorithm,
+      );
       const statusListUrl = this.statusListService.buildStatusListUrl(
         org.slug,
         existing.statusListId,
@@ -943,6 +1007,13 @@ export class CredentialsService {
         credentialId: existing.id,
         credentialUri,
         refreshServiceUrl: credentialUri,
+        cryptosuite: existingCryptosuite,
+        ...(existingMandatoryPointers
+          ? {
+              mandatoryPointers: existingMandatoryPointers,
+              ignoreMissingMandatoryPointers: true,
+            }
+          : {}),
         issuer: {
           did: signingKey.issuerDid,
           name: org.name,
@@ -1010,7 +1081,14 @@ export class CredentialsService {
           customFieldsJson: nextCustomFields
             ? (nextCustomFields as unknown as Prisma.InputJsonValue)
             : Prisma.JsonNull,
+          mandatoryPointersJson:
+            envelope.mandatoryPointers && envelope.mandatoryPointers.length > 0
+              ? (envelope.mandatoryPointers as unknown as Prisma.InputJsonValue)
+              : Prisma.JsonNull,
           signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
+          publicSignedPayloadJson: envelope.publicSignedPayloadJson
+            ? (envelope.publicSignedPayloadJson as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
           proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
           expiresAt: nextExpiresAt,
           ...(emailChanged ? { claimedAt: null } : {}),

@@ -1,10 +1,12 @@
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
   IsArray,
   IsIn,
   IsInt,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -12,12 +14,16 @@ import {
   Validate,
   ValidateNested,
 } from "class-validator";
-import type { TemplateFormatValue, TemplateOverlayElement } from "@credify/helpers";
+import type {
+  CredentialCryptosuiteKey,
+  TemplateFormatValue,
+  TemplateOverlayElement,
+} from "@credify/helpers";
 import {
   AchievementMetadataInputDto,
   IsObv3AchievementTypeConstraint,
 } from "../credentials/obv3-rich.dto.js";
-import { ALLOWED_TEMPLATE_FORMATS } from "./create-template.dto.js";
+import { ALLOWED_TEMPLATE_FORMATS, RFC6901_POINTER_PATTERN } from "./create-template.dto.js";
 
 export class UpdateTemplateDto {
   @IsOptional()
@@ -90,4 +96,18 @@ export class UpdateTemplateDto {
   @ValidateNested()
   @Type(() => AchievementMetadataInputDto)
   achievementMetadata?: AchievementMetadataInputDto | null;
+
+  @IsOptional()
+  @IsIn(["eddsa-rdfc-2022", "ecdsa-sd-2023"])
+  defaultCryptosuite?: CredentialCryptosuiteKey;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @IsString({ each: true })
+  @Matches(RFC6901_POINTER_PATTERN, {
+    each: true,
+    message: "Each defaultMandatoryPointers entry must be a valid RFC 6901 JSON Pointer.",
+  })
+  defaultMandatoryPointers?: string[] | null;
 }

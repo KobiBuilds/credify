@@ -276,7 +276,10 @@ export function createBillingPortal(
 
 export function rotateOrgSigningKey(
   orgId: string,
-  input: { keyFragment?: string } = {},
+  input: {
+    keyFragment?: string;
+    algorithm?: import("./types.js").SigningKeyAlgorithm;
+  } = {},
   baseUrl?: string,
 ): Promise<import("./types.js").PublicOrganizationKeyDto> {
   return apiFetch<import("./types.js").PublicOrganizationKeyDto>("/orgs/current/keys/rotate", {
@@ -291,6 +294,7 @@ export function importOrgSigningKey(
   orgId: string,
   input: {
     format: "jwk" | "pem";
+    algorithm?: import("./types.js").SigningKeyAlgorithm;
     privateKeyJwk?: Record<string, unknown>;
     privateKeyPem?: string;
     keyFragment?: string;
@@ -342,6 +346,8 @@ export function createCredential(
     subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
     expiresAt?: string;
     customFields?: Record<string, string | number | boolean>;
+    cryptosuite?: import("./types.js").CredentialCryptosuiteKey;
+    mandatoryPointers?: string[];
   },
   baseUrl?: string,
 ): Promise<import("./types.js").IssuedCredentialDto> {
@@ -490,6 +496,8 @@ export function createTemplate(
     defaultCriteriaNarrative?: string;
     achievementType?: string;
     achievementMetadata?: import("./types.js").AchievementMetadataDto;
+    defaultCryptosuite?: import("./types.js").CredentialCryptosuiteKey;
+    defaultMandatoryPointers?: string[];
   },
   baseUrl?: string,
 ): Promise<import("./types.js").CredentialTemplateDto> {
@@ -520,6 +528,8 @@ export function updateTemplate(
     defaultCriteriaNarrative?: string | null;
     achievementType?: string | null;
     achievementMetadata?: import("./types.js").AchievementMetadataDto | null;
+    defaultCryptosuite?: import("./types.js").CredentialCryptosuiteKey;
+    defaultMandatoryPointers?: string[] | null;
   },
   baseUrl?: string,
 ): Promise<import("./types.js").CredentialTemplateDto> {
@@ -714,6 +724,8 @@ export function issueV1Credential(
     achievementType?: string;
     achievementMetadata?: import("./types.js").AchievementMetadataDto;
     subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
+    cryptosuite?: import("./types.js").CredentialCryptosuiteKey;
+    mandatoryPointers?: string[];
     expiresAt?: string;
     isTest?: boolean;
     sendRecipientEmail?: boolean;
@@ -743,6 +755,8 @@ export function dryRunV1Credential(
     achievementType?: string;
     achievementMetadata?: import("./types.js").AchievementMetadataDto;
     subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
+    cryptosuite?: import("./types.js").CredentialCryptosuiteKey;
+    mandatoryPointers?: string[];
     expiresAt?: string;
     isTest?: boolean;
   },
@@ -1138,7 +1152,12 @@ export async function downloadAnalyticsCsv(
 }
 
 export function requestLearnerMagicLink(
-  input: { email: string; credentialId?: string },
+  input: {
+    email: string;
+    credentialId?: string;
+    oauthClientId?: string;
+    returnTo?: string;
+  },
   baseUrl?: string,
 ): Promise<{ sent: true; message: string }> {
   return apiFetch<{ sent: true; message: string }>("/learner/auth/magic-link", {
@@ -1182,6 +1201,7 @@ export function updateLearnerProfile(
     avatarUrl?: string | null;
     linkedinUrl?: string | null;
     websiteUrl?: string | null;
+    learnerDid?: string | null;
     isPublic?: boolean;
   },
   baseUrl?: string,
@@ -1213,6 +1233,105 @@ export function setLearnerCredentialVisibility(
 export function deleteLearnerProfile(baseUrl?: string): Promise<{ deleted: true }> {
   return apiFetch<{ deleted: true }>("/learner/profile", {
     method: "DELETE",
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+// --- F028: OB 3.0 Host OAuth 2.0, External Credentials & ecdsa-sd-2023 Selective Disclosure ---
+
+export function fetchObv3AuthorizeContext(
+  query: {
+    client_id?: string;
+    redirect_uri?: string;
+    response_type?: string;
+    scope?: string;
+    state?: string;
+    code_challenge?: string;
+    code_challenge_method?: string;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").Obv3AuthorizeContextDto> {
+  const params = new URLSearchParams();
+  if (query.client_id) params.set("client_id", query.client_id);
+  if (query.redirect_uri) params.set("redirect_uri", query.redirect_uri);
+  if (query.response_type) params.set("response_type", query.response_type);
+  if (query.scope) params.set("scope", query.scope);
+  if (query.state) params.set("state", query.state);
+  if (query.code_challenge) params.set("code_challenge", query.code_challenge);
+  if (query.code_challenge_method) params.set("code_challenge_method", query.code_challenge_method);
+
+  return apiFetch<import("./types.js").Obv3AuthorizeContextDto>(
+    `/learner/oauth/authorize/context?${params.toString()}`,
+    {
+      method: "GET",
+      skipAuthRefresh: true,
+      baseUrl,
+    },
+  );
+}
+
+export function submitObv3AuthorizeDecision(
+  input: {
+    client_id: string;
+    redirect_uri: string;
+    response_type: string;
+    scope: string;
+    state?: string;
+    code_challenge?: string;
+    code_challenge_method?: string;
+    approved: boolean;
+  },
+  baseUrl?: string,
+): Promise<{ redirectUrl: string }> {
+  return apiFetch<{ redirectUrl: string }>("/learner/oauth/authorize", {
+    method: "POST",
+    body: input,
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function revokeObv3OAuthGrant(
+  familyId: string,
+  baseUrl?: string,
+): Promise<{ revoked: true }> {
+  return apiFetch<{ revoked: true }>(`/learner/oauth/grants/${encodeURIComponent(familyId)}`, {
+    method: "DELETE",
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function deleteExternalCredential(
+  externalCredentialId: string,
+  baseUrl?: string,
+): Promise<{ deleted: true }> {
+  return apiFetch<{ deleted: true }>(
+    `/learner/external-credentials/${encodeURIComponent(externalCredentialId)}`,
+    {
+      method: "DELETE",
+      skipAuthRefresh: true,
+      baseUrl,
+    },
+  );
+}
+
+export function deriveSelectiveDisclosureCredential(
+  input: {
+    kind: "credify" | "external";
+    id: string;
+    selectivePointers: string[];
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").DeriveSelectiveDisclosureResponseDto> {
+  const path =
+    input.kind === "external"
+      ? `/learner/external-credentials/${encodeURIComponent(input.id)}/derive`
+      : `/learner/credentials/${encodeURIComponent(input.id)}/derive`;
+  return apiFetch<import("./types.js").DeriveSelectiveDisclosureResponseDto>(path, {
+    method: "POST",
+    body: { selectivePointers: input.selectivePointers },
     skipAuthRefresh: true,
     baseUrl,
   });

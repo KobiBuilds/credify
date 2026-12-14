@@ -76,6 +76,13 @@ export interface EndorsementVerificationSummary {
   checks: Array<{ name: string; passed: boolean; detail: string }>;
 }
 
+export interface SelectiveDisclosureVerificationSummary {
+  isBaseProof: boolean;
+  isDerivedProof: boolean;
+  mandatoryPointersCount?: number;
+  revealedStatementCount?: number;
+}
+
 export interface VerificationResult {
   valid: boolean;
   status: VerificationStatus;
@@ -93,6 +100,8 @@ export interface VerificationResult {
   originalValidFrom?: string | null;
   recipientVerified?: boolean | null;
   proofFormat?: "DATA_INTEGRITY" | "VC_JWT" | null;
+  cryptosuite?: string | null;
+  selectiveDisclosure?: SelectiveDisclosureVerificationSummary | null;
   credentialType?: "AchievementCredential" | "EndorsementCredential" | null;
   endorsedTargetId?: string | null;
   endorsementComment?: string | null;

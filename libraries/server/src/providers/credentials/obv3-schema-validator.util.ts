@@ -13,6 +13,10 @@ export const OBV3_ENDORSEMENT_SCHEMA_URL =
   "https://purl.imsglobal.org/spec/ob/v3p0/schema/json/ob_v3p0_endorsementcredential_schema.json";
 export const OBV3_ANY_ENDORSEMENT_SCHEMA_URL =
   "https://purl.imsglobal.org/spec/ob/v3p0/schema/json/ob_v3p0_anyendorsementcredential_schema.json";
+export const OBV3_SDD_SCHEMA_URL =
+  "https://purl.imsglobal.org/spec/ob/v3p0/schema/json/ob_v3p0_servicedescriptiondocument_schema.json";
+export const OBV3_GET_CREDENTIALS_SCHEMA_URL =
+  "https://purl.imsglobal.org/spec/ob/v3p0/schema/json/ob_v3p0_getopenbadgecredentialsresponse_schema.json";
 
 const OBV3_ACHIEVEMENT_JSONSCHEMA1_ALIAS =
   "https://purl.imsglobal.org/spec/ob/v3p0/schema/json/ob_v3p0_achievementcredential-jsonschema1.json";
@@ -398,5 +402,155 @@ export function validateEndorsementForVerifier(
     valid: ok,
     matchedBundledSchema,
     errors: ok ? [] : formatAjvErrors(fn.errors),
+  };
+}
+
+let cachedStrictServiceDescriptionDocument: ValidateFunction | null = null;
+let cachedStrictGetOpenBadgeCredentialsResponse: ValidateFunction | null = null;
+
+function getStrictServiceDescriptionDocument(): ValidateFunction {
+  if (!cachedStrictServiceDescriptionDocument) {
+    const raw = loadBundledSchema("./obv3-schemas/ob_v3p0_servicedescriptiondocument_schema.json");
+    cachedStrictServiceDescriptionDocument = createAjv2019().compile(raw);
+  }
+  return cachedStrictServiceDescriptionDocument;
+}
+
+function getStrictGetOpenBadgeCredentialsResponse(): ValidateFunction {
+  if (!cachedStrictGetOpenBadgeCredentialsResponse) {
+    const raw = loadBundledSchema(
+      "./obv3-schemas/ob_v3p0_getopenbadgecredentialsresponse_schema.json",
+    );
+    cachedStrictGetOpenBadgeCredentialsResponse = createAjv2019().compile(raw);
+  }
+  return cachedStrictGetOpenBadgeCredentialsResponse;
+}
+
+/**
+ * Validates an OB 3.0 ServiceDescriptionDocument against the verbatim bundled 1EdTech schema.
+ */
+export function validateServiceDescriptionDocument(
+  payload: Record<string, unknown>,
+): SchemaValidationOutcome {
+  const fn = getStrictServiceDescriptionDocument();
+  const ok = Boolean(fn(payload));
+  return {
+    valid: ok,
+    errors: ok ? [] : formatAjvErrors(fn.errors),
+  };
+}
+
+/**
+ * Validates a GET /ims/ob/v3p0/credentials response against the verbatim bundled 1EdTech schema.
+ */
+export function validateGetOpenBadgeCredentialsResponse(payload: unknown): SchemaValidationOutcome {
+  const fn = getStrictGetOpenBadgeCredentialsResponse();
+  const ok = Boolean(fn(payload));
+  return {
+    valid: ok,
+    errors: ok ? [] : formatAjvErrors(fn.errors),
+  };
+}
+
+/**
+ * Validates an OB 3.0 Profile payload against the verbatim bundled 1EdTech Profile schema.
+ */
+export function validateObv3Profile(payload: Record<string, unknown>): SchemaValidationOutcome {
+  return validateStrictProfileSchema(payload);
+}
+
+/**
+ * Structural conformance check for W3C `ecdsa-sd-2023` derived proofs (`0xd9 0x5d 0x01`)
+ * where optional fields and recipient identifiers may be intentionally redacted by the holder.
+ */
+export function validateEcdsaSdDerivedConformance(
+  payload: Record<string, unknown>,
+): SchemaValidationOutcome {
+  const errors: string[] = [];
+
+  const contexts = Array.isArray(payload["@context"])
+    ? payload["@context"].map((c) => String(c))
+    : typeof payload["@context"] === "string"
+      ? [payload["@context"]]
+      : [];
+  if (
+    !contexts.some((c) => c === "https://www.w3.org/ns/credentials/v2") ||
+    !contexts.some((c) => c.includes("purl.imsglobal.org/spec/ob/v3p0"))
+  ) {
+    errors.push("/@context: derived OB 3.0 credential must include W3C VC v2 and OB 3.0 contexts.");
+  }
+
+  if (typeof payload.id !== "string" || payload.id.trim().length === 0) {
+    errors.push("/id: must be a non-empty URI string.");
+  }
+
+  const types = Array.isArray(payload.type)
+    ? payload.type.map((t) => String(t))
+    : typeof payload.type === "string"
+      ? [payload.type]
+      : [];
+  if (
+    !types.includes("VerifiableCredential") ||
+    (!types.includes("OpenBadgeCredential") && !types.includes("AchievementCredential"))
+  ) {
+    errors.push(
+      '/type: must include "VerifiableCredential" and "OpenBadgeCredential" (or "AchievementCredential").',
+    );
+  }
+
+  const issuer = payload.issuer;
+  const hasIssuer =
+    (typeof issuer === "string" && issuer.trim().length > 0) ||
+    (typeof issuer === "object" &&
+      issuer !== null &&
+      !Array.isArray(issuer) &&
+      typeof (issuer as Record<string, unknown>).id === "string" &&
+      ((issuer as Record<string, unknown>).id as string).trim().length > 0);
+  if (!hasIssuer) {
+    errors.push("/issuer: must provide a non-empty issuer URI or Profile object with id.");
+  }
+
+  if (typeof payload.validFrom !== "string" || !Number.isFinite(Date.parse(payload.validFrom))) {
+    errors.push("/validFrom: must be a valid ISO-8601 timestamp.");
+  }
+
+  const subject =
+    typeof payload.credentialSubject === "object" &&
+    payload.credentialSubject !== null &&
+    !Array.isArray(payload.credentialSubject)
+      ? (payload.credentialSubject as Record<string, unknown>)
+      : null;
+  if (!subject) {
+    errors.push("/credentialSubject: must be an object.");
+  } else {
+    const subjectTypes = Array.isArray(subject.type)
+      ? subject.type.map((t) => String(t))
+      : typeof subject.type === "string"
+        ? [subject.type]
+        : [];
+    if (!subjectTypes.includes("AchievementSubject")) {
+      errors.push('/credentialSubject/type: must include "AchievementSubject".');
+    }
+    const ach =
+      typeof subject.achievement === "object" &&
+      subject.achievement !== null &&
+      !Array.isArray(subject.achievement)
+        ? (subject.achievement as Record<string, unknown>)
+        : null;
+    if (!ach) {
+      errors.push("/credentialSubject/achievement: must be an object.");
+    } else {
+      if (typeof ach.id !== "string" || ach.id.trim().length === 0) {
+        errors.push("/credentialSubject/achievement/id: must be a non-empty URI.");
+      }
+      if (typeof ach.name !== "string" || ach.name.trim().length === 0) {
+        errors.push("/credentialSubject/achievement/name: must be a non-empty string.");
+      }
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
   };
 }

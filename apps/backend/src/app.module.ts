@@ -70,6 +70,9 @@ import { IdempotencyInterceptor } from "./common/interceptors/idempotency.interc
 import { CredifyVersionInterceptor } from "./common/interceptors/credify-version.interceptor.js";
 import { PublicWalletController } from "./api/wallet/public-wallet.controller.js";
 import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-service.controller.js";
+import { Obv3HostApiController } from "./api/obv3-host/obv3-host-api.controller.js";
+import { Obv3OAuthController } from "./api/obv3-host/obv3-oauth.controller.js";
+import { Obv3OAuthGuard } from "./api/obv3-host/obv3-oauth.guard.js";
 
 @Module({
   imports: [ConfigModule.forRoot({ isGlobal: true }), ServerModule],
@@ -96,6 +99,8 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
     AnalyticsController,
     LearnerBackpackController,
     PublicBackpackController,
+    Obv3HostApiController,
+    Obv3OAuthController,
     McpWellKnownController,
     McpOAuthController,
     McpGrantsController,
@@ -148,6 +153,7 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
     IdempotencyGuard,
     McpAuthGuard,
     McpOriginGuard,
+    Obv3OAuthGuard,
     IdempotencyInterceptor,
     CredifyVersionInterceptor,
   ],
