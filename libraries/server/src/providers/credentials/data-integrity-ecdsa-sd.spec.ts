@@ -468,4 +468,85 @@ describe("P-256 Multikey & W3C Data Integrity ECDSA v1.0 (ecdsa-rdfc-2019 & ecds
     ]).toString("base64url")}`;
     expect(() => decodeEcdsaSdProofValue(oversized)).toThrow(/exceeds maximum/i);
   });
+
+  it("preserves RDF string literals containing blank-node/skolem markers and supports single-element compacted array pointers", async () => {
+    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const material = extractP256PublicMaterial(publicKey);
+    const issuerDid = "did:web:issuer.example.com";
+    const vmId = `${issuerDid}#p256-edge-1`;
+
+    const trickyDoc: Record<string, unknown> = {
+      "@context": [W3C_VC_V2_CONTEXT_URL, OBV3_CONTEXT_3_0_3_URL, OBV3_EXTENSIONS_CONTEXT_URL],
+      id: "https://issuer.example.com/credentials/cred-sd-edge-1",
+      type: ["VerifiableCredential", "OpenBadgeCredential"],
+      name: 'Edge "Case" _:c14n0 <urn:bnid:_:b0> \\',
+      issuer: {
+        id: issuerDid,
+        type: ["Profile"],
+        name: "Issuer _:c14n1 \\\\ Lab",
+      },
+      validFrom: "2026-06-01T00:00:00.000Z",
+      credentialSubject: {
+        type: ["AchievementSubject"],
+        name: "Alice _:c14n0 <urn:bnid:_:b0> Smith",
+        achievement: {
+          id: "https://issuer.example.com/achievements/ach-edge-1",
+          type: ["Achievement"],
+          name: "RDF Edge Lab",
+          description: 'Quoted "_:c14n0" and <urn:bnid:_:b1> literal test.',
+          criteria: { narrative: "Pass literal preservation check." },
+        },
+      },
+      evidence: [
+        {
+          id: "https://evidence.example.com/ev-1",
+          type: ["Evidence"],
+          name: "Single Evidence Item",
+          narrative: "Compacted singleton array test.",
+        },
+      ],
+    };
+
+    const mandatoryPointers = resolveEffectiveMandatoryPointers({ document: trickyDoc });
+    const signed = await signDocumentEcdsaSd2023Base({
+      document: trickyDoc,
+      verificationMethodId: vmId,
+      privateKeyPkcs8Pem: pem,
+      mandatoryPointers,
+    });
+
+    const resolveVm = async (id: string) => ({
+      id,
+      controller: issuerDid,
+      publicKeyMultibase: material.publicKeyMultibase,
+    });
+
+    // 1. Derive revealing subject name containing _:c14n0 & <urn:bnid:_:b0> and single-element /evidence/0
+    const derivedFullEvidence = await deriveDocumentEcdsaSd2023({
+      baseDocument: signed.signedDocument,
+      selectivePointers: ["/credentialSubject/name", "/evidence/0"],
+    });
+    expect(
+      (derivedFullEvidence.derivedDocument.credentialSubject as Record<string, unknown>).name,
+    ).toBe("Alice _:c14n0 <urn:bnid:_:b0> Smith");
+    expect(derivedFullEvidence.derivedDocument.evidence).toBeDefined();
+
+    const verifyFull = await verifyDocumentEcdsaSd2023({
+      payload: derivedFullEvidence.derivedDocument,
+      resolveVerificationMethod: resolveVm,
+    });
+    expect(verifyFull.signatureValid).toBe(true);
+
+    // 2. Derive revealing nested /evidence/0/name on compacted singleton array
+    const derivedEvidenceName = await deriveDocumentEcdsaSd2023({
+      baseDocument: signed.signedDocument,
+      selectivePointers: ["/evidence/0/name"],
+    });
+    const verifyNested = await verifyDocumentEcdsaSd2023({
+      payload: derivedEvidenceName.derivedDocument,
+      resolveVerificationMethod: resolveVm,
+    });
+    expect(verifyNested.signatureValid).toBe(true);
+  });
 });

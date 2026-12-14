@@ -287,6 +287,16 @@ describe("F028 OB 3.0 Host API & OAuth 2.0 Unit Suite", () => {
         email: "takeover@evil.example.org",
       }),
     ).rejects.toBeInstanceOf(Obv3ApiException);
+
+    // Reject URLs containing embedded user:pass@ credentials
+    await expect(
+      hostService.putProfile(tokenCtx, {
+        id: "https://example.org/p/ada",
+        type: ["Profile"],
+        name: "Ada",
+        url: "https://user:pass@example.org/home",
+      }),
+    ).rejects.toBeInstanceOf(Obv3ApiException);
   });
 
   it("enforces DCR same-host & private-IP hardening, PKCE S256, code-replay/refresh-reuse revocation, RFC 7009 hint check, and deletedAt guard", async () => {
@@ -482,5 +492,55 @@ describe("F028 OB 3.0 Host API & OAuth 2.0 Unit Suite", () => {
         OBV3_OAUTH_SCOPES.CREDENTIAL_READONLY,
       ),
     ).rejects.toBeInstanceOf(Obv3ApiException);
+
+    // 8. Non-offline_access token exchange aligns refreshExpiresAt === accessExpiresAt (1h, not 30d)
+    const createToken = vi.fn().mockResolvedValue(undefined);
+    const consumeAuthorizationCodeAtomically = vi.fn().mockResolvedValue(true);
+    const shortLivedRepo = {
+      ...obv3Repo,
+      findAuthorizationCodeByHash: vi.fn().mockResolvedValue({
+        id: "code-short",
+        codeHash: sha256Hex("short-lived-code"),
+        clientId: createdClientRow.clientId,
+        learnerProfileId: "learner-1",
+        scopes: [OBV3_OAUTH_SCOPES.CREDENTIAL_READONLY],
+        redirectUri: "https://wallet.example.org/callback",
+        codeChallenge: null,
+        codeChallengeMethod: null,
+        state: "s1",
+        tokenFamilyId: null,
+        expiresAt: new Date(Date.now() + 60_000),
+        usedAt: null,
+        createdAt: new Date(),
+      }),
+      consumeAuthorizationCodeAtomically,
+      createToken,
+    };
+    const learnerRepo = {
+      findActiveById: vi.fn().mockResolvedValue({ id: "learner-1", deletedAt: null }),
+    };
+    const prismaMock = {
+      $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})),
+    };
+    const shortOAuthService = new Obv3OAuthService(
+      prismaMock as never,
+      shortLivedRepo as never,
+      learnerRepo as never,
+    );
+    const shortTok = await shortOAuthService.exchangeToken(
+      {
+        grant_type: "authorization_code",
+        code: "short-lived-code",
+        redirect_uri: "https://wallet.example.org/callback",
+      },
+      basicHeader,
+    );
+    expect(shortTok.refresh_token).toBeUndefined();
+    expect(createToken).toHaveBeenCalledTimes(1);
+    const createdArgs = createToken.mock.calls[0][0] as {
+      accessExpiresAt: Date;
+      refreshExpiresAt: Date;
+    };
+    expect(createdArgs.refreshExpiresAt.getTime()).toBe(createdArgs.accessExpiresAt.getTime());
   });
 });

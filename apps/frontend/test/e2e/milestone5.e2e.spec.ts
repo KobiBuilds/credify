@@ -40,7 +40,9 @@ test.describe("Milestone 5 (F025–F028) OB 3.0 Host OAuth & ecdsa-sd-2023 Brows
 
     // 2. Settings: Generate / Rotate a P-256 key for ecdsa-sd-2023 selective disclosure
     await page.goto("/settings");
-    await expect(page.getByRole("heading", { name: /Signing Keys/i })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: /Signing Keys & did:web Identity/i }),
+    ).toBeVisible();
     await page.getByRole("button", { name: /Generate \/ Rotate Key/i }).click();
     const rotateDialog = page.locator("dialog[open]");
     await expect(rotateDialog).toBeVisible();

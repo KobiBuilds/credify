@@ -847,6 +847,11 @@ export class Obv3OAuthService {
       const familyId = randomUUID();
       const rawAccessToken = `${OBV3_ACCESS_TOKEN_PREFIX}${randomBytes(24).toString("base64url")}`;
       const rawRefreshToken = `${OBV3_REFRESH_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
+      const includeRefresh = grantedScopes.includes(OBV3_OAUTH_SCOPES.OFFLINE_ACCESS);
+      const accessExpiresAt = new Date(now.getTime() + ACCESS_TOKEN_TTL_SECONDS * 1000);
+      const refreshExpiresAt = includeRefresh
+        ? new Date(now.getTime() + REFRESH_TOKEN_TTL_MS)
+        : accessExpiresAt;
 
       await this.prisma.$transaction(async (tx) => {
         const consumed = await this.obv3OAuthRepository.consumeAuthorizationCodeAtomically(
@@ -878,14 +883,13 @@ export class Obv3OAuthService {
             accessTokenPrefix: rawAccessToken.slice(0, 20),
             accessTokenHash: sha256Hex(rawAccessToken),
             refreshTokenHash: sha256Hex(rawRefreshToken),
-            accessExpiresAt: new Date(now.getTime() + ACCESS_TOKEN_TTL_SECONDS * 1000),
-            refreshExpiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_MS),
+            accessExpiresAt,
+            refreshExpiresAt,
           },
           tx,
         );
       });
 
-      const includeRefresh = grantedScopes.includes(OBV3_OAUTH_SCOPES.OFFLINE_ACCESS);
       return {
         access_token: rawAccessToken,
         token_type: "Bearer",
@@ -962,6 +966,11 @@ export class Obv3OAuthService {
       const nextTokenId = randomUUID();
       const rawAccessToken = `${OBV3_ACCESS_TOKEN_PREFIX}${randomBytes(24).toString("base64url")}`;
       const rawRefreshToken = `${OBV3_REFRESH_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
+      const includeRefresh = nextScopes.includes(OBV3_OAUTH_SCOPES.OFFLINE_ACCESS);
+      const accessExpiresAt = new Date(now.getTime() + ACCESS_TOKEN_TTL_SECONDS * 1000);
+      const refreshExpiresAt = includeRefresh
+        ? new Date(now.getTime() + REFRESH_TOKEN_TTL_MS)
+        : accessExpiresAt;
 
       await this.prisma.$transaction(async (tx) => {
         const rotated = await this.obv3OAuthRepository.markTokenReplacedAtomically(
@@ -988,14 +997,13 @@ export class Obv3OAuthService {
             accessTokenPrefix: rawAccessToken.slice(0, 20),
             accessTokenHash: sha256Hex(rawAccessToken),
             refreshTokenHash: sha256Hex(rawRefreshToken),
-            accessExpiresAt: new Date(now.getTime() + ACCESS_TOKEN_TTL_SECONDS * 1000),
-            refreshExpiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_MS),
+            accessExpiresAt,
+            refreshExpiresAt,
           },
           tx,
         );
       });
 
-      const includeRefresh = nextScopes.includes(OBV3_OAUTH_SCOPES.OFFLINE_ACCESS);
       return {
         access_token: rawAccessToken,
         token_type: "Bearer",

@@ -188,9 +188,11 @@ export function escapeJsonPointerSegment(segment: string): string {
 function resolvePointerTarget(
   document: Record<string, unknown>,
   segments: string[],
+  allowCompactedSingletonArray = false,
 ): { exists: boolean; value: unknown } {
   let cursor: unknown = document;
-  for (const segment of segments) {
+  for (let i = 0; i < segments.length; i += 1) {
+    const segment = segments[i];
     if (Array.isArray(cursor)) {
       if (!ARRAY_INDEX_REGEX.test(segment)) {
         return { exists: false, value: undefined };
@@ -203,10 +205,17 @@ function resolvePointerTarget(
       continue;
     }
     const obj = asPlainObject(cursor);
-    if (!obj || !Object.hasOwn(obj, segment)) {
-      return { exists: false, value: undefined };
+    if (obj && Object.hasOwn(obj, segment)) {
+      cursor = obj[segment];
+      continue;
     }
-    cursor = obj[segment];
+    // `jsonld.compact` collapses single-element arrays into a bare value unless `@container: "@set"`.
+    // When traversing `skolemizedCompact` after strict validation against `unsecuredDocument`,
+    // index "0" refers to that single collapsed element.
+    if (allowCompactedSingletonArray && i > 0 && segment === "0" && cursor !== undefined) {
+      continue;
+    }
+    return { exists: false, value: undefined };
   }
   return { exists: true, value: cursor };
 }
@@ -264,12 +273,13 @@ function compactSparseArrays(value: unknown): unknown {
 export function selectPaths(
   document: Record<string, unknown>,
   pointers: string[],
-  options?: { ignoreMissing?: boolean },
+  options?: { ignoreMissing?: boolean; allowCompactedSingletonArray?: boolean },
 ): Record<string, unknown> | null {
   if (pointers.length === 0) {
     return null;
   }
 
+  const allowSingleton = options?.allowCompactedSingletonArray === true;
   const selectionDocument: Record<string, unknown> = {};
   if (Object.hasOwn(document, "@context")) {
     selectionDocument["@context"] = structuredClone(document["@context"]);
@@ -279,7 +289,7 @@ export function selectPaths(
 
   for (const pointer of pointers) {
     const segments = validateJsonPointerSyntax(pointer);
-    const check = resolvePointerTarget(document, segments);
+    const check = resolvePointerTarget(document, segments, allowSingleton);
     if (!check.exists) {
       if (options?.ignoreMissing) {
         continue;
@@ -297,12 +307,23 @@ export function selectPaths(
 
     for (let i = 0; i < segments.length; i += 1) {
       const segment = segments[i];
-      const isLast = i === segments.length - 1;
 
       if (Array.isArray(sourceCursor)) {
         const idx = Number(segment);
         const targetArr = targetCursor as unknown[];
         const nextSource = sourceCursor[idx];
+
+        const nextSourceObj = asPlainObject(nextSource);
+        if (
+          allowSingleton &&
+          !Array.isArray(nextSource) &&
+          i + 1 < segments.length &&
+          segments[i + 1] === "0" &&
+          !(nextSourceObj && Object.hasOwn(nextSourceObj, "0"))
+        ) {
+          i += 1;
+        }
+        const isLast = i === segments.length - 1;
 
         if (isLast) {
           targetArr[idx] = structuredClone(nextSource);
@@ -313,8 +334,7 @@ export function selectPaths(
           sourceCursor = nextSource;
           targetCursor = targetArr[idx];
         } else {
-          const nextObj = asPlainObject(nextSource);
-          if (!nextObj) {
+          if (!nextSourceObj) {
             throw new SelectiveDisclosurePointerError(
               `JSON Pointer "${pointer}" traverses a non-container value at segment "${segment}".`,
             );
@@ -322,8 +342,8 @@ export function selectPaths(
           if (!asPlainObject(targetArr[idx])) {
             targetArr[idx] = {};
           }
-          copyNodeIdentityAndType(nextObj, targetArr[idx] as Record<string, unknown>);
-          sourceCursor = nextObj;
+          copyNodeIdentityAndType(nextSourceObj, targetArr[idx] as Record<string, unknown>);
+          sourceCursor = nextSourceObj;
           targetCursor = targetArr[idx];
         }
         continue;
@@ -338,6 +358,18 @@ export function selectPaths(
       }
 
       const nextSource = sourceObj[segment];
+      const nextSourceObj = asPlainObject(nextSource);
+      if (
+        allowSingleton &&
+        !Array.isArray(nextSource) &&
+        i + 1 < segments.length &&
+        segments[i + 1] === "0" &&
+        !(nextSourceObj && Object.hasOwn(nextSourceObj, "0"))
+      ) {
+        i += 1;
+      }
+      const isLast = i === segments.length - 1;
+
       if (isLast) {
         targetObj[segment] = structuredClone(nextSource);
       } else if (Array.isArray(nextSource)) {
@@ -347,8 +379,7 @@ export function selectPaths(
         sourceCursor = nextSource;
         targetCursor = targetObj[segment];
       } else {
-        const nextObj = asPlainObject(nextSource);
-        if (!nextObj) {
+        if (!nextSourceObj) {
           throw new SelectiveDisclosurePointerError(
             `JSON Pointer "${pointer}" traverses a non-container value at segment "${segment}".`,
           );
@@ -356,8 +387,8 @@ export function selectPaths(
         if (!asPlainObject(targetObj[segment])) {
           targetObj[segment] = {};
         }
-        copyNodeIdentityAndType(nextObj, targetObj[segment] as Record<string, unknown>);
-        sourceCursor = nextObj;
+        copyNodeIdentityAndType(nextSourceObj, targetObj[segment] as Record<string, unknown>);
+        sourceCursor = nextSourceObj;
         targetCursor = targetObj[segment];
       }
     }
@@ -436,16 +467,68 @@ function deskolemizeCompactDocument(value: unknown): unknown {
   return out;
 }
 
+/**
+ * Applies `transformNonLiteral` strictly to N-Quad regions outside quoted `"..."`
+ * RDF string literals (respecting `\\` and `\"` escapes) so literal payloads
+ * containing blank-node-like text (`_:c14n0`, `<urn:bnid:_:b0>`) are never mutated.
+ */
+function transformNQuadOutsideLiterals(
+  nquad: string,
+  transformNonLiteral: (segment: string) => string,
+): string {
+  let result = "";
+  let i = 0;
+  let segmentStart = 0;
+  const len = nquad.length;
+
+  while (i < len) {
+    if (nquad.charCodeAt(i) === 0x22 /* '"' */) {
+      if (i > segmentStart) {
+        result += transformNonLiteral(nquad.slice(segmentStart, i));
+      }
+      const literalStart = i;
+      i += 1;
+      while (i < len) {
+        const ch = nquad.charCodeAt(i);
+        if (ch === 0x5c /* '\\' */) {
+          i += 2;
+          continue;
+        }
+        if (ch === 0x22 /* '"' */) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      result += nquad.slice(literalStart, i);
+      segmentStart = i;
+      continue;
+    }
+    i += 1;
+  }
+
+  if (segmentStart < len) {
+    result += transformNonLiteral(nquad.slice(segmentStart));
+  }
+  return result;
+}
+
 function deskolemizeNQuads(nquads: string[]): string[] {
-  return nquads.map((nq) => nq.replace(/<urn:bnid:(_:[^>]+)>/g, "$1"));
+  return nquads.map((nq) =>
+    transformNQuadOutsideLiterals(nq, (segment) =>
+      segment.replace(/(^|\s)<urn:bnid:(_:[^>]+)>(?=\s|\.|$)/g, "$1$2"),
+    ),
+  );
 }
 
 function relabelNQuads(nquads: string[], labelMap: Map<string, string>): string[] {
   return nquads.map((nq) =>
-    nq.replace(/(^|\s)_:([^\s.]+)(?=\s|\.)/g, (match, prefix: string, label: string) => {
-      const mapped = labelMap.get(label);
-      return mapped ? `${prefix}_:${mapped}` : match;
-    }),
+    transformNQuadOutsideLiterals(nq, (segment) =>
+      segment.replace(/(^|\s)_:([^\s.]+)(?=\s|\.|$)/g, (match, prefix: string, label: string) => {
+        const mapped = labelMap.get(label);
+        return mapped ? `${prefix}_:${mapped}` : match;
+      }),
+    ),
   );
 }
 
@@ -533,7 +616,9 @@ async function canonicalizeAndGroup(input: {
 
   const resultGroups: Record<string, CanonicalizedGroup> = {};
   for (const [groupName, pointers] of Object.entries(input.groups)) {
-    const selectedSkolemized = selectPaths(skolemizedCompact, pointers);
+    const selectedSkolemized = selectPaths(skolemizedCompact, pointers, {
+      allowCompactedSingletonArray: true,
+    });
     let selectedSet = new Set<string>();
     if (selectedSkolemized) {
       const selectedRawNQuads = (await jsonldRuntime.toRDF(selectedSkolemized, {

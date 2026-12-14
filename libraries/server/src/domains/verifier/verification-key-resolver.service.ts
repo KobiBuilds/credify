@@ -671,8 +671,6 @@ export class VerificationKeyResolverService {
     }
 
     const docId = asTrimmedString(doc.id) ?? issuerDid;
-    const hashIdx = verificationMethodId.indexOf("#");
-    const fragmentRef = hashIdx >= 0 ? verificationMethodId.slice(hashIdx) : null;
     const fullTarget = verificationMethodId.startsWith("#")
       ? `${docId}${verificationMethodId}`
       : verificationMethodId;
@@ -683,20 +681,20 @@ export class VerificationKeyResolverService {
     const matchesId = (candidate: string | null): boolean => {
       if (!candidate) return false;
       const expanded = candidate.startsWith("#") ? `${docId}${candidate}` : candidate;
-      return (
-        candidate === verificationMethodId ||
-        expanded === fullTarget ||
-        (fragmentRef !== null && candidate === fragmentRef)
-      );
+      return candidate === verificationMethodId || expanded === fullTarget;
     };
 
     // Check assertionMethod authorization first (string reference or embedded method)
     let embeddedAssertionMethod: Record<string, unknown> | null = null;
     let listedInAssertion = false;
+    let explicitlyListedExternalAssertion = false;
     for (const entry of assertionList) {
       if (typeof entry === "string") {
         if (matchesId(entry)) {
           listedInAssertion = true;
+          if (entry.startsWith("https://") && entry === verificationMethodId) {
+            explicitlyListedExternalAssertion = true;
+          }
         }
       } else {
         const rec = asRecord(entry);
@@ -714,9 +712,9 @@ export class VerificationKeyResolverService {
         .find((rec) => rec !== null && matchesId(asTrimmedString(rec.id))) ??
       null;
 
-    // External HTTPS key URI explicitly listed in issuer's DID Document assertionMethod / verificationMethod
+    // External HTTPS key URI explicitly listed in issuer's DID Document assertionMethod
     if (!matchedVm) {
-      if (listedInAssertion && verificationMethodId.startsWith("https://")) {
+      if (explicitlyListedExternalAssertion && verificationMethodId.startsWith("https://")) {
         const keyDoc = await this.fetchStrictHttpsJson(
           stripFragment(verificationMethodId),
           timeoutMs,
@@ -788,9 +786,13 @@ export class VerificationKeyResolverService {
     }
 
     const targetBase = stripFragment(verificationMethodId);
-    const isAuthorizedExternal = externalUrls.some(
-      (allowed) => allowed === verificationMethodId || stripFragment(allowed) === targetBase,
-    );
+    const isAuthorizedExternal = externalUrls.some((allowed) => {
+      if (allowed === verificationMethodId) {
+        return true;
+      }
+      // Allow matching any key fragment inside a bare key-set / JWKS URL only when `allowed` specifies no fragment.
+      return !allowed.includes("#") && stripFragment(allowed) === targetBase;
+    });
     if (!isAuthorizedExternal) {
       return null;
     }

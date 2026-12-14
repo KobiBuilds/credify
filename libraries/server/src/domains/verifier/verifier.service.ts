@@ -26,6 +26,7 @@ import {
   verifyDocumentDataIntegrityEddsa,
 } from "../../providers/credentials/data-integrity-eddsa.util.js";
 import {
+  isEcdsaSd2023BaseProof,
   isEcdsaSd2023DerivedProof,
   verifyDocumentEcdsaRdfc2019,
 } from "../../providers/credentials/data-integrity-ecdsa-sd.util.js";
@@ -1581,15 +1582,19 @@ export class VerifierService {
     }
 
     // Assert anti-downgrade on validFrom / issuanceDate
+    const origIsEcdsaSdBase = isEcdsaSd2023BaseProof(input.originalNormalized);
+    const nextIsEcdsaSdDerived = isEcdsaSd2023DerivedProof(refreshedNorm.normalizedPayload);
     const origStartRaw =
       asString(input.originalNormalized.validFrom) ??
       asString(input.originalNormalized.issuanceDate);
     const nextStartRaw =
       asString(refreshedNorm.normalizedPayload.validFrom) ??
       asString(refreshedNorm.normalizedPayload.issuanceDate);
+    let origMs = Number.NaN;
+    let nextMs = Number.NaN;
     if (origStartRaw && nextStartRaw) {
-      const origMs = Date.parse(origStartRaw);
-      const nextMs = Date.parse(nextStartRaw);
+      origMs = Date.parse(origStartRaw);
+      nextMs = Date.parse(nextStartRaw);
       if (Number.isFinite(origMs) && Number.isFinite(nextMs) && nextMs < origMs) {
         return {
           refreshed: false,
@@ -1601,6 +1606,25 @@ export class VerifierService {
           },
         };
       }
+    }
+
+    // F028 §4.2: Never downgrade an ecdsa-sd-2023 base proof (0xd9 0x5d 0x00) to a redacted
+    // public derived proof (0xd9 0x5d 0x01) of the same revision; otherwise optional claims
+    // (such as credentialSubject.name / identifier) would be stripped prior to OB-30 §9.3 matching.
+    if (
+      origIsEcdsaSdBase &&
+      nextIsEcdsaSdDerived &&
+      (!Number.isFinite(origMs) || !Number.isFinite(nextMs) || nextMs <= origMs)
+    ) {
+      return {
+        refreshed: false,
+        check: {
+          name: "credential_refresh",
+          passed: true,
+          detail:
+            "Credential is already at the latest issuer revision (preserved ecdsa-sd-2023 base proof over same-revision derived proof).",
+        },
+      };
     }
 
     // Verify cryptographic proof of refreshed credential

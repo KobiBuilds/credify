@@ -3,11 +3,17 @@ import { CompactSign, SignJWT, exportJWK } from "jose";
 import { describe, expect, it, vi } from "vitest";
 import type { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
+import {
+  deriveDocumentEcdsaSd2023,
+  resolveEffectiveMandatoryPointers,
+  signDocumentEcdsaSd2023Base,
+} from "../../providers/credentials/data-integrity-ecdsa-sd.util.js";
 import { signDocumentEddsaRdfc2022 } from "../../providers/credentials/data-integrity-eddsa.util.js";
 import {
   encodeBase58Btc,
   extractEd25519PublicMaterial,
 } from "../../providers/credentials/ed25519-multikey.util.js";
+import { extractP256PublicMaterial } from "../../providers/credentials/p256-multikey.util.js";
 import {
   OBV3_ACHIEVEMENT_SCHEMA_URL,
   validateAchievementForVerifier,
@@ -714,5 +720,178 @@ describe("F026 — OB 3.0 Lifecycle Refresh, Schema Validator, VC-JWT, Key Bindi
     );
     expect(svgVerify.valid).toBe(true);
     expect(svgVerify.proofFormat).toBe("VC_JWT");
+  });
+
+  it("blocks did:web key-substitution forgery via relative #fragment assertionMethod and enforces exact HTTPS fragment authorization", async () => {
+    const victimEd = makeDidKeyEd25519();
+    const attackerEd = makeDidKeyEd25519();
+    const victimDid = "did:web:victim.example.org";
+    const attackerKeyUrl = "https://attacker.evil/jwk#key-1";
+
+    const fetchedUrls: string[] = [];
+    const { verifier } = createVerifierHarness({
+      localDidDocs: new Map([
+        [
+          victimDid,
+          {
+            "@context": ["https://www.w3.org/ns/did/v1", "https://w3id.org/security/multikey/v1"],
+            id: victimDid,
+            verificationMethod: [
+              {
+                id: `${victimDid}#key-1`,
+                type: "Multikey",
+                controller: victimDid,
+                publicKeyMultibase: victimEd.publicKeyMultibase,
+              },
+            ],
+            assertionMethod: ["#key-1"],
+          },
+        ],
+      ]),
+      httpFetchJson: async (url) => {
+        fetchedUrls.push(url);
+        if (url === "https://attacker.evil/jwk") {
+          return {
+            id: attackerKeyUrl,
+            type: "Multikey",
+            controller: victimDid,
+            publicKeyMultibase: attackerEd.publicKeyMultibase,
+          };
+        }
+        return {};
+      },
+    });
+
+    // Attacker signs credential claiming issuer=did:web:victim.example.org with proof.verificationMethod=https://attacker.evil/jwk#key-1
+    const { signedDocument: forgedDoc } = await signDocumentEddsaRdfc2022({
+      document: createMinimalValidObv3V2({
+        issuer: { id: victimDid, type: ["Profile"], name: "Victim University" },
+      }),
+      verificationMethodId: attackerKeyUrl,
+      privateKeyPkcs8Pem: attackerEd.privateKeyPkcs8Pem,
+    });
+    const forgedRes = await verifier.verifyCredential(forgedDoc);
+    expect(forgedRes.valid).toBe(false);
+    expect(forgedRes.status).toBe("UNTRUSTED_ISSUER");
+    expect(fetchedUrls).not.toContain("https://attacker.evil/jwk");
+
+    // External HTTPS Issuer Profile explicitly authorizing #key-a MUST reject #key-b from the same JWKS URL
+    const issuerProfileUrl = "https://issuer.example.org/profile.json";
+    const sharedJwksUrl = "https://shared.example.org/jwks.json";
+    const keyA = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const keyB = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const jwkA = await exportJWK(keyA.publicKey);
+    const jwkB = await exportJWK(keyB.publicKey);
+
+    const { verifier: httpsVerifier } = createVerifierHarness({
+      httpFetchJson: async (url) => {
+        if (url === issuerProfileUrl) {
+          return {
+            id: issuerProfileUrl,
+            type: ["Profile"],
+            name: "Scoped HTTPS Issuer",
+            assertionMethod: [`${sharedJwksUrl}#key-a`],
+          };
+        }
+        if (url === sharedJwksUrl) {
+          return {
+            keys: [
+              { ...jwkA, kid: "key-a", alg: "ES256" },
+              { ...jwkB, kid: "key-b", alg: "ES256" },
+            ],
+          };
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    });
+
+    const vcBase = createMinimalValidObv3V2({
+      issuer: { id: issuerProfileUrl, type: ["Profile"], name: "Scoped HTTPS Issuer" },
+    });
+    const validKeyAJwt = await new SignJWT(vcBase)
+      .setProtectedHeader({ alg: "ES256", typ: "vc+jwt", kid: `${sharedJwksUrl}#key-a` })
+      .sign(keyA.privateKey);
+    const validKeyARes = await httpsVerifier.verifyCredential(validKeyAJwt);
+    expect(validKeyARes.valid).toBe(true);
+    expect(validKeyARes.status).toBe("VALID");
+
+    const unauthorizedKeyBJwt = await new SignJWT(vcBase)
+      .setProtectedHeader({ alg: "ES256", typ: "vc+jwt", kid: `${sharedJwksUrl}#key-b` })
+      .sign(keyB.privateKey);
+    const unauthorizedKeyBRes = await httpsVerifier.verifyCredential(unauthorizedKeyBJwt);
+    expect(unauthorizedKeyBRes.valid).toBe(false);
+    expect(unauthorizedKeyBRes.status).toBe("UNTRUSTED_ISSUER");
+  });
+
+  it("preserves ecdsa-sd-2023 base proof across same-revision local refresh so OB-30 §9.3 recipientIdentifier matching succeeds", async () => {
+    const p256 = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const p256Pem = p256.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const p256Material = extractP256PublicMaterial(p256.publicKey);
+    const issuerDid = "did:web:api.credify.test:orgs:org-sd-1";
+    const vmId = `${issuerDid}#p256-1`;
+    const credId = "cred-sd-refresh-1";
+    const refreshUrl = `https://api.credify.test/api/public/credentials/${credId}`;
+
+    const rawDoc = createMinimalValidObv3V2({
+      id: refreshUrl,
+      issuer: { id: issuerDid, type: ["Profile"], name: "Credify SD Academy" },
+      validFrom: "2026-06-01T00:00:00.000Z",
+      refreshService: { id: refreshUrl, type: "1EdTechCredentialRefresh" },
+    });
+    const mandatoryPointers = resolveEffectiveMandatoryPointers({ document: rawDoc });
+    const baseSigned = await signDocumentEcdsaSd2023Base({
+      document: rawDoc,
+      verificationMethodId: vmId,
+      privateKeyPkcs8Pem: p256Pem,
+      mandatoryPointers,
+    });
+    const publicDerived = await deriveDocumentEcdsaSd2023({
+      baseDocument: baseSigned.signedDocument,
+      selectivePointers: [],
+    });
+
+    const { verifier } = createVerifierHarness({
+      localDidDocs: new Map([
+        [
+          issuerDid,
+          {
+            "@context": ["https://www.w3.org/ns/did/v1", "https://w3id.org/security/multikey/v1"],
+            id: issuerDid,
+            verificationMethod: [
+              {
+                id: vmId,
+                type: "Multikey",
+                controller: issuerDid,
+                publicKeyMultibase: p256Material.publicKeyMultibase,
+              },
+            ],
+            assertionMethod: [vmId],
+          },
+        ],
+      ]),
+      publicCreds: new Map([
+        [
+          credId,
+          {
+            id: credId,
+            organizationId: "org-sd-1",
+            signedPayloadJson: baseSigned.signedDocument,
+            publicSignedPayloadJson: publicDerived.derivedDocument,
+            status: "ACTIVE",
+          },
+        ],
+      ]),
+    });
+
+    const res = await verifier.verifyCredential(baseSigned.signedDocument, {
+      recipientIdentifier: "ada@example.org",
+    });
+    expect(res.valid).toBe(true);
+    expect(res.status).toBe("VALID");
+    expect(res.refreshed).toBe(false);
+    expect(res.recipientVerified).toBe(true);
+    expect(res.subjectName).toBe("Ada Lovelace");
+    expect(res.selectiveDisclosure?.isBaseProof).toBe(true);
+    expect(res.selectiveDisclosure?.isDerivedProof).toBe(false);
   });
 });

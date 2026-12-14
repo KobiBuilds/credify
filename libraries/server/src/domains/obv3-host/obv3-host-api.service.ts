@@ -112,6 +112,13 @@ function validateStrictProfileHttpsUrl(raw: string, field: string): string {
       minorCode: "invaliddata",
     });
   }
+  if (parsed.username || parsed.password) {
+    throw new Obv3ApiException(
+      HttpStatus.BAD_REQUEST,
+      `${field} must not include embedded credentials.`,
+      { minorCode: "invaliddata" },
+    );
+  }
   if (parsed.protocol === "https:" || (allowHttp && parsed.protocol === "http:")) {
     return parsed.toString();
   }
