@@ -12,9 +12,16 @@ import {
   UseInterceptors,
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from "@nestjs/swagger";
-import type { CredentialTemplateDto, TemplatePreviewResponseDto } from "@credify/helpers";
+import type {
+  AttachEndorsementResponseDto,
+  CredentialTemplateDto,
+  DetachEndorsementResponseDto,
+  TemplatePreviewResponseDto,
+} from "@credify/helpers";
 import {
+  AttachEndorsementDto,
   CreateTemplateDto,
+  EndorsementsService,
   PreviewTemplateDto,
   TemplatesService,
   UpdateTemplateDto,
@@ -36,7 +43,10 @@ import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.in
 @UseGuards(CombinedAuthGuard, ScopesGuard)
 @UseInterceptors(CredifyVersionInterceptor)
 export class V1TemplatesController {
-  constructor(private readonly templatesService: TemplatesService) {}
+  constructor(
+    private readonly templatesService: TemplatesService,
+    private readonly endorsementsService: EndorsementsService,
+  ) {}
 
   @Get()
   @RequireScopes("templates:read")
@@ -100,6 +110,39 @@ export class V1TemplatesController {
     @Param("id") id: string,
   ): Promise<{ deleted: true }> {
     return this.templatesService.deleteTemplate(orgId, workspaceId, id);
+  }
+
+  @Post(":id/endorsements")
+  @HttpCode(HttpStatus.CREATED)
+  @RequireScopes("templates:manage")
+  @ApiOperation({
+    summary: "Verify and attach a signed OB 3.0 EndorsementCredential to a template Achievement",
+  })
+  async attachEndorsement(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id") id: string,
+    @Body() dto: AttachEndorsementDto,
+  ): Promise<AttachEndorsementResponseDto> {
+    return this.endorsementsService.attachTemplateEndorsement(
+      orgId,
+      workspaceId,
+      id,
+      dto.endorsement,
+    );
+  }
+
+  @Delete(":id/endorsements/:attachmentId")
+  @HttpCode(HttpStatus.OK)
+  @RequireScopes("templates:manage")
+  @ApiOperation({ summary: "Detach an attached EndorsementCredential from a template" })
+  async detachEndorsement(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id") id: string,
+    @Param("attachmentId") attachmentId: string,
+  ): Promise<DetachEndorsementResponseDto> {
+    return this.endorsementsService.detachTemplateEndorsement(orgId, workspaceId, id, attachmentId);
   }
 
   @Post(":id/preview")

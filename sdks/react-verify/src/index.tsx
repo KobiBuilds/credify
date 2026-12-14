@@ -17,6 +17,21 @@ export interface VerificationCheck {
   detail: string;
 }
 
+export interface EndorsementVerificationSummary {
+  targetType: "credential" | "achievement" | "issuer" | "creator";
+  targetId: string;
+  endorsementId: string | null;
+  endorserDid: string | null;
+  endorserName: string | null;
+  endorsementComment: string | null;
+  proofFormat: "DATA_INTEGRITY" | "VC_JWT" | null;
+  valid: boolean;
+  status: VerificationStatus;
+  issuedAt: string | null;
+  expiresAt: string | null;
+  checks: VerificationCheck[];
+}
+
 export interface VerifiedCredentialData {
   valid: boolean;
   status: VerificationStatus;
@@ -37,6 +52,10 @@ export interface VerifiedCredentialData {
   originalValidFrom?: string | null;
   recipientVerified?: boolean | null;
   proofFormat?: "DATA_INTEGRITY" | "VC_JWT" | null;
+  credentialType?: "AchievementCredential" | "EndorsementCredential" | null;
+  endorsedTargetId?: string | null;
+  endorsementComment?: string | null;
+  endorsements?: EndorsementVerificationSummary[];
   portalUrl: string | null;
   checks: VerificationCheck[];
 }
@@ -222,6 +241,10 @@ interface RawVerifyApiResponse {
   originalValidFrom?: string | null;
   recipientVerified?: boolean | null;
   proofFormat?: "DATA_INTEGRITY" | "VC_JWT" | null;
+  credentialType?: "AchievementCredential" | "EndorsementCredential" | null;
+  endorsedTargetId?: string | null;
+  endorsementComment?: string | null;
+  endorsements?: EndorsementVerificationSummary[];
   checks?: VerificationCheck[];
 }
 
@@ -320,6 +343,10 @@ export function useCredentialVerification({
             originalValidFrom: v?.originalValidFrom ?? null,
             recipientVerified: v?.recipientVerified ?? null,
             proofFormat: v?.proofFormat ?? null,
+            credentialType: v?.credentialType ?? null,
+            endorsedTargetId: v?.endorsedTargetId ?? null,
+            endorsementComment: v?.endorsementComment ?? null,
+            endorsements: Array.isArray(v?.endorsements) ? v.endorsements : undefined,
             portalUrl: sanitizeHrefOrAssetUrl(
               body.canonicalPortalUrl ?? c?.portalUrl,
               normalizedBase,
@@ -404,6 +431,10 @@ export function useCredentialVerification({
           originalValidFrom: v.originalValidFrom ?? null,
           recipientVerified: v.recipientVerified ?? null,
           proofFormat: v.proofFormat ?? null,
+          credentialType: v.credentialType ?? null,
+          endorsedTargetId: v.endorsedTargetId ?? null,
+          endorsementComment: v.endorsementComment ?? null,
+          endorsements: Array.isArray(v.endorsements) ? v.endorsements : undefined,
           portalUrl: null,
           checks: Array.isArray(v.checks) ? v.checks : [],
         };
@@ -582,7 +613,27 @@ export function CredentialVerifier({
             {result.data.achievementName ?? "Digital Credential"}
           </h3>
 
-          {result.data.subjectName ? (
+          {result.data.credentialType === "EndorsementCredential" ? (
+            <div
+              style={{
+                margin: "6px 0 8px",
+                fontSize: "12px",
+                color: mutedColor,
+                display: "grid",
+                gap: "3px",
+              }}
+            >
+              <strong style={{ color: textColor }}>Endorsement Credential</strong>
+              {result.data.endorsedTargetId ? (
+                <span style={{ wordBreak: "break-all" }}>
+                  Endorses: {result.data.endorsedTargetId}
+                </span>
+              ) : null}
+              {result.data.endorsementComment ? (
+                <span>&ldquo;{result.data.endorsementComment}&rdquo;</span>
+              ) : null}
+            </div>
+          ) : result.data.subjectName ? (
             <p style={{ margin: "0 0 6px", fontSize: "14px" }}>
               Awarded to <strong>{result.data.subjectName}</strong>
             </p>
@@ -602,6 +653,35 @@ export function CredentialVerifier({
             {result.data.refreshed ? <span>Refreshed to latest issuer revision</span> : null}
             {result.data.statusMessage ? <span>Status: {result.data.statusMessage}</span> : null}
           </div>
+
+          {Array.isArray(result.data.endorsements) && result.data.endorsements.length > 0 ? (
+            <div
+              data-credify-endorsements={result.data.endorsements.length}
+              style={{
+                marginTop: "10px",
+                padding: "8px 10px",
+                borderRadius: "8px",
+                border: `1px solid ${borderColor}`,
+                fontSize: "12px",
+              }}
+            >
+              <strong>
+                Endorsements ({result.data.endorsements.filter((e) => e.valid).length}/
+                {result.data.endorsements.length} verified)
+              </strong>
+              <ul style={{ margin: "6px 0 0", padding: "0 0 0 16px", color: mutedColor }}>
+                {result.data.endorsements.map((e, idx) => (
+                  <li key={`${e.endorsementId ?? idx}-${idx}`} style={{ marginBottom: "3px" }}>
+                    <strong style={{ color: e.valid ? "#10b981" : "#f87171" }}>
+                      {e.valid ? "VERIFIED" : e.status}
+                    </strong>{" "}
+                    {e.endorserName ?? e.endorserDid ?? "Endorser"} ({e.targetType})
+                    {e.endorsementComment ? ` — ${e.endorsementComment}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
 
           {result.data.status === "REVOKED" ? (
             <div

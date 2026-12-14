@@ -15,6 +15,7 @@ import {
   useTemplate,
   useToast,
   useVariables,
+  type AchievementMetadataDto,
   type TemplateElementAlign,
   type TemplateFontFamily,
   type TemplateOverlayElement,
@@ -23,6 +24,7 @@ import {
   type TemplateTextElement,
 } from "@credify/react-shared";
 import { useTenant } from "../../../../context/tenant-context";
+import { TemplateObv3Panel } from "../../../../components/template-obv3-panel";
 
 const FONT_OPTIONS: { value: TemplateFontFamily; label: string }[] = [
   { value: "NotoSans", label: "Noto Sans (Latin / Cyrillic)" },
@@ -72,6 +74,8 @@ export default function TemplateStudioPage() {
 
   const [name, setName] = useState("");
   const [elements, setElements] = useState<TemplateOverlayElement[]>([]);
+  const [achievementType, setAchievementType] = useState("");
+  const [achievementMetadata, setAchievementMetadata] = useState<AchievementMetadataDto>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -87,6 +91,8 @@ export default function TemplateStudioPage() {
     if (!template) return;
     setName(template.name);
     setElements(template.elements);
+    setAchievementType(template.achievementType ?? "");
+    setAchievementMetadata(template.achievementMetadata ?? {});
     setSelectedId((prev) =>
       prev && template.elements.some((el) => el.id === prev)
         ? prev
@@ -213,20 +219,21 @@ export default function TemplateStudioPage() {
     dragRef.current = null;
   }
 
+  function buildSavePayload() {
+    const hasMeta = Object.keys(achievementMetadata).length > 0;
+    return {
+      name: name.trim() || template!.name,
+      elements,
+      achievementType: achievementType.trim() ? achievementType.trim() : null,
+      achievementMetadata: hasMeta ? achievementMetadata : null,
+    };
+  }
+
   async function handleSave() {
     if (!orgId || !workspaceId || !template) return;
     setSaving(true);
     try {
-      await updateTemplate(
-        orgId,
-        workspaceId,
-        template.id,
-        {
-          name: name.trim() || template.name,
-          elements,
-        },
-        apiBaseUrl,
-      );
+      await updateTemplate(orgId, workspaceId, template.id, buildSavePayload(), apiBaseUrl);
       await templateQuery.mutate();
       toast({ variant: "success", title: "Template saved" });
     } catch (err) {
@@ -245,13 +252,7 @@ export default function TemplateStudioPage() {
     setPreviewLoading(true);
     try {
       if (canManage) {
-        await updateTemplate(
-          orgId,
-          workspaceId,
-          template.id,
-          { name: name.trim() || template.name, elements },
-          apiBaseUrl,
-        );
+        await updateTemplate(orgId, workspaceId, template.id, buildSavePayload(), apiBaseUrl);
       }
       const res = await previewTemplate(
         orgId,
@@ -468,6 +469,18 @@ export default function TemplateStudioPage() {
               </div>
             )}
           </section>
+
+          <TemplateObv3Panel
+            orgId={orgId}
+            workspaceId={workspaceId}
+            template={template}
+            canManage={canManage}
+            achievementType={achievementType}
+            onAchievementTypeChange={setAchievementType}
+            metadata={achievementMetadata}
+            onMetadataChange={setAchievementMetadata}
+            onEndorsementsMutated={() => templateQuery.mutate()}
+          />
         </div>
 
         <aside className="rounded-2xl border border-border bg-surface p-5 space-y-4">

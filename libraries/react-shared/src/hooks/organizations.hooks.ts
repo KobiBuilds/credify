@@ -5,6 +5,7 @@ import { useVariables } from "../context/variable-context.js";
 import { apiFetch, type ApiError } from "../api/api-client.js";
 import type {
   BillingSummaryDto,
+  OrgEndorsementsListResponseDto,
   OrgInviteDto,
   OrgMemberDto,
   OrganizationContextDto,
@@ -91,6 +92,21 @@ export function useOrgSigningKeys(
     orgId && enabled ? ["/orgs/current/keys", orgId, apiBaseUrl] : null,
     ([path, activeOrgId, baseUrl]: [string, string, string]) =>
       apiFetch<OrganizationDidSummaryDto>(path, { orgId: activeOrgId, baseUrl }),
+    {
+      shouldRetryOnError: false,
+    },
+  );
+}
+
+export function useOrgEndorsements(
+  orgId: string | null | undefined,
+  enabled = true,
+): SWRResponse<OrgEndorsementsListResponseDto, ApiError> {
+  const { apiBaseUrl } = useVariables();
+  return useSWR<OrgEndorsementsListResponseDto, ApiError>(
+    orgId && enabled ? ["/orgs/current/endorsements", orgId, apiBaseUrl] : null,
+    ([path, activeOrgId, baseUrl]: [string, string, string]) =>
+      apiFetch<OrgEndorsementsListResponseDto>(path, { orgId: activeOrgId, baseUrl }),
     {
       shouldRetryOnError: false,
     },

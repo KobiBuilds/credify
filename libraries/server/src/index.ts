@@ -892,3 +892,42 @@ export {
   type QaSeedOptions,
   type QaSeedResult,
 } from "./domains/maintenance/qa-seed.service.js";
+
+// F027 — OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsement Platform
+export {
+  ISSUED_ENDORSEMENT_SELECT,
+  IssuedEndorsementRepository,
+  type IssuedEndorsementRecord,
+} from "./database/repositories/issued-endorsement.repository.js";
+export {
+  AchievementMetadataInputDto,
+  AchievementSubjectMetadataInputDto,
+  Obv3AlignmentInputDto,
+  Obv3ResultDescriptionInputDto,
+  Obv3ResultInputDto,
+  isObv3Uri,
+  isStrictHttpsUrl,
+  validateObv3RichInputs,
+} from "./dtos/credentials/obv3-rich.dto.js";
+export {
+  AttachEndorsementDto,
+  CreateEndorsementDto,
+  ListEndorsementsQueryDto,
+} from "./dtos/endorsements/endorsement.dto.js";
+export {
+  OBV3_ANY_ENDORSEMENT_SCHEMA_URL,
+  OBV3_ENDORSEMENT_SCHEMA_URL,
+  validateEndorsementForVerifier,
+  validateStrictEndorsementSchema,
+} from "./providers/credentials/obv3-schema-validator.util.js";
+export type {
+  EndorsementSignRequest,
+  SignedEndorsementEnvelope,
+} from "./providers/credentials/credential-standard-provider.interface.js";
+export {
+  EndorsementsService,
+  extractEndorsedTargetIdFromAttachment,
+  filterAttachedEndorsementsForTarget,
+  normalizeEndorsementTargetUri,
+  parseAttachedEndorsementsJson,
+} from "./domains/endorsements/endorsements.service.js";

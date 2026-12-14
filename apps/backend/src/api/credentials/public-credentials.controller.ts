@@ -133,6 +133,38 @@ export class PublicCredentialsController {
       .send(artifact.body);
   }
 
+  @Get(":id/achievement")
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "public:credential-achievement", limit: 180, windowSeconds: 60 })
+  async getPublicCredentialAchievement(
+    @Param("id") id: string,
+    @Headers("host") hostHeader: string | undefined,
+    @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
+    @Res() res: Response,
+  ): Promise<void> {
+    const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
+      hostHeader,
+      forwardedPortalHost,
+    );
+    const hostContext = await this.publicPortalService.resolveHostContext(effectiveHost);
+    const verifiedCustomOrgId = hostContext.isCustomDomain
+      ? (hostContext.issuer?.id ?? "__custom_domain_mismatch__")
+      : null;
+
+    const achievement = await this.credentialsService.getPublicCredentialAchievement(
+      id,
+      verifiedCustomOrgId,
+    );
+
+    res
+      .status(200)
+      .setHeader("Vary", "Host")
+      .setHeader("Content-Type", "application/ld+json; charset=utf-8")
+      .setHeader("Cache-Control", "public, max-age=300")
+      .setHeader("X-Content-Type-Options", "nosniff")
+      .send(JSON.stringify(achievement));
+  }
+
   @Get(":id")
   @UseGuards(AuthRateLimitGuard)
   @AuthRateLimit({ bucket: "public:credential-json", limit: 180, windowSeconds: 60 })

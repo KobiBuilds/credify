@@ -19,6 +19,7 @@ import { BillingWebhookEventRepository } from "./database/repositories/billing-w
 import { OrganizationKeyRepository } from "./database/repositories/organization-key.repository.js";
 import { StatusListRepository } from "./database/repositories/status-list.repository.js";
 import { IssuedCredentialRepository } from "./database/repositories/issued-credential.repository.js";
+import { IssuedEndorsementRepository } from "./database/repositories/issued-endorsement.repository.js";
 import { CredentialTemplateRepository } from "./database/repositories/credential-template.repository.js";
 import { ApiKeyRepository } from "./database/repositories/api-key.repository.js";
 import { WebhookEndpointRepository } from "./database/repositories/webhook-endpoint.repository.js";
@@ -80,6 +81,7 @@ import { SigningKeyService } from "./domains/keys/signing-key.service.js";
 import { CREDENTIAL_ASSET_LIFECYCLE_PORT } from "./domains/credentials/credential-asset-lifecycle.port.js";
 import { StatusListService } from "./domains/credentials/status-list.service.js";
 import { CredentialsService } from "./domains/credentials/credentials.service.js";
+import { EndorsementsService } from "./domains/endorsements/endorsements.service.js";
 import { SsrfSafeHttpClient } from "./domains/verifier/ssrf-safe-http.client.js";
 import { VerificationKeyResolverService } from "./domains/verifier/verification-key-resolver.service.js";
 import { VerifierService } from "./domains/verifier/verifier.service.js";
@@ -148,6 +150,7 @@ const REPOSITORIES = [
   OrganizationKeyRepository,
   StatusListRepository,
   IssuedCredentialRepository,
+  IssuedEndorsementRepository,
   CredentialTemplateRepository,
   ApiKeyRepository,
   WebhookEndpointRepository,
@@ -281,6 +284,7 @@ const SERVICES = [
   CredentialsService,
   VerificationKeyResolverService,
   VerifierService,
+  EndorsementsService,
   PublicPortalService,
   WalletPassService,
   AnalyticsService,

@@ -151,6 +151,9 @@ export class PrivacyDsarService {
           recipientEmail: true,
           achievementName: true,
           achievementDescription: true,
+          achievementType: true,
+          achievementMetadataJson: true,
+          subjectMetadataJson: true,
           issuedAt: true,
           expiresAt: true,
           revokedAt: true,
@@ -219,6 +222,19 @@ export class PrivacyDsarService {
         recipientEmail: c.recipientEmail,
         achievementName: c.achievementName,
         achievementDescription: c.achievementDescription,
+        achievementType: c.achievementType ?? null,
+        achievementMetadata:
+          c.achievementMetadataJson &&
+          typeof c.achievementMetadataJson === "object" &&
+          !Array.isArray(c.achievementMetadataJson)
+            ? (c.achievementMetadataJson as DsarExportPayloadDto["credentials"][number]["achievementMetadata"])
+            : null,
+        subjectMetadata:
+          c.subjectMetadataJson &&
+          typeof c.subjectMetadataJson === "object" &&
+          !Array.isArray(c.subjectMetadataJson)
+            ? (c.subjectMetadataJson as DsarExportPayloadDto["credentials"][number]["subjectMetadata"])
+            : null,
         portalUrl: `${portalOrigin}/c/${encodeURIComponent(c.id)}`,
         issuedAt: c.issuedAt.toISOString(),
         expiresAt: c.expiresAt ? c.expiresAt.toISOString() : null,
@@ -414,12 +430,15 @@ export class PrivacyDsarService {
             id: true,
             standardType: true,
             revision: true,
+            templateId: true,
             statusListId: true,
             statusListIndex: true,
             achievementName: true,
             achievementDescription: true,
             achievementCriteriaNarrative: true,
             achievementImageUrl: true,
+            achievementType: true,
+            achievementMetadataJson: true,
             signedPayloadJson: true,
             issuedAt: true,
             expiresAt: true,
@@ -460,6 +479,42 @@ export class PrivacyDsarService {
             expiresAt: cred.expiresAt,
           });
 
+          const achievementMetadata =
+            cred.achievementMetadataJson &&
+            typeof cred.achievementMetadataJson === "object" &&
+            !Array.isArray(cred.achievementMetadataJson)
+              ? (cred.achievementMetadataJson as Record<string, unknown>)
+              : null;
+
+          // Preserve non-PII achievement.id from signedPayloadJson (falling back to canonical HTTPS URI)
+          const signedDoc =
+            cred.signedPayloadJson &&
+            typeof cred.signedPayloadJson === "object" &&
+            !Array.isArray(cred.signedPayloadJson)
+              ? (cred.signedPayloadJson as Record<string, unknown>)
+              : null;
+          const signedSubject =
+            signedDoc?.credentialSubject &&
+            typeof signedDoc.credentialSubject === "object" &&
+            !Array.isArray(signedDoc.credentialSubject)
+              ? (signedDoc.credentialSubject as Record<string, unknown>)
+              : null;
+          const signedAchievement =
+            signedSubject?.achievement &&
+            typeof signedSubject.achievement === "object" &&
+            !Array.isArray(signedSubject.achievement)
+              ? (signedSubject.achievement as Record<string, unknown>)
+              : null;
+          const preservedAchievementId =
+            typeof signedAchievement?.id === "string" && signedAchievement.id.trim().length > 0
+              ? signedAchievement.id.trim()
+              : typeof achievementMetadata?.externalAchievementId === "string" &&
+                  achievementMetadata.externalAchievementId.trim().length > 0
+                ? achievementMetadata.externalAchievementId.trim()
+                : cred.templateId
+                  ? `${baseOrigin}/api/public/achievements/${encodeURIComponent(cred.templateId)}`
+                  : `${baseOrigin}/api/public/credentials/${encodeURIComponent(cred.id)}/achievement`;
+
           const envelope = await provider.sign({
             credentialId: cred.id,
             credentialUri,
@@ -474,6 +529,7 @@ export class PrivacyDsarService {
               recipientName: anonymizedName,
               recipientEmail: anonymizedEmail,
               identitySalt: nextIdentitySalt,
+              achievementId: preservedAchievementId,
               achievementName: cred.achievementName,
               achievementDescription: cred.achievementDescription,
               ...(cred.achievementCriteriaNarrative
@@ -481,6 +537,14 @@ export class PrivacyDsarService {
                 : {}),
               ...(normalizedAchievementImageUrl
                 ? { achievementImageUrl: normalizedAchievementImageUrl }
+                : {}),
+              ...(cred.achievementType ? { achievementType: cred.achievementType } : {}),
+              ...(achievementMetadata
+                ? {
+                    achievementMetadata:
+                      achievementMetadata as DsarExportPayloadDto["credentials"][number]["achievementMetadata"] &
+                        object,
+                  }
                 : {}),
               awardedAt: cred.issuedAt,
               issuedAt: nextValidFrom,
@@ -496,6 +560,7 @@ export class PrivacyDsarService {
           });
 
           // Law #5: NEVER touch status, statusListId, statusListIndex, revokedAt, revocationReason, or deletedAt!
+          // F027 §4.2: Scrub recipient PII in subjectMetadataJson while retaining non-PII achievement metadata.
           await tx.issuedCredential.update({
             where: { id: cred.id },
             data: {
@@ -505,6 +570,7 @@ export class PrivacyDsarService {
               identitySalt: envelope.identitySalt,
               customFieldsJson: Prisma.JsonNull,
               evidenceJson: Prisma.JsonNull,
+              subjectMetadataJson: Prisma.JsonNull,
               claimedAt: null,
               signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
               proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,

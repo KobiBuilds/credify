@@ -645,6 +645,258 @@
         ]
       }
     },
+    "/api/v1/endorsements": {
+      "get": {
+        "operationId": "V1EndorsementsController_list",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "isTest",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "REVOKED",
+                "EXPIRED"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated issued OB 3.0 EndorsementCredentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedEndorsementsDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List issued OB 3.0 EndorsementCredentials in the workspace",
+        "tags": [
+          "Endorsements"
+        ]
+      },
+      "post": {
+        "operationId": "V1EndorsementsController_issue",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "24-hour idempotency key (1–128 URL-safe chars).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEndorsementDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Issued signed OB 3.0 EndorsementCredential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedEndorsementDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Issue a signed OB 3.0 EndorsementCredential",
+        "tags": [
+          "Endorsements"
+        ]
+      }
+    },
+    "/api/v1/endorsements/{id}": {
+      "get": {
+        "operationId": "V1EndorsementsController_getById",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Issued OB 3.0 EndorsementCredential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedEndorsementDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Fetch a single issued OB 3.0 EndorsementCredential by ID",
+        "tags": [
+          "Endorsements"
+        ]
+      }
+    },
+    "/api/v1/endorsements/{id}/revoke": {
+      "post": {
+        "operationId": "V1EndorsementsController_revoke",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "24-hour idempotency key (1–128 URL-safe chars).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeCredentialDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Revoked OB 3.0 EndorsementCredential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedEndorsementDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Revoke an issued OB 3.0 EndorsementCredential via the W3C Bitstring Status List",
+        "tags": [
+          "Endorsements"
+        ]
+      }
+    },
     "/api/v1/jobs": {
       "get": {
         "operationId": "V1JobsController_list",
@@ -1644,6 +1896,112 @@
         ]
       }
     },
+    "/api/v1/templates/{id}/endorsements": {
+      "post": {
+        "operationId": "V1TemplatesController_attachEndorsement",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachEndorsementDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Verified and attached OB 3.0 EndorsementCredential to template.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachEndorsementResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Verify and attach a signed OB 3.0 EndorsementCredential to a template Achievement",
+        "tags": [
+          "Templates"
+        ]
+      }
+    },
+    "/api/v1/templates/{id}/endorsements/{attachmentId}": {
+      "delete": {
+        "operationId": "V1TemplatesController_detachEndorsement",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attachmentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detached OB 3.0 EndorsementCredential from template.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetachEndorsementResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Detach an attached EndorsementCredential from a template",
+        "tags": [
+          "Templates"
+        ]
+      }
+    },
     "/api/v1/templates/{id}/preview": {
       "post": {
         "operationId": "V1TemplatesController_preview",
@@ -2215,6 +2573,98 @@
           }
         }
       },
+      "AttachEndorsementDto": {
+        "type": "object",
+        "required": [
+          "endorsement"
+        ],
+        "properties": {
+          "endorsement": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": true
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        }
+      },
+      "AttachEndorsementResponseDto": {
+        "type": "object",
+        "required": [
+          "attachment",
+          "items"
+        ],
+        "properties": {
+          "attachment": {
+            "$ref": "#/components/schemas/AttachedEndorsementRecordDto"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachedEndorsementRecordDto"
+            }
+          }
+        }
+      },
+      "AttachedEndorsementRecordDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "credentialId",
+          "format",
+          "endorserDid",
+          "endorserName",
+          "endorsementComment",
+          "payload",
+          "attachedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "credentialId": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "DATA_INTEGRITY",
+              "VC_JWT"
+            ]
+          },
+          "endorserDid": {
+            "type": "string"
+          },
+          "endorserName": {
+            "type": "string",
+            "nullable": true
+          },
+          "endorsementComment": {
+            "type": "string",
+            "nullable": true
+          },
+          "payload": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": true
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "attachedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "AuditLogDto": {
         "type": "object",
         "required": [
@@ -2355,6 +2805,296 @@
                   "format": "uri",
                   "maxLength": 2048
                 },
+                "achievementType": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "achievementMetadata": {
+                  "type": "object",
+                  "properties": {
+                    "criteriaUrl": {
+                      "type": "string",
+                      "format": "uri",
+                      "maxLength": 2048
+                    },
+                    "externalAchievementId": {
+                      "type": "string",
+                      "format": "uri",
+                      "maxLength": 2048
+                    },
+                    "creditsAvailable": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 10000
+                    },
+                    "humanCode": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "fieldOfStudy": {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "specialization": {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "tag": {
+                      "type": "array",
+                      "maxItems": 25,
+                      "items": {
+                        "type": "string",
+                        "maxLength": 100
+                      }
+                    },
+                    "version": {
+                      "type": "string",
+                      "maxLength": 64
+                    },
+                    "inLanguage": {
+                      "type": "string",
+                      "maxLength": 32
+                    },
+                    "alignment": {
+                      "type": "array",
+                      "maxItems": 25,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "targetName",
+                          "targetUrl"
+                        ],
+                        "properties": {
+                          "targetName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "targetUrl": {
+                            "type": "string",
+                            "format": "uri",
+                            "maxLength": 2048
+                          },
+                          "targetCode": {
+                            "type": "string",
+                            "maxLength": 100
+                          },
+                          "targetDescription": {
+                            "type": "string",
+                            "maxLength": 1000
+                          },
+                          "targetFramework": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "targetType": {
+                            "type": "string",
+                            "maxLength": 100
+                          }
+                        }
+                      }
+                    },
+                    "resultDescription": {
+                      "type": "array",
+                      "maxItems": 25,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "name",
+                          "resultType"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "maxLength": 2048
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "resultType": {
+                            "type": "string",
+                            "maxLength": 100
+                          },
+                          "valueMin": {
+                            "type": "string",
+                            "maxLength": 100
+                          },
+                          "valueMax": {
+                            "type": "string",
+                            "maxLength": 100
+                          },
+                          "requiredValue": {
+                            "type": "string",
+                            "maxLength": 100
+                          },
+                          "requiredLevel": {
+                            "type": "string",
+                            "maxLength": 2048
+                          },
+                          "allowedValue": {
+                            "type": "array",
+                            "maxItems": 50,
+                            "items": {
+                              "type": "string",
+                              "maxLength": 100
+                            }
+                          },
+                          "alignment": {
+                            "type": "array",
+                            "maxItems": 10,
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "targetName",
+                                "targetUrl"
+                              ],
+                              "properties": {
+                                "targetName": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "targetUrl": {
+                                  "type": "string",
+                                  "format": "uri",
+                                  "maxLength": 2048
+                                },
+                                "targetCode": {
+                                  "type": "string",
+                                  "maxLength": 100
+                                },
+                                "targetDescription": {
+                                  "type": "string",
+                                  "maxLength": 1000
+                                },
+                                "targetFramework": {
+                                  "type": "string",
+                                  "maxLength": 200
+                                },
+                                "targetType": {
+                                  "type": "string",
+                                  "maxLength": 100
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "subjectMetadata": {
+                  "type": "object",
+                  "properties": {
+                    "recipientDid": {
+                      "type": "string",
+                      "maxLength": 512
+                    },
+                    "creditsEarned": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 10000
+                    },
+                    "activityStartDate": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "activityEndDate": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "licenseNumber": {
+                      "type": "string",
+                      "maxLength": 128
+                    },
+                    "role": {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "term": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "narrative": {
+                      "type": "string",
+                      "maxLength": 4000
+                    },
+                    "result": {
+                      "type": "array",
+                      "maxItems": 25,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "value": {
+                            "type": "string",
+                            "maxLength": 100
+                          },
+                          "achievedLevel": {
+                            "type": "string",
+                            "maxLength": 2048
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "Completed",
+                              "Enrolled",
+                              "Failed",
+                              "InProgress",
+                              "OnHold",
+                              "Provisional",
+                              "Withdrew"
+                            ]
+                          },
+                          "resultDescription": {
+                            "type": "string",
+                            "maxLength": 2048
+                          },
+                          "alignment": {
+                            "type": "array",
+                            "maxItems": 10,
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "targetName",
+                                "targetUrl"
+                              ],
+                              "properties": {
+                                "targetName": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "targetUrl": {
+                                  "type": "string",
+                                  "format": "uri",
+                                  "maxLength": 2048
+                                },
+                                "targetCode": {
+                                  "type": "string",
+                                  "maxLength": 100
+                                },
+                                "targetDescription": {
+                                  "type": "string",
+                                  "maxLength": 1000
+                                },
+                                "targetFramework": {
+                                  "type": "string",
+                                  "maxLength": 200
+                                },
+                                "targetType": {
+                                  "type": "string",
+                                  "maxLength": 100
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
                 "issuedAt": {
                   "type": "string",
                   "format": "date-time"
@@ -2416,6 +3156,53 @@
                 }
               }
             }
+          }
+        }
+      },
+      "CreateEndorsementDto": {
+        "type": "object",
+        "required": [
+          "name",
+          "endorsedTargetId",
+          "endorsedTargetType"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "endorsedTargetId": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "endorsedTargetType": {
+            "type": "string",
+            "enum": [
+              "PROFILE",
+              "ACHIEVEMENT",
+              "CREDENTIAL"
+            ]
+          },
+          "endorsementComment": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "isTest": {
+            "type": "boolean"
+          },
+          "externalId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
           }
         }
       },
@@ -2518,6 +3305,186 @@
           "defaultCriteriaNarrative": {
             "type": "string",
             "maxLength": 4000
+          },
+          "achievementType": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "achievementMetadata": {
+            "type": "object",
+            "properties": {
+              "criteriaUrl": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048
+              },
+              "externalAchievementId": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048
+              },
+              "creditsAvailable": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "humanCode": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "fieldOfStudy": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "specialization": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "tag": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "inLanguage": {
+                "type": "string",
+                "maxLength": 32
+              },
+              "alignment": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "targetName",
+                    "targetUrl"
+                  ],
+                  "properties": {
+                    "targetName": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "targetUrl": {
+                      "type": "string",
+                      "format": "uri",
+                      "maxLength": 2048
+                    },
+                    "targetCode": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "targetDescription": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "targetFramework": {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "targetType": {
+                      "type": "string",
+                      "maxLength": 100
+                    }
+                  }
+                }
+              },
+              "resultDescription": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "resultType"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "resultType": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "valueMin": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "valueMax": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "requiredValue": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "requiredLevel": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "allowedValue": {
+                      "type": "array",
+                      "maxItems": 50,
+                      "items": {
+                        "type": "string",
+                        "maxLength": 100
+                      }
+                    },
+                    "alignment": {
+                      "type": "array",
+                      "maxItems": 10,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "targetName",
+                          "targetUrl"
+                        ],
+                        "properties": {
+                          "targetName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "targetUrl": {
+                            "type": "string",
+                            "format": "uri",
+                            "maxLength": 2048
+                          },
+                          "targetCode": {
+                            "type": "string",
+                            "maxLength": 100
+                          },
+                          "targetDescription": {
+                            "type": "string",
+                            "maxLength": 1000
+                          },
+                          "targetFramework": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "targetType": {
+                            "type": "string",
+                            "maxLength": 100
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -2591,6 +3558,11 @@
           "defaultAchievementDescription",
           "defaultCriteriaNarrative",
           "defaultBadgeImageKey",
+          "achievementType",
+          "achievementMetadata",
+          "attachedEndorsements",
+          "publicAchievementUrl",
+          "canonicalAchievementId",
           "createdAt",
           "updatedAt"
         ],
@@ -2662,6 +3634,201 @@
             "type": "string",
             "nullable": true
           },
+          "achievementType": {
+            "type": "string",
+            "nullable": true
+          },
+          "achievementMetadata": {
+            "type": "object",
+            "properties": {
+              "criteriaUrl": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048
+              },
+              "externalAchievementId": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048
+              },
+              "creditsAvailable": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "humanCode": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "fieldOfStudy": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "specialization": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "tag": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "inLanguage": {
+                "type": "string",
+                "maxLength": 32
+              },
+              "alignment": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "targetName",
+                    "targetUrl"
+                  ],
+                  "properties": {
+                    "targetName": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "targetUrl": {
+                      "type": "string",
+                      "format": "uri",
+                      "maxLength": 2048
+                    },
+                    "targetCode": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "targetDescription": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "targetFramework": {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "targetType": {
+                      "type": "string",
+                      "maxLength": 100
+                    }
+                  }
+                }
+              },
+              "resultDescription": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "resultType"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "resultType": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "valueMin": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "valueMax": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "requiredValue": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "requiredLevel": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "allowedValue": {
+                      "type": "array",
+                      "maxItems": 50,
+                      "items": {
+                        "type": "string",
+                        "maxLength": 100
+                      }
+                    },
+                    "alignment": {
+                      "type": "array",
+                      "maxItems": 10,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "targetName",
+                          "targetUrl"
+                        ],
+                        "properties": {
+                          "targetName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "targetUrl": {
+                            "type": "string",
+                            "format": "uri",
+                            "maxLength": 2048
+                          },
+                          "targetCode": {
+                            "type": "string",
+                            "maxLength": 100
+                          },
+                          "targetDescription": {
+                            "type": "string",
+                            "maxLength": 1000
+                          },
+                          "targetFramework": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "targetType": {
+                            "type": "string",
+                            "maxLength": 100
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "nullable": true
+          },
+          "attachedEndorsements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachedEndorsementRecordDto"
+            }
+          },
+          "publicAchievementUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "canonicalAchievementId": {
+            "type": "string",
+            "format": "uri"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -2683,6 +3850,27 @@
             "enum": [
               true
             ]
+          }
+        }
+      },
+      "DetachEndorsementResponseDto": {
+        "type": "object",
+        "required": [
+          "deleted",
+          "items"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachedEndorsementRecordDto"
+            }
           }
         }
       },
@@ -2967,6 +4155,296 @@
             "format": "uri",
             "maxLength": 2048
           },
+          "achievementType": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "achievementMetadata": {
+            "type": "object",
+            "properties": {
+              "criteriaUrl": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048
+              },
+              "externalAchievementId": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048
+              },
+              "creditsAvailable": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "humanCode": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "fieldOfStudy": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "specialization": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "tag": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "inLanguage": {
+                "type": "string",
+                "maxLength": 32
+              },
+              "alignment": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "targetName",
+                    "targetUrl"
+                  ],
+                  "properties": {
+                    "targetName": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "targetUrl": {
+                      "type": "string",
+                      "format": "uri",
+                      "maxLength": 2048
+                    },
+                    "targetCode": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "targetDescription": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "targetFramework": {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "targetType": {
+                      "type": "string",
+                      "maxLength": 100
+                    }
+                  }
+                }
+              },
+              "resultDescription": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "resultType"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "resultType": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "valueMin": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "valueMax": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "requiredValue": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "requiredLevel": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "allowedValue": {
+                      "type": "array",
+                      "maxItems": 50,
+                      "items": {
+                        "type": "string",
+                        "maxLength": 100
+                      }
+                    },
+                    "alignment": {
+                      "type": "array",
+                      "maxItems": 10,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "targetName",
+                          "targetUrl"
+                        ],
+                        "properties": {
+                          "targetName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "targetUrl": {
+                            "type": "string",
+                            "format": "uri",
+                            "maxLength": 2048
+                          },
+                          "targetCode": {
+                            "type": "string",
+                            "maxLength": 100
+                          },
+                          "targetDescription": {
+                            "type": "string",
+                            "maxLength": 1000
+                          },
+                          "targetFramework": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "targetType": {
+                            "type": "string",
+                            "maxLength": 100
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "subjectMetadata": {
+            "type": "object",
+            "properties": {
+              "recipientDid": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "creditsEarned": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "activityStartDate": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "activityEndDate": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "licenseNumber": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "role": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "term": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "narrative": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "result": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "achievedLevel": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "Completed",
+                        "Enrolled",
+                        "Failed",
+                        "InProgress",
+                        "OnHold",
+                        "Provisional",
+                        "Withdrew"
+                      ]
+                    },
+                    "resultDescription": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "alignment": {
+                      "type": "array",
+                      "maxItems": 10,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "targetName",
+                          "targetUrl"
+                        ],
+                        "properties": {
+                          "targetName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "targetUrl": {
+                            "type": "string",
+                            "format": "uri",
+                            "maxLength": 2048
+                          },
+                          "targetCode": {
+                            "type": "string",
+                            "maxLength": 100
+                          },
+                          "targetDescription": {
+                            "type": "string",
+                            "maxLength": 1000
+                          },
+                          "targetFramework": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "targetType": {
+                            "type": "string",
+                            "maxLength": 100
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
           "issuedAt": {
             "type": "string",
             "format": "date-time"
@@ -3047,6 +4525,9 @@
           "achievementDescription",
           "achievementCriteriaNarrative",
           "achievementImageUrl",
+          "achievementType",
+          "achievementMetadata",
+          "subjectMetadata",
           "evidence",
           "customFields",
           "signedPayloadJson",
@@ -3127,6 +4608,298 @@
           },
           "achievementImageUrl": {
             "type": "string",
+            "nullable": true
+          },
+          "achievementType": {
+            "type": "string",
+            "nullable": true
+          },
+          "achievementMetadata": {
+            "type": "object",
+            "properties": {
+              "criteriaUrl": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048
+              },
+              "externalAchievementId": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048
+              },
+              "creditsAvailable": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "humanCode": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "fieldOfStudy": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "specialization": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "tag": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "inLanguage": {
+                "type": "string",
+                "maxLength": 32
+              },
+              "alignment": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "targetName",
+                    "targetUrl"
+                  ],
+                  "properties": {
+                    "targetName": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "targetUrl": {
+                      "type": "string",
+                      "format": "uri",
+                      "maxLength": 2048
+                    },
+                    "targetCode": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "targetDescription": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "targetFramework": {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "targetType": {
+                      "type": "string",
+                      "maxLength": 100
+                    }
+                  }
+                }
+              },
+              "resultDescription": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "resultType"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "resultType": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "valueMin": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "valueMax": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "requiredValue": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "requiredLevel": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "allowedValue": {
+                      "type": "array",
+                      "maxItems": 50,
+                      "items": {
+                        "type": "string",
+                        "maxLength": 100
+                      }
+                    },
+                    "alignment": {
+                      "type": "array",
+                      "maxItems": 10,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "targetName",
+                          "targetUrl"
+                        ],
+                        "properties": {
+                          "targetName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "targetUrl": {
+                            "type": "string",
+                            "format": "uri",
+                            "maxLength": 2048
+                          },
+                          "targetCode": {
+                            "type": "string",
+                            "maxLength": 100
+                          },
+                          "targetDescription": {
+                            "type": "string",
+                            "maxLength": 1000
+                          },
+                          "targetFramework": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "targetType": {
+                            "type": "string",
+                            "maxLength": 100
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "nullable": true
+          },
+          "subjectMetadata": {
+            "type": "object",
+            "properties": {
+              "recipientDid": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "creditsEarned": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "activityStartDate": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "activityEndDate": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "licenseNumber": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "role": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "term": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "narrative": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "result": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "achievedLevel": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "Completed",
+                        "Enrolled",
+                        "Failed",
+                        "InProgress",
+                        "OnHold",
+                        "Provisional",
+                        "Withdrew"
+                      ]
+                    },
+                    "resultDescription": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "alignment": {
+                      "type": "array",
+                      "maxItems": 10,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "targetName",
+                          "targetUrl"
+                        ],
+                        "properties": {
+                          "targetName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "targetUrl": {
+                            "type": "string",
+                            "format": "uri",
+                            "maxLength": 2048
+                          },
+                          "targetCode": {
+                            "type": "string",
+                            "maxLength": 100
+                          },
+                          "targetDescription": {
+                            "type": "string",
+                            "maxLength": 1000
+                          },
+                          "targetFramework": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "targetType": {
+                            "type": "string",
+                            "maxLength": 100
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
             "nullable": true
           },
           "evidence": {
@@ -3253,6 +5026,118 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "IssuedEndorsementDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "organizationId",
+          "workspaceId",
+          "status",
+          "name",
+          "description",
+          "endorsedTargetId",
+          "endorsedTargetType",
+          "endorsementComment",
+          "publicUrl",
+          "signedPayloadJson",
+          "issuedAt",
+          "expiresAt",
+          "revokedAt",
+          "revocationReason",
+          "externalId",
+          "isTest",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspaceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "PROCESSING",
+              "ACTIVE",
+              "REVOKED",
+              "EXPIRED",
+              "FAILED"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "endorsedTargetId": {
+            "type": "string"
+          },
+          "endorsedTargetType": {
+            "type": "string",
+            "enum": [
+              "PROFILE",
+              "ACHIEVEMENT",
+              "CREDENTIAL"
+            ]
+          },
+          "endorsementComment": {
+            "type": "string",
+            "nullable": true
+          },
+          "publicUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "signedPayloadJson": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "issuedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "revokedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "revocationReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "externalId": {
+            "type": "string",
+            "nullable": true
+          },
+          "isTest": {
+            "type": "boolean"
           },
           "createdAt": {
             "type": "string",
@@ -3396,6 +5281,36 @@
           }
         }
       },
+      "PaginatedEndorsementsDto": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "limit",
+          "totalPages"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IssuedEndorsementDto"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "totalPages": {
+            "type": "integer"
+          }
+        }
+      },
       "PaginatedRosterRowsDto": {
         "type": "object",
         "required": [
@@ -3484,6 +5399,299 @@
           "achievementImageUrl": {
             "type": "string",
             "format": "uri",
+            "nullable": true
+          },
+          "achievementType": {
+            "type": "string",
+            "maxLength": 100,
+            "nullable": true
+          },
+          "achievementMetadata": {
+            "type": "object",
+            "properties": {
+              "criteriaUrl": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048
+              },
+              "externalAchievementId": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048
+              },
+              "creditsAvailable": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "humanCode": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "fieldOfStudy": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "specialization": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "tag": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "inLanguage": {
+                "type": "string",
+                "maxLength": 32
+              },
+              "alignment": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "targetName",
+                    "targetUrl"
+                  ],
+                  "properties": {
+                    "targetName": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "targetUrl": {
+                      "type": "string",
+                      "format": "uri",
+                      "maxLength": 2048
+                    },
+                    "targetCode": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "targetDescription": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "targetFramework": {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "targetType": {
+                      "type": "string",
+                      "maxLength": 100
+                    }
+                  }
+                }
+              },
+              "resultDescription": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "resultType"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "resultType": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "valueMin": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "valueMax": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "requiredValue": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "requiredLevel": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "allowedValue": {
+                      "type": "array",
+                      "maxItems": 50,
+                      "items": {
+                        "type": "string",
+                        "maxLength": 100
+                      }
+                    },
+                    "alignment": {
+                      "type": "array",
+                      "maxItems": 10,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "targetName",
+                          "targetUrl"
+                        ],
+                        "properties": {
+                          "targetName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "targetUrl": {
+                            "type": "string",
+                            "format": "uri",
+                            "maxLength": 2048
+                          },
+                          "targetCode": {
+                            "type": "string",
+                            "maxLength": 100
+                          },
+                          "targetDescription": {
+                            "type": "string",
+                            "maxLength": 1000
+                          },
+                          "targetFramework": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "targetType": {
+                            "type": "string",
+                            "maxLength": 100
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "nullable": true
+          },
+          "subjectMetadata": {
+            "type": "object",
+            "properties": {
+              "recipientDid": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "creditsEarned": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "activityStartDate": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "activityEndDate": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "licenseNumber": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "role": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "term": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "narrative": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "result": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "achievedLevel": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "Completed",
+                        "Enrolled",
+                        "Failed",
+                        "InProgress",
+                        "OnHold",
+                        "Provisional",
+                        "Withdrew"
+                      ]
+                    },
+                    "resultDescription": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "alignment": {
+                      "type": "array",
+                      "maxItems": 10,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "targetName",
+                          "targetUrl"
+                        ],
+                        "properties": {
+                          "targetName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "targetUrl": {
+                            "type": "string",
+                            "format": "uri",
+                            "maxLength": 2048
+                          },
+                          "targetCode": {
+                            "type": "string",
+                            "maxLength": 100
+                          },
+                          "targetDescription": {
+                            "type": "string",
+                            "maxLength": 1000
+                          },
+                          "targetFramework": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "targetType": {
+                            "type": "string",
+                            "maxLength": 100
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
             "nullable": true
           },
           "expiresAt": {
@@ -4337,6 +6545,188 @@
           "defaultCriteriaNarrative": {
             "type": "string",
             "maxLength": 4000,
+            "nullable": true
+          },
+          "achievementType": {
+            "type": "string",
+            "maxLength": 100,
+            "nullable": true
+          },
+          "achievementMetadata": {
+            "type": "object",
+            "properties": {
+              "criteriaUrl": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048
+              },
+              "externalAchievementId": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048
+              },
+              "creditsAvailable": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "humanCode": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "fieldOfStudy": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "specialization": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "tag": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "inLanguage": {
+                "type": "string",
+                "maxLength": 32
+              },
+              "alignment": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "targetName",
+                    "targetUrl"
+                  ],
+                  "properties": {
+                    "targetName": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "targetUrl": {
+                      "type": "string",
+                      "format": "uri",
+                      "maxLength": 2048
+                    },
+                    "targetCode": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "targetDescription": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "targetFramework": {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "targetType": {
+                      "type": "string",
+                      "maxLength": 100
+                    }
+                  }
+                }
+              },
+              "resultDescription": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "resultType"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "resultType": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "valueMin": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "valueMax": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "requiredValue": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "requiredLevel": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "allowedValue": {
+                      "type": "array",
+                      "maxItems": 50,
+                      "items": {
+                        "type": "string",
+                        "maxLength": 100
+                      }
+                    },
+                    "alignment": {
+                      "type": "array",
+                      "maxItems": 10,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "targetName",
+                          "targetUrl"
+                        ],
+                        "properties": {
+                          "targetName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "targetUrl": {
+                            "type": "string",
+                            "format": "uri",
+                            "maxLength": 2048
+                          },
+                          "targetCode": {
+                            "type": "string",
+                            "maxLength": 100
+                          },
+                          "targetDescription": {
+                            "type": "string",
+                            "maxLength": 1000
+                          },
+                          "targetFramework": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "targetType": {
+                            "type": "string",
+                            "maxLength": 100
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
             "nullable": true
           }
         }

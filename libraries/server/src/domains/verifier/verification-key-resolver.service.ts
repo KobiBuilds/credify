@@ -477,6 +477,7 @@ export class VerificationKeyResolverService {
   ): Promise<ResolvedVerificationMethod | null> {
     const issuerId = ref.issuerId?.trim() || null;
     const vmId = ref.verificationMethodId?.trim() || undefined;
+    const timeoutMs = ref.timeoutMs ?? 5_000;
 
     // Inline JWK without kid (OB-30 §8.2.3): strictly fail-closed via RFC 7638 thumbprint equality
     if (!vmId && ref.inlineJwk) {
@@ -486,7 +487,7 @@ export class VerificationKeyResolverService {
       if (!isSafePublicVerificationJwk(ref.inlineJwk, ref.expectedAlg)) {
         return null;
       }
-      return this.resolveBoundInlineJwk(issuerId, ref.inlineJwk, ref.expectedAlg);
+      return this.resolveBoundInlineJwk(issuerId, ref.inlineJwk, ref.expectedAlg, timeoutMs);
     }
 
     const effectiveIssuer =
@@ -507,11 +508,11 @@ export class VerificationKeyResolverService {
       if (!vmId) {
         return null;
       }
-      return this.resolveDidWebMethod(effectiveIssuer, vmId, ref.expectedAlg);
+      return this.resolveDidWebMethod(effectiveIssuer, vmId, ref.expectedAlg, timeoutMs);
     }
 
     if (effectiveIssuer.startsWith("https://")) {
-      return this.resolveHttpsIssuerMethod(effectiveIssuer, vmId, ref.expectedAlg);
+      return this.resolveHttpsIssuerMethod(effectiveIssuer, vmId, ref.expectedAlg, timeoutMs);
     }
 
     return null;
@@ -521,6 +522,7 @@ export class VerificationKeyResolverService {
     issuerId: string,
     inlineJwk: Record<string, unknown>,
     expectedAlg?: "RS256" | "ES256" | "EdDSA",
+    timeoutMs = 5_000,
   ): Promise<ResolvedVerificationMethod | null> {
     let inlineThumbprint: string;
     try {
@@ -530,7 +532,11 @@ export class VerificationKeyResolverService {
     }
     const inlineDigest = Buffer.from(inlineThumbprint, "utf8");
 
-    const authorizedMethods = await this.listAuthorizedMethodsForIssuer(issuerId, expectedAlg);
+    const authorizedMethods = await this.listAuthorizedMethodsForIssuer(
+      issuerId,
+      expectedAlg,
+      timeoutMs,
+    );
     for (const method of authorizedMethods) {
       if (method.revoked) {
         continue;
@@ -564,6 +570,7 @@ export class VerificationKeyResolverService {
   private async listAuthorizedMethodsForIssuer(
     issuerId: string,
     expectedAlg?: "RS256" | "ES256" | "EdDSA",
+    timeoutMs = 5_000,
   ): Promise<ResolvedVerificationMethod[]> {
     if (issuerId.startsWith("did:key:")) {
       const m = resolveOfflineDidKey(issuerId, undefined, expectedAlg);
@@ -574,7 +581,7 @@ export class VerificationKeyResolverService {
       return m ? [m] : [];
     }
     if (issuerId.startsWith("did:web:")) {
-      const doc = await this.fetchDidWebDocument(issuerId);
+      const doc = await this.fetchDidWebDocument(issuerId, timeoutMs);
       if (!doc) return [];
       const docId = asTrimmedString(doc.id) ?? issuerId;
       const vmList = Array.isArray(doc.verificationMethod) ? doc.verificationMethod : [];
@@ -624,7 +631,7 @@ export class VerificationKeyResolverService {
     }
 
     if (issuerId.startsWith("https://")) {
-      const doc = await this.fetchStrictHttpsJson(issuerId);
+      const doc = await this.fetchStrictHttpsJson(issuerId, timeoutMs);
       if (!doc) return [];
       const { methods, externalUrls } = collectKeysFromHttpsDocument(
         doc,
@@ -641,7 +648,7 @@ export class VerificationKeyResolverService {
       );
       for (const url of uniqueBaseUrls) {
         if (url === stripFragment(issuerId)) continue;
-        const extDoc = await this.fetchStrictHttpsJson(url);
+        const extDoc = await this.fetchStrictHttpsJson(url, timeoutMs);
         if (!extDoc) continue;
         const ext = collectKeysFromHttpsDocument(extDoc, url, issuerId, undefined, expectedAlg);
         out.push(...ext.methods.filter((m) => !m.revoked));
@@ -656,8 +663,9 @@ export class VerificationKeyResolverService {
     issuerDid: string,
     verificationMethodId: string,
     expectedAlg?: "RS256" | "ES256" | "EdDSA",
+    timeoutMs = 5_000,
   ): Promise<ResolvedVerificationMethod | null> {
-    const doc = await this.fetchDidWebDocument(issuerDid);
+    const doc = await this.fetchDidWebDocument(issuerDid, timeoutMs);
     if (!doc) {
       return null;
     }
@@ -709,7 +717,10 @@ export class VerificationKeyResolverService {
     // External HTTPS key URI explicitly listed in issuer's DID Document assertionMethod / verificationMethod
     if (!matchedVm) {
       if (listedInAssertion && verificationMethodId.startsWith("https://")) {
-        const keyDoc = await this.fetchStrictHttpsJson(stripFragment(verificationMethodId));
+        const keyDoc = await this.fetchStrictHttpsJson(
+          stripFragment(verificationMethodId),
+          timeoutMs,
+        );
         if (!keyDoc) {
           return null;
         }
@@ -747,8 +758,9 @@ export class VerificationKeyResolverService {
     issuerUrl: string,
     verificationMethodId?: string,
     expectedAlg?: "RS256" | "ES256" | "EdDSA",
+    timeoutMs = 5_000,
   ): Promise<ResolvedVerificationMethod | null> {
-    const issuerDoc = await this.fetchStrictHttpsJson(issuerUrl);
+    const issuerDoc = await this.fetchStrictHttpsJson(issuerUrl, timeoutMs);
     if (!issuerDoc) {
       return null;
     }
@@ -783,7 +795,7 @@ export class VerificationKeyResolverService {
       return null;
     }
 
-    const keyDoc = await this.fetchStrictHttpsJson(targetBase);
+    const keyDoc = await this.fetchStrictHttpsJson(targetBase, timeoutMs);
     if (!keyDoc) {
       return null;
     }
@@ -800,6 +812,7 @@ export class VerificationKeyResolverService {
 
   private async fetchDidWebDocument(
     didUri: string,
+    timeoutMs = 5_000,
   ): Promise<DidDocument | Record<string, unknown> | null> {
     const localDoc = await this.didService.resolveLocalDidDocumentByDidUri(didUri);
     if (localDoc) {
@@ -818,19 +831,22 @@ export class VerificationKeyResolverService {
       return await this.ssrfSafeHttpClient.fetchJson(docUrl, {
         allowHttp,
         allowPrivateIp: false,
-        timeoutMs: 5_000,
+        timeoutMs,
       });
     } catch {
       return null;
     }
   }
 
-  private async fetchStrictHttpsJson(url: string): Promise<Record<string, unknown> | null> {
+  private async fetchStrictHttpsJson(
+    url: string,
+    timeoutMs = 5_000,
+  ): Promise<Record<string, unknown> | null> {
     try {
       return await this.ssrfSafeHttpClient.fetchJson(url, {
         allowHttp: false,
         allowPrivateIp: false,
-        timeoutMs: 5_000,
+        timeoutMs,
       });
     } catch {
       return null;

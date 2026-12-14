@@ -337,6 +337,9 @@ export function createCredential(
     achievementDescription: string;
     achievementCriteriaNarrative?: string;
     achievementImageUrl?: string;
+    achievementType?: string;
+    achievementMetadata?: import("./types.js").AchievementMetadataDto;
+    subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
     expiresAt?: string;
     customFields?: Record<string, string | number | boolean>;
   },
@@ -362,6 +365,9 @@ export function patchCredential(
     achievementDescription?: string;
     achievementCriteriaNarrative?: string | null;
     achievementImageUrl?: string | null;
+    achievementType?: string | null;
+    achievementMetadata?: import("./types.js").AchievementMetadataDto | null;
+    subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto | null;
     expiresAt?: string | null;
     customFields?: Record<string, string | number | boolean> | null;
   },
@@ -482,6 +488,8 @@ export function createTemplate(
     defaultAchievementName: string;
     defaultAchievementDescription: string;
     defaultCriteriaNarrative?: string;
+    achievementType?: string;
+    achievementMetadata?: import("./types.js").AchievementMetadataDto;
   },
   baseUrl?: string,
 ): Promise<import("./types.js").CredentialTemplateDto> {
@@ -510,6 +518,8 @@ export function updateTemplate(
     defaultAchievementName?: string;
     defaultAchievementDescription?: string;
     defaultCriteriaNarrative?: string | null;
+    achievementType?: string | null;
+    achievementMetadata?: import("./types.js").AchievementMetadataDto | null;
   },
   baseUrl?: string,
 ): Promise<import("./types.js").CredentialTemplateDto> {
@@ -701,6 +711,9 @@ export function issueV1Credential(
     achievementName?: string;
     achievementDescription?: string;
     achievementCriteriaNarrative?: string;
+    achievementType?: string;
+    achievementMetadata?: import("./types.js").AchievementMetadataDto;
+    subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
     expiresAt?: string;
     isTest?: boolean;
     sendRecipientEmail?: boolean;
@@ -727,6 +740,9 @@ export function dryRunV1Credential(
     achievementName?: string;
     achievementDescription?: string;
     achievementCriteriaNarrative?: string;
+    achievementType?: string;
+    achievementMetadata?: import("./types.js").AchievementMetadataDto;
+    subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
     expiresAt?: string;
     isTest?: boolean;
   },
@@ -1200,4 +1216,114 @@ export function deleteLearnerProfile(baseUrl?: string): Promise<{ deleted: true 
     skipAuthRefresh: true,
     baseUrl,
   });
+}
+
+// --- F027: OB 3.0 Endorsements ---
+
+export function issueEndorsement(
+  orgId: string,
+  workspaceId: string,
+  input: {
+    name: string;
+    description?: string;
+    endorsedTargetId: string;
+    endorsedTargetType: import("./types.js").EndorsedTargetTypeValue;
+    endorsementComment?: string;
+    expiresAt?: string;
+    isTest?: boolean;
+    externalId?: string;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").IssuedEndorsementDto> {
+  return apiFetch<import("./types.js").IssuedEndorsementDto>("/endorsements", {
+    method: "POST",
+    orgId,
+    workspaceId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function revokeEndorsement(
+  orgId: string,
+  workspaceId: string,
+  endorsementId: string,
+  input: { reason: string },
+  baseUrl?: string,
+): Promise<import("./types.js").IssuedEndorsementDto> {
+  return apiFetch<import("./types.js").IssuedEndorsementDto>(
+    `/endorsements/${encodeURIComponent(endorsementId)}/revoke`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function attachTemplateEndorsement(
+  orgId: string,
+  workspaceId: string,
+  templateId: string,
+  input: { endorsement: Record<string, unknown> | string },
+  baseUrl?: string,
+): Promise<import("./types.js").AttachEndorsementResponseDto> {
+  return apiFetch<import("./types.js").AttachEndorsementResponseDto>(
+    `/templates/${encodeURIComponent(templateId)}/endorsements`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function detachTemplateEndorsement(
+  orgId: string,
+  workspaceId: string,
+  templateId: string,
+  attachmentId: string,
+  baseUrl?: string,
+): Promise<import("./types.js").DetachEndorsementResponseDto> {
+  return apiFetch<import("./types.js").DetachEndorsementResponseDto>(
+    `/templates/${encodeURIComponent(templateId)}/endorsements/${encodeURIComponent(attachmentId)}`,
+    {
+      method: "DELETE",
+      orgId,
+      workspaceId,
+      baseUrl,
+    },
+  );
+}
+
+export function attachOrgEndorsement(
+  orgId: string,
+  input: { endorsement: Record<string, unknown> | string },
+  baseUrl?: string,
+): Promise<import("./types.js").AttachEndorsementResponseDto> {
+  return apiFetch<import("./types.js").AttachEndorsementResponseDto>("/orgs/current/endorsements", {
+    method: "POST",
+    orgId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function detachOrgEndorsement(
+  orgId: string,
+  attachmentId: string,
+  baseUrl?: string,
+): Promise<import("./types.js").DetachEndorsementResponseDto> {
+  return apiFetch<import("./types.js").DetachEndorsementResponseDto>(
+    `/orgs/current/endorsements/${encodeURIComponent(attachmentId)}`,
+    {
+      method: "DELETE",
+      orgId,
+      baseUrl,
+    },
+  );
 }

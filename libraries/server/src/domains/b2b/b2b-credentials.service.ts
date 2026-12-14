@@ -10,6 +10,8 @@ import {
 import {
   AUDIT_ACTIONS,
   BRAND_HEX_COLOR_REGEX,
+  type AchievementMetadataDto,
+  type AchievementSubjectMetadataDto,
   type ApiKeyModeValue,
   type BatchStatusValue,
   type DryRunCredentialResponseDto,
@@ -33,6 +35,7 @@ import type {
 } from "../../dtos/b2b/batch-issue-credentials.dto.js";
 import type { IssueV1CredentialDto } from "../../dtos/b2b/issue-v1-credential.dto.js";
 import type { ListCredentialsQueryDto } from "../../dtos/credentials/list-credentials-query.dto.js";
+import { validateObv3RichInputs } from "../../dtos/credentials/obv3-rich.dto.js";
 import type { PatchCredentialDto } from "../../dtos/credentials/patch-credential.dto.js";
 import { OBV3_ACHIEVEMENT_SCHEMA_URL } from "../../providers/credentials/obv3-schema-validator.util.js";
 import {
@@ -62,6 +65,17 @@ import { generateCredentialClaimToken } from "../analytics/claim-token.util.js";
 import { AsyncJobsService } from "../jobs/async-jobs.service.js";
 import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 
+function mergeTemplateAndOverrideMeta(
+  base: AchievementMetadataDto | null | undefined,
+  override: AchievementMetadataDto | null | undefined,
+): AchievementMetadataDto | undefined {
+  const merged: Record<string, unknown> = {
+    ...(base ? (base as Record<string, unknown>) : {}),
+    ...(override ? (override as Record<string, unknown>) : {}),
+  };
+  return Object.keys(merged).length > 0 ? (merged as AchievementMetadataDto) : undefined;
+}
+
 export interface StoredBatchItem {
   index: number;
   recipientName: string;
@@ -70,6 +84,9 @@ export interface StoredBatchItem {
   achievementDescription: string;
   achievementCriteriaNarrative?: string;
   achievementImageUrl?: string;
+  achievementType?: string;
+  achievementMetadata?: AchievementMetadataDto;
+  subjectMetadata?: AchievementSubjectMetadataDto;
   expiresAt?: string;
   customFields?: Record<string, string | number | boolean>;
   evidence?: Array<{ id?: string; name?: string; narrative?: string }>;
@@ -180,6 +197,8 @@ export class B2bCredentialsService {
       achievementName?: string;
       achievementDescription?: string;
       achievementCriteriaNarrative?: string;
+      achievementType?: string;
+      achievementMetadata?: AchievementMetadataDto;
     },
   ): Promise<{
     templateConfig: RenderTemplateConfig;
@@ -187,6 +206,8 @@ export class B2bCredentialsService {
     achievementName: string;
     achievementDescription: string;
     achievementCriteriaNarrative?: string;
+    achievementType?: string;
+    achievementMetadata?: AchievementMetadataDto;
   }> {
     if (input.templateId) {
       const tpl = await this.templateRepository.findActiveByIdInWorkspace(
@@ -203,6 +224,11 @@ export class B2bCredentialsService {
         input.achievementDescription?.trim() || tpl.defaultAchievementDescription;
       const achievementCriteriaNarrative =
         input.achievementCriteriaNarrative?.trim() || tpl.defaultCriteriaNarrative || undefined;
+      const achievementType = input.achievementType?.trim() || tpl.achievementType || undefined;
+      const achievementMetadata = mergeTemplateAndOverrideMeta(
+        (tpl.achievementMetadataJson as AchievementMetadataDto | null) ?? null,
+        input.achievementMetadata,
+      );
 
       return {
         templateId: tpl.id,
@@ -217,6 +243,8 @@ export class B2bCredentialsService {
         achievementName,
         achievementDescription,
         achievementCriteriaNarrative,
+        achievementType,
+        achievementMetadata,
       };
     }
 
@@ -234,6 +262,8 @@ export class B2bCredentialsService {
       achievementName,
       achievementDescription,
       achievementCriteriaNarrative: input.achievementCriteriaNarrative?.trim() || undefined,
+      achievementType: input.achievementType?.trim() || undefined,
+      achievementMetadata: input.achievementMetadata,
     };
   }
 
@@ -247,6 +277,12 @@ export class B2bCredentialsService {
     dto: IssueV1CredentialDto,
     apiKeyMode?: ApiKeyModeValue,
   ): Promise<DryRunCredentialResponseDto> {
+    validateObv3RichInputs({
+      achievementType: dto.achievementType,
+      achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | undefined,
+      subjectMetadata: dto.subjectMetadata as AchievementSubjectMetadataDto | undefined,
+    });
+
     const isTest = this.resolveIsTestFlag(dto.isTest, apiKeyMode);
     const org = await this.organizationRepository.findActiveById(organizationId);
     if (!org) {
@@ -261,7 +297,10 @@ export class B2bCredentialsService {
       revocationReason: dto.revocationReason,
     });
 
-    const resolved = await this.resolveTemplateAndAchievement(organizationId, workspaceId, dto);
+    const resolved = await this.resolveTemplateAndAchievement(organizationId, workspaceId, {
+      ...dto,
+      achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | undefined,
+    });
     const previewId = `dry-run-${randomUUID()}`;
     const issuedAt = historical.issuedAt;
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
@@ -291,10 +330,87 @@ export class B2bCredentialsService {
     });
 
     const previewCredentialUri = `${baseOrigin}/api/public/credentials/${previewId}`;
+    const previewAchievementId =
+      resolved.achievementMetadata?.externalAchievementId?.trim() ||
+      (resolved.templateId
+        ? `${baseOrigin}/api/public/achievements/${encodeURIComponent(resolved.templateId)}`
+        : `${baseOrigin}/api/public/credentials/${encodeURIComponent(previewId)}/achievement`);
     const previewSalt = "dry-run-preview";
     const previewIdentityHash = `sha256$${createHash("sha256")
       .update(`${normalizeEmail(dto.recipientEmail)}${previewSalt}`)
       .digest("hex")}`;
+
+    const achMeta = resolved.achievementMetadata;
+    const previewAchievement: Record<string, unknown> = {
+      id: previewAchievementId,
+      type: ["Achievement"],
+      name: resolved.achievementName,
+      description: resolved.achievementDescription,
+      ...(achievementImageUrl ? { image: { id: achievementImageUrl, type: "Image" } } : {}),
+      ...(resolved.achievementType ? { achievementType: resolved.achievementType } : {}),
+      criteria: {
+        ...(achMeta?.criteriaUrl ? { id: achMeta.criteriaUrl } : {}),
+        narrative: resolved.achievementCriteriaNarrative?.trim() || resolved.achievementDescription,
+      },
+      ...(achMeta?.creditsAvailable !== undefined
+        ? { creditsAvailable: achMeta.creditsAvailable }
+        : {}),
+      ...(achMeta?.humanCode ? { humanCode: achMeta.humanCode } : {}),
+      ...(achMeta?.fieldOfStudy ? { fieldOfStudy: achMeta.fieldOfStudy } : {}),
+      ...(achMeta?.specialization ? { specialization: achMeta.specialization } : {}),
+      ...(achMeta?.tag && achMeta.tag.length > 0 ? { tag: achMeta.tag } : {}),
+      ...(achMeta?.version ? { version: achMeta.version } : {}),
+      ...(achMeta?.inLanguage ? { inLanguage: achMeta.inLanguage } : {}),
+      ...(achMeta?.alignment && achMeta.alignment.length > 0
+        ? {
+            alignment: achMeta.alignment.map((a) => ({
+              type: ["Alignment"],
+              ...a,
+            })),
+          }
+        : {}),
+      ...(achMeta?.resultDescription && achMeta.resultDescription.length > 0
+        ? {
+            resultDescription: achMeta.resultDescription.map((r) => ({
+              id: r.id?.trim() || `urn:uuid:${randomUUID()}`,
+              type: ["ResultDescription"],
+              ...r,
+            })),
+          }
+        : {}),
+    };
+
+    const subMeta = dto.subjectMetadata as AchievementSubjectMetadataDto | undefined;
+    const previewSubject: Record<string, unknown> = {
+      ...(subMeta?.recipientDid ? { id: subMeta.recipientDid } : {}),
+      type: ["AchievementSubject"],
+      name: dto.recipientName.trim(),
+      identifier: [
+        {
+          type: "IdentityObject",
+          identityHash: previewIdentityHash,
+          identityType: "emailAddress",
+          hashed: true,
+          salt: previewSalt,
+        },
+      ],
+      ...(subMeta?.creditsEarned !== undefined ? { creditsEarned: subMeta.creditsEarned } : {}),
+      ...(subMeta?.activityStartDate ? { activityStartDate: subMeta.activityStartDate } : {}),
+      ...(subMeta?.activityEndDate ? { activityEndDate: subMeta.activityEndDate } : {}),
+      ...(subMeta?.licenseNumber ? { licenseNumber: subMeta.licenseNumber } : {}),
+      ...(subMeta?.role ? { role: subMeta.role } : {}),
+      ...(subMeta?.term ? { term: subMeta.term } : {}),
+      ...(subMeta?.narrative ? { narrative: subMeta.narrative } : {}),
+      ...(subMeta?.result && subMeta.result.length > 0
+        ? {
+            result: subMeta.result.map((r) => ({
+              type: ["Result"],
+              ...r,
+            })),
+          }
+        : {}),
+      achievement: previewAchievement,
+    };
 
     const previewPayloadJson: Record<string, unknown> = {
       "@context": [W3C_VC_V2_CONTEXT_URL, OBV3_CONTEXT_3_0_3_URL, OBV3_EXTENSIONS_CONTEXT_URL],
@@ -321,30 +437,7 @@ export class B2bCredentialsService {
         id: previewCredentialUri,
         type: "1EdTechCredentialRefresh",
       },
-      credentialSubject: {
-        type: ["AchievementSubject"],
-        name: dto.recipientName.trim(),
-        identifier: [
-          {
-            type: "IdentityObject",
-            identityHash: previewIdentityHash,
-            identityType: "emailAddress",
-            hashed: true,
-            salt: previewSalt,
-          },
-        ],
-        achievement: {
-          id: `${baseOrigin}/api/public/credentials/${previewId}#achievement`,
-          type: ["Achievement"],
-          name: resolved.achievementName,
-          description: resolved.achievementDescription,
-          ...(achievementImageUrl ? { image: { id: achievementImageUrl, type: "Image" } } : {}),
-          criteria: {
-            narrative:
-              resolved.achievementCriteriaNarrative?.trim() || resolved.achievementDescription,
-          },
-        },
-      },
+      credentialSubject: previewSubject,
     };
 
     return {
@@ -383,8 +476,17 @@ export class B2bCredentialsService {
     dto: IssueV1CredentialDto,
     apiKeyMode?: ApiKeyModeValue,
   ): Promise<{ credential: IssuedCredentialDto; deduplicated: boolean }> {
+    validateObv3RichInputs({
+      achievementType: dto.achievementType,
+      achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | undefined,
+      subjectMetadata: dto.subjectMetadata as AchievementSubjectMetadataDto | undefined,
+    });
+
     const isTest = this.resolveIsTestFlag(dto.isTest, apiKeyMode);
-    const resolved = await this.resolveTemplateAndAchievement(organizationId, workspaceId, dto);
+    const resolved = await this.resolveTemplateAndAchievement(organizationId, workspaceId, {
+      ...dto,
+      achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | undefined,
+    });
     const isPreRevoked = dto.revokedAt !== undefined || dto.revocationReason !== undefined;
     const sendRecipientEmail = isTest || isPreRevoked ? false : (dto.sendRecipientEmail ?? true);
 
@@ -400,6 +502,10 @@ export class B2bCredentialsService {
           achievementDescription: resolved.achievementDescription,
           achievementCriteriaNarrative: resolved.achievementCriteriaNarrative,
           achievementImageUrl: dto.achievementImageUrl,
+          achievementType: resolved.achievementType,
+          achievementMetadata:
+            resolved.achievementMetadata as IssueV1CredentialDto["achievementMetadata"],
+          subjectMetadata: dto.subjectMetadata,
           expiresAt: dto.expiresAt,
           customFields: dto.customFields,
           evidence: dto.evidence,
@@ -504,6 +610,12 @@ export class B2bCredentialsService {
     const seenExternalIds = new Set<string>();
     const normalizedItems: StoredBatchItemV2[] = dto.items.map(
       (item: BatchCredentialItemDto, index: number) => {
+        validateObv3RichInputs({
+          achievementType: item.achievementType,
+          achievementMetadata: item.achievementMetadata as AchievementMetadataDto | undefined,
+          subjectMetadata: item.subjectMetadata as AchievementSubjectMetadataDto | undefined,
+        });
+
         const achievementName = item.achievementName?.trim() || tpl?.defaultAchievementName;
         const achievementDescription =
           item.achievementDescription?.trim() || tpl?.defaultAchievementDescription;
@@ -531,6 +643,10 @@ export class B2bCredentialsService {
         }
 
         const isPreRevoked = historical.revokedAt !== null;
+        const mergedAchievementMeta = mergeTemplateAndOverrideMeta(
+          (tpl?.achievementMetadataJson as AchievementMetadataDto | null) ?? null,
+          item.achievementMetadata as AchievementMetadataDto | undefined,
+        );
         return {
           index,
           recipientName: item.recipientName.trim(),
@@ -540,6 +656,9 @@ export class B2bCredentialsService {
           achievementCriteriaNarrative:
             item.achievementCriteriaNarrative?.trim() || tpl?.defaultCriteriaNarrative || undefined,
           achievementImageUrl: item.achievementImageUrl,
+          achievementType: item.achievementType?.trim() || tpl?.achievementType || undefined,
+          achievementMetadata: mergedAchievementMeta,
+          subjectMetadata: item.subjectMetadata as AchievementSubjectMetadataDto | undefined,
           issuedAt: item.issuedAt ? historical.issuedAt.toISOString() : undefined,
           expiresAt: historical.expiresAt ? historical.expiresAt.toISOString() : undefined,
           externalId: historical.externalId ?? undefined,
@@ -1086,6 +1205,10 @@ export class B2bCredentialsService {
           achievementDescription: input.item.achievementDescription,
           achievementCriteriaNarrative: input.item.achievementCriteriaNarrative,
           achievementImageUrl: input.item.achievementImageUrl,
+          achievementType: input.item.achievementType,
+          achievementMetadata: input.item
+            .achievementMetadata as IssueV1CredentialDto["achievementMetadata"],
+          subjectMetadata: input.item.subjectMetadata as IssueV1CredentialDto["subjectMetadata"],
           expiresAt: input.item.expiresAt,
           customFields: input.item.customFields,
           evidence: input.item.evidence,

@@ -14,7 +14,10 @@ import { StripeWebhookController } from "./api/webhooks/stripe-webhook.controlle
 import { DidController } from "./api/did/did.controller.js";
 import { OrgKeysController } from "./api/keys/org-keys.controller.js";
 import { StatusListsController } from "./api/status-lists/status-lists.controller.js";
+import { PublicAchievementsController } from "./api/achievements/public-achievements.controller.js";
 import { PublicCredentialsController } from "./api/credentials/public-credentials.controller.js";
+import { EndorsementsController } from "./api/endorsements/endorsements.controller.js";
+import { PublicEndorsementsController } from "./api/endorsements/public-endorsements.controller.js";
 import { VerifyController } from "./api/verify/verify.controller.js";
 import { CredentialsController } from "./api/credentials/credentials.controller.js";
 import { TemplatesController } from "./api/templates/templates.controller.js";
@@ -25,6 +28,7 @@ import { AuditLogsController } from "./api/governance/audit-logs.controller.js";
 import { PrivacyDsarController } from "./api/governance/privacy-dsar.controller.js";
 import { V1AuditLogsController } from "./api/v1/v1-audit-logs.controller.js";
 import { V1CredentialsController } from "./api/v1/v1-credentials.controller.js";
+import { V1EndorsementsController } from "./api/v1/v1-endorsements.controller.js";
 import { V1BatchesController } from "./api/v1/v1-batches.controller.js";
 import { V1JobsController } from "./api/v1/v1-jobs.controller.js";
 import { V1TemplatesController } from "./api/v1/v1-templates.controller.js";
@@ -82,7 +86,9 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
     DidController,
     OrgKeysController,
     StatusListsController,
+    PublicAchievementsController,
     PublicCredentialsController,
+    PublicEndorsementsController,
     PublicPortalController,
     PublicWalletController,
     ApplePassWebServiceController,
@@ -100,6 +106,7 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
     LmsIntegrationsController,
     VerifyController,
     CredentialsController,
+    EndorsementsController,
     TemplatesController,
     ApiKeysController,
     WebhooksController,
@@ -108,6 +115,7 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
     PrivacyDsarController,
     V1AuditLogsController,
     V1CredentialsController,
+    V1EndorsementsController,
     V1BatchesController,
     V1JobsController,
     V1TemplatesController,

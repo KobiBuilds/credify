@@ -1,3 +1,4 @@
+import { Type } from "class-transformer";
 import {
   IsArray,
   IsIn,
@@ -8,8 +9,14 @@ import {
   MaxLength,
   Min,
   MinLength,
+  Validate,
+  ValidateNested,
 } from "class-validator";
 import type { TemplateFormatValue, TemplateOverlayElement } from "@credify/helpers";
+import {
+  AchievementMetadataInputDto,
+  IsObv3AchievementTypeConstraint,
+} from "../credentials/obv3-rich.dto.js";
 
 export const ALLOWED_TEMPLATE_FORMATS: readonly TemplateFormatValue[] = [
   "CERTIFICATE_A4_LANDSCAPE",
@@ -77,4 +84,14 @@ export class CreateTemplateDto {
   @IsString()
   @MaxLength(4000)
   defaultCriteriaNarrative?: string;
+
+  @IsOptional()
+  @IsString()
+  @Validate(IsObv3AchievementTypeConstraint)
+  achievementType?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AchievementMetadataInputDto)
+  achievementMetadata?: AchievementMetadataInputDto;
 }

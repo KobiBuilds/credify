@@ -10,10 +10,15 @@ import type { BatchCredentialItemDto } from "../../dtos/b2b/batch-issue-credenti
 import type { IssueV1CredentialDto } from "../../dtos/b2b/issue-v1-credential.dto.js";
 import type { ListCredentialsQueryDto } from "../../dtos/credentials/list-credentials-query.dto.js";
 import type { PatchCredentialDto } from "../../dtos/credentials/patch-credential.dto.js";
+import type {
+  CreateEndorsementDto,
+  ListEndorsementsQueryDto,
+} from "../../dtos/endorsements/endorsement.dto.js";
 import { AnalyticsService } from "../analytics/analytics.service.js";
 import { B2bCredentialsService } from "../b2b/b2b-credentials.service.js";
 import { IdempotencyService, hashCanonicalRequestBody } from "../b2b/idempotency.service.js";
 import { WebhooksService } from "../b2b/webhooks.service.js";
+import { EndorsementsService } from "../endorsements/endorsements.service.js";
 import { AsyncJobsService } from "../jobs/async-jobs.service.js";
 import { DidService } from "../keys/did.service.js";
 import { RosterPreflightService } from "../rosters/roster-preflight.service.js";
@@ -130,7 +135,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "issue_credential",
     description:
-      "Issue a cryptographically signed OBv3 credential (or run a zero-write preview when dryRun=true). Supports idempotencyKey.",
+      "Issue a cryptographically signed OBv3 credential (or run a zero-write preview when dryRun=true). Supports rich OB 3.0 achievementMetadata, subjectMetadata, and idempotencyKey.",
     requiredAnyScopes: ["credentials:write"],
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     inputSchema: {
@@ -146,6 +151,9 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
         achievementDescription: { type: "string" },
         achievementCriteriaNarrative: { type: "string" },
         achievementImageUrl: { type: "string" },
+        achievementType: { type: "string" },
+        achievementMetadata: { type: "object" },
+        subjectMetadata: { type: "object" },
         expiresAt: { type: "string", format: "date-time" },
         customFields: { type: "object" },
         sendRecipientEmail: { type: "boolean" },
@@ -168,6 +176,9 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
         achievementDescription: { type: "string" },
         achievementCriteriaNarrative: { type: ["string", "null"] },
         achievementImageUrl: { type: ["string", "null"] },
+        achievementType: { type: ["string", "null"] },
+        achievementMetadata: { type: ["object", "null"] },
+        subjectMetadata: { type: ["object", "null"] },
         expiresAt: { type: ["string", "null"] },
         customFields: { type: ["object", "null"] },
       },
@@ -184,6 +195,59 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       required: ["credentialId", "reason"],
       properties: {
         credentialId: { type: "string", format: "uuid" },
+        reason: { type: "string", minLength: 1, maxLength: 500 },
+        idempotencyKey: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "list_endorsements",
+    description:
+      "Search and paginate OB 3.0 EndorsementCredentials issued by this workspace, strictly scoped to the token's mode (TEST or LIVE).",
+    requiredAnyScopes: ["credentials:read"],
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      properties: {
+        page: { type: "integer", minimum: 1 },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+        status: { type: "string", enum: ["ACTIVE", "REVOKED", "EXPIRED"] },
+        search: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "issue_endorsement",
+    description:
+      "Issue a cryptographically signed OB 3.0 EndorsementCredential endorsing an external Profile (did:web), Achievement HTTPS URL, or Credential URI. Supports idempotencyKey.",
+    requiredAnyScopes: ["credentials:write"],
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      required: ["name", "endorsedTargetId", "endorsedTargetType"],
+      properties: {
+        idempotencyKey: { type: "string" },
+        name: { type: "string", minLength: 1, maxLength: 200 },
+        description: { type: "string", maxLength: 2000 },
+        endorsedTargetId: { type: "string", maxLength: 2048 },
+        endorsedTargetType: { type: "string", enum: ["PROFILE", "ACHIEVEMENT", "CREDENTIAL"] },
+        endorsementComment: { type: "string", maxLength: 2000 },
+        expiresAt: { type: "string", format: "date-time" },
+        externalId: { type: "string", minLength: 1, maxLength: 255 },
+      },
+    },
+  },
+  {
+    name: "revoke_endorsement",
+    description:
+      "Revoke an issued OB 3.0 EndorsementCredential via the W3C Bitstring Status List with a mandatory reason (leaves deletedAt untouched).",
+    requiredAnyScopes: ["credentials:revoke"],
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      required: ["endorsementId", "reason"],
+      properties: {
+        endorsementId: { type: "string", format: "uuid" },
         reason: { type: "string", minLength: 1, maxLength: 500 },
         idempotencyKey: { type: "string" },
       },
@@ -498,6 +562,7 @@ export class McpServerService {
     private readonly webhooksService: WebhooksService,
     private readonly idempotencyService: IdempotencyService,
     @Optional() private readonly asyncJobsService?: AsyncJobsService,
+    @Optional() private readonly endorsementsService?: EndorsementsService,
   ) {}
 
   async handleJsonRpcPayload(
@@ -948,6 +1013,15 @@ export class McpServerService {
             achievementDescription: asString(args.achievementDescription),
             achievementCriteriaNarrative: asString(args.achievementCriteriaNarrative),
             achievementImageUrl: asString(args.achievementImageUrl),
+            achievementType: asString(args.achievementType),
+            achievementMetadata:
+              args.achievementMetadata !== undefined
+                ? (args.achievementMetadata as IssueV1CredentialDto["achievementMetadata"])
+                : undefined,
+            subjectMetadata:
+              args.subjectMetadata !== undefined
+                ? (args.subjectMetadata as IssueV1CredentialDto["subjectMetadata"])
+                : undefined,
             expiresAt: asString(args.expiresAt),
             customFields: args.customFields
               ? (args.customFields as Record<string, string | number | boolean>)
@@ -1003,6 +1077,20 @@ export class McpServerService {
             ...(args.achievementImageUrl !== undefined
               ? { achievementImageUrl: args.achievementImageUrl as string | null }
               : {}),
+            ...(args.achievementType !== undefined
+              ? { achievementType: args.achievementType as string | null }
+              : {}),
+            ...(args.achievementMetadata !== undefined
+              ? {
+                  achievementMetadata:
+                    args.achievementMetadata as PatchCredentialDto["achievementMetadata"],
+                }
+              : {}),
+            ...(args.subjectMetadata !== undefined
+              ? {
+                  subjectMetadata: args.subjectMetadata as PatchCredentialDto["subjectMetadata"],
+                }
+              : {}),
             ...(args.expiresAt !== undefined ? { expiresAt: args.expiresAt as string | null } : {}),
             ...(args.customFields !== undefined
               ? {
@@ -1038,6 +1126,93 @@ export class McpServerService {
               orgId,
               workspaceId,
               credentialId,
+              reason,
+              mode,
+            );
+            return formatToolSuccess(revoked);
+          });
+        }
+
+        case "list_endorsements": {
+          if (!this.endorsementsService) {
+            return formatToolError("UNAVAILABLE", "Endorsements service is unavailable.", 503);
+          }
+          const page = asNumber(args.page);
+          const rawLimit = asNumber(args.limit);
+          const limit =
+            rawLimit !== undefined ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 20;
+          const query: ListEndorsementsQueryDto = {
+            page: page !== undefined ? Math.max(1, Math.floor(page)) : 1,
+            limit,
+            ...(asString(args.status)
+              ? { status: asString(args.status) as ListEndorsementsQueryDto["status"] }
+              : {}),
+            ...(asString(args.search) ? { q: asString(args.search) } : {}),
+          };
+          const data = await this.endorsementsService.listEndorsements(
+            orgId,
+            workspaceId,
+            query,
+            mode,
+          );
+          return formatToolSuccess(data);
+        }
+
+        case "issue_endorsement": {
+          if (!this.endorsementsService) {
+            return formatToolError("UNAVAILABLE", "Endorsements service is unavailable.", 503);
+          }
+          const name = asString(args.name);
+          const endorsedTargetId = asString(args.endorsedTargetId);
+          const endorsedTargetType = asString(args.endorsedTargetType);
+          if (!name || !endorsedTargetId || !endorsedTargetType) {
+            return formatToolError(
+              "INVALID_ARGUMENTS",
+              "name, endorsedTargetId, and endorsedTargetType are required.",
+              400,
+            );
+          }
+          const dto: CreateEndorsementDto = {
+            name,
+            ...(asString(args.description) ? { description: asString(args.description) } : {}),
+            endorsedTargetId,
+            endorsedTargetType: endorsedTargetType as CreateEndorsementDto["endorsedTargetType"],
+            ...(asString(args.endorsementComment)
+              ? { endorsementComment: asString(args.endorsementComment) }
+              : {}),
+            ...(asString(args.expiresAt) ? { expiresAt: asString(args.expiresAt) } : {}),
+            ...(asString(args.externalId) ? { externalId: asString(args.externalId) } : {}),
+            isTest: mode === "TEST",
+          };
+          return this.runWithOptionalIdempotency(principal, toolName, args, async () => {
+            const issued = await this.endorsementsService!.issueEndorsement(
+              orgId,
+              workspaceId,
+              dto,
+              { apiKeyMode: mode },
+            );
+            return formatToolSuccess(issued);
+          });
+        }
+
+        case "revoke_endorsement": {
+          if (!this.endorsementsService) {
+            return formatToolError("UNAVAILABLE", "Endorsements service is unavailable.", 503);
+          }
+          const endorsementId = asString(args.endorsementId);
+          const reason = asString(args.reason);
+          if (!endorsementId || !reason || reason.length > 500) {
+            return formatToolError(
+              "INVALID_ARGUMENTS",
+              "endorsementId and reason (1–500 chars) are required.",
+              400,
+            );
+          }
+          return this.runWithOptionalIdempotency(principal, toolName, args, async () => {
+            const revoked = await this.endorsementsService!.revokeEndorsement(
+              orgId,
+              workspaceId,
+              endorsementId,
               reason,
               mode,
             );

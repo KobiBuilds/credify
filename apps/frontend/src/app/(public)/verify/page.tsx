@@ -280,17 +280,50 @@ function VerifyPageContent() {
                 <ShieldAlert className="h-7 w-7 text-danger" aria-hidden="true" />
               )}
               <div>
-                <h2 className="text-lg font-semibold text-fg">
-                  Verification Result: {result.status}
-                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-semibold text-fg">
+                    Verification Result: {result.status}
+                  </h2>
+                  {result.credentialType === "EndorsementCredential" && (
+                    <Badge variant="neutral" data-testid="verification-endorsement-badge">
+                      EndorsementCredential
+                    </Badge>
+                  )}
+                </div>
                 <p className="text-xs text-muted">
                   {result.achievementName ?? "Verifiable Credential"}
-                  {result.subjectName ? ` · Recipient: ${result.subjectName}` : ""}
+                  {result.credentialType === "EndorsementCredential"
+                    ? result.endorsedTargetId
+                      ? ` · Endorses: ${result.endorsedTargetId}`
+                      : ""
+                    : result.subjectName
+                      ? ` · Recipient: ${result.subjectName}`
+                      : ""}
                 </p>
               </div>
             </div>
             <Badge variant={statusBadgeVariant(result.status)}>{result.status}</Badge>
           </div>
+
+          {result.credentialType === "EndorsementCredential" && (
+            <div
+              data-testid="verification-standalone-endorsement"
+              className="rounded-xl border border-border bg-bg p-4 text-sm space-y-1.5"
+            >
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                Endorsement Details (OB 3.0 §9.2)
+              </p>
+              {result.endorsedTargetId && (
+                <p className="text-xs text-fg">
+                  <span className="font-medium text-muted">Endorsed Target: </span>
+                  <span className="break-all font-mono">{result.endorsedTargetId}</span>
+                </p>
+              )}
+              {result.endorsementComment && (
+                <p className="text-sm text-fg">&ldquo;{result.endorsementComment}&rdquo;</p>
+              )}
+            </div>
+          )}
 
           {result.refreshed && (
             <div
@@ -415,6 +448,48 @@ function VerifyPageContent() {
               </div>
             )}
           </dl>
+
+          {Array.isArray(result.endorsements) && result.endorsements.length > 0 && (
+            <div className="space-y-2" data-testid="verification-embedded-endorsements">
+              <h3 className="text-sm font-semibold text-fg">
+                Verified Endorsements ({result.endorsements.filter((e) => e.valid).length}/
+                {result.endorsements.length})
+              </h3>
+              <ul className="divide-y divide-border rounded-xl border border-border">
+                {result.endorsements.map((endorsement, idx) => (
+                  <li
+                    key={`${endorsement.endorsementId ?? idx}-${idx}`}
+                    className="flex items-start justify-between gap-3 p-3 text-xs"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-fg">
+                          {endorsement.endorserName ?? endorsement.endorserDid ?? "Endorser"}
+                        </span>
+                        <Badge variant="neutral">{endorsement.targetType}</Badge>
+                        {endorsement.proofFormat && (
+                          <span className="font-mono text-[11px] text-muted">
+                            {endorsement.proofFormat === "VC_JWT" ? "VC-JWT" : "JSON-LD"}
+                          </span>
+                        )}
+                      </div>
+                      {endorsement.endorsementComment && (
+                        <p className="text-fg">&ldquo;{endorsement.endorsementComment}&rdquo;</p>
+                      )}
+                      {endorsement.endorserDid && (
+                        <p className="break-all font-mono text-[11px] text-muted">
+                          {endorsement.endorserDid}
+                        </p>
+                      )}
+                    </div>
+                    <Badge variant={statusBadgeVariant(endorsement.status)}>
+                      {endorsement.valid ? "VERIFIED" : endorsement.status}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div className="space-y-2">
             <h3 className="text-sm font-semibold text-fg">Verification Checks</h3>

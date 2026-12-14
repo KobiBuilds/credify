@@ -1,3 +1,4 @@
+import { Type } from "class-transformer";
 import {
   IsArray,
   IsIn,
@@ -8,8 +9,14 @@ import {
   MaxLength,
   Min,
   MinLength,
+  Validate,
+  ValidateNested,
 } from "class-validator";
 import type { TemplateFormatValue, TemplateOverlayElement } from "@credify/helpers";
+import {
+  AchievementMetadataInputDto,
+  IsObv3AchievementTypeConstraint,
+} from "../credentials/obv3-rich.dto.js";
 import { ALLOWED_TEMPLATE_FORMATS } from "./create-template.dto.js";
 
 export class UpdateTemplateDto {
@@ -73,4 +80,14 @@ export class UpdateTemplateDto {
   @IsString()
   @MaxLength(4000)
   defaultCriteriaNarrative?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @Validate(IsObv3AchievementTypeConstraint)
+  achievementType?: string | null;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AchievementMetadataInputDto)
+  achievementMetadata?: AchievementMetadataInputDto | null;
 }

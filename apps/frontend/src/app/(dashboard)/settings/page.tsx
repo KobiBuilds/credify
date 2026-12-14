@@ -16,6 +16,7 @@ import {
   useVariables,
 } from "@credify/react-shared";
 import { useTenant } from "../../../context/tenant-context";
+import { EndorsementsSettingsSection } from "../../../components/endorsements-settings-section";
 import { RuntimeStatusCard } from "../../../components/runtime-status-card";
 import { SigningKeysSection } from "../../../components/signing-keys-section";
 
@@ -28,6 +29,12 @@ export default function SettingsPage() {
   const isOrgAdmin = activeOrg.role === "OWNER" || activeOrg.role === "ADMIN";
   const isWorkspaceAdmin =
     isOrgAdmin || activeWorkspace.role === "OWNER" || activeWorkspace.role === "ADMIN";
+  const effectiveWorkspaceRole = activeWorkspace.role ?? activeOrg.role;
+  const canIssueEndorsements =
+    isOrgAdmin ||
+    effectiveWorkspaceRole === "OWNER" ||
+    effectiveWorkspaceRole === "ADMIN" ||
+    effectiveWorkspaceRole === "MEMBER";
   const isLastWorkspace = activeOrg.workspaces.length <= 1;
 
   // Organization Profile state
@@ -287,6 +294,15 @@ export default function SettingsPage() {
 
       {/* Signing Keys & did:web Identity (F005) */}
       <SigningKeysSection orgId={activeOrg.id} orgRole={activeOrg.role} />
+
+      {/* OB 3.0 Endorsements (F027) */}
+      <EndorsementsSettingsSection
+        orgId={activeOrg.id}
+        workspaceId={activeWorkspace.id}
+        isOrgAdmin={isOrgAdmin}
+        canIssue={canIssueEndorsements}
+        canRevoke={canIssueEndorsements}
+      />
 
       {/* Runtime Diagnostics */}
       <RuntimeStatusCard />

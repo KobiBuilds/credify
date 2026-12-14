@@ -93,6 +93,9 @@ export function isCookieFreePublicCorsPath(rawPath: string): boolean {
   if (path === "/api/verify" || path === "/api/verify/file") return true;
   if (path.startsWith("/api/public/portal/credentials/")) return true;
   if (/^\/api\/public\/credentials\/[^/]+$/.test(path)) return true;
+  if (/^\/api\/public\/credentials\/[^/]+\/achievement$/.test(path)) return true;
+  if (/^\/api\/public\/achievements\/[^/]+$/.test(path)) return true;
+  if (/^\/api\/public\/endorsements\/[^/]+$/.test(path)) return true;
   return false;
 }
 
@@ -281,7 +284,7 @@ export function configureBackendApp(app: INestApplication): void {
   });
 
   // Route-scoped elevated JSON limits ahead of the default 100 KB JSON parser,
-  // preserving req.rawBody for HMAC webhook signature verification (F010/F013/F014).
+  // preserving req.rawBody for HMAC webhook signature verification (F010/F013/F014/F027).
   const json10mb = express.json({ limit: "10mb", verify: captureRawBody });
   const json8mb = express.json({ limit: "8mb", verify: captureRawBody });
   app.use("/api/v1/rosters/preflight", json10mb);
@@ -289,7 +292,7 @@ export function configureBackendApp(app: INestApplication): void {
   app.use("/api/mcp", json10mb);
   app.use("/api/v1/templates", json8mb);
   app.use("/api/templates", json8mb);
-  app.use("/api/verify", express.json({ limit: "256kb", verify: captureRawBody }));
+  app.use("/api/verify", express.json({ limit: "512kb", verify: captureRawBody }));
 
   app.use(express.json({ limit: "100kb", verify: captureRawBody }));
   app.use(express.urlencoded({ extended: true, limit: "100kb", verify: captureRawBody }));

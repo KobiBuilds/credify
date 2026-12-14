@@ -43,6 +43,7 @@ const SENSITIVE_PRISMA_MODELS = new Set([
   "asyncJobEvent",
   "auditLog",
   "dataSubjectRequest",
+  "issuedEndorsement",
 ]);
 
 const RETURNING_PRISMA_METHODS = new Set([

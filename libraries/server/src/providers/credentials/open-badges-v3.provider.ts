@@ -1,5 +1,11 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Injectable } from "@nestjs/common";
+import type {
+  AttachedEndorsementRecord,
+  Obv3AlignmentItem,
+  Obv3ResultDescriptionItem,
+  Obv3ResultItem,
+} from "@credify/helpers";
 import { normalizeEmail } from "../../domains/auth/auth.crypto.js";
 import type {
   CredentialSignRequest,
@@ -7,8 +13,10 @@ import type {
   CredentialVerificationCheck,
   CredentialVerificationInput,
   CredentialVerificationOutput,
+  EndorsementSignRequest,
   NormalizedCredentialPayload,
   SignedCredentialEnvelope,
+  SignedEndorsementEnvelope,
 } from "./credential-standard-provider.interface.js";
 import {
   extractIssuerDid,
@@ -17,7 +25,9 @@ import {
 } from "./data-integrity-eddsa.util.js";
 import {
   OBV3_ACHIEVEMENT_SCHEMA_URL,
+  OBV3_ENDORSEMENT_SCHEMA_URL,
   validateAchievementForVerifier,
+  validateEndorsementForVerifier,
 } from "./obv3-schema-validator.util.js";
 import {
   OBV3_CONTEXT_3_0_3_URL,
@@ -38,12 +48,19 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+function extractTypes(payload: Record<string, unknown>): string[] {
+  if (Array.isArray(payload.type)) {
+    return payload.type.map((t) => String(t));
+  }
+  return typeof payload.type === "string" ? [payload.type] : [];
+}
+
+function isEndorsementPayload(payload: Record<string, unknown>): boolean {
+  return extractTypes(payload).includes("EndorsementCredential");
+}
+
 function isObv3Object(payload: Record<string, unknown>): boolean {
-  const types = Array.isArray(payload.type)
-    ? payload.type.map((t) => String(t))
-    : typeof payload.type === "string"
-      ? [payload.type]
-      : [];
+  const types = extractTypes(payload);
   const contexts = Array.isArray(payload["@context"])
     ? payload["@context"].map((c) => String(c))
     : typeof payload["@context"] === "string"
@@ -53,6 +70,7 @@ function isObv3Object(payload: Record<string, unknown>): boolean {
   return (
     types.includes("OpenBadgeCredential") ||
     types.includes("AchievementCredential") ||
+    types.includes("EndorsementCredential") ||
     (types.includes("VerifiableCredential") &&
       contexts.some((ctx) => ctx.includes("purl.imsglobal.org/spec/ob/v3p0")))
   );
@@ -116,6 +134,111 @@ function evaluateValidityFlags(payload: Record<string, unknown>): {
   return { expired, notYetValid };
 }
 
+function formatAlignmentItem(item: Obv3AlignmentItem): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    type: ["Alignment"],
+    targetName: item.targetName,
+    targetUrl: item.targetUrl,
+  };
+  if (item.targetCode) {
+    out.targetCode = item.targetCode;
+  }
+  if (item.targetDescription) {
+    out.targetDescription = item.targetDescription;
+  }
+  if (item.targetFramework) {
+    out.targetFramework = item.targetFramework;
+  }
+  if (item.targetType) {
+    out.targetType = item.targetType;
+  }
+  return out;
+}
+
+function formatResultDescriptionItem(item: Obv3ResultDescriptionItem): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    id: item.id && item.id.trim().length > 0 ? item.id.trim() : `urn:uuid:${randomUUID()}`,
+    type: ["ResultDescription"],
+    name: item.name,
+    resultType: item.resultType,
+  };
+  if (item.valueMin !== undefined) {
+    out.valueMin = item.valueMin;
+  }
+  if (item.valueMax !== undefined) {
+    out.valueMax = item.valueMax;
+  }
+  if (item.requiredValue !== undefined) {
+    out.requiredValue = item.requiredValue;
+  }
+  if (item.requiredLevel !== undefined) {
+    out.requiredLevel = item.requiredLevel;
+  }
+  if (item.allowedValue && item.allowedValue.length > 0) {
+    out.allowedValue = item.allowedValue;
+  }
+  if (item.alignment && item.alignment.length > 0) {
+    out.alignment = item.alignment.map(formatAlignmentItem);
+  }
+  return out;
+}
+
+function formatResultItem(item: Obv3ResultItem): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    type: ["Result"],
+  };
+  if (item.value !== undefined) {
+    out.value = item.value;
+  }
+  if (item.achievedLevel !== undefined) {
+    out.achievedLevel = item.achievedLevel;
+  }
+  if (item.status !== undefined) {
+    out.status = item.status;
+  }
+  if (item.resultDescription !== undefined) {
+    out.resultDescription = item.resultDescription;
+  }
+  if (item.alignment && item.alignment.length > 0) {
+    out.alignment = item.alignment.map(formatAlignmentItem);
+  }
+  return out;
+}
+
+function attachEndorsementsToEntity(
+  entity: Record<string, unknown>,
+  records?: AttachedEndorsementRecord[],
+): void {
+  if (!records || records.length === 0) {
+    return;
+  }
+  const jsonLdItems: Record<string, unknown>[] = [];
+  const jwtItems: string[] = [];
+
+  for (const record of records) {
+    if (record.format === "VC_JWT" && typeof record.payload === "string") {
+      jwtItems.push(record.payload);
+    } else if (record.format === "DATA_INTEGRITY") {
+      const obj = asRecord(record.payload);
+      if (obj) {
+        jsonLdItems.push(structuredClone(obj));
+      }
+    }
+  }
+
+  if (jsonLdItems.length > 0) {
+    entity.endorsement = jsonLdItems;
+  }
+  if (jwtItems.length > 0) {
+    entity.endorsementJwt = jwtItems;
+  }
+}
+
+function normalizeIsoTimestamp(value: string): string {
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : value;
+}
+
 @Injectable()
 export class OpenBadgesV3Provider implements CredentialStandardProvider {
   readonly id = "OBV3" as const;
@@ -163,8 +286,9 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
   } {
     const checks: CredentialVerificationCheck[] = [];
     let valid = true;
+    const isEndorsement = isEndorsementPayload(payload);
 
-    // 1. Offline 1EdTechJsonSchemaValidator2019 conformance (OB-30 §9.1 Step 1)
+    // 1. Offline 1EdTechJsonSchemaValidator2019 conformance (OB-30 §9.1 / §9.2 Step 1)
     const rawSchemas = payload.credentialSchema;
     const schemaEntries = (Array.isArray(rawSchemas) ? rawSchemas : rawSchemas ? [rawSchemas] : [])
       .map((entry) => asRecord(entry))
@@ -177,10 +301,15 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
         entry.id.trim().length > 0,
     );
 
+    const validatorFn = isEndorsement
+      ? validateEndorsementForVerifier
+      : validateAchievementForVerifier;
+    const fallbackLabel = isEndorsement ? "AnyEndorsementCredential" : "AnyAchievementCredential";
+
     if (validator2019Entries.length > 0) {
       for (const entry of validator2019Entries) {
         const schemaUri = String(entry.id).trim();
-        const res = validateAchievementForVerifier(payload, schemaUri);
+        const res = validatorFn(payload, schemaUri);
         if (!res.valid) {
           valid = false;
           checks.push({
@@ -192,7 +321,7 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
           checks.push({
             name: "schema_validation",
             passed: true,
-            detail: `Unbundled custom schema URI "${schemaUri}" was not fetched remotely; passed offline AnyAchievementCredential schema validation.`,
+            detail: `Unbundled custom schema URI "${schemaUri}" was not fetched remotely; passed offline ${fallbackLabel} schema validation.`,
           });
         } else {
           checks.push({
@@ -203,7 +332,7 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
         }
       }
     } else {
-      const res = validateAchievementForVerifier(payload);
+      const res = validatorFn(payload);
       if (!res.valid) {
         valid = false;
         checks.push({
@@ -215,32 +344,51 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
         checks.push({
           name: "schema_validation",
           passed: true,
-          detail: "Passed offline OB 3.0 AnyAchievementCredential schema conformance.",
+          detail: `Passed offline OB 3.0 ${fallbackLabel} schema conformance.`,
         });
       }
     }
 
-    // 2. Mandatory credentialSubject.id or credentialSubject.identifier presence (OB-30 §9.1 Step 1)
+    // 2. Mandatory subject identification (OB-30 §9.1 / §9.2)
     const subject = asRecord(payload.credentialSubject);
     const hasSubjectId =
       subject !== null && typeof subject.id === "string" && subject.id.trim().length > 0;
-    const hasSubjectIdentifier =
-      subject !== null && Array.isArray(subject.identifier) && subject.identifier.length > 0;
 
-    if (!hasSubjectId && !hasSubjectIdentifier) {
-      valid = false;
-      checks.push({
-        name: "subject_identification",
-        passed: false,
-        detail:
-          "credentialSubject must provide a non-empty id and/or at least one identifier entry (OB-30 §9.1).",
-      });
+    if (isEndorsement) {
+      if (!hasSubjectId) {
+        valid = false;
+        checks.push({
+          name: "subject_identification",
+          passed: false,
+          detail:
+            "EndorsementCredential credentialSubject.id must be a non-empty URI identifying the endorsed entity (OB-30 §9.2).",
+        });
+      } else {
+        checks.push({
+          name: "subject_identification",
+          passed: true,
+          detail: "EndorsementCredential credentialSubject.id contains a valid target URI.",
+        });
+      }
     } else {
-      checks.push({
-        name: "subject_identification",
-        passed: true,
-        detail: "credentialSubject contains valid subject identification (id and/or identifier).",
-      });
+      const hasSubjectIdentifier =
+        subject !== null && Array.isArray(subject.identifier) && subject.identifier.length > 0;
+
+      if (!hasSubjectId && !hasSubjectIdentifier) {
+        valid = false;
+        checks.push({
+          name: "subject_identification",
+          passed: false,
+          detail:
+            "credentialSubject must provide a non-empty id and/or at least one identifier entry (OB-30 §9.1).",
+        });
+      } else {
+        checks.push({
+          name: "subject_identification",
+          passed: true,
+          detail: "credentialSubject contains valid subject identification (id and/or identifier).",
+        });
+      }
     }
 
     return { valid, checks };
@@ -273,17 +421,24 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
     if (request.issuer.email) {
       issuerProfile.email = request.issuer.email;
     }
+    attachEndorsementsToEntity(issuerProfile, request.issuer.endorsements);
+
+    const achMeta = request.subject.achievementMetadata;
+    const criteria: Record<string, unknown> = {
+      narrative:
+        request.subject.achievementCriteriaNarrative?.trim() ||
+        request.subject.achievementDescription,
+    };
+    if (achMeta?.criteriaUrl) {
+      criteria.id = achMeta.criteriaUrl;
+    }
 
     const achievement: Record<string, unknown> = {
-      id: `urn:uuid:${randomUUID()}`,
+      id: request.subject.achievementId?.trim() || `urn:uuid:${randomUUID()}`,
       type: ["Achievement"],
       name: request.subject.achievementName,
       description: request.subject.achievementDescription,
-      criteria: {
-        narrative:
-          request.subject.achievementCriteriaNarrative?.trim() ||
-          request.subject.achievementDescription,
-      },
+      criteria,
     };
     if (request.subject.achievementImageUrl) {
       achievement.image = {
@@ -291,7 +446,41 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
         type: "Image",
       };
     }
+    if (request.subject.achievementType) {
+      achievement.achievementType = request.subject.achievementType;
+    }
+    if (achMeta) {
+      if (achMeta.creditsAvailable !== undefined) {
+        achievement.creditsAvailable = achMeta.creditsAvailable;
+      }
+      if (achMeta.humanCode) {
+        achievement.humanCode = achMeta.humanCode;
+      }
+      if (achMeta.fieldOfStudy) {
+        achievement.fieldOfStudy = achMeta.fieldOfStudy;
+      }
+      if (achMeta.specialization) {
+        achievement.specialization = achMeta.specialization;
+      }
+      if (achMeta.tag && achMeta.tag.length > 0) {
+        achievement.tag = achMeta.tag;
+      }
+      if (achMeta.version) {
+        achievement.version = achMeta.version;
+      }
+      if (achMeta.inLanguage) {
+        achievement.inLanguage = achMeta.inLanguage;
+      }
+      if (achMeta.alignment && achMeta.alignment.length > 0) {
+        achievement.alignment = achMeta.alignment.map(formatAlignmentItem);
+      }
+      if (achMeta.resultDescription && achMeta.resultDescription.length > 0) {
+        achievement.resultDescription = achMeta.resultDescription.map(formatResultDescriptionItem);
+      }
+    }
+    attachEndorsementsToEntity(achievement, request.subject.achievementEndorsements);
 
+    const subMeta = request.subject.subjectMetadata;
     const credentialSubject: Record<string, unknown> = {
       type: ["AchievementSubject"],
       name: request.subject.recipientName,
@@ -306,8 +495,35 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
       ],
       achievement,
     };
-    if (request.subject.id) {
-      credentialSubject.id = request.subject.id;
+    const resolvedSubjectId = subMeta?.recipientDid?.trim() || request.subject.id?.trim();
+    if (resolvedSubjectId) {
+      credentialSubject.id = resolvedSubjectId;
+    }
+    if (subMeta) {
+      if (subMeta.creditsEarned !== undefined) {
+        credentialSubject.creditsEarned = subMeta.creditsEarned;
+      }
+      if (subMeta.activityStartDate) {
+        credentialSubject.activityStartDate = normalizeIsoTimestamp(subMeta.activityStartDate);
+      }
+      if (subMeta.activityEndDate) {
+        credentialSubject.activityEndDate = normalizeIsoTimestamp(subMeta.activityEndDate);
+      }
+      if (subMeta.licenseNumber) {
+        credentialSubject.licenseNumber = subMeta.licenseNumber;
+      }
+      if (subMeta.role) {
+        credentialSubject.role = subMeta.role;
+      }
+      if (subMeta.term) {
+        credentialSubject.term = subMeta.term;
+      }
+      if (subMeta.narrative) {
+        credentialSubject.narrative = subMeta.narrative;
+      }
+      if (subMeta.result && subMeta.result.length > 0) {
+        credentialSubject.result = subMeta.result.map(formatResultItem);
+      }
     }
 
     const awardedAtIso = (request.subject.awardedAt ?? request.subject.issuedAt).toISOString();
@@ -360,6 +576,8 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
       }));
     }
 
+    attachEndorsementsToEntity(document, request.subject.credentialEndorsements);
+
     const { signedDocument, proof } = await signDocumentEddsaRdfc2022({
       document,
       verificationMethodId: request.signingKey.verificationMethodId,
@@ -379,6 +597,98 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
       },
       identitySalt,
       recipientIdentityHash,
+    };
+  }
+
+  async signEndorsement(request: EndorsementSignRequest): Promise<SignedEndorsementEnvelope> {
+    const issuerProfile: Record<string, unknown> = {
+      id: request.issuer.did,
+      type: ["Profile"],
+      name: request.issuer.name,
+    };
+    if (request.issuer.url) {
+      issuerProfile.url = request.issuer.url;
+    }
+    if (request.issuer.imageUrl) {
+      issuerProfile.image = {
+        id: request.issuer.imageUrl,
+        type: "Image",
+      };
+    }
+    if (request.issuer.email) {
+      issuerProfile.email = request.issuer.email;
+    }
+
+    const credentialSubject: Record<string, unknown> = {
+      id: request.endorsedTargetId,
+      type: ["EndorsementSubject"],
+    };
+    if (request.endorsementComment && request.endorsementComment.trim().length > 0) {
+      credentialSubject.endorsementComment = request.endorsementComment.trim();
+    }
+
+    const awardedAtIso = (request.awardedAt ?? request.issuedAt).toISOString();
+    const validFromIso = request.issuedAt.toISOString();
+
+    const document: Record<string, unknown> = {
+      "@context": [W3C_VC_V2_CONTEXT_URL, OBV3_CONTEXT_3_0_3_URL, OBV3_EXTENSIONS_CONTEXT_URL],
+      id: request.endorsementUri,
+      type: ["VerifiableCredential", "EndorsementCredential"],
+      name: request.name,
+      issuer: issuerProfile,
+      awardedDate: awardedAtIso,
+      validFrom: validFromIso,
+      credentialSubject,
+      credentialSchema: [
+        {
+          id: OBV3_ENDORSEMENT_SCHEMA_URL,
+          type: "1EdTechJsonSchemaValidator2019",
+        },
+      ],
+    };
+
+    if (request.description && request.description.trim().length > 0) {
+      document.description = request.description.trim();
+    }
+
+    if (request.expiresAt) {
+      document.validUntil = request.expiresAt.toISOString();
+    }
+
+    if (request.refreshServiceUrl) {
+      document.refreshService = {
+        id: request.refreshServiceUrl,
+        type: "1EdTechCredentialRefresh",
+      };
+    }
+
+    if (request.statusListEntry) {
+      document.credentialStatus = {
+        id: request.statusListEntry.id,
+        type: "BitstringStatusListEntry",
+        statusPurpose: request.statusListEntry.statusPurpose,
+        statusListIndex: request.statusListEntry.statusListIndex,
+        statusListCredential: request.statusListEntry.statusListCredential,
+      };
+    }
+
+    const { signedDocument, proof } = await signDocumentEddsaRdfc2022({
+      document,
+      verificationMethodId: request.signingKey.verificationMethodId,
+      privateKeyPkcs8Pem: request.signingKey.privateKeyPkcs8Pem,
+    });
+
+    return {
+      standardType: this.id,
+      signedPayloadJson: signedDocument,
+      proofSummaryJson: {
+        type: proof.type,
+        cryptosuite: proof.cryptosuite,
+        verificationMethod: proof.verificationMethod,
+        created: proof.created,
+        proofPurpose: proof.proofPurpose,
+        issuerDid: request.issuer.did,
+      },
     };
   }
 

@@ -13,9 +13,15 @@ import {
   IsUUID,
   MaxLength,
   MinLength,
+  Validate,
   ValidateNested,
 } from "class-validator";
 import type { CredentialEvidenceItem } from "@credify/helpers";
+import {
+  AchievementMetadataInputDto,
+  AchievementSubjectMetadataInputDto,
+  IsObv3AchievementTypeConstraint,
+} from "../credentials/obv3-rich.dto.js";
 
 export class BatchCredentialItemDto {
   @IsString()
@@ -48,6 +54,21 @@ export class BatchCredentialItemDto {
   @IsUrl({ require_protocol: true })
   @MaxLength(2048)
   achievementImageUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  @Validate(IsObv3AchievementTypeConstraint)
+  achievementType?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AchievementMetadataInputDto)
+  achievementMetadata?: AchievementMetadataInputDto;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AchievementSubjectMetadataInputDto)
+  subjectMetadata?: AchievementSubjectMetadataInputDto;
 
   @IsOptional()
   @IsISO8601()

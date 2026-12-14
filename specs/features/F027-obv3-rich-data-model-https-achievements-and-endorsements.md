@@ -4,7 +4,7 @@ title: Open Badges 3.0 Rich Data Model & TrustEd Credentials Profile, Dereferenc
 milestone: M5
 wedge: W1 / W3
 license_zone: AGPL-3.0 + MIT
-status: approved
+status: in-progress
 depends_on: [F026]
 ---
 

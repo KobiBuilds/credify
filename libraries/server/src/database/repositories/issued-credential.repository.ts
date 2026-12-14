@@ -20,6 +20,9 @@ export const ISSUED_CREDENTIAL_ISSUER_SELECT = {
   achievementDescription: true,
   achievementCriteriaNarrative: true,
   achievementImageUrl: true,
+  achievementType: true,
+  achievementMetadataJson: true,
+  subjectMetadataJson: true,
   evidenceJson: true,
   customFieldsJson: true,
   signedPayloadJson: true,
@@ -63,6 +66,9 @@ export const ISSUED_CREDENTIAL_PUBLIC_SELECT = {
   achievementDescription: true,
   achievementCriteriaNarrative: true,
   achievementImageUrl: true,
+  achievementType: true,
+  achievementMetadataJson: true,
+  subjectMetadataJson: true,
   evidenceJson: true,
   signedPayloadJson: true,
   proofSummaryJson: true,
@@ -199,6 +205,9 @@ export interface IssuedCredentialIssuerRecord {
   achievementDescription: string;
   achievementCriteriaNarrative: string | null;
   achievementImageUrl: string | null;
+  achievementType: string | null;
+  achievementMetadataJson: Prisma.JsonValue | null;
+  subjectMetadataJson: Prisma.JsonValue | null;
   evidenceJson: Prisma.JsonValue | null;
   customFieldsJson: Prisma.JsonValue | null;
   signedPayloadJson: Prisma.JsonValue;
@@ -238,6 +247,9 @@ export interface IssuedCredentialPublicRecord {
   achievementDescription: string;
   achievementCriteriaNarrative: string | null;
   achievementImageUrl: string | null;
+  achievementType: string | null;
+  achievementMetadataJson: Prisma.JsonValue | null;
+  subjectMetadataJson: Prisma.JsonValue | null;
   evidenceJson: Prisma.JsonValue | null;
   signedPayloadJson: Prisma.JsonValue;
   proofSummaryJson: Prisma.JsonValue;
@@ -283,6 +295,9 @@ export class IssuedCredentialRepository {
       achievementDescription: string;
       achievementCriteriaNarrative: string | null;
       achievementImageUrl: string | null;
+      achievementType?: string | null;
+      achievementMetadataJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      subjectMetadataJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       evidenceJson: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       customFieldsJson: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       signedPayloadJson: Prisma.InputJsonValue;
@@ -408,6 +423,14 @@ export class IssuedCredentialRepository {
     });
   }
 
+  async hasAnyActiveForTemplate(templateId: string, db: DbClient = this.prisma): Promise<boolean> {
+    const row = await db.issuedCredential.findFirst({
+      where: { templateId, deletedAt: null },
+      select: { id: true },
+    });
+    return Boolean(row);
+  }
+
   async listInWorkspace(
     input: {
       organizationId: string;
@@ -492,6 +515,9 @@ export class IssuedCredentialRepository {
       achievementDescription: string;
       achievementCriteriaNarrative: string | null;
       achievementImageUrl: string | null;
+      achievementType?: string | null;
+      achievementMetadataJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      subjectMetadataJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       evidenceJson: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       customFieldsJson: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       signedPayloadJson: Prisma.InputJsonValue;

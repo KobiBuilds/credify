@@ -9,6 +9,10 @@ export const OBV3_ANY_ACHIEVEMENT_SCHEMA_URL =
   "https://purl.imsglobal.org/spec/ob/v3p0/schema/json/ob_v3p0_anyachievementcredential_schema.json";
 export const OBV3_PROFILE_SCHEMA_URL =
   "https://purl.imsglobal.org/spec/ob/v3p0/schema/json/ob_v3p0_profile_schema.json";
+export const OBV3_ENDORSEMENT_SCHEMA_URL =
+  "https://purl.imsglobal.org/spec/ob/v3p0/schema/json/ob_v3p0_endorsementcredential_schema.json";
+export const OBV3_ANY_ENDORSEMENT_SCHEMA_URL =
+  "https://purl.imsglobal.org/spec/ob/v3p0/schema/json/ob_v3p0_anyendorsementcredential_schema.json";
 
 const OBV3_ACHIEVEMENT_JSONSCHEMA1_ALIAS =
   "https://purl.imsglobal.org/spec/ob/v3p0/schema/json/ob_v3p0_achievementcredential-jsonschema1.json";
@@ -18,6 +22,15 @@ const OBV3_ACHIEVEMENT_V1P1_SCHEMA_ALIAS =
   "https://purl.imsglobal.org/spec/ob/v3p0/schema/json/ob_v3p0_achievementcredentialv1p1_schema.json";
 const OBV3_ACHIEVEMENT_V1P1_JSONSCHEMA1_ALIAS =
   "https://purl.imsglobal.org/spec/ob/v3p0/schema/json/ob_v3p0_achievementcredentialv1p1-jsonschema1.json";
+
+const OBV3_ENDORSEMENT_JSONSCHEMA1_ALIAS =
+  "https://purl.imsglobal.org/spec/ob/v3p0/schema/json/ob_v3p0_endorsementcredential-jsonschema1.json";
+const OBV3_ANY_ENDORSEMENT_JSONSCHEMA1_ALIAS =
+  "https://purl.imsglobal.org/spec/ob/v3p0/schema/json/ob_v3p0_anyendorsementcredential-jsonschema1.json";
+const OBV3_ENDORSEMENT_V1P1_SCHEMA_ALIAS =
+  "https://purl.imsglobal.org/spec/ob/v3p0/schema/json/ob_v3p0_endorsementcredentialv1p1_schema.json";
+const OBV3_ENDORSEMENT_V1P1_JSONSCHEMA1_ALIAS =
+  "https://purl.imsglobal.org/spec/ob/v3p0/schema/json/ob_v3p0_endorsementcredentialv1p1-jsonschema1.json";
 
 const addFormats = ("default" in addFormatsMod ? addFormatsMod.default : addFormatsMod) as (
   ajv: Ajv2019,
@@ -75,11 +88,29 @@ function widenCredentialStatusAndRefreshOnBranch(branch: Record<string, unknown>
   }
 }
 
+function widenEmbeddedEndorsementDefs(schema: Record<string, unknown>): void {
+  const defs = schema.$defs;
+  if (typeof defs !== "object" || defs === null || Array.isArray(defs)) {
+    return;
+  }
+  const defMap = defs as Record<string, unknown>;
+  for (const key of ["EndorsementCredential", "EndorsementCredentialv1p1"]) {
+    const def = defMap[key];
+    if (typeof def === "object" && def !== null && !Array.isArray(def)) {
+      widenCredentialStatusAndRefreshOnBranch(def as Record<string, unknown>);
+    }
+  }
+}
+
 let cachedStrictAchievementV2: ValidateFunction | null = null;
 let cachedStrictProfile: ValidateFunction | null = null;
+let cachedStrictEndorsementV2: ValidateFunction | null = null;
 let cachedVerifierAchievementV2: ValidateFunction | null = null;
 let cachedVerifierAnyAchievement: ValidateFunction | null = null;
 let cachedVerifierAchievementV1p1: ValidateFunction | null = null;
+let cachedVerifierEndorsementV2: ValidateFunction | null = null;
+let cachedVerifierAnyEndorsement: ValidateFunction | null = null;
+let cachedVerifierEndorsementV1p1: ValidateFunction | null = null;
 
 function getStrictAchievementV2(): ValidateFunction {
   if (!cachedStrictAchievementV2) {
@@ -97,11 +128,20 @@ function getStrictProfile(): ValidateFunction {
   return cachedStrictProfile;
 }
 
+function getStrictEndorsementV2(): ValidateFunction {
+  if (!cachedStrictEndorsementV2) {
+    const raw = loadBundledSchema("./obv3-schemas/ob_v3p0_endorsementcredential_schema.json");
+    cachedStrictEndorsementV2 = createAjv2019().compile(raw);
+  }
+  return cachedStrictEndorsementV2;
+}
+
 function getVerifierAchievementV2(): ValidateFunction {
   if (!cachedVerifierAchievementV2) {
     const schema = loadBundledSchema("./obv3-schemas/ob_v3p0_achievementcredential_schema.json");
     delete schema.$id;
     widenCredentialStatusAndRefreshOnBranch(schema);
+    widenEmbeddedEndorsementDefs(schema);
     cachedVerifierAchievementV2 = createAjv2019().compile(schema);
   }
   return cachedVerifierAchievementV2;
@@ -118,6 +158,7 @@ function getVerifierAnyAchievement(): ValidateFunction {
         }
       }
     }
+    widenEmbeddedEndorsementDefs(schema);
     cachedVerifierAnyAchievement = createAjv2019().compile(schema);
   }
   return cachedVerifierAnyAchievement;
@@ -142,9 +183,64 @@ function getVerifierAchievementV1p1(): ValidateFunction {
       $defs: structuredClone(rawAny.$defs),
       ...relaxedV1p1Branch,
     };
+    widenEmbeddedEndorsementDefs(verifierV1p1Schema);
     cachedVerifierAchievementV1p1 = createAjv2019().compile(verifierV1p1Schema);
   }
   return cachedVerifierAchievementV1p1;
+}
+
+function getVerifierEndorsementV2(): ValidateFunction {
+  if (!cachedVerifierEndorsementV2) {
+    const schema = loadBundledSchema("./obv3-schemas/ob_v3p0_endorsementcredential_schema.json");
+    delete schema.$id;
+    widenCredentialStatusAndRefreshOnBranch(schema);
+    widenEmbeddedEndorsementDefs(schema);
+    cachedVerifierEndorsementV2 = createAjv2019().compile(schema);
+  }
+  return cachedVerifierEndorsementV2;
+}
+
+function getVerifierAnyEndorsement(): ValidateFunction {
+  if (!cachedVerifierAnyEndorsement) {
+    const schema = loadBundledSchema("./obv3-schemas/ob_v3p0_anyendorsementcredential_schema.json");
+    delete schema.$id;
+    if (Array.isArray(schema.anyOf)) {
+      for (const branch of schema.anyOf) {
+        if (typeof branch === "object" && branch !== null && !Array.isArray(branch)) {
+          widenCredentialStatusAndRefreshOnBranch(branch as Record<string, unknown>);
+        }
+      }
+    }
+    widenEmbeddedEndorsementDefs(schema);
+    cachedVerifierAnyEndorsement = createAjv2019().compile(schema);
+  }
+  return cachedVerifierAnyEndorsement;
+}
+
+function getVerifierEndorsementV1p1(): ValidateFunction {
+  if (!cachedVerifierEndorsementV1p1) {
+    const rawAny = loadBundledSchema("./obv3-schemas/ob_v3p0_anyendorsementcredential_schema.json");
+    const rawAnyOf = Array.isArray(rawAny.anyOf) ? rawAny.anyOf : [];
+    // Note: ob_v3p0_anyendorsementcredential_schema.json has anyOf[0] = VC 2.0, anyOf[1] = VC 1.1
+    const rawV1p1Branch = rawAnyOf[1];
+    if (
+      typeof rawV1p1Branch !== "object" ||
+      rawV1p1Branch === null ||
+      Array.isArray(rawV1p1Branch)
+    ) {
+      throw new Error("Bundled AnyEndorsementCredential schema is missing anyOf[1] VC 1.1 branch.");
+    }
+    const relaxedV1p1Branch = structuredClone(rawV1p1Branch) as Record<string, unknown>;
+    widenCredentialStatusAndRefreshOnBranch(relaxedV1p1Branch);
+    const verifierV1p1Schema: Record<string, unknown> = {
+      $schema: rawAny.$schema,
+      $defs: structuredClone(rawAny.$defs),
+      ...relaxedV1p1Branch,
+    };
+    widenEmbeddedEndorsementDefs(verifierV1p1Schema);
+    cachedVerifierEndorsementV1p1 = createAjv2019().compile(verifierV1p1Schema);
+  }
+  return cachedVerifierEndorsementV1p1;
 }
 
 function formatAjvErrors(errors: ErrorObject[] | null | undefined): string[] {
@@ -196,6 +292,21 @@ export function validateStrictProfileSchema(
 }
 
 /**
+ * Validates an EndorsementCredential strictly against the verbatim bundled 1EdTech OB 3.0 VC 2.0
+ * EndorsementCredential schema (used in issuance conformance tests and JSON-LD attachment pre-flight).
+ */
+export function validateStrictEndorsementSchema(
+  payload: Record<string, unknown>,
+): SchemaValidationOutcome {
+  const fn = getStrictEndorsementV2();
+  const ok = Boolean(fn(payload));
+  return {
+    valid: ok,
+    errors: ok ? [] : formatAjvErrors(fn.errors),
+  };
+}
+
+/**
  * Offline verifier-mode schema validation (`OB-30 §9.1` Step 1, `1EdTechJsonSchemaValidator2019`).
  * Never fetches or compiles untrusted remote schemas.
  */
@@ -232,6 +343,53 @@ export function validateAchievementForVerifier(
   } else {
     // Unbundled third-party schema URI: never fetch remotely; validate against AnyAchievementCredential offline
     fn = getVerifierAnyAchievement();
+    matchedBundledSchema = null;
+  }
+
+  const ok = Boolean(fn(payload));
+  return {
+    valid: ok,
+    matchedBundledSchema,
+    errors: ok ? [] : formatAjvErrors(fn.errors),
+  };
+}
+
+/**
+ * Offline verifier-mode schema validation for `EndorsementCredential` (`OB-30 §9.2`).
+ * Never fetches or compiles untrusted remote schemas.
+ */
+export function validateEndorsementForVerifier(
+  payload: Record<string, unknown>,
+  schemaUri?: string,
+): VerifierSchemaValidationOutcome {
+  const normalizedUri = schemaUri?.trim();
+
+  let fn: ValidateFunction;
+  let matchedBundledSchema: string | null;
+
+  if (!normalizedUri) {
+    fn = getVerifierAnyEndorsement();
+    matchedBundledSchema = OBV3_ANY_ENDORSEMENT_SCHEMA_URL;
+  } else if (
+    normalizedUri === OBV3_ENDORSEMENT_SCHEMA_URL ||
+    normalizedUri === OBV3_ENDORSEMENT_JSONSCHEMA1_ALIAS
+  ) {
+    fn = getVerifierEndorsementV2();
+    matchedBundledSchema = OBV3_ENDORSEMENT_SCHEMA_URL;
+  } else if (
+    normalizedUri === OBV3_ANY_ENDORSEMENT_SCHEMA_URL ||
+    normalizedUri === OBV3_ANY_ENDORSEMENT_JSONSCHEMA1_ALIAS
+  ) {
+    fn = getVerifierAnyEndorsement();
+    matchedBundledSchema = OBV3_ANY_ENDORSEMENT_SCHEMA_URL;
+  } else if (
+    normalizedUri === OBV3_ENDORSEMENT_V1P1_SCHEMA_ALIAS ||
+    normalizedUri === OBV3_ENDORSEMENT_V1P1_JSONSCHEMA1_ALIAS
+  ) {
+    fn = getVerifierEndorsementV1p1();
+    matchedBundledSchema = OBV3_ENDORSEMENT_V1P1_SCHEMA_ALIAS;
+  } else {
+    fn = getVerifierAnyEndorsement();
     matchedBundledSchema = null;
   }
 

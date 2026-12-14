@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 import type { PlanTierKey } from "../../providers/billing/billing-provider.interface.js";
 import { ROLE_PUBLIC_SELECT, type RoleRecord } from "./role.repository.js";
@@ -11,6 +12,12 @@ export const ORGANIZATION_PUBLIC_SELECT = {
   issuerWebsiteUrl: true,
   createdAt: true,
   updatedAt: true,
+} as const;
+
+export const ORGANIZATION_ENDORSEMENTS_SELECT = {
+  id: true,
+  slug: true,
+  attachedEndorsementsJson: true,
 } as const;
 
 export const ORGANIZATION_BILLING_SELECT = {
@@ -81,6 +88,12 @@ export interface OrganizationRecord {
   updatedAt: Date;
 }
 
+export interface OrganizationEndorsementsRecord {
+  id: string;
+  slug: string;
+  attachedEndorsementsJson: Prisma.JsonValue | null;
+}
+
 export interface OrganizationBillingRecord {
   id: string;
   name: string;
@@ -116,6 +129,24 @@ export class OrganizationRepository {
     return this.prisma.organization.findFirst({
       where: { id, deletedAt: null },
       select: ORGANIZATION_PUBLIC_SELECT,
+    });
+  }
+
+  async findAttachedEndorsementsById(id: string): Promise<OrganizationEndorsementsRecord | null> {
+    return this.prisma.organization.findFirst({
+      where: { id, deletedAt: null },
+      select: ORGANIZATION_ENDORSEMENTS_SELECT,
+    });
+  }
+
+  async updateAttachedEndorsements(
+    organizationId: string,
+    attachedEndorsementsJson: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput,
+  ): Promise<OrganizationEndorsementsRecord> {
+    return this.prisma.organization.update({
+      where: { id: organizationId },
+      data: { attachedEndorsementsJson },
+      select: ORGANIZATION_ENDORSEMENTS_SELECT,
     });
   }
 

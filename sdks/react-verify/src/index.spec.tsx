@@ -243,6 +243,68 @@ describe("@credify/react-verify", () => {
     expect(v5.container.querySelector("[data-credify-status='SUSPENDED']")).not.toBeNull();
     expect(v5.container.textContent).toContain("Under audit");
     await v5.unmount();
+
+    // 6. F027: Embedded endorsements propagated via portal credentialId branch
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          credential: { id: "cred-end-portal", achievementName: "Endorsed Course" },
+          verification: {
+            valid: true,
+            status: "VALID",
+            credentialType: "AchievementCredential",
+            endorsements: [
+              {
+                targetType: "achievement",
+                targetId: "https://acme.edu/api/public/achievements/tpl-1",
+                endorsementId: "https://board.org/endorsements/e1",
+                endorserDid: "did:web:board.org",
+                endorserName: "Accreditation Board",
+                endorsementComment: "Approved curriculum",
+                proofFormat: "DATA_INTEGRITY",
+                valid: true,
+                status: "VALID",
+                issuedAt: "2026-06-01T00:00:00.000Z",
+                expiresAt: null,
+                checks: [],
+              },
+            ],
+            checks: [],
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const v6 = await renderVerifier({ credentialId: "cred-end-portal" });
+    expect(v6.container.querySelector("[data-credify-endorsements='1']")).not.toBeNull();
+    expect(v6.container.textContent).toContain("Accreditation Board");
+    expect(v6.container.textContent).toContain("Approved curriculum");
+    await v6.unmount();
+
+    // 7. F027: Standalone EndorsementCredential via credentialJson /api/verify branch
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          valid: true,
+          status: "VALID",
+          credentialType: "EndorsementCredential",
+          achievementName: "Quality Seal",
+          endorsedTargetId: "did:web:acme.edu",
+          endorsementComment: "Verified institution",
+          issuerDid: "did:web:board.org",
+          checks: [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const v7 = await renderVerifier({
+      credentialJson: { type: ["VerifiableCredential", "EndorsementCredential"] },
+      apiBaseUrl: "https://api.acme.edu/api",
+    });
+    expect(v7.container.textContent).toContain("Endorsement Credential");
+    expect(v7.container.textContent).toContain("did:web:acme.edu");
+    expect(v7.container.textContent).toContain("Verified institution");
+    await v7.unmount();
   });
 
   it("verifies detached Ed25519 signatures via WebCrypto", async () => {

@@ -1,3 +1,8 @@
+import type {
+  AchievementMetadataDto,
+  AchievementSubjectMetadataDto,
+} from "./obv3-rich.contracts.js";
+
 export type AuditActorTypeValue = "USER" | "API_KEY" | "MCP_OAUTH" | "SYSTEM" | "LMS" | "WEBHOOK";
 
 export const ALL_AUDIT_ACTOR_TYPES: readonly AuditActorTypeValue[] = [
@@ -13,6 +18,10 @@ export const AUDIT_ACTIONS = {
   CREDENTIAL_ISSUED: "credential.issued",
   CREDENTIAL_PATCHED: "credential.patched",
   CREDENTIAL_REVOKED: "credential.revoked",
+  ENDORSEMENT_ISSUED: "endorsement.issued",
+  ENDORSEMENT_REVOKED: "endorsement.revoked",
+  ENDORSEMENT_ATTACHED: "endorsement.attached",
+  ENDORSEMENT_DETACHED: "endorsement.detached",
   BATCH_DISPATCHED: "batch.dispatched",
   BATCH_CANCELLED: "batch.cancelled",
   ORG_KEY_GENERATED: "org_key.generated",
@@ -104,6 +113,9 @@ export interface DsarExportPayloadDto {
     recipientEmail: string;
     achievementName: string;
     achievementDescription: string;
+    achievementType?: string | null;
+    achievementMetadata?: AchievementMetadataDto | null;
+    subjectMetadata?: AchievementSubjectMetadataDto | null;
     portalUrl: string;
     issuedAt: string;
     expiresAt: string | null;

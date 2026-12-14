@@ -1,3 +1,9 @@
+import type {
+  AchievementMetadataDto,
+  AchievementSubjectMetadataDto,
+  EndorsementVerificationSummary,
+} from "./obv3-rich.contracts.js";
+
 export const SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$/;
 
 export type CredentialStandardKey = "OBV3";
@@ -64,6 +70,9 @@ export interface IssuedCredentialDto {
   achievementDescription: string;
   achievementCriteriaNarrative: string | null;
   achievementImageUrl: string | null;
+  achievementType?: string | null;
+  achievementMetadata?: AchievementMetadataDto | null;
+  subjectMetadata?: AchievementSubjectMetadataDto | null;
   evidence: CredentialEvidenceItem[] | null;
   customFields: Record<string, string | number | boolean> | null;
   signedPayloadJson: Record<string, unknown>;
@@ -111,6 +120,9 @@ export interface PublicCredentialResponseDto {
   achievementDescription: string;
   achievementCriteriaNarrative: string | null;
   achievementImageUrl: string | null;
+  achievementType?: string | null;
+  achievementMetadata?: AchievementMetadataDto | null;
+  subjectMetadata?: AchievementSubjectMetadataDto | null;
   evidence: CredentialEvidenceItem[] | null;
   signedPayloadJson: Record<string, unknown>;
   proofSummaryJson: Record<string, unknown>;
@@ -145,6 +157,10 @@ export interface VerificationResultDto {
   valid: boolean;
   status: VerificationStatusKey;
   standardType: string | null;
+  credentialType?: "AchievementCredential" | "EndorsementCredential" | null;
+  endorsedTargetId?: string | null;
+  endorsementComment?: string | null;
+  endorsements?: EndorsementVerificationSummary[];
   issuerDid: string | null;
   subjectName: string | null;
   achievementName: string | null;

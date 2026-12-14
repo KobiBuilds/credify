@@ -10,9 +10,15 @@ import {
   IsUrl,
   MaxLength,
   MinLength,
+  Validate,
   ValidateNested,
 } from "class-validator";
 import type { CredentialStandardKey } from "@credify/helpers";
+import {
+  AchievementMetadataInputDto,
+  AchievementSubjectMetadataInputDto,
+  IsObv3AchievementTypeConstraint,
+} from "./obv3-rich.dto.js";
 
 export class CredentialEvidenceItemDto {
   @IsOptional()
@@ -68,6 +74,21 @@ export class CreateCredentialDto {
     { message: "achievementImageUrl must be a valid http:// or https:// URL." },
   )
   achievementImageUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  @Validate(IsObv3AchievementTypeConstraint)
+  achievementType?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AchievementMetadataInputDto)
+  achievementMetadata?: AchievementMetadataInputDto;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AchievementSubjectMetadataInputDto)
+  subjectMetadata?: AchievementSubjectMetadataInputDto;
 
   @IsOptional()
   @IsISO8601({}, { message: "expiresAt must be a valid ISO-8601 timestamp." })

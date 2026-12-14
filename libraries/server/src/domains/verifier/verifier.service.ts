@@ -1,8 +1,14 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { BadRequestException, Inject, Injectable, Optional } from "@nestjs/common";
-import type { VerificationResultDto, VerificationStatusKey } from "@credify/helpers";
+import type {
+  EndorsementTargetType,
+  EndorsementVerificationSummary,
+  VerificationResultDto,
+  VerificationStatusKey,
+} from "@credify/helpers";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
+import { IssuedEndorsementRepository } from "../../database/repositories/issued-endorsement.repository.js";
 import { MetricsService } from "../../observability/metrics.service.js";
 import {
   BAKED_CREDENTIAL_EXTRACTOR_PORT,
@@ -18,7 +24,11 @@ import {
   extractIssuerDid,
   verifyDocumentDataIntegrityEddsa,
 } from "../../providers/credentials/data-integrity-eddsa.util.js";
-import { isCompactJws, verifyVcJwt } from "../../providers/credentials/vc-jwt.util.js";
+import {
+  isCompactJws,
+  parseVcJwtUnverified,
+  verifyVcJwt,
+} from "../../providers/credentials/vc-jwt.util.js";
 import { normalizeEmail } from "../auth/auth.crypto.js";
 import {
   getBitstringStatusValue,
@@ -39,10 +49,16 @@ export interface VerifyCredentialOptions {
   skipRefresh?: boolean;
   recipientIdentifier?: string;
   recipientIdentifierType?: string;
+  includeEmbeddedEndorsements?: boolean;
+  fetchTimeoutMs?: number;
 }
 
 const VALID_STATUS_PURPOSES = new Set(["revocation", "suspension", "message"]);
 const NON_NEGATIVE_INT_REGEX = /^\d+$/;
+const MAX_EMBEDDED_ENDORSEMENTS = 10;
+const EMBEDDED_ENDORSEMENT_CONCURRENCY = 4;
+const EMBEDDED_ENDORSEMENT_FETCH_TIMEOUT_MS = 2_500;
+const EMBEDDED_ENDORSEMENT_TOTAL_BUDGET_MS = 6_000;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -69,26 +85,6 @@ function constantTimeStringEqual(a: string, b: string): boolean {
   return timingSafeEqual(digestA, digestB);
 }
 
-function extractMetadata(payload: Record<string, unknown>): {
-  subjectName: string | null;
-  achievementName: string | null;
-  issuedAt: string | null;
-  awardedAt: string | null;
-  expiresAt: string | null;
-  issuerDid: string | null;
-} {
-  const subject = asRecord(payload.credentialSubject);
-  const achievement = asRecord(subject?.achievement);
-  return {
-    subjectName: asString(subject?.name),
-    achievementName: asString(achievement?.name) ?? asString(payload.name),
-    issuedAt: asString(payload.validFrom) ?? asString(payload.issuanceDate),
-    awardedAt: asString(payload.awardedDate),
-    expiresAt: asString(payload.validUntil) ?? asString(payload.expirationDate),
-    issuerDid: extractIssuerDid(payload),
-  };
-}
-
 function hasTypeValue(rawType: unknown, expected: string): boolean {
   if (typeof rawType === "string") {
     return rawType === expected;
@@ -97,6 +93,69 @@ function hasTypeValue(rawType: unknown, expected: string): boolean {
     return rawType.some((t) => String(t) === expected);
   }
   return false;
+}
+
+function detectCredentialType(
+  payload: Record<string, unknown>,
+): "AchievementCredential" | "EndorsementCredential" | null {
+  if (hasTypeValue(payload.type, "EndorsementCredential")) {
+    return "EndorsementCredential";
+  }
+  if (
+    hasTypeValue(payload.type, "OpenBadgeCredential") ||
+    hasTypeValue(payload.type, "AchievementCredential")
+  ) {
+    return "AchievementCredential";
+  }
+  return null;
+}
+
+function extractIssuerName(payload: Record<string, unknown>): string | null {
+  const issuer = asRecord(payload.issuer);
+  return issuer ? asString(issuer.name) : null;
+}
+
+function extractMetadata(payload: Record<string, unknown>): {
+  credentialType: "AchievementCredential" | "EndorsementCredential" | null;
+  endorsedTargetId: string | null;
+  endorsementComment: string | null;
+  subjectName: string | null;
+  achievementName: string | null;
+  issuedAt: string | null;
+  awardedAt: string | null;
+  expiresAt: string | null;
+  issuerDid: string | null;
+} {
+  const credentialType = detectCredentialType(payload);
+  const subject = asRecord(payload.credentialSubject);
+
+  if (credentialType === "EndorsementCredential") {
+    const targetId = asString(subject?.id);
+    return {
+      credentialType,
+      endorsedTargetId: targetId,
+      endorsementComment: asString(subject?.endorsementComment),
+      subjectName: targetId,
+      achievementName: asString(payload.name),
+      issuedAt: asString(payload.validFrom) ?? asString(payload.issuanceDate),
+      awardedAt: asString(payload.awardedDate),
+      expiresAt: asString(payload.validUntil) ?? asString(payload.expirationDate),
+      issuerDid: extractIssuerDid(payload),
+    };
+  }
+
+  const achievement = asRecord(subject?.achievement);
+  return {
+    credentialType,
+    endorsedTargetId: null,
+    endorsementComment: null,
+    subjectName: asString(subject?.name),
+    achievementName: asString(achievement?.name) ?? asString(payload.name),
+    issuedAt: asString(payload.validFrom) ?? asString(payload.issuanceDate),
+    awardedAt: asString(payload.awardedDate),
+    expiresAt: asString(payload.validUntil) ?? asString(payload.expirationDate),
+    issuerDid: extractIssuerDid(payload),
+  };
 }
 
 function findRefreshServiceUrl(payload: Record<string, unknown>): string | null {
@@ -208,6 +267,114 @@ function matchRecipientIdentifier(
   return { matched: false, effectiveType };
 }
 
+interface CollectedEmbeddedEndorsement {
+  targetType: EndorsementTargetType;
+  targetId: string | null;
+  rawPayload: unknown;
+  expectedFormat: "DATA_INTEGRITY" | "VC_JWT";
+}
+
+function collectEmbeddedEndorsements(
+  payload: Record<string, unknown>,
+): CollectedEmbeddedEndorsement[] {
+  const out: CollectedEmbeddedEndorsement[] = [];
+
+  const pushFromEntity = (
+    entity: Record<string, unknown> | null,
+    targetType: EndorsementTargetType,
+  ) => {
+    if (!entity) return;
+    const targetId = asString(entity.id);
+
+    const rawJsonLd = entity.endorsement;
+    if (rawJsonLd !== undefined && rawJsonLd !== null) {
+      const list = Array.isArray(rawJsonLd) ? rawJsonLd : [rawJsonLd];
+      for (const item of list) {
+        out.push({ targetType, targetId, rawPayload: item, expectedFormat: "DATA_INTEGRITY" });
+      }
+    }
+
+    const rawJwt = entity.endorsementJwt;
+    if (rawJwt !== undefined && rawJwt !== null) {
+      const list = Array.isArray(rawJwt) ? rawJwt : [rawJwt];
+      for (const item of list) {
+        out.push({ targetType, targetId, rawPayload: item, expectedFormat: "VC_JWT" });
+      }
+    }
+  };
+
+  const subject = asRecord(payload.credentialSubject);
+  const achievement = asRecord(subject?.achievement);
+  const issuer = asRecord(payload.issuer);
+  const creator = asRecord(achievement?.creator);
+
+  // Deterministic OB 3.0 slot order: credential -> achievement -> issuer -> creator
+  pushFromEntity(payload, "credential");
+  pushFromEntity(achievement, "achievement");
+  pushFromEntity(issuer, "issuer");
+  pushFromEntity(creator, "creator");
+
+  return out;
+}
+
+function extractRawEndorsementPreview(rawPayload: unknown): {
+  endorsementId: string | null;
+  endorserDid: string | null;
+  endorserName: string | null;
+  endorsementComment: string | null;
+  issuedAt: string | null;
+  expiresAt: string | null;
+} {
+  let obj = asRecord(rawPayload);
+  if (!obj && typeof rawPayload === "string") {
+    const parsed = parseVcJwtUnverified(rawPayload);
+    if (parsed.ok) {
+      obj = parsed.parsed.normalizedPayload;
+    }
+  }
+  if (!obj) {
+    return {
+      endorsementId: null,
+      endorserDid: null,
+      endorserName: null,
+      endorsementComment: null,
+      issuedAt: null,
+      expiresAt: null,
+    };
+  }
+  const subject = asRecord(obj.credentialSubject);
+  return {
+    endorsementId: asString(obj.id),
+    endorserDid: extractIssuerDid(obj),
+    endorserName: extractIssuerName(obj),
+    endorsementComment: asString(subject?.endorsementComment),
+    issuedAt: asString(obj.validFrom) ?? asString(obj.issuanceDate),
+    expiresAt: asString(obj.validUntil) ?? asString(obj.expirationDate),
+  };
+}
+
+async function raceWithDeadline<T>(
+  promise: Promise<T>,
+  remainingMs: number,
+): Promise<{ timedOut: false; value: T } | { timedOut: true }> {
+  if (remainingMs <= 0) {
+    return { timedOut: true };
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise.then((value) => ({ timedOut: false as const, value })),
+      new Promise<{ timedOut: true }>((resolve) => {
+        timer = setTimeout(() => resolve({ timedOut: true }), remainingMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 @Injectable()
 export class VerifierService {
   private fallbackKeyResolver?: VerificationKeyResolverService;
@@ -228,6 +395,8 @@ export class VerifierService {
     @Optional()
     @Inject(DOMAIN_RESOLVER_PORT)
     private readonly domainResolver?: DomainResolverPort,
+    @Optional()
+    private readonly issuedEndorsementRepository?: IssuedEndorsementRepository,
   ) {}
 
   private getKeyResolver(): VerificationKeyResolverService {
@@ -287,17 +456,25 @@ export class VerifierService {
     options?: VerifyCredentialOptions,
   ): Promise<VerificationResultDto> {
     const checks: CredentialVerificationCheck[] = [];
+    const fetchTimeoutMs = options?.fetchTimeoutMs ?? 5_000;
     const resolvePublicKey = (
       ref: VerificationKeyReference,
-    ): Promise<ResolvedVerificationMethod | null> => this.getKeyResolver().resolvePublicKey(ref);
+    ): Promise<ResolvedVerificationMethod | null> =>
+      this.getKeyResolver().resolvePublicKey({
+        ...ref,
+        timeoutMs: ref.timeoutMs ?? fetchTimeoutMs,
+      });
 
-    // Step 1: Standard Detection, Normalization & Conformance (OB-30 §9.1 Step 1)
+    // Step 1: Standard Detection, Normalization & Conformance (OB-30 §9.1 / §9.2 Step 1)
     const provider = this.credentialStandardManager.detectProvider(credential);
     if (!provider) {
       const fallbackMeta =
         typeof credential === "object" && credential !== null
           ? extractMetadata(credential)
           : {
+              credentialType: null,
+              endorsedTargetId: null,
+              endorsementComment: null,
               subjectName: null,
               achievementName: null,
               issuedAt: null,
@@ -310,25 +487,17 @@ export class VerifierService {
         passed: false,
         detail: "Payload does not match any supported credential standard.",
       });
-      return {
+      return this.buildResult({
         valid: false,
         status: "MALFORMED",
         standardType: null,
         issuerDid: fallbackMeta.issuerDid,
-        subjectName: fallbackMeta.subjectName,
-        achievementName: fallbackMeta.achievementName,
-        issuedAt: fallbackMeta.issuedAt,
-        awardedAt: fallbackMeta.awardedAt,
-        expiresAt: fallbackMeta.expiresAt,
-        revokedAt: null,
-        revocationReason: null,
-        statusMessage: null,
+        meta: fallbackMeta,
         refreshed: false,
         originalValidFrom: null,
-        recipientVerified: null,
         proofFormat: typeof credential === "string" ? "VC_JWT" : "DATA_INTEGRITY",
         checks,
-      };
+      });
     }
 
     checks.push({
@@ -348,25 +517,27 @@ export class VerifierService {
     checks.push(...normalized.checks);
 
     if (normalized.malformedReason) {
-      return {
+      return this.buildResult({
         valid: false,
         status: "MALFORMED",
         standardType: provider.id,
         issuerDid: null,
-        subjectName: null,
-        achievementName: null,
-        issuedAt: null,
-        awardedAt: null,
-        expiresAt: null,
-        revokedAt: null,
-        revocationReason: null,
-        statusMessage: null,
+        meta: {
+          credentialType: null,
+          endorsedTargetId: null,
+          endorsementComment: null,
+          subjectName: null,
+          achievementName: null,
+          issuedAt: null,
+          awardedAt: null,
+          expiresAt: null,
+          issuerDid: null,
+        },
         refreshed: false,
         originalValidFrom: null,
-        recipientVerified: null,
         proofFormat: normalized.proofFormat,
         checks,
-      };
+      });
     }
 
     let activePayload = normalized.normalizedPayload;
@@ -377,33 +548,26 @@ export class VerifierService {
       const conformance = provider.validateConformance(activePayload);
       checks.push(...conformance.checks);
       if (!conformance.valid) {
-        return {
+        return this.buildResult({
           valid: false,
           status: "MALFORMED",
           standardType: provider.id,
           issuerDid: meta.issuerDid,
-          subjectName: meta.subjectName,
-          achievementName: meta.achievementName,
-          issuedAt: meta.issuedAt,
-          awardedAt: meta.awardedAt,
-          expiresAt: meta.expiresAt,
-          revokedAt: null,
-          revocationReason: null,
-          statusMessage: null,
+          meta,
           refreshed: false,
           originalValidFrom: null,
-          recipientVerified: null,
           proofFormat: activeProofFormat,
           checks,
-        };
+        });
       }
     }
 
-    // Step 2: Cryptographic Proof Verification (OB-30 §9.1 Step 2)
+    // Step 2: Cryptographic Proof Verification (OB-30 §9.1 / §9.2 Step 2)
     const resolveVmCompat = (verificationMethodId: string) =>
       resolvePublicKey({
         verificationMethodId,
         issuerId: meta.issuerDid,
+        timeoutMs: fetchTimeoutMs,
       });
 
     const proofResult = await provider.verifyProof({
@@ -422,25 +586,17 @@ export class VerifierService {
       const status: VerificationStatusKey = proofResult.untrustedIssuer
         ? "UNTRUSTED_ISSUER"
         : "INVALID_SIGNATURE";
-      return {
+      return this.buildResult({
         valid: false,
         status,
         standardType: provider.id,
         issuerDid: proofResult.issuerDid ?? meta.issuerDid,
-        subjectName: meta.subjectName,
-        achievementName: meta.achievementName,
-        issuedAt: meta.issuedAt,
-        awardedAt: meta.awardedAt,
-        expiresAt: meta.expiresAt,
-        revokedAt: null,
-        revocationReason: null,
-        statusMessage: null,
+        meta,
         refreshed: false,
         originalValidFrom: null,
-        recipientVerified: null,
         proofFormat: proofResult.proofFormat ?? activeProofFormat,
         checks,
-      };
+      });
     }
 
     let activeIssuerDid = proofResult.issuerDid ?? meta.issuerDid;
@@ -456,6 +612,7 @@ export class VerifierService {
         originalRaw: credential,
         originalNormalized: activePayload,
         resolvePublicKey,
+        fetchTimeoutMs,
       });
       checks.push(refreshOutcome.check);
       if (refreshOutcome.refreshed && refreshOutcome.payload) {
@@ -583,6 +740,7 @@ export class VerifierService {
             statusListUrl,
             expectedPurpose: statusPurpose,
             resolvePublicKey,
+            fetchTimeoutMs,
           });
           if (!resolvedList.ok) {
             checks.push({
@@ -618,6 +776,18 @@ export class VerifierService {
                 if (localCred) {
                   revokedAt = localCred.revokedAt ? localCred.revokedAt.toISOString() : null;
                   revocationReason = localCred.revocationReason;
+                } else if (this.issuedEndorsementRepository) {
+                  const localEndorsement =
+                    await this.issuedEndorsementRepository.findPublicByStatusListEntry(
+                      resolvedList.localStatusListId,
+                      statusIndex,
+                    );
+                  if (localEndorsement) {
+                    revokedAt = localEndorsement.revokedAt
+                      ? localEndorsement.revokedAt.toISOString()
+                      : null;
+                    revocationReason = localEndorsement.revocationReason;
+                  }
                 }
               }
               checks.push({
@@ -772,37 +942,108 @@ export class VerifierService {
     // Step 6: Optional Recipient Verification (OB-30 §9.3)
     let recipientVerified: boolean | null = null;
     if (options?.recipientIdentifier && options.recipientIdentifier.trim().length > 0) {
-      const match = matchRecipientIdentifier(
-        activePayload,
-        options.recipientIdentifier,
-        options.recipientIdentifierType,
-      );
-      if (!match.matched) {
+      const candidate = options.recipientIdentifier.trim();
+      if (meta.credentialType === "EndorsementCredential") {
+        // F027 §4.3: On standalone EndorsementCredential, skip §9.3 email hashing; compare against
+        // credentialSubject.id strictly when type is "id", otherwise return recipientVerified: null.
+        const explicitType = options.recipientIdentifierType?.trim();
+        const isIdCheck =
+          explicitType === "id" ||
+          (!explicitType && (candidate.startsWith("did:") || candidate.startsWith("https://")));
+        if (isIdCheck) {
+          const subjectId = meta.endorsedTargetId;
+          const matched =
+            subjectId !== null &&
+            constantTimeStringEqual(normalizeObv3Uri(candidate), normalizeObv3Uri(subjectId));
+          if (!matched) {
+            checks.push({
+              name: "recipient_match",
+              passed: false,
+              detail: "Provided target identifier (id) does not match endorsement subject.",
+            });
+            return this.buildResult({
+              valid: false,
+              status: "RECIPIENT_MISMATCH",
+              standardType: provider.id,
+              issuerDid: activeIssuerDid,
+              meta,
+              statusMessage: infoStatusMessage,
+              refreshed,
+              originalValidFrom,
+              recipientVerified: false,
+              proofFormat: activeProofFormat,
+              checks,
+            });
+          }
+          recipientVerified = true;
+          checks.push({
+            name: "recipient_match",
+            passed: true,
+            detail: "Provided target identifier (id) matched endorsement subject.",
+          });
+        }
+      } else {
+        const match = matchRecipientIdentifier(
+          activePayload,
+          candidate,
+          options.recipientIdentifierType,
+        );
+        if (!match.matched) {
+          checks.push({
+            name: "recipient_match",
+            passed: false,
+            detail: `Provided recipient identifier (${match.effectiveType}) does not match credential subject.`,
+          });
+          return this.buildResult({
+            valid: false,
+            status: "RECIPIENT_MISMATCH",
+            standardType: provider.id,
+            issuerDid: activeIssuerDid,
+            meta,
+            statusMessage: infoStatusMessage,
+            refreshed,
+            originalValidFrom,
+            recipientVerified: false,
+            proofFormat: activeProofFormat,
+            checks,
+          });
+        }
+        recipientVerified = true;
         checks.push({
           name: "recipient_match",
-          passed: false,
-          detail: `Provided recipient identifier (${match.effectiveType}) does not match credential subject.`,
-        });
-        return this.buildResult({
-          valid: false,
-          status: "RECIPIENT_MISMATCH",
-          standardType: provider.id,
-          issuerDid: activeIssuerDid,
-          meta,
-          statusMessage: infoStatusMessage,
-          refreshed,
-          originalValidFrom,
-          recipientVerified: false,
-          proofFormat: activeProofFormat,
-          checks,
+          passed: true,
+          detail: `Provided recipient identifier (${match.effectiveType}) matched credential subject.`,
         });
       }
-      recipientVerified = true;
-      checks.push({
-        name: "recipient_match",
-        passed: true,
-        detail: `Provided recipient identifier (${match.effectiveType}) matched credential subject.`,
-      });
+    }
+
+    // Step 7: Bounded Embedded Endorsement Verification (OB-30 §9.2, F027 §4.3)
+    // Runs strictly after Steps 1–6 pass on an AchievementCredential, with recursion depth = 1.
+    let endorsements: EndorsementVerificationSummary[] | undefined;
+    if (
+      meta.credentialType === "AchievementCredential" &&
+      options?.includeEmbeddedEndorsements !== false
+    ) {
+      const collected = collectEmbeddedEndorsements(activePayload);
+      if (collected.length > 0) {
+        if (collected.length > MAX_EMBEDDED_ENDORSEMENTS) {
+          checks.push({
+            name: "embedded_endorsements_truncated",
+            passed: true,
+            detail: `Credential contained ${collected.length} embedded endorsements; verified the first ${MAX_EMBEDDED_ENDORSEMENTS} entries.`,
+          });
+        }
+        const bounded = collected.slice(0, MAX_EMBEDDED_ENDORSEMENTS);
+        endorsements = await this.verifyEmbeddedEndorsements(bounded);
+        const validCount = endorsements.filter((e) => e.valid).length;
+        checks.push({
+          name: "embedded_endorsements",
+          passed: true,
+          detail: `Verified ${validCount} of ${endorsements.length} embedded endorsements.`,
+        });
+      } else {
+        endorsements = [];
+      }
     }
 
     return this.buildResult({
@@ -816,8 +1057,198 @@ export class VerifierService {
       originalValidFrom,
       recipientVerified,
       proofFormat: activeProofFormat,
+      endorsements,
       checks,
     });
+  }
+
+  private async verifyEmbeddedEndorsements(
+    entries: CollectedEmbeddedEndorsement[],
+  ): Promise<EndorsementVerificationSummary[]> {
+    const deadlineMs = Date.now() + EMBEDDED_ENDORSEMENT_TOTAL_BUDGET_MS;
+    const results = new Array<EndorsementVerificationSummary>(entries.length);
+    let nextIndex = 0;
+
+    const verifySingle = async (
+      entry: CollectedEmbeddedEndorsement,
+    ): Promise<EndorsementVerificationSummary> => {
+      const preview = extractRawEndorsementPreview(entry.rawPayload);
+
+      if (!entry.targetId) {
+        return {
+          targetType: entry.targetType,
+          targetId: "",
+          endorsementId: preview.endorsementId,
+          endorserDid: preview.endorserDid,
+          endorserName: preview.endorserName,
+          endorsementComment: preview.endorsementComment,
+          proofFormat: entry.expectedFormat,
+          valid: false,
+          status: "MALFORMED",
+          issuedAt: preview.issuedAt,
+          expiresAt: preview.expiresAt,
+          checks: [
+            {
+              name: "endorsement_target_match",
+              passed: false,
+              detail: `Enclosing ${entry.targetType} entity is missing an id URI required for OB 3.0 §9.2 endorsement binding.`,
+            },
+          ],
+        };
+      }
+
+      const payloadCandidate =
+        entry.expectedFormat === "VC_JWT"
+          ? typeof entry.rawPayload === "string"
+            ? entry.rawPayload
+            : null
+          : asRecord(entry.rawPayload);
+
+      if (!payloadCandidate) {
+        return {
+          targetType: entry.targetType,
+          targetId: entry.targetId,
+          endorsementId: preview.endorsementId,
+          endorserDid: preview.endorserDid,
+          endorserName: preview.endorserName,
+          endorsementComment: preview.endorsementComment,
+          proofFormat: entry.expectedFormat,
+          valid: false,
+          status: "MALFORMED",
+          issuedAt: preview.issuedAt,
+          expiresAt: preview.expiresAt,
+          checks: [
+            {
+              name: "endorsement_format",
+              passed: false,
+              detail: `Embedded ${entry.expectedFormat} endorsement entry had an invalid payload type.`,
+            },
+          ],
+        };
+      }
+
+      const remainingMs = deadlineMs - Date.now();
+      if (remainingMs <= 0) {
+        return {
+          targetType: entry.targetType,
+          targetId: entry.targetId,
+          endorsementId: preview.endorsementId,
+          endorserDid: preview.endorserDid,
+          endorserName: preview.endorserName,
+          endorsementComment: preview.endorsementComment,
+          proofFormat: entry.expectedFormat,
+          valid: false,
+          status: "UNTRUSTED_ISSUER",
+          issuedAt: preview.issuedAt,
+          expiresAt: preview.expiresAt,
+          checks: [
+            {
+              name: "endorsement_timeout",
+              passed: false,
+              detail: `Embedded endorsement verification exceeded the ${EMBEDDED_ENDORSEMENT_TOTAL_BUDGET_MS}ms total wall-clock budget.`,
+            },
+          ],
+        };
+      }
+
+      const raced = await raceWithDeadline(
+        this.runVerifyCredential(payloadCandidate, {
+          skipRefresh: true,
+          includeEmbeddedEndorsements: false,
+          fetchTimeoutMs: Math.min(EMBEDDED_ENDORSEMENT_FETCH_TIMEOUT_MS, remainingMs),
+        }),
+        remainingMs,
+      );
+
+      if (raced.timedOut) {
+        return {
+          targetType: entry.targetType,
+          targetId: entry.targetId,
+          endorsementId: preview.endorsementId,
+          endorserDid: preview.endorserDid,
+          endorserName: preview.endorserName,
+          endorsementComment: preview.endorsementComment,
+          proofFormat: entry.expectedFormat,
+          valid: false,
+          status: "UNTRUSTED_ISSUER",
+          issuedAt: preview.issuedAt,
+          expiresAt: preview.expiresAt,
+          checks: [
+            {
+              name: "endorsement_timeout",
+              passed: false,
+              detail: `Embedded endorsement verification exceeded the ${EMBEDDED_ENDORSEMENT_TOTAL_BUDGET_MS}ms total wall-clock budget.`,
+            },
+          ],
+        };
+      }
+
+      const sub = raced.value;
+      const subChecks = [...sub.checks];
+      let valid = sub.valid;
+      let status: VerificationStatusKey = sub.status;
+
+      if (sub.credentialType !== "EndorsementCredential") {
+        valid = false;
+        status = "MALFORMED";
+        subChecks.push({
+          name: "endorsement_type",
+          passed: false,
+          detail: "Embedded endorsement payload does not declare type EndorsementCredential.",
+        });
+      }
+
+      const endorsedTargetId = sub.endorsedTargetId ?? null;
+      const targetMatches =
+        endorsedTargetId !== null &&
+        normalizeObv3Uri(endorsedTargetId) === normalizeObv3Uri(entry.targetId);
+
+      if (!targetMatches) {
+        valid = false;
+        status = "MALFORMED";
+        subChecks.push({
+          name: "endorsement_target_match",
+          passed: false,
+          detail: `Endorsement subject "${endorsedTargetId ?? "(missing)"}" does not match enclosing ${entry.targetType} id "${entry.targetId}".`,
+        });
+      } else {
+        subChecks.push({
+          name: "endorsement_target_match",
+          passed: true,
+          detail: `Endorsement subject matches enclosing ${entry.targetType} id.`,
+        });
+      }
+
+      return {
+        targetType: entry.targetType,
+        targetId: entry.targetId,
+        endorsementId: preview.endorsementId,
+        endorserDid: sub.issuerDid ?? preview.endorserDid,
+        endorserName: preview.endorserName,
+        endorsementComment: sub.endorsementComment ?? preview.endorsementComment,
+        proofFormat: sub.proofFormat ?? entry.expectedFormat,
+        valid,
+        status,
+        issuedAt: sub.issuedAt,
+        expiresAt: sub.expiresAt,
+        checks: subChecks,
+      };
+    };
+
+    const workerCount = Math.min(EMBEDDED_ENDORSEMENT_CONCURRENCY, entries.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const idx = nextIndex;
+        nextIndex += 1;
+        if (idx >= entries.length) {
+          return;
+        }
+        results[idx] = await verifySingle(entries[idx]);
+      }
+    });
+
+    await Promise.all(workers);
+    return results;
   }
 
   private buildResult(input: {
@@ -833,12 +1264,16 @@ export class VerifierService {
     originalValidFrom: string | null;
     recipientVerified?: boolean | null;
     proofFormat: "DATA_INTEGRITY" | "VC_JWT" | null;
+    endorsements?: EndorsementVerificationSummary[];
     checks: CredentialVerificationCheck[];
   }): VerificationResultDto {
     return {
       valid: input.valid,
       status: input.status,
       standardType: input.standardType,
+      credentialType: input.meta.credentialType,
+      endorsedTargetId: input.meta.endorsedTargetId,
+      endorsementComment: input.meta.endorsementComment,
       issuerDid: input.issuerDid,
       subjectName: input.meta.subjectName,
       achievementName: input.meta.achievementName,
@@ -852,6 +1287,7 @@ export class VerifierService {
       originalValidFrom: input.originalValidFrom,
       recipientVerified: input.recipientVerified ?? null,
       proofFormat: input.proofFormat,
+      ...(input.endorsements !== undefined ? { endorsements: input.endorsements } : {}),
       checks: input.checks,
     };
   }
@@ -861,6 +1297,7 @@ export class VerifierService {
     originalRaw: Record<string, unknown> | string;
     originalNormalized: Record<string, unknown>;
     resolvePublicKey: (ref: VerificationKeyReference) => Promise<ResolvedVerificationMethod | null>;
+    fetchTimeoutMs: number;
   }): Promise<{
     refreshed: boolean;
     payload?: Record<string, unknown>;
@@ -885,12 +1322,14 @@ export class VerifierService {
     let candidateRaw: Record<string, unknown> | string | null = null;
 
     try {
-      const localMatch = parsedUrl.pathname.match(/^\/api\/public\/credentials\/([^/]+)$/);
+      const localCredMatch = parsedUrl.pathname.match(/^\/api\/public\/credentials\/([^/]+)$/);
+      const localEndorsementMatch = parsedUrl.pathname.match(
+        /^\/api\/public\/endorsements\/([^/]+)$/,
+      );
       const configuredOrigin = this.didService.getConfiguredBaseOrigin();
       let handledLocally = false;
 
-      if (localMatch) {
-        const credentialId = decodeURIComponent(localMatch[1]);
+      if (localCredMatch || (localEndorsementMatch && this.issuedEndorsementRepository)) {
         const isExactPlatformOrigin =
           parsedUrl.origin.toLowerCase() === configuredOrigin.toLowerCase();
         let matchedCustomOrgId: string | null = null;
@@ -904,19 +1343,43 @@ export class VerifierService {
 
         if (isExactPlatformOrigin || matchedCustomOrgId !== null) {
           handledLocally = true;
-          const row = await this.issuedCredentialRepository.findPublicById(credentialId);
-          if (!row || (matchedCustomOrgId !== null && row.organizationId !== matchedCustomOrgId)) {
-            return {
-              refreshed: false,
-              check: {
-                name: "credential_refresh",
-                passed: true,
-                detail:
-                  "Local credential refresh source unavailable; continuing with verified original credential.",
-              },
-            };
+          if (localCredMatch) {
+            const credentialId = decodeURIComponent(localCredMatch[1]);
+            const row = await this.issuedCredentialRepository.findPublicById(credentialId);
+            if (
+              !row ||
+              (matchedCustomOrgId !== null && row.organizationId !== matchedCustomOrgId)
+            ) {
+              return {
+                refreshed: false,
+                check: {
+                  name: "credential_refresh",
+                  passed: true,
+                  detail:
+                    "Local credential refresh source unavailable; continuing with verified original credential.",
+                },
+              };
+            }
+            candidateRaw = row.signedPayloadJson as Record<string, unknown>;
+          } else if (localEndorsementMatch && this.issuedEndorsementRepository) {
+            const endorsementId = decodeURIComponent(localEndorsementMatch[1]);
+            const row = await this.issuedEndorsementRepository.findPublicById(endorsementId);
+            if (
+              !row ||
+              (matchedCustomOrgId !== null && row.organizationId !== matchedCustomOrgId)
+            ) {
+              return {
+                refreshed: false,
+                check: {
+                  name: "credential_refresh",
+                  passed: true,
+                  detail:
+                    "Local endorsement refresh source unavailable; continuing with verified original endorsement.",
+                },
+              };
+            }
+            candidateRaw = row.signedPayloadJson as Record<string, unknown>;
           }
-          candidateRaw = row.signedPayloadJson as Record<string, unknown>;
         }
       }
 
@@ -924,7 +1387,7 @@ export class VerifierService {
         const res = await this.ssrfSafeHttpClient.requestText(input.refreshUrl, {
           allowHttp: false,
           allowPrivateIp: false,
-          timeoutMs: 5_000,
+          timeoutMs: input.fetchTimeoutMs,
           headers: {
             Accept: "application/json, application/vc+ld+json, application/ld+json, text/plain",
           },
@@ -1086,7 +1549,11 @@ export class VerifierService {
     const refreshedProof = await refreshedProvider.verifyProof({
       payload: candidateRaw,
       resolveVerificationMethod: (vmId) =>
-        input.resolvePublicKey({ verificationMethodId: vmId, issuerId: nextIssuer }),
+        input.resolvePublicKey({
+          verificationMethodId: vmId,
+          issuerId: nextIssuer,
+          timeoutMs: input.fetchTimeoutMs,
+        }),
       resolvePublicKey: input.resolvePublicKey,
     });
 
@@ -1119,12 +1586,14 @@ export class VerifierService {
     statusListUrl: string;
     expectedPurpose: string;
     resolvePublicKey: (ref: VerificationKeyReference) => Promise<ResolvedVerificationMethod | null>;
+    fetchTimeoutMs: number;
   }): Promise<
     | { ok: true; encodedList: string; localStatusListId: string | null }
     | { ok: false; checkName: string; reason: string }
   > {
     const { rawList, localStatusListId } = await this.resolveStatusListDocument(
       input.statusListUrl,
+      input.fetchTimeoutMs,
     );
 
     let listDocument: Record<string, unknown>;
@@ -1151,6 +1620,7 @@ export class VerifierService {
             verificationMethodId: vmId,
             issuerId: listIssuer,
             expectedAlg: "EdDSA",
+            timeoutMs: input.fetchTimeoutMs,
           }),
       });
       if (!listProof.signatureValid) {
@@ -1231,6 +1701,7 @@ export class VerifierService {
 
   private async resolveStatusListDocument(
     statusListUrl: string,
+    fetchTimeoutMs = 5_000,
   ): Promise<{ rawList: Record<string, unknown> | string; localStatusListId: string | null }> {
     const parsed = new URL(statusListUrl);
     const configuredOrigin = this.didService.getConfiguredBaseOrigin();
@@ -1258,7 +1729,7 @@ export class VerifierService {
     const res = await this.ssrfSafeHttpClient.requestText(statusListUrl, {
       allowHttp: false,
       allowPrivateIp: false,
-      timeoutMs: 5_000,
+      timeoutMs: fetchTimeoutMs,
     });
     if (res.status < 200 || res.status >= 300) {
       throw new Error(`Status list upstream returned HTTP ${res.status}.`);
