@@ -104,21 +104,39 @@ describe("F006 Bitstring Revocation, Live PATCH & Public Verifier E2E (live PG 1
     expect(issued.status).toBe("ACTIVE");
     expect(issued.revision).toBe(1);
 
-    // 2. Public endpoint omits recipientEmail and supports JSON-LD negotiation
-    const publicJsonRes = await fetch(`${live.baseUrl}/api/public/credentials/${issued.id}`);
-    expect(publicJsonRes.status).toBe(200);
-    const publicJsonBody = (await publicJsonRes.json()) as {
+    // 1b. ApiRootController GET / & HEAD / return 200 OK with security & rate-limit headers (F025 AC-4)
+    const rootGet = await fetch(`${live.baseUrl}/`);
+    expect(rootGet.status).toBe(200);
+    expect(rootGet.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(rootGet.headers.get("x-ratelimit-limit")).toBe("300");
+    const rootJson = (await rootGet.json()) as { service: string; status: string };
+    expect(rootJson.service).toBe("credify-backend");
+    expect(rootJson.status).toBe("ok");
+
+    const rootHead = await fetch(`${live.baseUrl}/`, { method: "HEAD" });
+    expect(rootHead.status).toBe(200);
+    expect(rootHead.headers.get("x-ratelimit-limit")).toBe("300");
+
+    // 2. Public endpoint serves raw OpenBadgeCredential JSON-LD by default (OB-30 §5.2) and ?format=envelope DTO
+    const publicDefaultRes = await fetch(`${live.baseUrl}/api/public/credentials/${issued.id}`);
+    expect(publicDefaultRes.status).toBe(200);
+    expect(publicDefaultRes.headers.get("content-type")).toContain("application/vc+ld+json");
+    expect(publicDefaultRes.headers.get("vary")).toContain("Host");
+    expect(publicDefaultRes.headers.get("vary")).toContain("Accept");
+    const ldPayload = (await publicDefaultRes.json()) as Record<string, unknown>;
+    expect(Array.isArray(ldPayload["@context"])).toBe(true);
+    expect(JSON.stringify(ldPayload)).not.toContain("ada.private@example.org");
+
+    const publicEnvelopeRes = await fetch(
+      `${live.baseUrl}/api/public/credentials/${issued.id}?format=envelope`,
+    );
+    expect(publicEnvelopeRes.status).toBe(200);
+    expect(publicEnvelopeRes.headers.get("content-type")).toContain("application/json");
+    const publicEnvelopeBody = (await publicEnvelopeRes.json()) as {
       credential: Record<string, unknown>;
     };
-    expect("recipientEmail" in publicJsonBody.credential).toBe(false);
-    expect(JSON.stringify(publicJsonBody)).not.toContain("ada.private@example.org");
-
-    const publicLdRes = await fetch(`${live.baseUrl}/api/public/credentials/${issued.id}`, {
-      headers: { Accept: "application/vc+ld+json" },
-    });
-    expect(publicLdRes.status).toBe(200);
-    expect(publicLdRes.headers.get("content-type")).toContain("application/vc+ld+json");
-    const ldPayload = (await publicLdRes.json()) as Record<string, unknown>;
+    expect("recipientEmail" in publicEnvelopeBody.credential).toBe(false);
+    expect(JSON.stringify(publicEnvelopeBody)).not.toContain("ada.private@example.org");
 
     // 3. POST /api/verify reports VALID
     const verifyValidRes = await fetch(`${live.baseUrl}/api/verify`, {
@@ -225,14 +243,21 @@ describe("F006 Bitstring Revocation, Live PATCH & Public Verifier E2E (live PG 1
     });
     expect(patchRevoked.status).toBe(409);
 
-    // Public endpoint STILL returns 200 with status="REVOKED" (never 404!)
-    const publicRevokedRes = await fetch(`${live.baseUrl}/api/public/credentials/${issued.id}`);
+    // Public endpoint STILL returns 200 on REVOKED (never 404!) in both raw JSON-LD and ?format=envelope modes
+    const publicRevokedRawRes = await fetch(`${live.baseUrl}/api/public/credentials/${issued.id}`);
+    expect(publicRevokedRawRes.status).toBe(200);
+    expect(publicRevokedRawRes.headers.get("content-type")).toContain("application/vc+ld+json");
+
+    const publicRevokedRes = await fetch(
+      `${live.baseUrl}/api/public/credentials/${issued.id}?format=envelope`,
+    );
     expect(publicRevokedRes.status).toBe(200);
     const publicRevoked = (await publicRevokedRes.json()) as {
       credential: { status: string; revocationReason: string };
     };
     expect(publicRevoked.credential.status).toBe("REVOKED");
     expect(publicRevoked.credential.revocationReason).toBe("Issued to wrong cohort");
+    expect("recipientEmail" in publicRevoked.credential).toBe(false);
 
     // Status list endpoint serves signed BitstringStatusListCredential
     const listRes = await fetch(

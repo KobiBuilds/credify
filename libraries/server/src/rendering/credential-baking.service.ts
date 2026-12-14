@@ -11,9 +11,10 @@ import type { BakedCredentialExtractorPort } from "../providers/credentials/bake
 import { assertSafeSvgPayload } from "../providers/storage/storage-validation.util.js";
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const OPENBADGES_PNG_KEYWORD = "openbadges";
+export const OPENBADGES_PNG_KEYWORD = "openbadgecredential";
+export const LEGACY_OPENBADGES_PNG_KEYWORD = "openbadges";
 const OPENBADGES_PDF_ATTACHMENT_NAME = "openbadges-credential.json";
-const OPENBADGES_XML_NS = "https://purl.imsglobal.org/spec/ob/v3p0";
+export const OPENBADGES_XML_NS = "https://purl.imsglobal.org/ob/v3p0";
 
 // Precompute IEEE 802.3 CRC32 table for PNG chunk integrity
 const CRC32_TABLE = new Uint32Array(256);
@@ -33,16 +34,16 @@ function crc32(buffer: Buffer): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function escapeXmlForSafeSvgBaking(text: string): string {
-  // Escape standard XML entities PLUS `=` -> `&#61;` (F007 §4.3)
-  // so recipient/achievement text containing `onfoo=bar` passes StorageService's strict SVG XSS check.
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;")
-    .replace(/=/g, "&#61;");
+export function serializeJsonForSafeSvgCdata(signedPayloadJson: Record<string, unknown>): string {
+  // Valid RFC 8259 JSON string Unicode escapes prevent CDATA breakout (`]]>`) and
+  // neutralize SVG XSS / StorageService assertSafeSvgPayload triggers (`<`, `>`, `&`, `=`, `(`).
+  return JSON.stringify(signedPayloadJson)
+    .replace(/\]\]>/g, "]\\u005d>")
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/=/g, "\\u003d")
+    .replace(/\(/g, "\\u0028");
 }
 
 function unescapeXml(text: string): string {
@@ -71,7 +72,8 @@ function parseJsonObject(raw: string, format: string): Record<string, unknown> {
 @Injectable()
 export class CredentialBakingService implements BakedCredentialExtractorPort {
   /**
-   * Bakes signed OBv3 JSON-LD into a PNG buffer using an uncompressed iTXt chunk ("openbadges").
+   * Bakes signed OBv3 JSON-LD into a PNG buffer using a single uncompressed iTXt chunk
+   * with the normative OB 3.0 §5.3.1.1 keyword ("openbadgecredential").
    */
   bakePng(pngBuffer: Buffer, signedPayloadJson: Record<string, unknown>): Buffer {
     if (pngBuffer.length < 24 || !pngBuffer.subarray(0, 8).equals(PNG_SIGNATURE)) {
@@ -95,7 +97,7 @@ export class CredentialBakingService implements BakedCredentialExtractorPort {
     crcBuf.writeUInt32BE(crc32(Buffer.concat([chunkType, chunkData])), 0);
     const itxtChunk = Buffer.concat([lengthBuf, chunkType, chunkData, crcBuf]);
 
-    // Walk PNG chunks, dropping any existing openbadges iTXt chunk and inserting before IEND
+    // Walk PNG chunks, stripping any existing "openbadgecredential" or legacy "openbadges" iTXt chunks
     const outChunks: Buffer[] = [pngBuffer.subarray(0, 8)];
     let offset = 8;
     let inserted = false;
@@ -113,7 +115,10 @@ export class CredentialBakingService implements BakedCredentialExtractorPort {
       if (type === "iTXt") {
         const nullIdx = data.indexOf(0x00);
         const existingKeyword = nullIdx > 0 ? data.subarray(0, nullIdx).toString("latin1") : "";
-        if (existingKeyword === OPENBADGES_PNG_KEYWORD) {
+        if (
+          existingKeyword === OPENBADGES_PNG_KEYWORD ||
+          existingKeyword === LEGACY_OPENBADGES_PNG_KEYWORD
+        ) {
           offset += totalChunkSize;
           continue;
         }
@@ -140,6 +145,9 @@ export class CredentialBakingService implements BakedCredentialExtractorPort {
       throw new BadRequestException("Invalid PNG file.");
     }
 
+    let preferredText: string | null = null;
+    let legacyText: string | null = null;
+
     let offset = 8;
     while (offset + 12 <= pngBuffer.length) {
       const length = pngBuffer.readUInt32BE(offset);
@@ -154,11 +162,14 @@ export class CredentialBakingService implements BakedCredentialExtractorPort {
         const kwEnd = data.indexOf(0x00);
         if (kwEnd > 0) {
           const keyword = data.subarray(0, kwEnd).toString("latin1");
-          if (keyword === OPENBADGES_PNG_KEYWORD) {
+          if (keyword === OPENBADGES_PNG_KEYWORD || keyword === LEGACY_OPENBADGES_PNG_KEYWORD) {
+            if (data.length < kwEnd + 5) {
+              throw new BadRequestException("Malformed PNG iTXt chunk.");
+            }
             const compressionFlag = data[kwEnd + 1];
             if (compressionFlag !== 0) {
               throw new BadRequestException(
-                "Compressed PNG iTXt openbadges chunks are not supported.",
+                `Compressed PNG iTXt "${keyword}" chunks are not supported.`,
               );
             }
             // Skip compressionFlag (1), compressionMethod (1), languageTag + \0, translatedKeyword + \0
@@ -171,7 +182,11 @@ export class CredentialBakingService implements BakedCredentialExtractorPort {
               throw new BadRequestException("Malformed PNG iTXt chunk.");
             }
             const text = data.subarray(transEnd + 1).toString("utf8");
-            return parseJsonObject(text, "PNG");
+            if (keyword === OPENBADGES_PNG_KEYWORD && preferredText === null) {
+              preferredText = text;
+            } else if (keyword === LEGACY_OPENBADGES_PNG_KEYWORD && legacyText === null) {
+              legacyText = text;
+            }
           }
         }
       }
@@ -179,31 +194,47 @@ export class CredentialBakingService implements BakedCredentialExtractorPort {
       offset += totalChunkSize;
     }
 
-    throw new BadRequestException(
-      'No baked Open Badges 3.0 "openbadges" iTXt chunk found in PNG file.',
-    );
+    const selected = preferredText ?? legacyText;
+    if (selected === null) {
+      throw new BadRequestException(
+        'No baked Open Badges 3.0 "openbadgecredential" iTXt chunk found in PNG file.',
+      );
+    }
+
+    return parseJsonObject(selected, "PNG");
   }
 
   /**
-   * Bakes signed OBv3 JSON-LD into an SVG string inside <metadata><openbadges:credential>.
+   * Bakes signed OBv3 JSON-LD directly under <svg xmlns:openbadges="https://purl.imsglobal.org/ob/v3p0">
+   * using <openbadges:credential><![CDATA[...]]></openbadges:credential> (OB-30 §5.3.2.1).
    */
   bakeSvg(svgText: string, signedPayloadJson: Record<string, unknown>): string {
-    const escapedJson = escapeXmlForSafeSvgBaking(JSON.stringify(signedPayloadJson));
-    const metadataBlock = `<metadata><openbadges:credential xmlns:openbadges="${OPENBADGES_XML_NS}">${escapedJson}</openbadges:credential></metadata>`;
+    const safeJson = serializeJsonForSafeSvgCdata(signedPayloadJson);
+    const credentialBlock = `<openbadges:credential><![CDATA[${safeJson}]]></openbadges:credential>`;
 
-    // Strip any existing openbadges:credential metadata block first
-    const withoutOld = svgText.replace(
-      /<metadata>\s*<openbadges:credential\b[\s\S]*?<\/openbadges:credential>\s*<\/metadata>/i,
-      "",
-    );
+    // Strip all existing baked credential blocks (both legacy <metadata>-wrapped and direct)
+    const withoutOld = svgText
+      .replace(
+        /<metadata>\s*<openbadges:credential\b[\s\S]*?<\/openbadges:credential>\s*<\/metadata>/gi,
+        "",
+      )
+      .replace(/<openbadges:credential\b[\s\S]*?<\/openbadges:credential>/gi, "");
 
-    const openSvgEnd = withoutOld.search(/<svg\b[^>]*>/i);
-    if (openSvgEnd === -1) {
+    const tagMatch = withoutOld.match(/<svg\b[^>]*>/i);
+    if (!tagMatch || tagMatch.index === undefined) {
       throw new BadRequestException("Invalid SVG document provided for baking.");
     }
-    const tagMatch = withoutOld.match(/<svg\b[^>]*>/i);
-    const insertPos = openSvgEnd + (tagMatch?.[0].length ?? 0);
-    const baked = `${withoutOld.slice(0, insertPos)}${metadataBlock}${withoutOld.slice(insertPos)}`;
+    const openSvgTag = tagMatch[0];
+    if (/\/\s*>$/.test(openSvgTag)) {
+      throw new BadRequestException("Self-closing <svg/> documents cannot be baked.");
+    }
+
+    const cleanedSvgTag = openSvgTag.replace(/\s+xmlns:openbadges\s*=\s*(?:"[^"]*"|'[^']*')/gi, "");
+    const normalizedSvgTag = `${cleanedSvgTag.slice(0, -1)} xmlns:openbadges="${OPENBADGES_XML_NS}">`;
+
+    const tagStart = tagMatch.index;
+    const tagEnd = tagStart + openSvgTag.length;
+    const baked = `${withoutOld.slice(0, tagStart)}${normalizedSvgTag}${credentialBlock}${withoutOld.slice(tagEnd)}`;
 
     // Enforce StorageService zero-mutation SVG XSS invariant on baked output
     assertSafeSvgPayload("baked-badge.svg", "image/svg+xml", Buffer.from(baked, "utf8"));
@@ -219,8 +250,10 @@ export class CredentialBakingService implements BakedCredentialExtractorPort {
       throw new BadRequestException("No baked <openbadges:credential> metadata found in SVG file.");
     }
 
-    const decoded = unescapeXml(match[1].trim());
-    return parseJsonObject(decoded, "SVG");
+    const trimmedInner = match[1].trim();
+    const cdataMatch = trimmedInner.match(/^<!\[CDATA\[([\s\S]*?)\]\]>$/);
+    const rawPayload = cdataMatch ? cdataMatch[1].trim() : unescapeXml(trimmedInner);
+    return parseJsonObject(rawPayload, "SVG");
   }
 
   /**

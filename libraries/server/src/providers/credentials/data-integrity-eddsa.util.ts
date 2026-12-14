@@ -27,6 +27,7 @@ interface JsonLdModuleShape {
     options: {
       documentLoader: typeof offlineDocumentLoader;
       format?: string;
+      safe?: boolean;
     },
   ) => Promise<unknown>;
 }
@@ -51,6 +52,7 @@ async function canonizeRdfc10(document: Record<string, unknown>): Promise<string
   const nquads = (await jsonldRuntime.toRDF(document, {
     documentLoader: offlineDocumentLoader,
     format: "application/n-quads",
+    safe: true,
   })) as string;
 
   return rdfCanonizeRuntime.canonize(nquads, {
@@ -64,16 +66,23 @@ function sha256(input: string | Uint8Array): Buffer {
   return createHash("sha256").update(input).digest();
 }
 
+function formatCreatedTimestamp(created?: Date | string): string {
+  if (typeof created === "string") {
+    return created;
+  }
+  return (created ?? new Date()).toISOString();
+}
+
 export async function signDocumentEddsaRdfc2022(input: {
   document: Record<string, unknown>;
   verificationMethodId: string;
   privateKeyPkcs8Pem: string;
-  created?: Date;
+  created?: Date | string;
 }): Promise<{
   signedDocument: Record<string, unknown>;
   proof: DataIntegrityProofObject;
 }> {
-  const createdIso = (input.created ?? new Date()).toISOString();
+  const createdIso = formatCreatedTimestamp(input.created);
   const unsecuredDocument: Record<string, unknown> = { ...input.document };
   delete unsecuredDocument.proof;
 
@@ -127,12 +136,12 @@ export async function signDocumentEddsaJcs2022(input: {
   document: Record<string, unknown>;
   verificationMethodId: string;
   privateKeyPkcs8Pem: string;
-  created?: Date;
+  created?: Date | string;
 }): Promise<{
   signedDocument: Record<string, unknown>;
   proof: DataIntegrityProofObject;
 }> {
-  const createdIso = (input.created ?? new Date()).toISOString();
+  const createdIso = formatCreatedTimestamp(input.created);
   const unsecuredDocument: Record<string, unknown> = { ...input.document };
   delete unsecuredDocument.proof;
 

@@ -403,7 +403,7 @@ export function fetchPublicCredential(
   baseUrl?: string,
 ): Promise<{ credential: import("./types.js").PublicCredentialResponseDto }> {
   return apiFetch<{ credential: import("./types.js").PublicCredentialResponseDto }>(
-    `/public/credentials/${encodeURIComponent(credentialId)}`,
+    `/public/credentials/${encodeURIComponent(credentialId)}?format=envelope`,
     {
       method: "GET",
       credentials: "omit",

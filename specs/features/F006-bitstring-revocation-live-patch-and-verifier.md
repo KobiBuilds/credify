@@ -10,6 +10,8 @@ depends_on: [F005]
 
 # F006 — W3C Bitstring Status List Revocation, Live `PATCH` Post-Issuance Updates, & Public Verifier API
 
+> **Superseded in part by [`F025 §4.3`](./F025-obv3-core-conformance-baking-and-validator-gate.md):** `GET /api/public/credentials/:id` now returns raw `OpenBadgeCredential` JSON-LD (`application/vc+ld+json`) by default per `OB-30 §5.2`, and returns the `{ credential }` DTO envelope when `?format=envelope` is requested.
+
 ## 1. Objective & Market Link
 
 Eliminate the core operational and trust failures identified across Certifier, Accredible, and Badgr (`Wedge #1` & `Wedge #2`):

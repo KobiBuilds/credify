@@ -30,7 +30,11 @@ import { StatusListService } from "../credentials/status-list.service.js";
 import { AsyncJobsService } from "../jobs/async-jobs.service.js";
 import { DidService } from "../keys/did.service.js";
 import { SigningKeyService } from "../keys/signing-key.service.js";
-import { PortalUrlService } from "../portal/portal-url.service.js";
+import {
+  PortalUrlService,
+  resolveAbsoluteCredentialAssetUrl,
+  sanitizeIssuerProfileUrl,
+} from "../portal/portal-url.service.js";
 import { AuditLogService } from "./audit-log.service.js";
 
 function normalizeEmail(raw: string): string {
@@ -382,8 +386,16 @@ export class PrivacyDsarService {
     let scrubbedBatchErrorsCount = 0;
 
     try {
-      // Ensure active Ed25519 key exists before transaction so every erased credential is cleanly re-signed
+      // Ensure active Ed25519 key exists and resolve issuer profile URLs before transaction
       const signingKey = await this.signingKeyService.getActiveSigningMaterial(organizationId);
+      const baseOrigin = this.didService.getConfiguredBaseOrigin();
+      const issuerProfileUrl = this.portalUrlService
+        ? await this.portalUrlService.resolveIssuerProfileUrl(organizationId, org.issuerWebsiteUrl)
+        : (sanitizeIssuerProfileUrl(org.issuerWebsiteUrl) ??
+          sanitizeIssuerProfileUrl(
+            process.env.FRONTEND_URL?.trim() || process.env.MAIN_URL?.trim(),
+          ));
+      const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin);
       const now = new Date();
       const emailPlaceholder = `erased-${subjectEmailHash.slice(0, 16)}@erased.invalid`;
 
@@ -424,6 +436,10 @@ export class PrivacyDsarService {
           const nextIdentitySalt = randomBytes(16).toString("hex");
           const anonymizedEmail = `erased-${sha256Hex(cred.id).slice(0, 16)}@erased.invalid`;
           const anonymizedName = "Redacted Recipient";
+          const normalizedAchievementImageUrl = resolveAbsoluteCredentialAssetUrl(
+            cred.achievementImageUrl,
+            baseOrigin,
+          );
 
           const provider = this.credentialStandardManager.getProvider(
             cred.standardType as CredentialStandardKey,
@@ -439,8 +455,8 @@ export class PrivacyDsarService {
             issuer: {
               did: signingKey.issuerDid,
               name: org.name,
-              url: this.didService.getConfiguredBaseOrigin(),
-              ...(org.logoUrl ? { imageUrl: org.logoUrl } : {}),
+              ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
+              ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
             },
             subject: {
               recipientName: anonymizedName,
@@ -451,8 +467,8 @@ export class PrivacyDsarService {
               ...(cred.achievementCriteriaNarrative
                 ? { achievementCriteriaNarrative: cred.achievementCriteriaNarrative }
                 : {}),
-              ...(cred.achievementImageUrl
-                ? { achievementImageUrl: cred.achievementImageUrl }
+              ...(normalizedAchievementImageUrl
+                ? { achievementImageUrl: normalizedAchievementImageUrl }
                 : {}),
               issuedAt: cred.issuedAt,
               ...(cred.expiresAt ? { expiresAt: cred.expiresAt } : {}),

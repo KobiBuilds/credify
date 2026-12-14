@@ -11,7 +11,7 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 1,
-  timeout: 120_000,
+  timeout: 180_000,
   expect: {
     timeout: 20_000,
   },

@@ -35,7 +35,11 @@ import { BillingService } from "../billing/billing.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
 import { SigningKeyService } from "../keys/signing-key.service.js";
-import { PortalUrlService } from "../portal/portal-url.service.js";
+import {
+  PortalUrlService,
+  resolveAbsoluteCredentialAssetUrl,
+  sanitizeIssuerProfileUrl,
+} from "../portal/portal-url.service.js";
 import {
   CREDENTIAL_ASSET_LIFECYCLE_PORT,
   type CredentialAssetLifecyclePort,
@@ -354,6 +358,16 @@ export class CredentialsService {
     const credentialUri = this.buildPublicCredentialUrl(credentialId);
     const normalizedEmail = normalizeEmail(dto.recipientEmail);
     const identitySalt = randomBytes(16).toString("hex");
+    const baseOrigin = this.didService.getConfiguredBaseOrigin();
+    const issuerProfileUrl = this.portalUrlService
+      ? await this.portalUrlService.resolveIssuerProfileUrl(organizationId, org.issuerWebsiteUrl)
+      : (sanitizeIssuerProfileUrl(org.issuerWebsiteUrl) ??
+        sanitizeIssuerProfileUrl(this.getFallbackPortalOrigin()));
+    const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin);
+    const achievementImageUrl = resolveAbsoluteCredentialAssetUrl(
+      dto.achievementImageUrl,
+      baseOrigin,
+    );
 
     let created;
     let meterQueued = false;
@@ -382,8 +396,8 @@ export class CredentialsService {
           issuer: {
             did: signingKey.issuerDid,
             name: org.name,
-            url: this.didService.getConfiguredBaseOrigin(),
-            ...(org.logoUrl ? { imageUrl: org.logoUrl } : {}),
+            ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
+            ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
           },
           subject: {
             recipientName: dto.recipientName.trim(),
@@ -394,7 +408,7 @@ export class CredentialsService {
             ...(dto.achievementCriteriaNarrative
               ? { achievementCriteriaNarrative: dto.achievementCriteriaNarrative.trim() }
               : {}),
-            ...(dto.achievementImageUrl ? { achievementImageUrl: dto.achievementImageUrl } : {}),
+            ...(achievementImageUrl ? { achievementImageUrl } : {}),
             issuedAt: historical.issuedAt,
             ...(historical.expiresAt ? { expiresAt: historical.expiresAt } : {}),
             statusListEntry: {
@@ -586,6 +600,13 @@ export class CredentialsService {
       throw new NotFoundException("Organization not found.");
     }
 
+    const baseOrigin = this.didService.getConfiguredBaseOrigin();
+    const issuerProfileUrl = this.portalUrlService
+      ? await this.portalUrlService.resolveIssuerProfileUrl(organizationId, org.issuerWebsiteUrl)
+      : (sanitizeIssuerProfileUrl(org.issuerWebsiteUrl) ??
+        sanitizeIssuerProfileUrl(this.getFallbackPortalOrigin()));
+    const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin);
+
     const updated = await this.prisma.$transaction(async (tx) => {
       const existing = await this.issuedCredentialRepository.findInternalForPatch(
         organizationId,
@@ -635,6 +656,7 @@ export class CredentialsService {
         dto.achievementImageUrl !== undefined
           ? dto.achievementImageUrl
           : existing.achievementImageUrl;
+      const nextAchievementImageUrl = resolveAbsoluteCredentialAssetUrl(nextImageUrl, baseOrigin);
       const nextExpiresAt =
         dto.expiresAt !== undefined
           ? dto.expiresAt === null
@@ -666,8 +688,8 @@ export class CredentialsService {
         issuer: {
           did: signingKey.issuerDid,
           name: org.name,
-          url: this.didService.getConfiguredBaseOrigin(),
-          ...(org.logoUrl ? { imageUrl: org.logoUrl } : {}),
+          ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
+          ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
         },
         subject: {
           recipientName: nextRecipientName,
@@ -676,7 +698,7 @@ export class CredentialsService {
           achievementName: nextAchievementName,
           achievementDescription: nextAchievementDescription,
           ...(nextCriteriaNarrative ? { achievementCriteriaNarrative: nextCriteriaNarrative } : {}),
-          ...(nextImageUrl ? { achievementImageUrl: nextImageUrl } : {}),
+          ...(nextAchievementImageUrl ? { achievementImageUrl: nextAchievementImageUrl } : {}),
           issuedAt: existing.issuedAt,
           ...(nextExpiresAt ? { expiresAt: nextExpiresAt } : {}),
           statusListEntry: {

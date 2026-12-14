@@ -583,7 +583,11 @@ export type {
 } from "./providers/wallets/wallet-provider.interface.js";
 export { LinkedInDeepLinkProvider } from "./providers/wallets/linkedin-deeplink.provider.js";
 export { WalletProviderManager } from "./providers/wallets/wallet-provider.manager.js";
-export { PortalUrlService } from "./domains/portal/portal-url.service.js";
+export {
+  PortalUrlService,
+  resolveAbsoluteCredentialAssetUrl,
+  sanitizeIssuerProfileUrl,
+} from "./domains/portal/portal-url.service.js";
 export { PublicPortalService } from "./domains/portal/public-portal.service.js";
 
 // F012 — Privacy-Respecting Engagement Analytics & Optional Learner Backpack

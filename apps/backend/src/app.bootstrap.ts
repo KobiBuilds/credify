@@ -15,6 +15,7 @@ import { buildV1OpenApiDocument } from "./openapi/v1-openapi.builder.js";
 const SAFE_REQUEST_ID_REGEX = /^[a-zA-Z0-9._-]{1,64}$/;
 
 export const BACKEND_GLOBAL_PREFIX_EXCLUDES: string[] = [
+  "/",
   "/.well-known/{*path}",
   "/orgs/:slug/did.json",
   "/orgs/:slug/status-lists/:listId",

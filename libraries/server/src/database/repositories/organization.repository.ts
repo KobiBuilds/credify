@@ -8,6 +8,7 @@ export const ORGANIZATION_PUBLIC_SELECT = {
   name: true,
   slug: true,
   logoUrl: true,
+  issuerWebsiteUrl: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -75,6 +76,7 @@ export interface OrganizationRecord {
   name: string;
   slug: string;
   logoUrl: string | null;
+  issuerWebsiteUrl?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }

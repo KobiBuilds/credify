@@ -46,7 +46,11 @@ import { BillingService } from "../billing/billing.service.js";
 import { CredentialsService } from "../credentials/credentials.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
-import { PortalUrlService } from "../portal/portal-url.service.js";
+import {
+  PortalUrlService,
+  resolveAbsoluteCredentialAssetUrl,
+  sanitizeIssuerProfileUrl,
+} from "../portal/portal-url.service.js";
 import { generateCredentialClaimToken } from "../analytics/claim-token.util.js";
 import { AsyncJobsService } from "../jobs/async-jobs.service.js";
 import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
@@ -255,6 +259,15 @@ export class B2bCredentialsService {
     const issuedAt = historical.issuedAt;
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
     const issuerDid = await this.didService.resolveActiveIssuerDid(organizationId);
+    const issuerProfileUrl = this.portalUrlService
+      ? await this.portalUrlService.resolveIssuerProfileUrl(organizationId, org.issuerWebsiteUrl)
+      : (sanitizeIssuerProfileUrl(org.issuerWebsiteUrl) ??
+        sanitizeIssuerProfileUrl(process.env.FRONTEND_URL?.trim() || process.env.MAIN_URL?.trim()));
+    const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin);
+    const achievementImageUrl = resolveAbsoluteCredentialAssetUrl(
+      dto.achievementImageUrl,
+      baseOrigin,
+    );
     const dryRunPortalUrl = this.portalUrlService
       ? await this.portalUrlService.buildCredentialPortalUrl(organizationId, previewId)
       : `${baseOrigin}/c/${encodeURIComponent(previewId)}`;
@@ -282,7 +295,8 @@ export class B2bCredentialsService {
         id: issuerDid,
         type: ["Profile"],
         name: org.name,
-        url: baseOrigin,
+        ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
+        ...(issuerImageUrl ? { image: { id: issuerImageUrl, type: "Image" } } : {}),
       },
       validFrom: issuedAt.toISOString(),
       ...(historical.expiresAt ? { validUntil: historical.expiresAt.toISOString() } : {}),
@@ -294,6 +308,7 @@ export class B2bCredentialsService {
           type: ["Achievement"],
           name: resolved.achievementName,
           description: resolved.achievementDescription,
+          ...(achievementImageUrl ? { image: { id: achievementImageUrl, type: "Image" } } : {}),
           ...(resolved.achievementCriteriaNarrative
             ? { criteria: { narrative: resolved.achievementCriteriaNarrative } }
             : {}),

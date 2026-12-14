@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 import { ConfigModule } from "@nestjs/config";
 import { ServerModule } from "@credify/server";
+import { ApiRootController } from "./api-root.controller.js";
 import { HealthController } from "./health.controller.js";
 import { SystemFlagsController } from "./api/system/system-flags.controller.js";
 import { AuthController } from "./api/auth/auth.controller.js";
@@ -69,6 +70,7 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
 @Module({
   imports: [ConfigModule.forRoot({ isGlobal: true }), ServerModule],
   controllers: [
+    ApiRootController,
     HealthController,
     SystemFlagsController,
     AuthController,
