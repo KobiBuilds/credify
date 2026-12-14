@@ -1,4 +1,4 @@
-# Credify Feature Roadmap (`F001` – `F024`)
+# Credify Feature Roadmap (`F001` – `F028`)
 
 > Status lifecycle: `planned` → `draft` → `approved` → `in-progress` → `verified`
 
@@ -50,3 +50,12 @@
 | [F022](./features/F022-async-jobs-center-and-data-hygiene-cron.md) | Unified User Async Jobs Center (`/jobs`, Workspace `AsyncJob` Ledger, SSE/SWR Live Progress, Retry/Cancel/Replay, `/v1/jobs` + MCP) & Scheduled Data-Hygiene Cleanup Cron | W2 / W3 | `AGPL-3.0` + `MIT` | `F004`, `F010`, `F016`, `F021` | `verified` |
 | [F023](./features/F023-audit-log-and-gdpr-dsar.md) | Enterprise Governance: Immutable Tenant `AuditLog` (`/audit-logs` + `/v1/audit-logs`) & GDPR DSAR Export / OBv3-Safe Erasure Workflows | W2 / Cloud | `AGPL-3.0` + `MIT` | `F002`, `F006`, `F022` | `verified` |
 | [F024](./features/F024-4-pillar-qa-and-devsecops-platform.md) | 4-Pillar QA & DevSecOps Platform (`test:e2e:live`, `qa:seed`, Agentic QA Runner, Human UAT Playbook, `k6` Load/Soak, Visual/Golden Diffs, Trivy/Semgrep/Cosign/SonarCloud/ZAP) | Core / Cloud | `AGPL-3.0` + `MIT` | `F019`, `F020`, `F021`, `F022`, `F023` | `verified` |
+
+## Milestone 5 — Open Badges 3.0 Full Standard Conformance & Certification Readiness
+
+| Spec | Title | Wedge | License Zone | Depends On | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [F025](./features/F025-obv3-core-conformance-baking-and-validator-gate.md) | Open Badges 3.0 Core Conformance (`v1.4.5`), Spec-Compliant PNG/SVG Baking (`openbadgecredential`, CDATA), Web Resource (`§5.2`), JSON-LD Safe Mode & `vc.1ed.tech` Verification Gate | W1 / Core | `AGPL-3.0` | `F005`, `F006`, `F007`, `F011`, `F024` | `approved` |
+| [F026](./features/F026-obv3-lifecycle-refresh-and-verifier-parity.md) | Open Badges 3.0 Lifecycle Refresh (`awardedDate`, `validFrom`, `1EdTechCredentialRefresh`), `credentialSchema` & Full `§9.1`/`§9.3` Verifier Parity (`did:key`, `did:jwk`, `VC-JWT`, Not-Yet-Valid, Suspension, Recipient Match) | W1 / Core | `AGPL-3.0` + `MIT` | `F025` | `approved` |
+| [F027](./features/F027-obv3-rich-data-model-https-achievements-and-endorsements.md) | Open Badges 3.0 Rich Data Model & TrustEd Credentials Profile (`alignment`, `credits`, `achievementType`, `result`, HTTPS `achievement.id`) & `§9.2` `EndorsementCredential` Verification, Issuance & Attachment | W1 / W3 | `AGPL-3.0` + `MIT` | `F026` | `approved` |
+| `F028` | Open Badges 3.0 Host / Wallet OAuth 2.0 REST API (`/ims/ob/v3p0/*`) & W3C `ecdsa-sd-2023` Selective Disclosure Cryptosuite | W1 / W3 | `AGPL-3.0` | `F027` | `planned` |
