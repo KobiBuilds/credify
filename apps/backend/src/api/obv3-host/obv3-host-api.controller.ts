@@ -71,12 +71,17 @@ export class Obv3HostApiController {
       req.body,
       contentType,
     );
-    res.status(result.httpStatus).setHeader("Content-Type", result.contentType);
-    if (typeof result.body === "string") {
-      res.send(result.body);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    if (result.contentType === "text/plain" && typeof result.body === "string") {
+      // Compact JWS characters ([A-Za-z0-9_.-]) are RFC 3986 unreserved, so
+      // encodeURIComponent is byte-for-byte lossless while preventing reflected XSS.
+      res
+        .status(result.httpStatus)
+        .setHeader("Content-Type", "text/plain; charset=utf-8")
+        .send(encodeURIComponent(result.body));
       return;
     }
-    res.json(result.body);
+    res.status(result.httpStatus).json(result.body);
   }
 
   @Get("profile")

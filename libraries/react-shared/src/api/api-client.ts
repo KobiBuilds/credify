@@ -60,8 +60,16 @@ function normalizePath(path: string): string {
   return queryIdx === -1 ? withLeadingSlash : withLeadingSlash.slice(0, queryIdx);
 }
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 0x2f /* '/' */) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 function buildUrl(baseUrl: string, path: string): string {
-  const normalizedBase = baseUrl.replace(/\/+$/, "");
+  const normalizedBase = stripTrailingSlashes(baseUrl);
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   return `${normalizedBase}${normalizedPath}`;
 }

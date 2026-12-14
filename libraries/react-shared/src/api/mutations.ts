@@ -1061,13 +1061,21 @@ export function dispatchRosterPreflight(
   );
 }
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 0x2f /* '/' */) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 export async function downloadRosterErrorsCsv(
   orgId: string,
   workspaceId: string,
   preflightId: string,
   baseUrl: string,
 ): Promise<{ blob: Blob; filename: string }> {
-  const normalizedBase = baseUrl.replace(/\/+$/, "");
+  const normalizedBase = stripTrailingSlashes(baseUrl);
   const res = await fetch(
     `${normalizedBase}/v1/rosters/${encodeURIComponent(preflightId)}/errors.csv`,
     {
@@ -1127,7 +1135,7 @@ export async function downloadAnalyticsCsv(
   if (params.to) qs.set("to", params.to);
   if (params.templateId) qs.set("templateId", params.templateId);
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
-  const normalizedBase = baseUrl.replace(/\/+$/, "");
+  const normalizedBase = stripTrailingSlashes(baseUrl);
 
   const res = await fetch(`${normalizedBase}/analytics/export.csv${suffix}`, {
     method: "GET",

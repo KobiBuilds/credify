@@ -19,8 +19,16 @@ export interface Obv3AuthenticatedRequest extends Request {
 
 function extractBearerToken(authHeader: string | undefined): string | null {
   if (!authHeader) return null;
-  const match = authHeader.match(/^Bearer\s+(.+)$/i);
-  return match ? match[1].trim() : null;
+  const trimmed = authHeader.trim();
+  if (trimmed.length <= 7 || trimmed.slice(0, 6).toLowerCase() !== "bearer") {
+    return null;
+  }
+  const sep = trimmed.charCodeAt(6);
+  if (sep !== 0x20 && sep !== 0x09) {
+    return null;
+  }
+  const token = trimmed.slice(7).trim();
+  return token.length > 0 ? token : null;
 }
 
 @Injectable()

@@ -46,6 +46,14 @@ export function sanitizeIssuerProfileUrl(
   return parsed.toString();
 }
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 0x2f /* '/' */) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 export function resolveAbsoluteCredentialAssetUrl(
   rawUrl: string | null | undefined,
   baseOrigin: string,
@@ -58,7 +66,7 @@ export function resolveAbsoluteCredentialAssetUrl(
     return undefined;
   }
   if (trimmed.startsWith("/api/storage/public/")) {
-    const candidate = `${baseOrigin.replace(/\/+$/, "")}${trimmed}`;
+    const candidate = `${stripTrailingSlashes(baseOrigin)}${trimmed}`;
     return sanitizeIssuerProfileUrl(candidate, { allowHttpForVerifiedHost: true });
   }
   return sanitizeIssuerProfileUrl(trimmed);
@@ -75,7 +83,7 @@ export class PortalUrlService {
   getPlatformFrontendOrigin(): string {
     const raw =
       process.env.FRONTEND_URL?.trim() || process.env.MAIN_URL?.trim() || "http://localhost:3000";
-    return raw.replace(/\/+$/, "");
+    return stripTrailingSlashes(raw);
   }
 
   private getCustomDomainScheme(): "https" | "http" {
@@ -143,7 +151,7 @@ export class PortalUrlService {
   }
 
   formatCredentialPortalUrl(origin: string, credentialId: string): string {
-    const normalizedOrigin = origin.replace(/\/+$/, "");
+    const normalizedOrigin = stripTrailingSlashes(origin);
     return `${normalizedOrigin}/c/${encodeURIComponent(credentialId)}`;
   }
 

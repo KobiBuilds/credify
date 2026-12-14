@@ -50,7 +50,11 @@ export function normalizePortalHost(rawHost: string | null | undefined): string 
     }
   }
 
-  hostname = hostname.replace(/\.+$/, "");
+  let end = hostname.length;
+  while (end > 0 && hostname.charCodeAt(end - 1) === 0x2e /* '.' */) {
+    end -= 1;
+  }
+  hostname = hostname.slice(0, end);
   if (!hostname || hostname.length > 253) {
     return null;
   }
