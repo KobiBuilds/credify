@@ -1,6 +1,6 @@
 {
   "name": "@credify/sdk",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "type": "module",
   "license": "MIT",
   "description": "Official TypeScript SDK for Credify digital credentials (Open Badges 3.0 & W3C VC)",

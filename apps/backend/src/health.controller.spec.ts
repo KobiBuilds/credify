@@ -21,7 +21,7 @@ describe("HealthController (F019 Probes)", () => {
 
     expect(result.status).toBe("ok");
     expect(result.service).toBe("credify-backend");
-    expect(result.version).toBe("0.1.0");
+    expect(result.version).toBe("0.5.0");
     expect(typeof result.timestamp).toBe("string");
   });
 
@@ -61,7 +61,7 @@ describe("HealthController (F019 Probes)", () => {
         .mockResolvedValueOnce({
           status: "ok",
           service: "credify-backend",
-          version: "0.1.0",
+          version: "0.5.0",
           timestamp: new Date().toISOString(),
           draining: false,
           checks: {
@@ -75,7 +75,7 @@ describe("HealthController (F019 Probes)", () => {
         .mockResolvedValueOnce({
           status: "degraded",
           service: "credify-backend",
-          version: "0.1.0",
+          version: "0.5.0",
           timestamp: new Date().toISOString(),
           draining: false,
           checks: {

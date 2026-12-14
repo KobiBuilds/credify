@@ -7,7 +7,7 @@ import { TemporalClientService } from "../../temporal/temporal-client.service.js
 import { RateLimiterService } from "../auth/rate-limiter.service.js";
 
 const DEFAULT_CHECK_TIMEOUT_MS = 2_500;
-const SERVICE_VERSION = "0.1.0";
+const SERVICE_VERSION = "0.5.0";
 
 async function runWithTimeout<T>(fn: () => Promise<T>, timeoutMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;

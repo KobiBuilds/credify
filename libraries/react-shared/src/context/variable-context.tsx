@@ -25,7 +25,7 @@ const DEFAULT_VARS: CredifyRuntimeVars = {
   oauthDisplayName: "SSO",
   storageProvider: "local",
   disableRegistration: false,
-  version: "0.1.0",
+  version: "0.5.0",
 };
 
 const VariableContext = createContext<CredifyRuntimeVars>(DEFAULT_VARS);

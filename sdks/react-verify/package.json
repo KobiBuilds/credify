@@ -1,6 +1,6 @@
 {
   "name": "@credify/react-verify",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "type": "module",
   "license": "MIT",
   "description": "Embeddable React credential verifier widget for Credify (did:web + Open Badges 3.0)",

@@ -71,7 +71,7 @@ export async function register(): Promise<void> {
     const sdk = new NodeSDK({
       resource: new Resource({
         [ATTR_SERVICE_NAME]: serviceName,
-        [ATTR_SERVICE_VERSION]: process.env.CREDIFY_VERSION?.trim() || "0.1.0",
+        [ATTR_SERVICE_VERSION]: process.env.CREDIFY_VERSION?.trim() || "0.5.0",
         "deployment.environment.name":
           process.env.SENTRY_ENVIRONMENT?.trim() || process.env.NODE_ENV || "development",
       }),
@@ -97,7 +97,7 @@ export async function register(): Promise<void> {
     Sentry.init({
       dsn: sentryDsn,
       environment: process.env.SENTRY_ENVIRONMENT?.trim() || process.env.NODE_ENV || "development",
-      release: process.env.CREDIFY_VERSION?.trim() || "0.1.0",
+      release: process.env.CREDIFY_VERSION?.trim() || "0.5.0",
       tracesSampleRate,
       enableOpenTelemetrySetup: !otelEnabled,
       beforeSend(event) {

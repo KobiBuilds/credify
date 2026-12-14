@@ -32,7 +32,7 @@ describe("@credify/sdk", () => {
       baseUrl: "https://certs.example.com/api/v1/",
     });
 
-    expect(SDK_VERSION).toBe("0.1.0");
+    expect(SDK_VERSION).toBe("0.5.0");
     expect(client.baseUrl).toBe("https://certs.example.com/api/v1");
     expect(client.getHeaders("idem-123")).toMatchObject({
       Authorization: "Bearer cred_test_example",

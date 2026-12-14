@@ -38,7 +38,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           oauthDisplayName={process.env.GENERIC_OIDC_DISPLAY_NAME ?? "SSO"}
           storageProvider={storageProvider}
           disableRegistration={process.env.DISABLE_REGISTRATION === "true"}
-          version="0.1.0"
+          version="0.5.0"
         >
           <ThemeProvider>
             <ToastProvider>{children}</ToastProvider>

@@ -63,7 +63,7 @@ function resolveSamplerRatio(): number {
 
 export function initObservability(options: InitObservabilityOptions): ObservabilityHandle {
   const serviceName = process.env.OTEL_SERVICE_NAME?.trim() || options.serviceName;
-  const serviceVersion = options.serviceVersion || process.env.npm_package_version || "0.1.0";
+  const serviceVersion = options.serviceVersion || process.env.npm_package_version || "0.5.0";
 
   if (process.env.OTEL_ENABLED?.trim() !== "true") {
     const noopHandle: ObservabilityHandle = {

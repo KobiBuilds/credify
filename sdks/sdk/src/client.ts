@@ -1,7 +1,7 @@
 import type { components } from "./generated/v1-openapi.js";
 import { CredifyApiError, CredifyError, CredifyTimeoutError } from "./errors.js";
 
-export const SDK_VERSION = "0.1.0";
+export const SDK_VERSION = "0.5.0";
 export const DEFAULT_API_VERSION = "2026-11-01";
 export const DEFAULT_BASE_URL = "https://api.credify.dev/api/v1";
 
