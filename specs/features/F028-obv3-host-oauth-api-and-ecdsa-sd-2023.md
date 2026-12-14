@@ -4,7 +4,7 @@ title: Open Badges 3.0 Host / Wallet OAuth 2.0 REST API (/ims/ob/v3p0/*) & W3C e
 milestone: M5
 wedge: W1 / W3
 license_zone: AGPL-3.0 + MIT
-status: in-progress
+status: verified
 depends_on: [F027]
 ---
 
