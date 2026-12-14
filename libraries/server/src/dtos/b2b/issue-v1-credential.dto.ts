@@ -1,4 +1,6 @@
+import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsEmail,
@@ -9,15 +11,42 @@ import {
   IsString,
   IsUrl,
   IsUUID,
+  Matches,
   MaxLength,
   MinLength,
+  Validate,
+  ValidateNested,
 } from "class-validator";
-import type { CredentialEvidenceItem, CredentialStandardKey } from "@credify/helpers";
+import type {
+  CredentialCryptosuiteKey,
+  CredentialEvidenceItem,
+  CredentialStandardKey,
+} from "@credify/helpers";
+import { RFC6901_POINTER_PATTERN } from "../templates/create-template.dto.js";
+import {
+  AchievementMetadataInputDto,
+  AchievementSubjectMetadataInputDto,
+  IsObv3AchievementTypeConstraint,
+} from "../credentials/obv3-rich.dto.js";
 
 export class IssueV1CredentialDto {
   @IsOptional()
   @IsIn(["OBV3"])
   standardType?: CredentialStandardKey;
+
+  @IsOptional()
+  @IsIn(["eddsa-rdfc-2022", "ecdsa-sd-2023"])
+  cryptosuite?: CredentialCryptosuiteKey;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @IsString({ each: true })
+  @Matches(RFC6901_POINTER_PATTERN, {
+    each: true,
+    message: "Each mandatoryPointers entry must be a valid RFC 6901 JSON Pointer.",
+  })
+  mandatoryPointers?: string[];
 
   @IsOptional()
   @IsUUID()
@@ -53,6 +82,21 @@ export class IssueV1CredentialDto {
   @IsUrl({ require_protocol: true })
   @MaxLength(2048)
   achievementImageUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  @Validate(IsObv3AchievementTypeConstraint)
+  achievementType?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AchievementMetadataInputDto)
+  achievementMetadata?: AchievementMetadataInputDto;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AchievementSubjectMetadataInputDto)
+  subjectMetadata?: AchievementSubjectMetadataInputDto;
 
   @IsOptional()
   @IsISO8601()

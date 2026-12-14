@@ -1,4 +1,11 @@
-import type { CredentialStandardKey } from "@credify/helpers";
+import type {
+  AchievementMetadataDto,
+  AchievementSubjectMetadataDto,
+  AttachedEndorsementRecord,
+  CredentialCryptosuiteKey,
+  CredentialStandardKey,
+  SigningKeyAlgorithm,
+} from "@credify/helpers";
 
 export interface SigningKeyMaterial {
   keyId: string;
@@ -6,6 +13,7 @@ export interface SigningKeyMaterial {
   issuerDid: string;
   publicKeyMultibase: string;
   privateKeyPkcs8Pem: string;
+  algorithm?: SigningKeyAlgorithm;
 }
 
 export interface CredentialSubjectInput {
@@ -13,10 +21,17 @@ export interface CredentialSubjectInput {
   recipientName: string;
   recipientEmail: string;
   identitySalt?: string;
+  achievementId?: string;
   achievementName: string;
   achievementDescription: string;
   achievementCriteriaNarrative?: string;
   achievementImageUrl?: string;
+  achievementType?: string;
+  achievementMetadata?: AchievementMetadataDto;
+  subjectMetadata?: AchievementSubjectMetadataDto;
+  achievementEndorsements?: AttachedEndorsementRecord[];
+  credentialEndorsements?: AttachedEndorsementRecord[];
+  awardedAt?: Date;
   issuedAt: Date;
   expiresAt?: Date;
   statusListEntry?: {
@@ -32,6 +47,39 @@ export interface CredentialSubjectInput {
 export interface CredentialSignRequest {
   credentialId: string;
   credentialUri: string;
+  refreshServiceUrl?: string;
+  cryptosuite?: CredentialCryptosuiteKey;
+  mandatoryPointers?: string[];
+  ignoreMissingMandatoryPointers?: boolean;
+  issuer: {
+    did: string;
+    name: string;
+    url?: string;
+    imageUrl?: string;
+    email?: string;
+    endorsements?: AttachedEndorsementRecord[];
+  };
+  subject: CredentialSubjectInput;
+  signingKey: SigningKeyMaterial;
+}
+
+export interface EndorsementSignRequest {
+  endorsementId: string;
+  endorsementUri: string;
+  refreshServiceUrl?: string;
+  name: string;
+  description?: string;
+  endorsedTargetId: string;
+  endorsementComment?: string;
+  awardedAt?: Date;
+  issuedAt: Date;
+  expiresAt?: Date;
+  statusListEntry?: {
+    id: string;
+    statusListCredential: string;
+    statusListIndex: string;
+    statusPurpose: "revocation";
+  };
   issuer: {
     did: string;
     name: string;
@@ -39,13 +87,15 @@ export interface CredentialSignRequest {
     imageUrl?: string;
     email?: string;
   };
-  subject: CredentialSubjectInput;
   signingKey: SigningKeyMaterial;
 }
 
 export interface SignedCredentialEnvelope {
   standardType: CredentialStandardKey;
+  cryptosuite?: CredentialCryptosuiteKey;
+  mandatoryPointers?: string[] | null;
   signedPayloadJson: Record<string, unknown>;
+  publicSignedPayloadJson?: Record<string, unknown> | null;
   proofSummaryJson: {
     type: "DataIntegrityProof";
     cryptosuite: string;
@@ -56,6 +106,19 @@ export interface SignedCredentialEnvelope {
   };
   identitySalt: string;
   recipientIdentityHash: string;
+}
+
+export interface SignedEndorsementEnvelope {
+  standardType: CredentialStandardKey;
+  signedPayloadJson: Record<string, unknown>;
+  proofSummaryJson: {
+    type: "DataIntegrityProof";
+    cryptosuite: string;
+    verificationMethod: string;
+    created: string;
+    proofPurpose: "assertionMethod";
+    issuerDid: string;
+  };
 }
 
 export interface CredentialVerificationCheck {
@@ -72,27 +135,72 @@ export interface ResolvedVerificationMethod {
   revoked?: boolean;
 }
 
+export interface VerificationKeyReference {
+  verificationMethodId?: string;
+  issuerId: string | null;
+  inlineJwk?: Record<string, unknown>;
+  expectedAlg?: "RS256" | "ES256" | "EdDSA";
+  timeoutMs?: number;
+}
+
+export interface NormalizedCredentialPayload {
+  normalizedPayload: Record<string, unknown>;
+  proofFormat: "DATA_INTEGRITY" | "VC_JWT";
+  checks: CredentialVerificationCheck[];
+  malformedReason?: string;
+}
+
 export interface CredentialVerificationInput {
-  payload: Record<string, unknown>;
+  payload: Record<string, unknown> | string;
   resolveVerificationMethod: (
     verificationMethodId: string,
+  ) => Promise<ResolvedVerificationMethod | null>;
+  resolvePublicKey?: (
+    keyRef: VerificationKeyReference,
   ) => Promise<ResolvedVerificationMethod | null>;
 }
 
 export interface CredentialVerificationOutput {
   standardType: CredentialStandardKey;
   signatureValid: boolean;
+  untrustedIssuer?: boolean;
   cryptosuite: string | null;
+  selectiveDisclosure?: {
+    isBaseProof: boolean;
+    isDerivedProof: boolean;
+    mandatoryPointersCount?: number;
+    revealedStatementCount?: number;
+  } | null;
   issuerDid: string | null;
   verificationMethodId: string | null;
   expired: boolean;
+  notYetValid: boolean;
+  proofFormat: "DATA_INTEGRITY" | "VC_JWT" | null;
+  normalizedPayload?: Record<string, unknown>;
   checks: CredentialVerificationCheck[];
+}
+
+export interface DerivedSelectiveDisclosureResult {
+  derivedDocument: Record<string, unknown>;
+  cryptosuite: "ecdsa-sd-2023";
+  revealedPointers: string[];
+  mandatoryPointers: string[];
 }
 
 export interface CredentialStandardProvider {
   readonly id: CredentialStandardKey;
   readonly displayName: string;
-  supportsPayload(payload: Record<string, unknown>): boolean;
+  supportsPayload(payload: Record<string, unknown> | string): boolean;
+  normalizePayload?(payload: Record<string, unknown> | string): NormalizedCredentialPayload;
+  validateConformance?(payload: Record<string, unknown>): {
+    valid: boolean;
+    checks: CredentialVerificationCheck[];
+  };
   sign(request: CredentialSignRequest): Promise<SignedCredentialEnvelope>;
+  signEndorsement?(request: EndorsementSignRequest): Promise<SignedEndorsementEnvelope>;
+  deriveSelectiveDisclosure?(
+    baseDocument: Record<string, unknown>,
+    selectivePointers: string[],
+  ): Promise<DerivedSelectiveDisclosureResult>;
   verifyProof(input: CredentialVerificationInput): Promise<CredentialVerificationOutput>;
 }

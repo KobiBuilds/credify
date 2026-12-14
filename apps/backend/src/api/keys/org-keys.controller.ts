@@ -38,7 +38,7 @@ export class OrgKeysController {
     @GetOrgId() orgId: string,
     @Body() dto: RotateOrgKeyDto,
   ): Promise<PublicOrganizationKeyDto> {
-    return this.signingKeyService.rotateKey(orgId, dto.keyFragment);
+    return this.signingKeyService.rotateKey(orgId, dto.keyFragment, dto.algorithm ?? "Ed25519");
   }
 
   @Post("import")

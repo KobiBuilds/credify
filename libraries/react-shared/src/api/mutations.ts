@@ -276,7 +276,10 @@ export function createBillingPortal(
 
 export function rotateOrgSigningKey(
   orgId: string,
-  input: { keyFragment?: string } = {},
+  input: {
+    keyFragment?: string;
+    algorithm?: import("./types.js").SigningKeyAlgorithm;
+  } = {},
   baseUrl?: string,
 ): Promise<import("./types.js").PublicOrganizationKeyDto> {
   return apiFetch<import("./types.js").PublicOrganizationKeyDto>("/orgs/current/keys/rotate", {
@@ -291,6 +294,7 @@ export function importOrgSigningKey(
   orgId: string,
   input: {
     format: "jwk" | "pem";
+    algorithm?: import("./types.js").SigningKeyAlgorithm;
     privateKeyJwk?: Record<string, unknown>;
     privateKeyPem?: string;
     keyFragment?: string;
@@ -337,8 +341,13 @@ export function createCredential(
     achievementDescription: string;
     achievementCriteriaNarrative?: string;
     achievementImageUrl?: string;
+    achievementType?: string;
+    achievementMetadata?: import("./types.js").AchievementMetadataDto;
+    subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
     expiresAt?: string;
     customFields?: Record<string, string | number | boolean>;
+    cryptosuite?: import("./types.js").CredentialCryptosuiteKey;
+    mandatoryPointers?: string[];
   },
   baseUrl?: string,
 ): Promise<import("./types.js").IssuedCredentialDto> {
@@ -362,6 +371,9 @@ export function patchCredential(
     achievementDescription?: string;
     achievementCriteriaNarrative?: string | null;
     achievementImageUrl?: string | null;
+    achievementType?: string | null;
+    achievementMetadata?: import("./types.js").AchievementMetadataDto | null;
+    subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto | null;
     expiresAt?: string | null;
     customFields?: Record<string, string | number | boolean> | null;
   },
@@ -403,7 +415,7 @@ export function fetchPublicCredential(
   baseUrl?: string,
 ): Promise<{ credential: import("./types.js").PublicCredentialResponseDto }> {
   return apiFetch<{ credential: import("./types.js").PublicCredentialResponseDto }>(
-    `/public/credentials/${encodeURIComponent(credentialId)}`,
+    `/public/credentials/${encodeURIComponent(credentialId)}?format=envelope`,
     {
       method: "GET",
       credentials: "omit",
@@ -413,14 +425,30 @@ export function fetchPublicCredential(
   );
 }
 
+export interface VerifyCredentialClientOptions {
+  skipRefresh?: boolean;
+  recipientIdentifier?: string;
+  recipientIdentifierType?: string;
+}
+
 export function verifyCredentialJson(
-  credential: Record<string, unknown>,
+  credential: Record<string, unknown> | string,
   baseUrl?: string,
+  options?: VerifyCredentialClientOptions,
 ): Promise<import("./types.js").VerificationResultDto> {
   return apiFetch<import("./types.js").VerificationResultDto>("/verify", {
     method: "POST",
     credentials: "omit",
-    body: { credential },
+    body: {
+      credential,
+      ...(options?.skipRefresh !== undefined ? { skipRefresh: options.skipRefresh } : {}),
+      ...(options?.recipientIdentifier?.trim()
+        ? { recipientIdentifier: options.recipientIdentifier.trim() }
+        : {}),
+      ...(options?.recipientIdentifierType?.trim()
+        ? { recipientIdentifierType: options.recipientIdentifierType.trim() }
+        : {}),
+    },
     skipAuthRefresh: true,
     baseUrl,
   });
@@ -429,9 +457,19 @@ export function verifyCredentialJson(
 export function verifyCredentialFile(
   file: File,
   baseUrl?: string,
+  options?: VerifyCredentialClientOptions,
 ): Promise<import("./types.js").VerificationResultDto> {
   const formData = new FormData();
   formData.append("file", file);
+  if (options?.skipRefresh !== undefined) {
+    formData.append("skipRefresh", options.skipRefresh ? "true" : "false");
+  }
+  if (options?.recipientIdentifier?.trim()) {
+    formData.append("recipientIdentifier", options.recipientIdentifier.trim());
+  }
+  if (options?.recipientIdentifierType?.trim()) {
+    formData.append("recipientIdentifierType", options.recipientIdentifierType.trim());
+  }
   return apiFetch<import("./types.js").VerificationResultDto>("/verify/file", {
     method: "POST",
     credentials: "omit",
@@ -456,6 +494,10 @@ export function createTemplate(
     defaultAchievementName: string;
     defaultAchievementDescription: string;
     defaultCriteriaNarrative?: string;
+    achievementType?: string;
+    achievementMetadata?: import("./types.js").AchievementMetadataDto;
+    defaultCryptosuite?: import("./types.js").CredentialCryptosuiteKey;
+    defaultMandatoryPointers?: string[];
   },
   baseUrl?: string,
 ): Promise<import("./types.js").CredentialTemplateDto> {
@@ -484,6 +526,10 @@ export function updateTemplate(
     defaultAchievementName?: string;
     defaultAchievementDescription?: string;
     defaultCriteriaNarrative?: string | null;
+    achievementType?: string | null;
+    achievementMetadata?: import("./types.js").AchievementMetadataDto | null;
+    defaultCryptosuite?: import("./types.js").CredentialCryptosuiteKey;
+    defaultMandatoryPointers?: string[] | null;
   },
   baseUrl?: string,
 ): Promise<import("./types.js").CredentialTemplateDto> {
@@ -675,6 +721,11 @@ export function issueV1Credential(
     achievementName?: string;
     achievementDescription?: string;
     achievementCriteriaNarrative?: string;
+    achievementType?: string;
+    achievementMetadata?: import("./types.js").AchievementMetadataDto;
+    subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
+    cryptosuite?: import("./types.js").CredentialCryptosuiteKey;
+    mandatoryPointers?: string[];
     expiresAt?: string;
     isTest?: boolean;
     sendRecipientEmail?: boolean;
@@ -701,6 +752,11 @@ export function dryRunV1Credential(
     achievementName?: string;
     achievementDescription?: string;
     achievementCriteriaNarrative?: string;
+    achievementType?: string;
+    achievementMetadata?: import("./types.js").AchievementMetadataDto;
+    subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
+    cryptosuite?: import("./types.js").CredentialCryptosuiteKey;
+    mandatoryPointers?: string[];
     expiresAt?: string;
     isTest?: boolean;
   },
@@ -1005,13 +1061,21 @@ export function dispatchRosterPreflight(
   );
 }
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 0x2f /* '/' */) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 export async function downloadRosterErrorsCsv(
   orgId: string,
   workspaceId: string,
   preflightId: string,
   baseUrl: string,
 ): Promise<{ blob: Blob; filename: string }> {
-  const normalizedBase = baseUrl.replace(/\/+$/, "");
+  const normalizedBase = stripTrailingSlashes(baseUrl);
   const res = await fetch(
     `${normalizedBase}/v1/rosters/${encodeURIComponent(preflightId)}/errors.csv`,
     {
@@ -1071,7 +1135,7 @@ export async function downloadAnalyticsCsv(
   if (params.to) qs.set("to", params.to);
   if (params.templateId) qs.set("templateId", params.templateId);
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
-  const normalizedBase = baseUrl.replace(/\/+$/, "");
+  const normalizedBase = stripTrailingSlashes(baseUrl);
 
   const res = await fetch(`${normalizedBase}/analytics/export.csv${suffix}`, {
     method: "GET",
@@ -1096,7 +1160,12 @@ export async function downloadAnalyticsCsv(
 }
 
 export function requestLearnerMagicLink(
-  input: { email: string; credentialId?: string },
+  input: {
+    email: string;
+    credentialId?: string;
+    oauthClientId?: string;
+    returnTo?: string;
+  },
   baseUrl?: string,
 ): Promise<{ sent: true; message: string }> {
   return apiFetch<{ sent: true; message: string }>("/learner/auth/magic-link", {
@@ -1140,6 +1209,7 @@ export function updateLearnerProfile(
     avatarUrl?: string | null;
     linkedinUrl?: string | null;
     websiteUrl?: string | null;
+    learnerDid?: string | null;
     isPublic?: boolean;
   },
   baseUrl?: string,
@@ -1174,4 +1244,213 @@ export function deleteLearnerProfile(baseUrl?: string): Promise<{ deleted: true 
     skipAuthRefresh: true,
     baseUrl,
   });
+}
+
+// --- F028: OB 3.0 Host OAuth 2.0, External Credentials & ecdsa-sd-2023 Selective Disclosure ---
+
+export function fetchObv3AuthorizeContext(
+  query: {
+    client_id?: string;
+    redirect_uri?: string;
+    response_type?: string;
+    scope?: string;
+    state?: string;
+    code_challenge?: string;
+    code_challenge_method?: string;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").Obv3AuthorizeContextDto> {
+  const params = new URLSearchParams();
+  if (query.client_id) params.set("client_id", query.client_id);
+  if (query.redirect_uri) params.set("redirect_uri", query.redirect_uri);
+  if (query.response_type) params.set("response_type", query.response_type);
+  if (query.scope) params.set("scope", query.scope);
+  if (query.state) params.set("state", query.state);
+  if (query.code_challenge) params.set("code_challenge", query.code_challenge);
+  if (query.code_challenge_method) params.set("code_challenge_method", query.code_challenge_method);
+
+  return apiFetch<import("./types.js").Obv3AuthorizeContextDto>(
+    `/learner/oauth/authorize/context?${params.toString()}`,
+    {
+      method: "GET",
+      skipAuthRefresh: true,
+      baseUrl,
+    },
+  );
+}
+
+export function submitObv3AuthorizeDecision(
+  input: {
+    client_id: string;
+    redirect_uri: string;
+    response_type: string;
+    scope: string;
+    state?: string;
+    code_challenge?: string;
+    code_challenge_method?: string;
+    approved: boolean;
+  },
+  baseUrl?: string,
+): Promise<{ redirectUrl: string }> {
+  return apiFetch<{ redirectUrl: string }>("/learner/oauth/authorize", {
+    method: "POST",
+    body: input,
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function revokeObv3OAuthGrant(
+  familyId: string,
+  baseUrl?: string,
+): Promise<{ revoked: true }> {
+  return apiFetch<{ revoked: true }>(`/learner/oauth/grants/${encodeURIComponent(familyId)}`, {
+    method: "DELETE",
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function deleteExternalCredential(
+  externalCredentialId: string,
+  baseUrl?: string,
+): Promise<{ deleted: true }> {
+  return apiFetch<{ deleted: true }>(
+    `/learner/external-credentials/${encodeURIComponent(externalCredentialId)}`,
+    {
+      method: "DELETE",
+      skipAuthRefresh: true,
+      baseUrl,
+    },
+  );
+}
+
+export function deriveSelectiveDisclosureCredential(
+  input: {
+    kind: "credify" | "external";
+    id: string;
+    selectivePointers: string[];
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").DeriveSelectiveDisclosureResponseDto> {
+  const path =
+    input.kind === "external"
+      ? `/learner/external-credentials/${encodeURIComponent(input.id)}/derive`
+      : `/learner/credentials/${encodeURIComponent(input.id)}/derive`;
+  return apiFetch<import("./types.js").DeriveSelectiveDisclosureResponseDto>(path, {
+    method: "POST",
+    body: { selectivePointers: input.selectivePointers },
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+// --- F027: OB 3.0 Endorsements ---
+
+export function issueEndorsement(
+  orgId: string,
+  workspaceId: string,
+  input: {
+    name: string;
+    description?: string;
+    endorsedTargetId: string;
+    endorsedTargetType: import("./types.js").EndorsedTargetTypeValue;
+    endorsementComment?: string;
+    expiresAt?: string;
+    isTest?: boolean;
+    externalId?: string;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").IssuedEndorsementDto> {
+  return apiFetch<import("./types.js").IssuedEndorsementDto>("/endorsements", {
+    method: "POST",
+    orgId,
+    workspaceId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function revokeEndorsement(
+  orgId: string,
+  workspaceId: string,
+  endorsementId: string,
+  input: { reason: string },
+  baseUrl?: string,
+): Promise<import("./types.js").IssuedEndorsementDto> {
+  return apiFetch<import("./types.js").IssuedEndorsementDto>(
+    `/endorsements/${encodeURIComponent(endorsementId)}/revoke`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function attachTemplateEndorsement(
+  orgId: string,
+  workspaceId: string,
+  templateId: string,
+  input: { endorsement: Record<string, unknown> | string },
+  baseUrl?: string,
+): Promise<import("./types.js").AttachEndorsementResponseDto> {
+  return apiFetch<import("./types.js").AttachEndorsementResponseDto>(
+    `/templates/${encodeURIComponent(templateId)}/endorsements`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function detachTemplateEndorsement(
+  orgId: string,
+  workspaceId: string,
+  templateId: string,
+  attachmentId: string,
+  baseUrl?: string,
+): Promise<import("./types.js").DetachEndorsementResponseDto> {
+  return apiFetch<import("./types.js").DetachEndorsementResponseDto>(
+    `/templates/${encodeURIComponent(templateId)}/endorsements/${encodeURIComponent(attachmentId)}`,
+    {
+      method: "DELETE",
+      orgId,
+      workspaceId,
+      baseUrl,
+    },
+  );
+}
+
+export function attachOrgEndorsement(
+  orgId: string,
+  input: { endorsement: Record<string, unknown> | string },
+  baseUrl?: string,
+): Promise<import("./types.js").AttachEndorsementResponseDto> {
+  return apiFetch<import("./types.js").AttachEndorsementResponseDto>("/orgs/current/endorsements", {
+    method: "POST",
+    orgId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function detachOrgEndorsement(
+  orgId: string,
+  attachmentId: string,
+  baseUrl?: string,
+): Promise<import("./types.js").DetachEndorsementResponseDto> {
+  return apiFetch<import("./types.js").DetachEndorsementResponseDto>(
+    `/orgs/current/endorsements/${encodeURIComponent(attachmentId)}`,
+    {
+      method: "DELETE",
+      orgId,
+      baseUrl,
+    },
+  );
 }

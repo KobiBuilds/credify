@@ -125,6 +125,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/endorsements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List issued OB 3.0 EndorsementCredentials in the workspace */
+        get: operations["V1EndorsementsController_list"];
+        put?: never;
+        /** Issue a signed OB 3.0 EndorsementCredential */
+        post: operations["V1EndorsementsController_issue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/endorsements/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fetch a single issued OB 3.0 EndorsementCredential by ID */
+        get: operations["V1EndorsementsController_getById"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/endorsements/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke an issued OB 3.0 EndorsementCredential via the W3C Bitstring Status List */
+        post: operations["V1EndorsementsController_revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs": {
         parameters: {
             query?: never;
@@ -400,6 +452,40 @@ export interface paths {
         patch: operations["V1TemplatesController_update"];
         trace?: never;
     };
+    "/api/v1/templates/{id}/endorsements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify and attach a signed OB 3.0 EndorsementCredential to a template Achievement */
+        post: operations["V1TemplatesController_attachEndorsement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/templates/{id}/endorsements/{attachmentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Detach an attached EndorsementCredential from a template */
+        delete: operations["V1TemplatesController_detachEndorsement"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/templates/{id}/preview": {
         parameters: {
             query?: never;
@@ -546,6 +632,30 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        AttachEndorsementDto: {
+            endorsement: {
+                [key: string]: unknown;
+            } | string;
+        };
+        AttachEndorsementResponseDto: {
+            attachment: components["schemas"]["AttachedEndorsementRecordDto"];
+            items: components["schemas"]["AttachedEndorsementRecordDto"][];
+        };
+        AttachedEndorsementRecordDto: {
+            /** Format: uuid */
+            id: string;
+            credentialId: string;
+            /** @enum {string} */
+            format: "DATA_INTEGRITY" | "VC_JWT";
+            endorserDid: string;
+            endorserName: string | null;
+            endorsementComment: string | null;
+            payload: {
+                [key: string]: unknown;
+            } | string;
+            /** Format: date-time */
+            attachedAt: string;
+        };
         AuditLogDto: {
             /** Format: uuid */
             id: string;
@@ -583,6 +693,76 @@ export interface components {
                 achievementCriteriaNarrative?: string;
                 /** Format: uri */
                 achievementImageUrl?: string;
+                achievementType?: string;
+                achievementMetadata?: {
+                    /** Format: uri */
+                    criteriaUrl?: string;
+                    /** Format: uri */
+                    externalAchievementId?: string;
+                    creditsAvailable?: number;
+                    humanCode?: string;
+                    fieldOfStudy?: string;
+                    specialization?: string;
+                    tag?: string[];
+                    version?: string;
+                    inLanguage?: string;
+                    alignment?: {
+                        targetName: string;
+                        /** Format: uri */
+                        targetUrl: string;
+                        targetCode?: string;
+                        targetDescription?: string;
+                        targetFramework?: string;
+                        targetType?: string;
+                    }[];
+                    resultDescription?: {
+                        id?: string;
+                        name: string;
+                        resultType: string;
+                        valueMin?: string;
+                        valueMax?: string;
+                        requiredValue?: string;
+                        requiredLevel?: string;
+                        allowedValue?: string[];
+                        alignment?: {
+                            targetName: string;
+                            /** Format: uri */
+                            targetUrl: string;
+                            targetCode?: string;
+                            targetDescription?: string;
+                            targetFramework?: string;
+                            targetType?: string;
+                        }[];
+                    }[];
+                };
+                subjectMetadata?: {
+                    recipientDid?: string;
+                    creditsEarned?: number;
+                    /** Format: date-time */
+                    activityStartDate?: string;
+                    /** Format: date-time */
+                    activityEndDate?: string;
+                    licenseNumber?: string;
+                    role?: string;
+                    term?: string;
+                    narrative?: string;
+                    result?: {
+                        value?: string;
+                        achievedLevel?: string;
+                        /** @enum {string} */
+                        status?: "Completed" | "Enrolled" | "Failed" | "InProgress" | "OnHold" | "Provisional" | "Withdrew";
+                        resultDescription?: string;
+                        alignment?: {
+                            targetName: string;
+                            /** Format: uri */
+                            targetUrl: string;
+                            targetCode?: string;
+                            targetDescription?: string;
+                            targetFramework?: string;
+                            targetType?: string;
+                        }[];
+                    }[];
+                };
                 /** Format: date-time */
                 issuedAt?: string;
                 /** Format: date-time */
@@ -600,8 +780,23 @@ export interface components {
                     name?: string;
                     narrative?: string;
                 }[];
+                /** @enum {string} */
+                cryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+                mandatoryPointers?: string[];
                 sendRecipientEmail?: boolean;
             }[];
+        };
+        CreateEndorsementDto: {
+            name: string;
+            description?: string;
+            endorsedTargetId: string;
+            /** @enum {string} */
+            endorsedTargetType: "PROFILE" | "ACHIEVEMENT" | "CREDENTIAL";
+            endorsementComment?: string;
+            /** Format: date-time */
+            expiresAt?: string;
+            isTest?: boolean;
+            externalId?: string;
         };
         CreateRosterPreflightDto: {
             fileName?: string;
@@ -627,6 +822,51 @@ export interface components {
             defaultAchievementName: string;
             defaultAchievementDescription: string;
             defaultCriteriaNarrative?: string;
+            achievementType?: string;
+            achievementMetadata?: {
+                /** Format: uri */
+                criteriaUrl?: string;
+                /** Format: uri */
+                externalAchievementId?: string;
+                creditsAvailable?: number;
+                humanCode?: string;
+                fieldOfStudy?: string;
+                specialization?: string;
+                tag?: string[];
+                version?: string;
+                inLanguage?: string;
+                alignment?: {
+                    targetName: string;
+                    /** Format: uri */
+                    targetUrl: string;
+                    targetCode?: string;
+                    targetDescription?: string;
+                    targetFramework?: string;
+                    targetType?: string;
+                }[];
+                resultDescription?: {
+                    id?: string;
+                    name: string;
+                    resultType: string;
+                    valueMin?: string;
+                    valueMax?: string;
+                    requiredValue?: string;
+                    requiredLevel?: string;
+                    allowedValue?: string[];
+                    alignment?: {
+                        targetName: string;
+                        /** Format: uri */
+                        targetUrl: string;
+                        targetCode?: string;
+                        targetDescription?: string;
+                        targetFramework?: string;
+                        targetType?: string;
+                    }[];
+                }[];
+            };
+            /** @enum {string} */
+            defaultCryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            defaultMandatoryPointers?: string[];
         };
         CreateWebhookEndpointDto: {
             /** Format: uri */
@@ -660,6 +900,56 @@ export interface components {
             defaultAchievementDescription: string;
             defaultCriteriaNarrative: string | null;
             defaultBadgeImageKey: string | null;
+            achievementType: string | null;
+            achievementMetadata: {
+                /** Format: uri */
+                criteriaUrl?: string;
+                /** Format: uri */
+                externalAchievementId?: string;
+                creditsAvailable?: number;
+                humanCode?: string;
+                fieldOfStudy?: string;
+                specialization?: string;
+                tag?: string[];
+                version?: string;
+                inLanguage?: string;
+                alignment?: {
+                    targetName: string;
+                    /** Format: uri */
+                    targetUrl: string;
+                    targetCode?: string;
+                    targetDescription?: string;
+                    targetFramework?: string;
+                    targetType?: string;
+                }[];
+                resultDescription?: {
+                    id?: string;
+                    name: string;
+                    resultType: string;
+                    valueMin?: string;
+                    valueMax?: string;
+                    requiredValue?: string;
+                    requiredLevel?: string;
+                    allowedValue?: string[];
+                    alignment?: {
+                        targetName: string;
+                        /** Format: uri */
+                        targetUrl: string;
+                        targetCode?: string;
+                        targetDescription?: string;
+                        targetFramework?: string;
+                        targetType?: string;
+                    }[];
+                }[];
+            } | null;
+            /** @enum {string} */
+            defaultCryptosuite: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            defaultMandatoryPointers: string[] | null;
+            attachedEndorsements: components["schemas"]["AttachedEndorsementRecordDto"][];
+            /** Format: uri */
+            publicAchievementUrl: string;
+            /** Format: uri */
+            canonicalAchievementId: string;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -668,6 +958,11 @@ export interface components {
         DeletedResponseDto: {
             /** @enum {boolean} */
             deleted: true;
+        };
+        DetachEndorsementResponseDto: {
+            /** @enum {boolean} */
+            deleted: true;
+            items: components["schemas"]["AttachedEndorsementRecordDto"][];
         };
         DispatchRosterDto: {
             skipInvalidRows?: boolean;
@@ -694,6 +989,8 @@ export interface components {
             isTest: boolean;
             /** @enum {string} */
             standardType: "OBV3";
+            /** @enum {string} */
+            cryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
             issuerDid: string;
             /** Format: uuid */
             templateId: string | null;
@@ -751,6 +1048,76 @@ export interface components {
             achievementCriteriaNarrative?: string;
             /** Format: uri */
             achievementImageUrl?: string;
+            achievementType?: string;
+            achievementMetadata?: {
+                /** Format: uri */
+                criteriaUrl?: string;
+                /** Format: uri */
+                externalAchievementId?: string;
+                creditsAvailable?: number;
+                humanCode?: string;
+                fieldOfStudy?: string;
+                specialization?: string;
+                tag?: string[];
+                version?: string;
+                inLanguage?: string;
+                alignment?: {
+                    targetName: string;
+                    /** Format: uri */
+                    targetUrl: string;
+                    targetCode?: string;
+                    targetDescription?: string;
+                    targetFramework?: string;
+                    targetType?: string;
+                }[];
+                resultDescription?: {
+                    id?: string;
+                    name: string;
+                    resultType: string;
+                    valueMin?: string;
+                    valueMax?: string;
+                    requiredValue?: string;
+                    requiredLevel?: string;
+                    allowedValue?: string[];
+                    alignment?: {
+                        targetName: string;
+                        /** Format: uri */
+                        targetUrl: string;
+                        targetCode?: string;
+                        targetDescription?: string;
+                        targetFramework?: string;
+                        targetType?: string;
+                    }[];
+                }[];
+            };
+            subjectMetadata?: {
+                recipientDid?: string;
+                creditsEarned?: number;
+                /** Format: date-time */
+                activityStartDate?: string;
+                /** Format: date-time */
+                activityEndDate?: string;
+                licenseNumber?: string;
+                role?: string;
+                term?: string;
+                narrative?: string;
+                result?: {
+                    value?: string;
+                    achievedLevel?: string;
+                    /** @enum {string} */
+                    status?: "Completed" | "Enrolled" | "Failed" | "InProgress" | "OnHold" | "Provisional" | "Withdrew";
+                    resultDescription?: string;
+                    alignment?: {
+                        targetName: string;
+                        /** Format: uri */
+                        targetUrl: string;
+                        targetCode?: string;
+                        targetDescription?: string;
+                        targetFramework?: string;
+                        targetType?: string;
+                    }[];
+                }[];
+            };
             /** Format: date-time */
             issuedAt?: string;
             /** Format: date-time */
@@ -768,6 +1135,9 @@ export interface components {
                 name?: string;
                 narrative?: string;
             }[];
+            /** @enum {string} */
+            cryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            mandatoryPointers?: string[];
             isTest?: boolean;
             sendRecipientEmail?: boolean;
         };
@@ -781,6 +1151,9 @@ export interface components {
             /** @enum {string} */
             standardType: "OBV3";
             /** @enum {string} */
+            cryptosuite: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            mandatoryPointers?: string[] | null;
+            /** @enum {string} */
             status: "PENDING" | "PROCESSING" | "ACTIVE" | "REVOKED" | "EXPIRED" | "FAILED";
             /** @enum {string} */
             effectiveStatus: "PENDING" | "PROCESSING" | "ACTIVE" | "REVOKED" | "EXPIRED" | "FAILED";
@@ -792,6 +1165,76 @@ export interface components {
             achievementDescription: string;
             achievementCriteriaNarrative: string | null;
             achievementImageUrl: string | null;
+            achievementType: string | null;
+            achievementMetadata: {
+                /** Format: uri */
+                criteriaUrl?: string;
+                /** Format: uri */
+                externalAchievementId?: string;
+                creditsAvailable?: number;
+                humanCode?: string;
+                fieldOfStudy?: string;
+                specialization?: string;
+                tag?: string[];
+                version?: string;
+                inLanguage?: string;
+                alignment?: {
+                    targetName: string;
+                    /** Format: uri */
+                    targetUrl: string;
+                    targetCode?: string;
+                    targetDescription?: string;
+                    targetFramework?: string;
+                    targetType?: string;
+                }[];
+                resultDescription?: {
+                    id?: string;
+                    name: string;
+                    resultType: string;
+                    valueMin?: string;
+                    valueMax?: string;
+                    requiredValue?: string;
+                    requiredLevel?: string;
+                    allowedValue?: string[];
+                    alignment?: {
+                        targetName: string;
+                        /** Format: uri */
+                        targetUrl: string;
+                        targetCode?: string;
+                        targetDescription?: string;
+                        targetFramework?: string;
+                        targetType?: string;
+                    }[];
+                }[];
+            } | null;
+            subjectMetadata: {
+                recipientDid?: string;
+                creditsEarned?: number;
+                /** Format: date-time */
+                activityStartDate?: string;
+                /** Format: date-time */
+                activityEndDate?: string;
+                licenseNumber?: string;
+                role?: string;
+                term?: string;
+                narrative?: string;
+                result?: {
+                    value?: string;
+                    achievedLevel?: string;
+                    /** @enum {string} */
+                    status?: "Completed" | "Enrolled" | "Failed" | "InProgress" | "OnHold" | "Provisional" | "Withdrew";
+                    resultDescription?: string;
+                    alignment?: {
+                        targetName: string;
+                        /** Format: uri */
+                        targetUrl: string;
+                        targetCode?: string;
+                        targetDescription?: string;
+                        targetFramework?: string;
+                        targetType?: string;
+                    }[];
+                }[];
+            } | null;
             evidence: {
                 /** Format: uri */
                 id?: string;
@@ -841,6 +1284,40 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        IssuedEndorsementDto: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            organizationId: string;
+            /** Format: uuid */
+            workspaceId: string;
+            /** @enum {string} */
+            status: "PENDING" | "PROCESSING" | "ACTIVE" | "REVOKED" | "EXPIRED" | "FAILED";
+            name: string;
+            description: string | null;
+            endorsedTargetId: string;
+            /** @enum {string} */
+            endorsedTargetType: "PROFILE" | "ACHIEVEMENT" | "CREDENTIAL";
+            endorsementComment: string | null;
+            /** Format: uri */
+            publicUrl: string;
+            signedPayloadJson: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            issuedAt: string;
+            /** Format: date-time */
+            expiresAt: string | null;
+            /** Format: date-time */
+            revokedAt: string | null;
+            revocationReason: string | null;
+            externalId: string | null;
+            isTest: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         ListTemplatesResponseDto: {
             items: components["schemas"]["CredentialTemplateDto"][];
         };
@@ -871,6 +1348,13 @@ export interface components {
             page: number;
             limit: number;
         };
+        PaginatedEndorsementsDto: {
+            items: components["schemas"]["IssuedEndorsementDto"][];
+            total: number;
+            page: number;
+            limit: number;
+            totalPages: number;
+        };
         PaginatedRosterRowsDto: {
             /** Format: uuid */
             preflightId: string;
@@ -894,6 +1378,76 @@ export interface components {
             achievementCriteriaNarrative?: string | null;
             /** Format: uri */
             achievementImageUrl?: string | null;
+            achievementType?: string | null;
+            achievementMetadata?: {
+                /** Format: uri */
+                criteriaUrl?: string;
+                /** Format: uri */
+                externalAchievementId?: string;
+                creditsAvailable?: number;
+                humanCode?: string;
+                fieldOfStudy?: string;
+                specialization?: string;
+                tag?: string[];
+                version?: string;
+                inLanguage?: string;
+                alignment?: {
+                    targetName: string;
+                    /** Format: uri */
+                    targetUrl: string;
+                    targetCode?: string;
+                    targetDescription?: string;
+                    targetFramework?: string;
+                    targetType?: string;
+                }[];
+                resultDescription?: {
+                    id?: string;
+                    name: string;
+                    resultType: string;
+                    valueMin?: string;
+                    valueMax?: string;
+                    requiredValue?: string;
+                    requiredLevel?: string;
+                    allowedValue?: string[];
+                    alignment?: {
+                        targetName: string;
+                        /** Format: uri */
+                        targetUrl: string;
+                        targetCode?: string;
+                        targetDescription?: string;
+                        targetFramework?: string;
+                        targetType?: string;
+                    }[];
+                }[];
+            } | null;
+            subjectMetadata?: {
+                recipientDid?: string;
+                creditsEarned?: number;
+                /** Format: date-time */
+                activityStartDate?: string;
+                /** Format: date-time */
+                activityEndDate?: string;
+                licenseNumber?: string;
+                role?: string;
+                term?: string;
+                narrative?: string;
+                result?: {
+                    value?: string;
+                    achievedLevel?: string;
+                    /** @enum {string} */
+                    status?: "Completed" | "Enrolled" | "Failed" | "InProgress" | "OnHold" | "Provisional" | "Withdrew";
+                    resultDescription?: string;
+                    alignment?: {
+                        targetName: string;
+                        /** Format: uri */
+                        targetUrl: string;
+                        targetCode?: string;
+                        targetDescription?: string;
+                        targetFramework?: string;
+                        targetType?: string;
+                    }[];
+                }[];
+            } | null;
             /** Format: date-time */
             expiresAt?: string | null;
             customFields?: {
@@ -1097,6 +1651,51 @@ export interface components {
             defaultAchievementName?: string;
             defaultAchievementDescription?: string;
             defaultCriteriaNarrative?: string | null;
+            achievementType?: string | null;
+            achievementMetadata?: {
+                /** Format: uri */
+                criteriaUrl?: string;
+                /** Format: uri */
+                externalAchievementId?: string;
+                creditsAvailable?: number;
+                humanCode?: string;
+                fieldOfStudy?: string;
+                specialization?: string;
+                tag?: string[];
+                version?: string;
+                inLanguage?: string;
+                alignment?: {
+                    targetName: string;
+                    /** Format: uri */
+                    targetUrl: string;
+                    targetCode?: string;
+                    targetDescription?: string;
+                    targetFramework?: string;
+                    targetType?: string;
+                }[];
+                resultDescription?: {
+                    id?: string;
+                    name: string;
+                    resultType: string;
+                    valueMin?: string;
+                    valueMax?: string;
+                    requiredValue?: string;
+                    requiredLevel?: string;
+                    allowedValue?: string[];
+                    alignment?: {
+                        targetName: string;
+                        /** Format: uri */
+                        targetUrl: string;
+                        targetCode?: string;
+                        targetDescription?: string;
+                        targetFramework?: string;
+                        targetType?: string;
+                    }[];
+                }[];
+            } | null;
+            /** @enum {string} */
+            defaultCryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            defaultMandatoryPointers?: string[] | null;
         };
         UpdateWebhookEndpointDto: {
             /** Format: uri */
@@ -1426,6 +2025,120 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IssuedCredentialDto"];
+                };
+            };
+        };
+    };
+    V1EndorsementsController_list: {
+        parameters: {
+            query?: {
+                isTest?: "true" | "false";
+                page?: number;
+                limit?: number;
+                status?: "ACTIVE" | "REVOKED" | "EXPIRED";
+                q?: string;
+            };
+            header?: {
+                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                "Credify-Version"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated issued OB 3.0 EndorsementCredentials. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedEndorsementsDto"];
+                };
+            };
+        };
+    };
+    V1EndorsementsController_issue: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                "Credify-Version"?: string;
+                /** @description 24-hour idempotency key (1–128 URL-safe chars). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEndorsementDto"];
+            };
+        };
+        responses: {
+            /** @description Issued signed OB 3.0 EndorsementCredential. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedEndorsementDto"];
+                };
+            };
+        };
+    };
+    V1EndorsementsController_getById: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                "Credify-Version"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Issued OB 3.0 EndorsementCredential. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedEndorsementDto"];
+                };
+            };
+        };
+    };
+    V1EndorsementsController_revoke: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                "Credify-Version"?: string;
+                /** @description 24-hour idempotency key (1–128 URL-safe chars). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeCredentialDto"];
+            };
+        };
+        responses: {
+            /** @description Revoked OB 3.0 EndorsementCredential. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedEndorsementDto"];
                 };
             };
         };
@@ -1912,6 +2625,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CredentialTemplateDto"];
+                };
+            };
+        };
+    };
+    V1TemplatesController_attachEndorsement: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Credify-Version"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachEndorsementDto"];
+            };
+        };
+        responses: {
+            /** @description Verified and attached OB 3.0 EndorsementCredential to template. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachEndorsementResponseDto"];
+                };
+            };
+        };
+    };
+    V1TemplatesController_detachEndorsement: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Credify-Version"?: string;
+            };
+            path: {
+                id: string;
+                attachmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detached OB 3.0 EndorsementCredential from template. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DetachEndorsementResponseDto"];
                 };
             };
         };

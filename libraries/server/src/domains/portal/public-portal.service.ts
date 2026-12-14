@@ -229,9 +229,13 @@ export class PublicPortalService {
       }));
     }
 
-    const verification = await this.verifierService.verifyJsonCredential(
-      row.signedPayloadJson as Record<string, unknown>,
-    );
+    const publicSignedPayload = (row.publicSignedPayloadJson ?? row.signedPayloadJson) as Record<
+      string,
+      unknown
+    >;
+    const verification = await this.verifierService.verifyJsonCredential(publicSignedPayload, {
+      skipRefresh: true,
+    });
 
     const isRevoked = row.status === "REVOKED";
     const apiBase = getConfiguredApiBaseUrl();

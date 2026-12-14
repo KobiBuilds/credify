@@ -10,6 +10,8 @@ depends_on: [F004, F005, F006]
 
 # F007 — Deterministic Zero-Chromium Renderer, Figma/SVG Import + Field Overlay, & OBv3 Baking
 
+> **Superseded in part by [`F025 §4.2`](./F025-obv3-core-conformance-baking-and-validator-gate.md):** PNG baking now uses the normative OB 3.0 `iTXt` keyword `"openbadgecredential"` (with legacy `"openbadges"` read fallback) and SVG baking emits direct `<openbadges:credential><![CDATA[...]]></openbadges:credential>` under `xmlns:openbadges="https://purl.imsglobal.org/ob/v3p0"` (with legacy XML-escaped read fallback).
+
 ## 1. Objective & Market Link
 
 Eliminate the graduation-burst PDF timeouts, international name-clipping bugs, and clunky WYSIWYG editors prevalent in Certifier, Accredible, and Sertifier (`Wedge #2` & `Wedge #3`, `CONSTITUTION.md` Law #6, `ADR-003`):

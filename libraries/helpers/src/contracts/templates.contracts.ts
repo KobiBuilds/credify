@@ -1,3 +1,6 @@
+import type { CredentialCryptosuiteKey } from "./credentials.contracts.js";
+import type { AchievementMetadataDto, AttachedEndorsementRecord } from "./obv3-rich.contracts.js";
+
 export type TemplateFormatValue =
   | "CERTIFICATE_A4_LANDSCAPE"
   | "CERTIFICATE_LETTER_LANDSCAPE"
@@ -67,6 +70,13 @@ export interface CredentialTemplateDto {
   defaultAchievementDescription: string;
   defaultCriteriaNarrative: string | null;
   defaultBadgeImageKey: string | null;
+  achievementType?: string | null;
+  achievementMetadata?: AchievementMetadataDto | null;
+  attachedEndorsements?: AttachedEndorsementRecord[];
+  defaultCryptosuite?: CredentialCryptosuiteKey;
+  defaultMandatoryPointers?: string[] | null;
+  publicAchievementUrl?: string;
+  canonicalAchievementId?: string;
   createdAt: string;
   updatedAt: string;
 }

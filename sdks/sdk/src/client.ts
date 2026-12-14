@@ -42,19 +42,77 @@ export type PaginatedAsyncJobs = Schemas["PaginatedAsyncJobsDto"];
 export type AuditLog = Schemas["AuditLogDto"];
 export type PaginatedAuditLogs = Schemas["PaginatedAuditLogsDto"];
 export type DeletedResponse = Schemas["DeletedResponseDto"];
+export type IssuedEndorsement = Schemas["IssuedEndorsementDto"];
+export type PaginatedEndorsements = Schemas["PaginatedEndorsementsDto"];
+export type IssueEndorsementInput = Schemas["CreateEndorsementDto"];
+export type AttachEndorsementInput = Schemas["AttachEndorsementDto"];
+export type AttachEndorsementResponse = Schemas["AttachEndorsementResponseDto"];
+export type DetachEndorsementResponse = Schemas["DetachEndorsementResponseDto"];
+export type AttachedEndorsement = Schemas["AttachedEndorsementRecordDto"];
+
+export type VerificationStatus =
+  | "VALID"
+  | "REVOKED"
+  | "SUSPENDED"
+  | "EXPIRED"
+  | "NOT_YET_VALID"
+  | "RECIPIENT_MISMATCH"
+  | "INVALID_SIGNATURE"
+  | "UNTRUSTED_ISSUER"
+  | "MALFORMED";
+
+export interface EndorsementVerificationSummary {
+  targetType: "credential" | "achievement" | "issuer" | "creator";
+  targetId: string;
+  endorsementId: string | null;
+  endorserDid: string | null;
+  endorserName: string | null;
+  endorsementComment: string | null;
+  proofFormat: "DATA_INTEGRITY" | "VC_JWT" | null;
+  valid: boolean;
+  status: VerificationStatus;
+  issuedAt: string | null;
+  expiresAt: string | null;
+  checks: Array<{ name: string; passed: boolean; detail: string }>;
+}
+
+export interface SelectiveDisclosureVerificationSummary {
+  isBaseProof: boolean;
+  isDerivedProof: boolean;
+  mandatoryPointersCount?: number;
+  revealedStatementCount?: number;
+}
 
 export interface VerificationResult {
   valid: boolean;
-  status: "VALID" | "REVOKED" | "EXPIRED" | "INVALID_SIGNATURE" | "UNTRUSTED_ISSUER" | "MALFORMED";
+  status: VerificationStatus;
   standardType: string | null;
   issuerDid: string | null;
   subjectName: string | null;
   achievementName: string | null;
   issuedAt: string | null;
+  awardedAt?: string | null;
   expiresAt: string | null;
   revokedAt: string | null;
   revocationReason: string | null;
+  statusMessage?: string | null;
+  refreshed?: boolean;
+  originalValidFrom?: string | null;
+  recipientVerified?: boolean | null;
+  proofFormat?: "DATA_INTEGRITY" | "VC_JWT" | null;
+  cryptosuite?: string | null;
+  selectiveDisclosure?: SelectiveDisclosureVerificationSummary | null;
+  credentialType?: "AchievementCredential" | "EndorsementCredential" | null;
+  endorsedTargetId?: string | null;
+  endorsementComment?: string | null;
+  endorsements?: EndorsementVerificationSummary[];
   checks: Array<{ name: string; passed: boolean; detail: string }>;
+}
+
+export interface VerifyJsonOptions {
+  skipRefresh?: boolean;
+  recipientIdentifier?: string;
+  recipientIdentifierType?: string;
 }
 
 export interface CredifyClientOptions {
@@ -75,6 +133,14 @@ export interface ListCredentialsParams {
   batchId?: string;
   externalId?: string;
   hasExternalId?: boolean | "true" | "false";
+}
+
+export interface ListEndorsementsParams {
+  page?: number;
+  limit?: number;
+  status?: IssuedEndorsement["status"];
+  isTest?: boolean | "true" | "false";
+  q?: string;
 }
 
 export interface ListBatchesParams {
@@ -207,6 +273,19 @@ export class CredifyClient {
     list: (query?: ListAuditLogsParams) => Promise<PaginatedAuditLogs>;
   };
 
+  public readonly endorsements: {
+    list: (query?: ListEndorsementsParams) => Promise<PaginatedEndorsements>;
+    create: (
+      input: IssueEndorsementInput,
+      options?: { idempotencyKey?: string },
+    ) => Promise<IssuedEndorsement>;
+    get: (id: string) => Promise<IssuedEndorsement>;
+    revoke: (
+      id: string,
+      input: { reason: string; idempotencyKey?: string },
+    ) => Promise<IssuedEndorsement>;
+  };
+
   public readonly templates: {
     list: () => Promise<{ items: CredentialTemplate[] }>;
     get: (id: string) => Promise<CredentialTemplate>;
@@ -217,6 +296,11 @@ export class CredifyClient {
     update: (id: string, patch: UpdateTemplateInput) => Promise<CredentialTemplate>;
     delete: (id: string) => Promise<DeletedResponse>;
     preview: (id: string, input?: PreviewTemplateInput) => Promise<TemplatePreviewResponse>;
+    attachEndorsement: (
+      id: string,
+      input: AttachEndorsementInput,
+    ) => Promise<AttachEndorsementResponse>;
+    detachEndorsement: (id: string, attachmentId: string) => Promise<DetachEndorsementResponse>;
   };
 
   public readonly rosters: {
@@ -255,7 +339,10 @@ export class CredifyClient {
   };
 
   public readonly verify: {
-    json: (credentialJson: Record<string, unknown>) => Promise<VerificationResult>;
+    json: (
+      credential: Record<string, unknown> | string,
+      options?: VerifyJsonOptions,
+    ) => Promise<VerificationResult>;
   };
 
   constructor(options: CredifyClientOptions) {
@@ -391,6 +478,33 @@ export class CredifyClient {
         }),
     };
 
+    this.endorsements = {
+      list: (query) =>
+        this.request<PaginatedEndorsements>({
+          method: "GET",
+          path: `/endorsements${buildQueryString(query as Record<string, unknown> | undefined)}`,
+        }),
+      create: (input, opts) =>
+        this.request<IssuedEndorsement>({
+          method: "POST",
+          path: "/endorsements",
+          body: input,
+          idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
+        }),
+      get: (id) =>
+        this.request<IssuedEndorsement>({
+          method: "GET",
+          path: `/endorsements/${encodeURIComponent(id)}`,
+        }),
+      revoke: (id, input) =>
+        this.request<IssuedEndorsement>({
+          method: "POST",
+          path: `/endorsements/${encodeURIComponent(id)}/revoke`,
+          body: { reason: input.reason },
+          idempotencyKey: input.idempotencyKey ?? generateIdempotencyKey(),
+        }),
+    };
+
     this.templates = {
       list: () =>
         this.request<{ items: CredentialTemplate[] }>({
@@ -425,6 +539,17 @@ export class CredifyClient {
           method: "POST",
           path: `/templates/${encodeURIComponent(id)}/preview`,
           body: input ?? {},
+        }),
+      attachEndorsement: (id, input) =>
+        this.request<AttachEndorsementResponse>({
+          method: "POST",
+          path: `/templates/${encodeURIComponent(id)}/endorsements`,
+          body: input,
+        }),
+      detachEndorsement: (id, attachmentId) =>
+        this.request<DetachEndorsementResponse>({
+          method: "DELETE",
+          path: `/templates/${encodeURIComponent(id)}/endorsements/${encodeURIComponent(attachmentId)}`,
         }),
     };
 
@@ -513,12 +638,21 @@ export class CredifyClient {
     };
 
     this.verify = {
-      json: (credentialJson) => {
+      json: (credential, options) => {
         const apiRoot = this.baseUrl.replace(/\/v1\/?$/, "");
         return this.request<VerificationResult>({
           method: "POST",
           absoluteUrl: `${apiRoot}/verify`,
-          body: { credential: credentialJson },
+          body: {
+            credential,
+            ...(options?.skipRefresh !== undefined ? { skipRefresh: options.skipRefresh } : {}),
+            ...(options?.recipientIdentifier
+              ? { recipientIdentifier: options.recipientIdentifier }
+              : {}),
+            ...(options?.recipientIdentifierType
+              ? { recipientIdentifierType: options.recipientIdentifierType }
+              : {}),
+          },
           omitAuth: true,
         });
       },

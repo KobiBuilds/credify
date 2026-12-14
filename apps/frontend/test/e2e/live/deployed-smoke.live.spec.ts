@@ -6,6 +6,7 @@ import {
   resolveAndValidateLiveTarget,
   type LiveTargetConfig,
 } from "./live-safety.util";
+import { validateLiveCredentialBundleWith1EdTech } from "./obv3-external-validator.util";
 
 interface CleanupState {
   cookie: string;
@@ -233,11 +234,15 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
     expect(previewBody.contentType).toContain("svg");
     expect(previewBody.dataUrlOrSvg.length).toBeGreaterThan(50);
 
-    // Journey 5: Active Non-Test Credential Issuance -> Public /c/[id] SSR + OG + Google Wallet check BEFORE revocation
+    // Journey 5: Active Non-Test Credential Issuance (via /v1/credentials to trigger Temporal baking) ->
+    // Public /c/[id] SSR + OG + External 1EdTech vc.1ed.tech 4-target validation + Google Wallet check BEFORE revocation
     const activeRecipientEmail = `qa-recipient-${suffix}@credify.test`;
-    const issueRes = await request.post(`${target.apiBaseUrl}/credentials`, {
+    const issueRes = await request.post(`${target.apiBaseUrl}/v1/credentials`, {
       headers: tenantHeaders,
       data: {
+        templateId: tpl.id,
+        isTest: false,
+        sendRecipientEmail: false,
         recipientName: "Live QA Recipient",
         recipientEmail: activeRecipientEmail,
         achievementName: "Live QA Verification Honors",
@@ -256,6 +261,59 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
     await expect(page.getByText("Live QA Verification Honors").first()).toBeVisible();
     const ogTitle = await page.locator('meta[property="og:title"]').getAttribute("content");
     expect(ogTitle).toBeTruthy();
+
+    // Official 1EdTech vc.1ed.tech (OB30Inspector) 4-target conformance gate BEFORE revocation (F025 §4.6)
+    if (process.env.OBV3_EXTERNAL_VALIDATOR_ENABLED !== "false") {
+      const credentialApiUrl = `${target.apiBaseUrl}/public/credentials/${encodeURIComponent(activeCred.id)}`;
+      const deadline = Date.now() + 30_000;
+      let pngBytes: Buffer | null = null;
+      let svgBytes: Buffer | null = null;
+      while (Date.now() < deadline && (!pngBytes || !svgBytes)) {
+        if (!pngBytes) {
+          const pngRes = await request.get(`${credentialApiUrl}/download?format=png`);
+          if (pngRes.status() === 200) {
+            pngBytes = await pngRes.body();
+          }
+        }
+        if (!svgBytes) {
+          const svgRes = await request.get(`${credentialApiUrl}/download?format=svg`);
+          if (svgRes.status() === 200) {
+            svgBytes = await svgRes.body();
+          }
+        }
+        if (!pngBytes || !svgBytes) {
+          await new Promise((resolve) => setTimeout(resolve, 1_500));
+        }
+      }
+      expect(pngBytes, "Baked PNG artifact should render within 30s").not.toBeNull();
+      expect(svgBytes, "Baked SVG artifact should render within 30s").not.toBeNull();
+
+      const jsonLdRes = await request.get(`${credentialApiUrl}?format=jsonld&download=1`);
+      expect(jsonLdRes.status()).toBe(200);
+      const jsonLdBytes = await jsonLdRes.body();
+
+      const bundleValidation = await validateLiveCredentialBundleWith1EdTech({
+        credentialApiUrl,
+        jsonLdBytes,
+        pngBytes: pngBytes!,
+        svgBytes: svgBytes!,
+      });
+
+      if (bundleValidation.unavailable) {
+        const message = `External 1EdTech vc.1ed.tech validator unreachable: ${bundleValidation.unavailableReason ?? "unknown"}`;
+        if (process.env.OBV3_EXTERNAL_VALIDATOR_STRICT === "true") {
+          throw new Error(message);
+        }
+        test.info().annotations.push({ type: "warning", description: message });
+      } else {
+        for (const t of bundleValidation.targets) {
+          expect(
+            t.valid,
+            `1EdTech OB30Inspector failed on ${t.label} (outcome=${t.outcome}, fatals=${t.fatals}, errors=${t.errors}, warnings=${t.warnings}, exceptions=${t.exceptions}): ${t.issues.join(" | ")}`,
+          ).toBe(true);
+        }
+      }
+    }
 
     // Google Wallet check on active non-test credential prior to revocation (graceful 404 skip if unconfigured)
     const googleWalletRes = await request.get(

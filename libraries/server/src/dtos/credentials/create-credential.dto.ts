@@ -1,5 +1,6 @@
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
   IsArray,
   IsEmail,
   IsIn,
@@ -8,11 +9,19 @@ import {
   IsOptional,
   IsString,
   IsUrl,
+  Matches,
   MaxLength,
   MinLength,
+  Validate,
   ValidateNested,
 } from "class-validator";
-import type { CredentialStandardKey } from "@credify/helpers";
+import type { CredentialCryptosuiteKey, CredentialStandardKey } from "@credify/helpers";
+import { RFC6901_POINTER_PATTERN } from "../templates/create-template.dto.js";
+import {
+  AchievementMetadataInputDto,
+  AchievementSubjectMetadataInputDto,
+  IsObv3AchievementTypeConstraint,
+} from "./obv3-rich.dto.js";
 
 export class CredentialEvidenceItemDto {
   @IsOptional()
@@ -37,6 +46,22 @@ export class CreateCredentialDto {
   @IsOptional()
   @IsIn(["OBV3"], { message: 'standardType must be "OBV3".' })
   standardType?: CredentialStandardKey;
+
+  @IsOptional()
+  @IsIn(["eddsa-rdfc-2022", "ecdsa-sd-2023"], {
+    message: 'cryptosuite must be "eddsa-rdfc-2022" or "ecdsa-sd-2023".',
+  })
+  cryptosuite?: CredentialCryptosuiteKey;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @IsString({ each: true })
+  @Matches(RFC6901_POINTER_PATTERN, {
+    each: true,
+    message: "Each mandatoryPointers entry must be a valid RFC 6901 JSON Pointer.",
+  })
+  mandatoryPointers?: string[];
 
   @IsString()
   @MinLength(1)
@@ -68,6 +93,21 @@ export class CreateCredentialDto {
     { message: "achievementImageUrl must be a valid http:// or https:// URL." },
   )
   achievementImageUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  @Validate(IsObv3AchievementTypeConstraint)
+  achievementType?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AchievementMetadataInputDto)
+  achievementMetadata?: AchievementMetadataInputDto;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AchievementSubjectMetadataInputDto)
+  subjectMetadata?: AchievementSubjectMetadataInputDto;
 
   @IsOptional()
   @IsISO8601({}, { message: "expiresAt must be a valid ISO-8601 timestamp." })

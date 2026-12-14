@@ -87,9 +87,10 @@ export class OrganizationKeyRepository {
   async findActivePublicByOrg(
     organizationId: string,
     db: DbClient = this.prisma,
+    algorithm = "Ed25519",
   ): Promise<OrganizationKeyPublicRecord | null> {
     return db.organizationKey.findFirst({
-      where: { organizationId, status: "ACTIVE", deletedAt: null },
+      where: { organizationId, algorithm, status: "ACTIVE", deletedAt: null },
       select: ORGANIZATION_KEY_PUBLIC_SELECT,
     });
   }
@@ -101,9 +102,10 @@ export class OrganizationKeyRepository {
   async findActiveSigningKey(
     organizationId: string,
     db: DbClient = this.prisma,
+    algorithm = "Ed25519",
   ): Promise<OrganizationKeySigningRecord | null> {
     return db.organizationKey.findFirst({
-      where: { organizationId, status: "ACTIVE", deletedAt: null },
+      where: { organizationId, algorithm, status: "ACTIVE", deletedAt: null },
       select: ORGANIZATION_KEY_SIGNING_SELECT,
     });
   }
@@ -155,9 +157,10 @@ export class OrganizationKeyRepository {
     organizationId: string,
     rotatedAt: Date,
     db: DbClient = this.prisma,
+    algorithm = "Ed25519",
   ): Promise<number> {
     const res = await db.organizationKey.updateMany({
-      where: { organizationId, status: "ACTIVE", deletedAt: null },
+      where: { organizationId, algorithm, status: "ACTIVE", deletedAt: null },
       data: { status: "RETIRED", rotatedAt },
     });
     return res.count;

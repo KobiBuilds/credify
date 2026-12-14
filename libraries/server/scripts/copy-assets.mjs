@@ -12,6 +12,10 @@ const assetPairs = [
     dest: path.join(pkgRoot, "dist", "providers", "credentials", "obv3-contexts"),
   },
   {
+    src: path.join(pkgRoot, "src", "providers", "credentials", "obv3-schemas"),
+    dest: path.join(pkgRoot, "dist", "providers", "credentials", "obv3-schemas"),
+  },
+  {
     src: path.join(pkgRoot, "src", "assets", "fonts"),
     dest: path.join(pkgRoot, "dist", "assets", "fonts"),
   },

@@ -4,27 +4,47 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import type {
+  AchievementMetadataDto,
   CredentialTemplateDto,
+  Obv3AlignmentItem,
+  Obv3ResultDescriptionItem,
   RenderWarningDto,
   TemplateFormatValue,
   TemplateOverlayElement,
   TemplatePreviewResponseDto,
 } from "@credify/helpers";
-import type { Prisma, TemplateFormat } from "../../database/generated/prisma/client.js";
+import { Prisma, type TemplateFormat } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
 import {
   CredentialTemplateRepository,
   type CredentialTemplateRecord,
 } from "../../database/repositories/credential-template.repository.js";
+import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
+import { validateObv3RichInputs } from "../../dtos/credentials/obv3-rich.dto.js";
 import type { CreateTemplateDto } from "../../dtos/templates/create-template.dto.js";
 import type { PreviewTemplateDto } from "../../dtos/templates/preview-template.dto.js";
 import type { UpdateTemplateDto } from "../../dtos/templates/update-template.dto.js";
+import {
+  OBV3_CONTEXT_3_0_3_URL,
+  OBV3_EXTENSIONS_CONTEXT_URL,
+  W3C_VC_V2_CONTEXT_URL,
+} from "../../providers/credentials/offline-context-loader.js";
+import {
+  SelectiveDisclosurePointerError,
+  validateJsonPointerSyntax,
+} from "../../providers/credentials/data-integrity-ecdsa-sd.util.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 import { BillingService } from "../billing/billing.service.js";
+import {
+  filterAttachedEndorsementsForTarget,
+  parseAttachedEndorsementsJson,
+} from "../endorsements/endorsements.service.js";
 import { DidService } from "../keys/did.service.js";
+import { resolveAbsoluteCredentialAssetUrl } from "../portal/portal-url.service.js";
 import {
   CredentialRenderService,
   buildDefaultTemplateConfig,
@@ -35,6 +55,37 @@ import { canonicalizeStorageKey } from "../../providers/storage/storage-validati
 
 const MAX_BACKGROUND_BYTES = 5 * 1024 * 1024; // 5 MB
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function formatPublicAlignment(item: Obv3AlignmentItem): Record<string, unknown> {
+  return {
+    type: ["Alignment"],
+    targetName: item.targetName,
+    targetUrl: item.targetUrl,
+    ...(item.targetCode ? { targetCode: item.targetCode } : {}),
+    ...(item.targetDescription ? { targetDescription: item.targetDescription } : {}),
+    ...(item.targetFramework ? { targetFramework: item.targetFramework } : {}),
+    ...(item.targetType ? { targetType: item.targetType } : {}),
+  };
+}
+
+function formatPublicResultDescription(item: Obv3ResultDescriptionItem): Record<string, unknown> {
+  return {
+    id: item.id && item.id.trim().length > 0 ? item.id.trim() : `urn:uuid:${randomUUID()}`,
+    type: ["ResultDescription"],
+    name: item.name,
+    resultType: item.resultType,
+    ...(item.valueMin !== undefined ? { valueMin: item.valueMin } : {}),
+    ...(item.valueMax !== undefined ? { valueMax: item.valueMax } : {}),
+    ...(item.requiredValue !== undefined ? { requiredValue: item.requiredValue } : {}),
+    ...(item.requiredLevel !== undefined ? { requiredLevel: item.requiredLevel } : {}),
+    ...(item.allowedValue && item.allowedValue.length > 0
+      ? { allowedValue: item.allowedValue }
+      : {}),
+    ...(item.alignment && item.alignment.length > 0
+      ? { alignment: item.alignment.map(formatPublicAlignment) }
+      : {}),
+  };
+}
 
 function parsePngDimensions(pngBuf: Buffer): { width: number; height: number } {
   if (pngBuf.length < 24 || !pngBuf.subarray(0, 8).equals(PNG_MAGIC)) {
@@ -130,13 +181,27 @@ export class TemplatesService {
     private readonly svgTemplateImporter: SvgTemplateImporter,
     private readonly renderService: CredentialRenderService,
     private readonly didService: DidService,
+    @Optional()
+    private readonly issuedCredentialRepository?: IssuedCredentialRepository,
   ) {}
+
+  buildPublicAchievementUrl(templateId: string): string {
+    const baseOrigin = this.didService.getConfiguredBaseOrigin();
+    return `${baseOrigin}/api/public/achievements/${encodeURIComponent(templateId)}`;
+  }
 
   async toDto(row: CredentialTemplateRecord): Promise<CredentialTemplateDto> {
     let backgroundUrl: string | null = null;
     if (row.backgroundStorageKey) {
       backgroundUrl = await this.storageService.getUrl(row.backgroundStorageKey);
     }
+
+    const achievementMetadata =
+      (row.achievementMetadataJson as AchievementMetadataDto | null) ?? null;
+    const attachedEndorsements = parseAttachedEndorsementsJson(row.attachedEndorsementsJson);
+    const publicAchievementUrl = this.buildPublicAchievementUrl(row.id);
+    const canonicalAchievementId =
+      achievementMetadata?.externalAchievementId?.trim() || publicAchievementUrl;
 
     return {
       id: row.id,
@@ -155,9 +220,129 @@ export class TemplatesService {
       defaultAchievementDescription: row.defaultAchievementDescription,
       defaultCriteriaNarrative: row.defaultCriteriaNarrative,
       defaultBadgeImageKey: row.defaultBadgeImageKey,
+      achievementType: row.achievementType ?? null,
+      achievementMetadata,
+      defaultCryptosuite:
+        row.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022",
+      defaultMandatoryPointers: Array.isArray(row.defaultMandatoryPointersJson)
+        ? row.defaultMandatoryPointersJson.filter((p): p is string => typeof p === "string")
+        : null,
+      attachedEndorsements,
+      publicAchievementUrl,
+      canonicalAchievementId,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
+  }
+
+  async getPublicAchievementByTemplateId(
+    templateId: string,
+    verifiedCustomOrgId?: string | null,
+  ): Promise<Record<string, unknown>> {
+    const template = await this.templateRepository.findPublicById(templateId);
+    if (!template) {
+      throw new NotFoundException("Achievement not found.");
+    }
+    if (verifiedCustomOrgId && template.organizationId !== verifiedCustomOrgId) {
+      throw new NotFoundException("Achievement not found.");
+    }
+    if (template.deletedAt !== null) {
+      const hasIssued = this.issuedCredentialRepository
+        ? await this.issuedCredentialRepository.hasAnyActiveForTemplate(template.id)
+        : false;
+      if (!hasIssued) {
+        throw new NotFoundException("Achievement not found.");
+      }
+    }
+
+    const baseOrigin = this.didService.getConfiguredBaseOrigin();
+    const meta = (template.achievementMetadataJson as AchievementMetadataDto | null) ?? null;
+    const publicAchievementUrl = this.buildPublicAchievementUrl(template.id);
+    const canonicalAchievementId = meta?.externalAchievementId?.trim() || publicAchievementUrl;
+
+    let imageUrl: string | null = null;
+    if (template.defaultBadgeImageKey) {
+      try {
+        const rawUrl = await this.storageService.getUrl(template.defaultBadgeImageKey);
+        imageUrl = resolveAbsoluteCredentialAssetUrl(rawUrl, baseOrigin) ?? null;
+      } catch {
+        imageUrl = null;
+      }
+    }
+
+    const criteria: Record<string, unknown> = {
+      narrative:
+        template.defaultCriteriaNarrative?.trim() || template.defaultAchievementDescription,
+    };
+    if (meta?.criteriaUrl) {
+      criteria.id = meta.criteriaUrl;
+    }
+
+    const achievementDoc: Record<string, unknown> = {
+      "@context": [W3C_VC_V2_CONTEXT_URL, OBV3_CONTEXT_3_0_3_URL, OBV3_EXTENSIONS_CONTEXT_URL],
+      id: canonicalAchievementId,
+      type: ["Achievement"],
+      name: template.defaultAchievementName,
+      description: template.defaultAchievementDescription,
+      criteria,
+    };
+
+    if (imageUrl) {
+      achievementDoc.image = { id: imageUrl, type: "Image" };
+    }
+    if (template.achievementType) {
+      achievementDoc.achievementType = template.achievementType;
+    }
+    if (meta) {
+      if (meta.creditsAvailable !== undefined) {
+        achievementDoc.creditsAvailable = meta.creditsAvailable;
+      }
+      if (meta.humanCode) {
+        achievementDoc.humanCode = meta.humanCode;
+      }
+      if (meta.fieldOfStudy) {
+        achievementDoc.fieldOfStudy = meta.fieldOfStudy;
+      }
+      if (meta.specialization) {
+        achievementDoc.specialization = meta.specialization;
+      }
+      if (meta.tag && meta.tag.length > 0) {
+        achievementDoc.tag = meta.tag;
+      }
+      if (meta.version) {
+        achievementDoc.version = meta.version;
+      }
+      if (meta.inLanguage) {
+        achievementDoc.inLanguage = meta.inLanguage;
+      }
+      if (meta.alignment && meta.alignment.length > 0) {
+        achievementDoc.alignment = meta.alignment.map(formatPublicAlignment);
+      }
+      if (meta.resultDescription && meta.resultDescription.length > 0) {
+        achievementDoc.resultDescription = meta.resultDescription.map(
+          formatPublicResultDescription,
+        );
+      }
+    }
+
+    const matchedEndorsements = filterAttachedEndorsementsForTarget(
+      parseAttachedEndorsementsJson(template.attachedEndorsementsJson),
+      canonicalAchievementId,
+    );
+    const jsonLdEndorsements = matchedEndorsements
+      .filter((e) => e.format === "DATA_INTEGRITY" && typeof e.payload === "object")
+      .map((e) => e.payload);
+    const jwtEndorsements = matchedEndorsements
+      .filter((e) => e.format === "VC_JWT" && typeof e.payload === "string")
+      .map((e) => e.payload);
+    if (jsonLdEndorsements.length > 0) {
+      achievementDoc.endorsement = jsonLdEndorsements;
+    }
+    if (jwtEndorsements.length > 0) {
+      achievementDoc.endorsementJwt = jwtEndorsements;
+    }
+
+    return achievementDoc;
   }
 
   async listTemplates(
@@ -228,6 +413,12 @@ export class TemplatesService {
     workspaceId: string,
     dto: CreateTemplateDto,
   ): Promise<CredentialTemplateDto> {
+    validateObv3RichInputs({
+      achievementType: dto.achievementType,
+      achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | undefined,
+    });
+    this.validateMandatoryPointersInput(dto.defaultMandatoryPointers);
+
     const bgSources = [
       Boolean(dto.backgroundSvg),
       Boolean(dto.backgroundPngBase64),
@@ -324,6 +515,15 @@ export class TemplatesService {
             defaultAchievementDescription: dto.defaultAchievementDescription.trim(),
             defaultCriteriaNarrative: dto.defaultCriteriaNarrative?.trim() ?? null,
             defaultBadgeImageKey: null,
+            achievementType: dto.achievementType?.trim() ?? null,
+            achievementMetadataJson: dto.achievementMetadata
+              ? (dto.achievementMetadata as unknown as Prisma.InputJsonValue)
+              : Prisma.JsonNull,
+            defaultCryptosuite: dto.defaultCryptosuite ?? "eddsa-rdfc-2022",
+            defaultMandatoryPointersJson:
+              dto.defaultMandatoryPointers && dto.defaultMandatoryPointers.length > 0
+                ? (dto.defaultMandatoryPointers as unknown as Prisma.InputJsonValue)
+                : Prisma.JsonNull,
           },
           tx,
         );
@@ -338,12 +538,34 @@ export class TemplatesService {
     return this.toDto(created);
   }
 
+  private validateMandatoryPointersInput(pointers?: string[] | null): void {
+    if (!pointers) {
+      return;
+    }
+    for (const ptr of pointers) {
+      try {
+        validateJsonPointerSyntax(ptr);
+      } catch (err) {
+        if (err instanceof SelectiveDisclosurePointerError) {
+          throw new BadRequestException(err.message);
+        }
+        throw err;
+      }
+    }
+  }
+
   async updateTemplate(
     organizationId: string,
     workspaceId: string,
     templateId: string,
     dto: UpdateTemplateDto,
   ): Promise<CredentialTemplateDto> {
+    validateObv3RichInputs({
+      achievementType: dto.achievementType,
+      achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | null | undefined,
+    });
+    this.validateMandatoryPointersInput(dto.defaultMandatoryPointers);
+
     const bgSources = [
       Boolean(dto.backgroundSvg),
       Boolean(dto.backgroundPngBase64),
@@ -445,6 +667,30 @@ export class TemplatesService {
         ? {
             defaultCriteriaNarrative:
               dto.defaultCriteriaNarrative === null ? null : dto.defaultCriteriaNarrative.trim(),
+          }
+        : {}),
+      ...(dto.achievementType !== undefined
+        ? {
+            achievementType: dto.achievementType === null ? null : dto.achievementType.trim(),
+          }
+        : {}),
+      ...(dto.achievementMetadata !== undefined
+        ? {
+            achievementMetadataJson:
+              dto.achievementMetadata === null
+                ? Prisma.JsonNull
+                : (dto.achievementMetadata as unknown as Prisma.InputJsonValue),
+          }
+        : {}),
+      ...(dto.defaultCryptosuite !== undefined
+        ? { defaultCryptosuite: dto.defaultCryptosuite }
+        : {}),
+      ...(dto.defaultMandatoryPointers !== undefined
+        ? {
+            defaultMandatoryPointersJson:
+              dto.defaultMandatoryPointers === null || dto.defaultMandatoryPointers.length === 0
+                ? Prisma.JsonNull
+                : (dto.defaultMandatoryPointers as unknown as Prisma.InputJsonValue),
           }
         : {}),
     });

@@ -146,6 +146,7 @@ jobs:
           LIVE_QA_PASSWORD: ${{ secrets.LIVE_QA_PASSWORD }}
           LIVE_WEBHOOK_ECHO_URL: ${{ vars.LIVE_WEBHOOK_ECHO_URL }}
           LIVE_QA_PUBLIC_USERNAME: ${{ vars.LIVE_QA_PUBLIC_USERNAME }}
+          OBV3_EXTERNAL_VALIDATOR_ENABLED: "true"
         run: pnpm run test:e2e:live
 
       - name: Upload live QA Playwright reports & failure traces

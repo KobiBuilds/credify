@@ -9,9 +9,15 @@ import {
   IsUrl,
   MaxLength,
   MinLength,
+  Validate,
   ValidateNested,
 } from "class-validator";
 import { CredentialEvidenceItemDto } from "./create-credential.dto.js";
+import {
+  AchievementMetadataInputDto,
+  AchievementSubjectMetadataInputDto,
+  IsObv3AchievementTypeConstraint,
+} from "./obv3-rich.dto.js";
 
 export class PatchCredentialDto {
   @IsOptional()
@@ -48,6 +54,21 @@ export class PatchCredentialDto {
     { message: "achievementImageUrl must be a valid http:// or https:// URL." },
   )
   achievementImageUrl?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @Validate(IsObv3AchievementTypeConstraint)
+  achievementType?: string | null;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AchievementMetadataInputDto)
+  achievementMetadata?: AchievementMetadataInputDto | null;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AchievementSubjectMetadataInputDto)
+  subjectMetadata?: AchievementSubjectMetadataInputDto | null;
 
   @IsOptional()
   @IsISO8601({}, { message: "expiresAt must be a valid ISO-8601 timestamp." })

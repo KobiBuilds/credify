@@ -43,6 +43,11 @@ const SENSITIVE_PRISMA_MODELS = new Set([
   "asyncJobEvent",
   "auditLog",
   "dataSubjectRequest",
+  "issuedEndorsement",
+  "learnerExternalCredential",
+  "obv3OAuthClient",
+  "obv3OAuthAuthorizationCode",
+  "obv3OAuthToken",
 ]);
 
 const RETURNING_PRISMA_METHODS = new Set([

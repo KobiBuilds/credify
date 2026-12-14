@@ -4,5 +4,5 @@ export interface BakedCredentialExtractorPort {
   extractFromBuffer(
     buffer: Buffer,
     contentType?: string,
-  ): Promise<{ format: "png" | "svg" | "pdf"; payload: Record<string, unknown> }>;
+  ): Promise<{ format: "png" | "svg" | "pdf"; payload: Record<string, unknown> | string }>;
 }

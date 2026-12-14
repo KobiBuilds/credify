@@ -1,9 +1,14 @@
 import { IsBoolean, IsIn, IsObject, IsOptional, IsString, Matches } from "class-validator";
+import type { SigningKeyAlgorithm } from "@credify/helpers";
 import { KEY_FRAGMENT_REGEX } from "./rotate-org-key.dto.js";
 
 export class ImportByokKeyDto {
   @IsIn(["jwk", "pem"], { message: 'format must be either "jwk" or "pem".' })
   format!: "jwk" | "pem";
+
+  @IsOptional()
+  @IsIn(["Ed25519", "P-256"], { message: 'algorithm must be either "Ed25519" or "P-256".' })
+  algorithm?: SigningKeyAlgorithm;
 
   @IsOptional()
   @IsObject({ message: "privateKeyJwk must be a valid JWK object." })

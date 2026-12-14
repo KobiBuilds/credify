@@ -15,6 +15,8 @@ import {
   useTemplate,
   useToast,
   useVariables,
+  type AchievementMetadataDto,
+  type CredentialCryptosuiteKey,
   type TemplateElementAlign,
   type TemplateFontFamily,
   type TemplateOverlayElement,
@@ -23,6 +25,7 @@ import {
   type TemplateTextElement,
 } from "@credify/react-shared";
 import { useTenant } from "../../../../context/tenant-context";
+import { TemplateObv3Panel } from "../../../../components/template-obv3-panel";
 
 const FONT_OPTIONS: { value: TemplateFontFamily; label: string }[] = [
   { value: "NotoSans", label: "Noto Sans (Latin / Cyrillic)" },
@@ -72,6 +75,11 @@ export default function TemplateStudioPage() {
 
   const [name, setName] = useState("");
   const [elements, setElements] = useState<TemplateOverlayElement[]>([]);
+  const [achievementType, setAchievementType] = useState("");
+  const [achievementMetadata, setAchievementMetadata] = useState<AchievementMetadataDto>({});
+  const [defaultCryptosuite, setDefaultCryptosuite] =
+    useState<CredentialCryptosuiteKey>("eddsa-rdfc-2022");
+  const [defaultMandatoryPointersText, setDefaultMandatoryPointersText] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -87,6 +95,12 @@ export default function TemplateStudioPage() {
     if (!template) return;
     setName(template.name);
     setElements(template.elements);
+    setAchievementType(template.achievementType ?? "");
+    setAchievementMetadata(template.achievementMetadata ?? {});
+    setDefaultCryptosuite(
+      template.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022",
+    );
+    setDefaultMandatoryPointersText((template.defaultMandatoryPointers ?? []).join("\n"));
     setSelectedId((prev) =>
       prev && template.elements.some((el) => el.id === prev)
         ? prev
@@ -213,20 +227,28 @@ export default function TemplateStudioPage() {
     dragRef.current = null;
   }
 
+  function buildSavePayload() {
+    const hasMeta = Object.keys(achievementMetadata).length > 0;
+    const parsedPointers = defaultMandatoryPointersText
+      .split(/[\r\n,]+/)
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0);
+    return {
+      name: name.trim() || template!.name,
+      elements,
+      achievementType: achievementType.trim() ? achievementType.trim() : null,
+      achievementMetadata: hasMeta ? achievementMetadata : null,
+      defaultCryptosuite,
+      defaultMandatoryPointers:
+        defaultCryptosuite === "ecdsa-sd-2023" && parsedPointers.length > 0 ? parsedPointers : null,
+    };
+  }
+
   async function handleSave() {
     if (!orgId || !workspaceId || !template) return;
     setSaving(true);
     try {
-      await updateTemplate(
-        orgId,
-        workspaceId,
-        template.id,
-        {
-          name: name.trim() || template.name,
-          elements,
-        },
-        apiBaseUrl,
-      );
+      await updateTemplate(orgId, workspaceId, template.id, buildSavePayload(), apiBaseUrl);
       await templateQuery.mutate();
       toast({ variant: "success", title: "Template saved" });
     } catch (err) {
@@ -245,13 +267,7 @@ export default function TemplateStudioPage() {
     setPreviewLoading(true);
     try {
       if (canManage) {
-        await updateTemplate(
-          orgId,
-          workspaceId,
-          template.id,
-          { name: name.trim() || template.name, elements },
-          apiBaseUrl,
-        );
+        await updateTemplate(orgId, workspaceId, template.id, buildSavePayload(), apiBaseUrl);
       }
       const res = await previewTemplate(
         orgId,
@@ -468,6 +484,22 @@ export default function TemplateStudioPage() {
               </div>
             )}
           </section>
+
+          <TemplateObv3Panel
+            orgId={orgId}
+            workspaceId={workspaceId}
+            template={template}
+            canManage={canManage}
+            achievementType={achievementType}
+            onAchievementTypeChange={setAchievementType}
+            metadata={achievementMetadata}
+            onMetadataChange={setAchievementMetadata}
+            defaultCryptosuite={defaultCryptosuite}
+            onDefaultCryptosuiteChange={setDefaultCryptosuite}
+            defaultMandatoryPointersText={defaultMandatoryPointersText}
+            onDefaultMandatoryPointersTextChange={setDefaultMandatoryPointersText}
+            onEndorsementsMutated={() => templateQuery.mutate()}
+          />
         </div>
 
         <aside className="rounded-2xl border border-border bg-surface p-5 space-y-4">

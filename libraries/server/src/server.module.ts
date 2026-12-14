@@ -19,6 +19,7 @@ import { BillingWebhookEventRepository } from "./database/repositories/billing-w
 import { OrganizationKeyRepository } from "./database/repositories/organization-key.repository.js";
 import { StatusListRepository } from "./database/repositories/status-list.repository.js";
 import { IssuedCredentialRepository } from "./database/repositories/issued-credential.repository.js";
+import { IssuedEndorsementRepository } from "./database/repositories/issued-endorsement.repository.js";
 import { CredentialTemplateRepository } from "./database/repositories/credential-template.repository.js";
 import { ApiKeyRepository } from "./database/repositories/api-key.repository.js";
 import { WebhookEndpointRepository } from "./database/repositories/webhook-endpoint.repository.js";
@@ -80,7 +81,9 @@ import { SigningKeyService } from "./domains/keys/signing-key.service.js";
 import { CREDENTIAL_ASSET_LIFECYCLE_PORT } from "./domains/credentials/credential-asset-lifecycle.port.js";
 import { StatusListService } from "./domains/credentials/status-list.service.js";
 import { CredentialsService } from "./domains/credentials/credentials.service.js";
+import { EndorsementsService } from "./domains/endorsements/endorsements.service.js";
 import { SsrfSafeHttpClient } from "./domains/verifier/ssrf-safe-http.client.js";
+import { VerificationKeyResolverService } from "./domains/verifier/verification-key-resolver.service.js";
 import { VerifierService } from "./domains/verifier/verifier.service.js";
 import { FontRegistryService } from "./rendering/font-registry.service.js";
 import { SvgTemplateImporter } from "./rendering/svg-template-importer.js";
@@ -110,9 +113,13 @@ import { AnalyticsRepository } from "./database/repositories/analytics.repositor
 import { LearnerProfileRepository } from "./database/repositories/learner-profile.repository.js";
 import { LearnerMagicLinkRepository } from "./database/repositories/learner-magic-link.repository.js";
 import { LearnerVisibilityRepository } from "./database/repositories/learner-visibility.repository.js";
+import { LearnerExternalCredentialRepository } from "./database/repositories/learner-external-credential.repository.js";
+import { Obv3OAuthRepository } from "./database/repositories/obv3-oauth.repository.js";
 import { AnalyticsService } from "./domains/analytics/analytics.service.js";
 import { LearnerJwtService } from "./domains/backpack/learner-jwt.service.js";
 import { LearnerBackpackService } from "./domains/backpack/learner-backpack.service.js";
+import { Obv3OAuthService } from "./domains/obv3-host/obv3-oauth.service.js";
+import { Obv3HostApiService } from "./domains/obv3-host/obv3-host-api.service.js";
 import { McpOAuthRepository } from "./database/repositories/mcp-oauth.repository.js";
 import { McpSessionService } from "./domains/mcp/mcp-session.service.js";
 import { McpOAuthService } from "./domains/mcp/mcp-oauth.service.js";
@@ -147,6 +154,7 @@ const REPOSITORIES = [
   OrganizationKeyRepository,
   StatusListRepository,
   IssuedCredentialRepository,
+  IssuedEndorsementRepository,
   CredentialTemplateRepository,
   ApiKeyRepository,
   WebhookEndpointRepository,
@@ -160,6 +168,8 @@ const REPOSITORIES = [
   LearnerProfileRepository,
   LearnerMagicLinkRepository,
   LearnerVisibilityRepository,
+  LearnerExternalCredentialRepository,
+  Obv3OAuthRepository,
   McpOAuthRepository,
   LmsRepository,
   AppleWalletRegistrationRepository,
@@ -278,10 +288,14 @@ const SERVICES = [
   },
   PortalUrlService,
   CredentialsService,
+  VerificationKeyResolverService,
   VerifierService,
+  EndorsementsService,
   PublicPortalService,
   WalletPassService,
   AnalyticsService,
+  Obv3OAuthService,
+  Obv3HostApiService,
   LearnerBackpackService,
   CredentialArtifactService,
   TemplatesService,

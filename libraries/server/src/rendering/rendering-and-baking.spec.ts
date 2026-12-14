@@ -184,4 +184,136 @@ describe("F007 Zero-Chromium Renderer, SVG Importer & 3-Format OBv3 Baking", () 
     ).toBe(true);
     expect(imported.extractedElements.some((el) => el.type === "qr")).toBe(true);
   });
+
+  it("enforces OB 3.0 §5.3.1 PNG openbadgecredential iTXt keyword, single-chunk deduplication, legacy openbadges fallback, and bounds checks (F025 AC-1)", async () => {
+    const baseRendered = await renderService.renderArtifacts({
+      template: buildDefaultTemplateConfig("BADGE_SQUARE"),
+      data: {
+        credentialId: "cred-png-ob3",
+        recipientName: "Ada Lovelace",
+        achievementName: "OB3 Badge",
+        achievementDescription: "Spec-compliant PNG badge.",
+        issuerName: "Acme",
+        issuedAt: new Date("2026-12-01T00:00:00.000Z"),
+        verificationUrl: "https://acme.example/c/cred-png-ob3",
+      },
+      signedPayloadJson: { id: "https://acme.example/c/1", type: ["OpenBadgeCredential"] },
+    });
+
+    // Helper to list all iTXt keywords in a PNG buffer
+    const readItxtKeywords = (buf: Buffer): string[] => {
+      const keywords: string[] = [];
+      let offset = 8;
+      while (offset + 12 <= buf.length) {
+        const len = buf.readUInt32BE(offset);
+        const type = buf.subarray(offset + 4, offset + 8).toString("ascii");
+        if (type === "iTXt") {
+          const data = buf.subarray(offset + 8, offset + 8 + len);
+          const kwEnd = data.indexOf(0x00);
+          if (kwEnd > 0) keywords.push(data.subarray(0, kwEnd).toString("latin1"));
+        }
+        offset += 12 + len;
+      }
+      return keywords;
+    };
+
+    expect(readItxtKeywords(baseRendered.png)).toEqual(["openbadgecredential"]);
+
+    // Construct a PNG containing an earlier legacy "openbadges" chunk AND a later "openbadgecredential" chunk
+    const makeRawItxtChunk = (keyword: string, text: string, truncated = false): Buffer => {
+      const data = truncated
+        ? Buffer.concat([Buffer.from(keyword, "latin1"), Buffer.from([0x00, 0x00])])
+        : Buffer.concat([
+            Buffer.from(keyword, "latin1"),
+            Buffer.from([0x00, 0x00, 0x00, 0x00, 0x00]),
+            Buffer.from(text, "utf8"),
+          ]);
+      const lenBuf = Buffer.alloc(4);
+      lenBuf.writeUInt32BE(data.length, 0);
+      return Buffer.concat([lenBuf, Buffer.from("iTXt", "ascii"), data, Buffer.alloc(4)]);
+    };
+
+    // Strip existing iTXt and inject legacy before IEND
+    const iendOffset = baseRendered.png.indexOf(Buffer.from("IEND", "ascii")) - 4;
+    const prefix = baseRendered.png.subarray(0, iendOffset);
+    const iend = baseRendered.png.subarray(iendOffset);
+
+    // Legacy-only PNG should extract cleanly via fallback
+    const legacyOnlyPng = Buffer.concat([
+      baseRendered.png.subarray(0, 8),
+      makeRawItxtChunk("openbadges", JSON.stringify({ id: "legacy-only" })),
+      iend,
+    ]);
+    expect(bakingService.extractFromPng(legacyOnlyPng)).toEqual({ id: "legacy-only" });
+
+    // Earlier legacy chunk must NOT shadow subsequent openbadgecredential chunk
+    const dualChunkPng = Buffer.concat([
+      baseRendered.png.subarray(0, 8),
+      makeRawItxtChunk("openbadges", JSON.stringify({ id: "old-legacy" })),
+      makeRawItxtChunk("openbadgecredential", JSON.stringify({ id: "new-ob3" })),
+      iend,
+    ]);
+    expect(bakingService.extractFromPng(dualChunkPng)).toEqual({ id: "new-ob3" });
+
+    // Re-baking dual-chunk PNG strips both legacy and previous OB3 chunks leaving exactly one openbadgecredential chunk
+    const rebaked = bakingService.bakePng(dualChunkPng, { id: "rebaked-final" });
+    expect(readItxtKeywords(rebaked)).toEqual(["openbadgecredential"]);
+    expect(bakingService.extractFromPng(rebaked)).toEqual({ id: "rebaked-final" });
+
+    // Malformed truncated iTXt chunk fails closed with BadRequestException
+    const malformedPng = Buffer.concat([
+      prefix.subarray(0, 8),
+      makeRawItxtChunk("openbadgecredential", "", true),
+      iend,
+    ]);
+    expect(() => bakingService.extractFromPng(malformedPng)).toThrow(BadRequestException);
+  });
+
+  it("enforces OB 3.0 §5.3.2 SVG CDATA baking, normative namespace, XSS containment, self-closing rejection, and legacy XML fallback (F025 AC-2)", () => {
+    const adversarialPayload: Record<string, unknown> = {
+      "@context": [
+        "https://www.w3.org/ns/credentials/v2",
+        "https://purl.imsglobal.org/spec/ob/v3p0/context-3.0.3.json",
+      ],
+      id: "https://acme.example/api/public/credentials/xss-test",
+      type: ["VerifiableCredential", "OpenBadgeCredential"],
+      credentialSubject: {
+        name: "]]><script>alert(1)</script> onload=1 url(javascript:alert(1))",
+        achievement: {
+          name: "Security & Defense > All <script>",
+        },
+      },
+    };
+
+    const baseSvg =
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:openbadges="https://purl.imsglobal.org/spec/ob/v3p0" viewBox="0 0 400 400"><metadata><openbadges:credential>{"old":1}</openbadges:credential></metadata><rect width="400" height="400" fill="#fff"/></svg>';
+    const baked = bakingService.bakeSvg(baseSvg, adversarialPayload);
+
+    expect(baked).toContain('xmlns:openbadges="https://purl.imsglobal.org/ob/v3p0"');
+    expect(baked).not.toContain('xmlns:openbadges="https://purl.imsglobal.org/spec/ob/v3p0"');
+    expect(baked).not.toContain("<metadata>");
+    expect(baked).toContain("<openbadges:credential><![CDATA[");
+    expect(baked.match(/<openbadges:credential\b/gi)).toHaveLength(1);
+    expect(() =>
+      assertSafeSvgPayload("baked-adversarial.svg", "image/svg+xml", Buffer.from(baked, "utf8")),
+    ).not.toThrow();
+
+    // Round-trip preserves exact adversarial payload string
+    expect(bakingService.extractFromSvg(Buffer.from(baked, "utf8"))).toEqual(adversarialPayload);
+
+    // Self-closing <svg .../> is rejected cleanly
+    expect(() =>
+      bakingService.bakeSvg('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>', {
+        id: "x",
+      }),
+    ).toThrow(BadRequestException);
+
+    // Backward-compatible extraction of legacy XML-escaped <metadata><openbadges:credential> SVGs
+    const legacySvg =
+      '<svg xmlns="http://www.w3.org/2000/svg"><metadata><openbadges:credential xmlns:openbadges="https://purl.imsglobal.org/spec/ob/v3p0">{&quot;id&quot;:&quot;legacy-svg&quot;,&quot;note&quot;:&quot;a&#61;b&quot;}</openbadges:credential></metadata></svg>';
+    expect(bakingService.extractFromSvg(Buffer.from(legacySvg, "utf8"))).toEqual({
+      id: "legacy-svg",
+      note: "a=b",
+    });
+  });
 });

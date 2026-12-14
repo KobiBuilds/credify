@@ -4,7 +4,7 @@ title: Open Badges 3.0 Host / Wallet OAuth 2.0 REST API (/ims/ob/v3p0/*) & W3C e
 milestone: M5
 wedge: W1 / W3
 license_zone: AGPL-3.0 + MIT
-status: approved
+status: verified
 depends_on: [F027]
 ---
 
@@ -232,7 +232,7 @@ Add [`libraries/helpers/src/contracts/obv3-host.contracts.ts`](../../libraries/h
 ### 4.2 W3C `ecdsa-sd-2023` & `ecdsa-rdfc-2019` Engine, Public/Holder Separation & Multi-Algorithm Keys (`libraries/server`)
 
 1. **Single New Audited Dependency (`libraries/server/package.json`):**
-   - Add **`cborg`** (`^4.x`, `Apache-2.0 OR MIT`, zero transitive dependencies, pure ESM, RFC 8949 CBOR) to `libraries/server/package.json` only (never in MIT `sdks/*`).
+   - Add **`cborg`** (`^7.x`, `Apache-2.0 OR MIT`, zero transitive dependencies, pure ESM, RFC 8949 CBOR) to `libraries/server/package.json` only (never in MIT `sdks/*`).
 2. **P-256 Multikey Utility (`libraries/server/src/providers/credentials/p256-multikey.util.ts`):**
    - Encodes/decodes compressed SEC1 33-byte P-256 public keys with multicodec varint `[0x80, 0x24]` (35 raw bytes total, multibase `z` base58btc → `zDn...`), converts to/from Node 24 `KeyObject` & `P256PublicJwk` via `node:crypto` `ECDH.convertKey`, and parses/validates BYOK P-256 JWK/PEM private keys (rejecting non-P-256 curves and off-curve points).
 3. **Multi-Algorithm `OrganizationKeyRepository` & `SigningKeyService` (`libraries/server/src/domains/keys/`):**

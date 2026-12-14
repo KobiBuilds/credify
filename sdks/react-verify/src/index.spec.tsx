@@ -184,6 +184,191 @@ describe("@credify/react-verify", () => {
       }),
     );
     await v3.unmount();
+
+    // 4. F026: credentialId + recipientIdentifier routes through /public/credentials/:id + POST /verify
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: "https://acme.edu/api/public/credentials/cred-93" }), {
+          status: 200,
+          headers: { "Content-Type": "application/vc+ld+json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            valid: false,
+            status: "RECIPIENT_MISMATCH",
+            issuerDid: "did:web:acme.edu",
+            recipientVerified: false,
+            checks: [{ name: "recipient_match", passed: false, detail: "Mismatch" }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    const v4 = await renderVerifier({
+      credentialId: "cred-93",
+      recipientIdentifier: "other@example.org",
+      apiBaseUrl: "https://api.acme.edu/api",
+    });
+    expect(v4.container.querySelector("[data-credify-status='RECIPIENT_MISMATCH']")).not.toBeNull();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "https://api.acme.edu/api/verify",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          credential: { id: "https://acme.edu/api/public/credentials/cred-93" },
+          recipientIdentifier: "other@example.org",
+        }),
+      }),
+    );
+    await v4.unmount();
+
+    // 5. F026: Compact JWS string passed directly via credentialJson
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          valid: false,
+          status: "SUSPENDED",
+          statusMessage: "Under audit",
+          proofFormat: "VC_JWT",
+          checks: [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const v5 = await renderVerifier({
+      credentialJson: "eyJhbGciOiJFZERTQSJ9.eyJ0eXBlIjoiVmVyaWZpYWJsZUNyZWRlbnRpYWwifQ.sig",
+      apiBaseUrl: "https://api.acme.edu/api",
+    });
+    expect(v5.container.querySelector("[data-credify-status='SUSPENDED']")).not.toBeNull();
+    expect(v5.container.textContent).toContain("Under audit");
+    await v5.unmount();
+
+    // 6. F027: Embedded endorsements propagated via portal credentialId branch
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          credential: { id: "cred-end-portal", achievementName: "Endorsed Course" },
+          verification: {
+            valid: true,
+            status: "VALID",
+            credentialType: "AchievementCredential",
+            endorsements: [
+              {
+                targetType: "achievement",
+                targetId: "https://acme.edu/api/public/achievements/tpl-1",
+                endorsementId: "https://board.org/endorsements/e1",
+                endorserDid: "did:web:board.org",
+                endorserName: "Accreditation Board",
+                endorsementComment: "Approved curriculum",
+                proofFormat: "DATA_INTEGRITY",
+                valid: true,
+                status: "VALID",
+                issuedAt: "2026-06-01T00:00:00.000Z",
+                expiresAt: null,
+                checks: [],
+              },
+            ],
+            checks: [],
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const v6 = await renderVerifier({ credentialId: "cred-end-portal" });
+    expect(v6.container.querySelector("[data-credify-endorsements='1']")).not.toBeNull();
+    expect(v6.container.textContent).toContain("Accreditation Board");
+    expect(v6.container.textContent).toContain("Approved curriculum");
+    await v6.unmount();
+
+    // 7. F027: Standalone EndorsementCredential via credentialJson /api/verify branch
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          valid: true,
+          status: "VALID",
+          credentialType: "EndorsementCredential",
+          achievementName: "Quality Seal",
+          endorsedTargetId: "did:web:acme.edu",
+          endorsementComment: "Verified institution",
+          issuerDid: "did:web:board.org",
+          checks: [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const v7 = await renderVerifier({
+      credentialJson: { type: ["VerifiableCredential", "EndorsementCredential"] },
+      apiBaseUrl: "https://api.acme.edu/api",
+    });
+    expect(v7.container.textContent).toContain("Endorsement Credential");
+    expect(v7.container.textContent).toContain("did:web:acme.edu");
+    expect(v7.container.textContent).toContain("Verified institution");
+    await v7.unmount();
+
+    // 8. F028: ecdsa-sd-2023 selectiveDisclosure propagated on both credentialId & credentialJson branches
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          credential: { id: "cred-sd-portal", achievementName: "Privacy Badge" },
+          verification: {
+            valid: true,
+            status: "VALID",
+            cryptosuite: "ecdsa-sd-2023",
+            selectiveDisclosure: {
+              isBaseProof: false,
+              isDerivedProof: true,
+              mandatoryPointersCount: 10,
+              revealedStatementCount: 14,
+            },
+            checks: [],
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const sdStates: VerifierState[] = [];
+    const v8 = await renderVerifier({
+      credentialId: "cred-sd-portal",
+      onVerified: (s) => sdStates.push(s),
+    });
+    expect(
+      v8.container.querySelector("[data-credify-selective-disclosure='derived']"),
+    ).not.toBeNull();
+    expect(v8.container.textContent).toContain("Selective Disclosure");
+    const lastSd = sdStates[sdStates.length - 1];
+    expect(lastSd?.state).toBe("verified");
+    if (lastSd?.state === "verified") {
+      expect(lastSd.data.cryptosuite).toBe("ecdsa-sd-2023");
+      expect(lastSd.data.selectiveDisclosure?.isDerivedProof).toBe(true);
+    }
+    await v8.unmount();
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          valid: true,
+          status: "VALID",
+          cryptosuite: "ecdsa-sd-2023",
+          selectiveDisclosure: {
+            isBaseProof: false,
+            isDerivedProof: true,
+            revealedStatementCount: 12,
+          },
+          achievementName: "Derived Badge",
+          checks: [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const v9 = await renderVerifier({
+      credentialJson: { id: "urn:uuid:derived-sd" },
+      apiBaseUrl: "https://api.acme.edu/api",
+    });
+    expect(
+      v9.container.querySelector("[data-credify-selective-disclosure='derived']"),
+    ).not.toBeNull();
+    await v9.unmount();
   });
 
   it("verifies detached Ed25519 signatures via WebCrypto", async () => {

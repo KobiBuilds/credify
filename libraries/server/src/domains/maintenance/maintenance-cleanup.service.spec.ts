@@ -28,6 +28,16 @@ function createMockPrisma() {
       deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
       count: vi.fn().mockResolvedValue(1),
     },
+    obv3OAuthAuthorizationCode: {
+      findMany: vi.fn().mockResolvedValue([{ id: "obv3-code-1" }]),
+      deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+      count: vi.fn().mockResolvedValue(1),
+    },
+    obv3OAuthToken: {
+      findMany: vi.fn().mockResolvedValue([{ id: "obv3-tok-1" }, { id: "obv3-tok-2" }]),
+      deleteMany: vi.fn().mockResolvedValue({ count: 2 }),
+      count: vi.fn().mockResolvedValue(2),
+    },
     rosterPreflight: {
       findMany: vi
         .fn()
@@ -79,11 +89,15 @@ describe("MaintenanceCleanupService (F022)", () => {
     expect(res.dryRun).toBe(true);
     expect(res.batchSize).toBe(100);
     expect(res.refreshTokensDeleted).toBe(2);
+    expect(res.obv3AuthCodesDeleted).toBe(1);
+    expect(res.obv3TokensDeleted).toBe(2);
     expect(res.rosterPreflightsExpired).toBe(1);
     expect(res.webhookDeliveriesCompacted).toBe(1);
     expect(res.asyncJobsDeleted).toBe(3);
     expect(res.dsarExportsDeleted).toBe(2);
     expect(prisma.refreshToken.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.obv3OAuthAuthorizationCode.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.obv3OAuthToken.deleteMany).not.toHaveBeenCalled();
     expect(prisma.rosterPreflight.updateMany).not.toHaveBeenCalled();
     expect(prisma.webhookDelivery.updateMany).not.toHaveBeenCalled();
     expect(asyncJobRepo.deleteTerminalOlderThanBatch).not.toHaveBeenCalled();
@@ -122,6 +136,8 @@ describe("MaintenanceCleanupService (F022)", () => {
     expect(res.idempotencyRecordsDeleted).toBe(1);
     expect(res.learnerMagicLinksDeleted).toBe(1);
     expect(res.mcpAuthCodesDeleted).toBe(1);
+    expect(res.obv3AuthCodesDeleted).toBe(1);
+    expect(res.obv3TokensDeleted).toBe(2);
     expect(res.rosterPreflightsExpired).toBe(1);
     expect(res.rosterPreflightsDeleted).toBe(1);
     expect(res.rosterPreflightObjectsDeleted).toBe(2);

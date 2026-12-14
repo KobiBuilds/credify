@@ -35,13 +35,13 @@ export function setup() {
   }
 
   const body = res.json();
-  if (!body || !body.signedPayloadJson) {
-    throw new Error("Public credential response did not contain signedPayloadJson.");
+  if (!body || !body["@context"]) {
+    throw new Error("Public credential response did not contain raw OBv3 JSON-LD (@context).");
   }
 
   return {
     credentialId: CREDENTIAL_ID,
-    verifyBody: JSON.stringify({ credential: body.signedPayloadJson }),
+    verifyBody: JSON.stringify({ credential: body }),
   };
 }
 

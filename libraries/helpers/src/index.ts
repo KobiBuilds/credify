@@ -6,6 +6,7 @@ export {
 
 export {
   SLUG_REGEX,
+  type CredentialCryptosuiteKey,
   type CredentialEvidenceItem,
   type CredentialStandardKey,
   type CredentialStatusKey,
@@ -14,9 +15,11 @@ export {
   type OrgKeyOriginKey,
   type OrgKeyStatusKey,
   type OrganizationDidSummaryDto,
+  type P256PublicJwk,
   type PaginatedCredentialsDto,
   type PublicCredentialResponseDto,
   type PublicOrganizationKeyDto,
+  type SigningKeyAlgorithm,
   type VerificationResultDto,
   type VerificationStatusKey,
 } from "./contracts/credentials.contracts.js";
@@ -194,3 +197,46 @@ export {
   type DsarRequestTypeValue,
   type PaginatedAuditLogsDto,
 } from "./contracts/governance.contracts.js";
+
+export {
+  OBV3_ACHIEVEMENT_TYPES,
+  OBV3_ALIGNMENT_TARGET_TYPES,
+  OBV3_EXT_VOCAB_REGEX,
+  OBV3_IN_LANGUAGE_REGEX,
+  OBV3_RESULT_STATUS_TYPES,
+  OBV3_RESULT_TYPES,
+  type AchievementMetadataDto,
+  type AchievementSubjectMetadataDto,
+  type AttachEndorsementResponseDto,
+  type AttachedEndorsementRecord,
+  type DetachEndorsementResponseDto,
+  type EndorsedTargetTypeValue,
+  type EndorsementTargetType,
+  type EndorsementVerificationSummary,
+  type IssuedEndorsementDto,
+  type Obv3AchievementType,
+  type Obv3AlignmentItem,
+  type Obv3AlignmentTargetType,
+  type Obv3ResultDescriptionItem,
+  type Obv3ResultItem,
+  type Obv3ResultStatusType,
+  type Obv3ResultType,
+  type OrgEndorsementsListResponseDto,
+  type PaginatedEndorsementsDto,
+  type PublicEndorsementResponseDto,
+} from "./contracts/obv3-rich.contracts.js";
+
+export {
+  ALL_OBV3_OAUTH_SCOPES,
+  OBV3_OAUTH_SCOPES,
+  type DeriveSelectiveDisclosureRequestDto,
+  type DeriveSelectiveDisclosureResponseDto,
+  type GetOpenBadgeCredentialsResponseDto,
+  type LearnerExternalCredentialDto,
+  type Obv3AuthorizeContextDto,
+  type Obv3ConnectedAppGrantDto,
+  type Obv3ImsxStatusInfoDto,
+  type Obv3OAuthClientSummaryDto,
+  type Obv3OAuthScope,
+  type SelectiveDisclosureVerificationSummary,
+} from "./contracts/obv3-host.contracts.js";

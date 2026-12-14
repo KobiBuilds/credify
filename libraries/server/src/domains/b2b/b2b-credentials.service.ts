@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
@@ -10,8 +10,11 @@ import {
 import {
   AUDIT_ACTIONS,
   BRAND_HEX_COLOR_REGEX,
+  type AchievementMetadataDto,
+  type AchievementSubjectMetadataDto,
   type ApiKeyModeValue,
   type BatchStatusValue,
+  type CredentialCryptosuiteKey,
   type DryRunCredentialResponseDto,
   type EnqueueBatchResponseDto,
   type IssuanceBatchDto,
@@ -33,7 +36,14 @@ import type {
 } from "../../dtos/b2b/batch-issue-credentials.dto.js";
 import type { IssueV1CredentialDto } from "../../dtos/b2b/issue-v1-credential.dto.js";
 import type { ListCredentialsQueryDto } from "../../dtos/credentials/list-credentials-query.dto.js";
+import { validateObv3RichInputs } from "../../dtos/credentials/obv3-rich.dto.js";
 import type { PatchCredentialDto } from "../../dtos/credentials/patch-credential.dto.js";
+import { OBV3_ACHIEVEMENT_SCHEMA_URL } from "../../providers/credentials/obv3-schema-validator.util.js";
+import {
+  OBV3_CONTEXT_3_0_3_URL,
+  OBV3_EXTENSIONS_CONTEXT_URL,
+  W3C_VC_V2_CONTEXT_URL,
+} from "../../providers/credentials/offline-context-loader.js";
 import { EmailService } from "../../providers/mail/email.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 import {
@@ -42,14 +52,30 @@ import {
   type RenderTemplateConfig,
 } from "../../rendering/credential-render.service.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
+import { normalizeEmail } from "../auth/auth.crypto.js";
 import { BillingService } from "../billing/billing.service.js";
 import { CredentialsService } from "../credentials/credentials.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
-import { PortalUrlService } from "../portal/portal-url.service.js";
+import {
+  PortalUrlService,
+  resolveAbsoluteCredentialAssetUrl,
+  sanitizeIssuerProfileUrl,
+} from "../portal/portal-url.service.js";
 import { generateCredentialClaimToken } from "../analytics/claim-token.util.js";
 import { AsyncJobsService } from "../jobs/async-jobs.service.js";
 import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
+
+function mergeTemplateAndOverrideMeta(
+  base: AchievementMetadataDto | null | undefined,
+  override: AchievementMetadataDto | null | undefined,
+): AchievementMetadataDto | undefined {
+  const merged: Record<string, unknown> = {
+    ...(base ? (base as Record<string, unknown>) : {}),
+    ...(override ? (override as Record<string, unknown>) : {}),
+  };
+  return Object.keys(merged).length > 0 ? (merged as AchievementMetadataDto) : undefined;
+}
 
 export interface StoredBatchItem {
   index: number;
@@ -59,6 +85,9 @@ export interface StoredBatchItem {
   achievementDescription: string;
   achievementCriteriaNarrative?: string;
   achievementImageUrl?: string;
+  achievementType?: string;
+  achievementMetadata?: AchievementMetadataDto;
+  subjectMetadata?: AchievementSubjectMetadataDto;
   expiresAt?: string;
   customFields?: Record<string, string | number | boolean>;
   evidence?: Array<{ id?: string; name?: string; narrative?: string }>;
@@ -70,6 +99,8 @@ export interface StoredBatchItemV2 extends StoredBatchItem {
   issuedAt?: string;
   revokedAt?: string;
   revocationReason?: string;
+  cryptosuite?: CredentialCryptosuiteKey;
+  mandatoryPointers?: string[];
 }
 
 @Injectable()
@@ -169,6 +200,10 @@ export class B2bCredentialsService {
       achievementName?: string;
       achievementDescription?: string;
       achievementCriteriaNarrative?: string;
+      achievementType?: string;
+      achievementMetadata?: AchievementMetadataDto;
+      cryptosuite?: CredentialCryptosuiteKey;
+      mandatoryPointers?: string[];
     },
   ): Promise<{
     templateConfig: RenderTemplateConfig;
@@ -176,6 +211,10 @@ export class B2bCredentialsService {
     achievementName: string;
     achievementDescription: string;
     achievementCriteriaNarrative?: string;
+    achievementType?: string;
+    achievementMetadata?: AchievementMetadataDto;
+    cryptosuite: CredentialCryptosuiteKey;
+    mandatoryPointers?: string[];
   }> {
     if (input.templateId) {
       const tpl = await this.templateRepository.findActiveByIdInWorkspace(
@@ -192,6 +231,19 @@ export class B2bCredentialsService {
         input.achievementDescription?.trim() || tpl.defaultAchievementDescription;
       const achievementCriteriaNarrative =
         input.achievementCriteriaNarrative?.trim() || tpl.defaultCriteriaNarrative || undefined;
+      const achievementType = input.achievementType?.trim() || tpl.achievementType || undefined;
+      const achievementMetadata = mergeTemplateAndOverrideMeta(
+        (tpl.achievementMetadataJson as AchievementMetadataDto | null) ?? null,
+        input.achievementMetadata,
+      );
+      const cryptosuite: CredentialCryptosuiteKey =
+        input.cryptosuite ??
+        (tpl.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022");
+      const templatePointers = Array.isArray(tpl.defaultMandatoryPointersJson)
+        ? tpl.defaultMandatoryPointersJson.filter((p): p is string => typeof p === "string")
+        : undefined;
+      const mandatoryPointers =
+        input.mandatoryPointers !== undefined ? input.mandatoryPointers : templatePointers;
 
       return {
         templateId: tpl.id,
@@ -206,6 +258,10 @@ export class B2bCredentialsService {
         achievementName,
         achievementDescription,
         achievementCriteriaNarrative,
+        achievementType,
+        achievementMetadata,
+        cryptosuite,
+        mandatoryPointers,
       };
     }
 
@@ -223,6 +279,10 @@ export class B2bCredentialsService {
       achievementName,
       achievementDescription,
       achievementCriteriaNarrative: input.achievementCriteriaNarrative?.trim() || undefined,
+      achievementType: input.achievementType?.trim() || undefined,
+      achievementMetadata: input.achievementMetadata,
+      cryptosuite: input.cryptosuite ?? "eddsa-rdfc-2022",
+      mandatoryPointers: input.mandatoryPointers,
     };
   }
 
@@ -236,6 +296,12 @@ export class B2bCredentialsService {
     dto: IssueV1CredentialDto,
     apiKeyMode?: ApiKeyModeValue,
   ): Promise<DryRunCredentialResponseDto> {
+    validateObv3RichInputs({
+      achievementType: dto.achievementType,
+      achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | undefined,
+      subjectMetadata: dto.subjectMetadata as AchievementSubjectMetadataDto | undefined,
+    });
+
     const isTest = this.resolveIsTestFlag(dto.isTest, apiKeyMode);
     const org = await this.organizationRepository.findActiveById(organizationId);
     if (!org) {
@@ -250,11 +316,23 @@ export class B2bCredentialsService {
       revocationReason: dto.revocationReason,
     });
 
-    const resolved = await this.resolveTemplateAndAchievement(organizationId, workspaceId, dto);
+    const resolved = await this.resolveTemplateAndAchievement(organizationId, workspaceId, {
+      ...dto,
+      achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | undefined,
+    });
     const previewId = `dry-run-${randomUUID()}`;
     const issuedAt = historical.issuedAt;
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
     const issuerDid = await this.didService.resolveActiveIssuerDid(organizationId);
+    const issuerProfileUrl = this.portalUrlService
+      ? await this.portalUrlService.resolveIssuerProfileUrl(organizationId, org.issuerWebsiteUrl)
+      : (sanitizeIssuerProfileUrl(org.issuerWebsiteUrl) ??
+        sanitizeIssuerProfileUrl(process.env.FRONTEND_URL?.trim() || process.env.MAIN_URL?.trim()));
+    const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin);
+    const achievementImageUrl = resolveAbsoluteCredentialAssetUrl(
+      dto.achievementImageUrl,
+      baseOrigin,
+    );
     const dryRunPortalUrl = this.portalUrlService
       ? await this.portalUrlService.buildCredentialPortalUrl(organizationId, previewId)
       : `${baseOrigin}/c/${encodeURIComponent(previewId)}`;
@@ -270,35 +348,115 @@ export class B2bCredentialsService {
       customFields: dto.customFields ?? null,
     });
 
-    const previewPayloadJson: Record<string, unknown> = {
-      "@context": [
-        "https://www.w3.org/ns/credentials/v2",
-        "https://purl.imsglobal.org/spec/ob/v3p0/context-3.0.3.json",
+    const previewCredentialUri = `${baseOrigin}/api/public/credentials/${previewId}`;
+    const previewAchievementId =
+      resolved.achievementMetadata?.externalAchievementId?.trim() ||
+      (resolved.templateId
+        ? `${baseOrigin}/api/public/achievements/${encodeURIComponent(resolved.templateId)}`
+        : `${baseOrigin}/api/public/credentials/${encodeURIComponent(previewId)}/achievement`);
+    const previewSalt = "dry-run-preview";
+    const previewIdentityHash = `sha256$${createHash("sha256")
+      .update(`${normalizeEmail(dto.recipientEmail)}${previewSalt}`)
+      .digest("hex")}`;
+
+    const achMeta = resolved.achievementMetadata;
+    const previewAchievement: Record<string, unknown> = {
+      id: previewAchievementId,
+      type: ["Achievement"],
+      name: resolved.achievementName,
+      description: resolved.achievementDescription,
+      ...(achievementImageUrl ? { image: { id: achievementImageUrl, type: "Image" } } : {}),
+      ...(resolved.achievementType ? { achievementType: resolved.achievementType } : {}),
+      criteria: {
+        ...(achMeta?.criteriaUrl ? { id: achMeta.criteriaUrl } : {}),
+        narrative: resolved.achievementCriteriaNarrative?.trim() || resolved.achievementDescription,
+      },
+      ...(achMeta?.creditsAvailable !== undefined
+        ? { creditsAvailable: achMeta.creditsAvailable }
+        : {}),
+      ...(achMeta?.humanCode ? { humanCode: achMeta.humanCode } : {}),
+      ...(achMeta?.fieldOfStudy ? { fieldOfStudy: achMeta.fieldOfStudy } : {}),
+      ...(achMeta?.specialization ? { specialization: achMeta.specialization } : {}),
+      ...(achMeta?.tag && achMeta.tag.length > 0 ? { tag: achMeta.tag } : {}),
+      ...(achMeta?.version ? { version: achMeta.version } : {}),
+      ...(achMeta?.inLanguage ? { inLanguage: achMeta.inLanguage } : {}),
+      ...(achMeta?.alignment && achMeta.alignment.length > 0
+        ? {
+            alignment: achMeta.alignment.map((a) => ({
+              type: ["Alignment"],
+              ...a,
+            })),
+          }
+        : {}),
+      ...(achMeta?.resultDescription && achMeta.resultDescription.length > 0
+        ? {
+            resultDescription: achMeta.resultDescription.map((r) => ({
+              id: r.id?.trim() || `urn:uuid:${randomUUID()}`,
+              type: ["ResultDescription"],
+              ...r,
+            })),
+          }
+        : {}),
+    };
+
+    const subMeta = dto.subjectMetadata as AchievementSubjectMetadataDto | undefined;
+    const previewSubject: Record<string, unknown> = {
+      ...(subMeta?.recipientDid ? { id: subMeta.recipientDid } : {}),
+      type: ["AchievementSubject"],
+      name: dto.recipientName.trim(),
+      identifier: [
+        {
+          type: "IdentityObject",
+          identityHash: previewIdentityHash,
+          identityType: "emailAddress",
+          hashed: true,
+          salt: previewSalt,
+        },
       ],
-      id: `${baseOrigin}/api/public/credentials/${previewId}`,
+      ...(subMeta?.creditsEarned !== undefined ? { creditsEarned: subMeta.creditsEarned } : {}),
+      ...(subMeta?.activityStartDate ? { activityStartDate: subMeta.activityStartDate } : {}),
+      ...(subMeta?.activityEndDate ? { activityEndDate: subMeta.activityEndDate } : {}),
+      ...(subMeta?.licenseNumber ? { licenseNumber: subMeta.licenseNumber } : {}),
+      ...(subMeta?.role ? { role: subMeta.role } : {}),
+      ...(subMeta?.term ? { term: subMeta.term } : {}),
+      ...(subMeta?.narrative ? { narrative: subMeta.narrative } : {}),
+      ...(subMeta?.result && subMeta.result.length > 0
+        ? {
+            result: subMeta.result.map((r) => ({
+              type: ["Result"],
+              ...r,
+            })),
+          }
+        : {}),
+      achievement: previewAchievement,
+    };
+
+    const previewPayloadJson: Record<string, unknown> = {
+      "@context": [W3C_VC_V2_CONTEXT_URL, OBV3_CONTEXT_3_0_3_URL, OBV3_EXTENSIONS_CONTEXT_URL],
+      id: previewCredentialUri,
       type: ["VerifiableCredential", "OpenBadgeCredential"],
       name: resolved.achievementName,
       issuer: {
         id: issuerDid,
         type: ["Profile"],
         name: org.name,
-        url: baseOrigin,
+        ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
+        ...(issuerImageUrl ? { image: { id: issuerImageUrl, type: "Image" } } : {}),
       },
+      awardedDate: issuedAt.toISOString(),
       validFrom: issuedAt.toISOString(),
       ...(historical.expiresAt ? { validUntil: historical.expiresAt.toISOString() } : {}),
-      credentialSubject: {
-        type: ["AchievementSubject"],
-        name: dto.recipientName.trim(),
-        achievement: {
-          id: `${baseOrigin}/api/public/credentials/${previewId}#achievement`,
-          type: ["Achievement"],
-          name: resolved.achievementName,
-          description: resolved.achievementDescription,
-          ...(resolved.achievementCriteriaNarrative
-            ? { criteria: { narrative: resolved.achievementCriteriaNarrative } }
-            : {}),
+      credentialSchema: [
+        {
+          id: OBV3_ACHIEVEMENT_SCHEMA_URL,
+          type: "1EdTechJsonSchemaValidator2019",
         },
+      ],
+      refreshService: {
+        id: previewCredentialUri,
+        type: "1EdTechCredentialRefresh",
       },
+      credentialSubject: previewSubject,
     };
 
     return {
@@ -306,6 +464,7 @@ export class B2bCredentialsService {
       valid: true,
       isTest,
       standardType: "OBV3",
+      cryptosuite: resolved.cryptosuite,
       issuerDid,
       templateId: resolved.templateId,
       warnings,
@@ -337,8 +496,17 @@ export class B2bCredentialsService {
     dto: IssueV1CredentialDto,
     apiKeyMode?: ApiKeyModeValue,
   ): Promise<{ credential: IssuedCredentialDto; deduplicated: boolean }> {
+    validateObv3RichInputs({
+      achievementType: dto.achievementType,
+      achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | undefined,
+      subjectMetadata: dto.subjectMetadata as AchievementSubjectMetadataDto | undefined,
+    });
+
     const isTest = this.resolveIsTestFlag(dto.isTest, apiKeyMode);
-    const resolved = await this.resolveTemplateAndAchievement(organizationId, workspaceId, dto);
+    const resolved = await this.resolveTemplateAndAchievement(organizationId, workspaceId, {
+      ...dto,
+      achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | undefined,
+    });
     const isPreRevoked = dto.revokedAt !== undefined || dto.revocationReason !== undefined;
     const sendRecipientEmail = isTest || isPreRevoked ? false : (dto.sendRecipientEmail ?? true);
 
@@ -348,12 +516,18 @@ export class B2bCredentialsService {
         workspaceId,
         {
           standardType: dto.standardType ?? "OBV3",
+          cryptosuite: resolved.cryptosuite,
+          mandatoryPointers: resolved.mandatoryPointers,
           recipientName: dto.recipientName,
           recipientEmail: dto.recipientEmail,
           achievementName: resolved.achievementName,
           achievementDescription: resolved.achievementDescription,
           achievementCriteriaNarrative: resolved.achievementCriteriaNarrative,
           achievementImageUrl: dto.achievementImageUrl,
+          achievementType: resolved.achievementType,
+          achievementMetadata:
+            resolved.achievementMetadata as IssueV1CredentialDto["achievementMetadata"],
+          subjectMetadata: dto.subjectMetadata,
           expiresAt: dto.expiresAt,
           customFields: dto.customFields,
           evidence: dto.evidence,
@@ -378,6 +552,10 @@ export class B2bCredentialsService {
     let renderJobId: string | null = null;
     if (this.asyncJobsService) {
       try {
+        const algLabel =
+          issued.cryptosuite === "ecdsa-sd-2023"
+            ? "P-256 (ecdsa-sd-2023)"
+            : "Ed25519 (eddsa-rdfc-2022)";
         const job = await this.asyncJobsService.createJob({
           organizationId,
           workspaceId,
@@ -393,7 +571,7 @@ export class B2bCredentialsService {
           initialStep: {
             step: "signed",
             status: "ok",
-            message: "Credential signed with Ed25519; queued for rendering and delivery.",
+            message: `Credential signed with ${algLabel}; queued for rendering and delivery.`,
           },
         });
         renderJobId = job.id;
@@ -458,6 +636,12 @@ export class B2bCredentialsService {
     const seenExternalIds = new Set<string>();
     const normalizedItems: StoredBatchItemV2[] = dto.items.map(
       (item: BatchCredentialItemDto, index: number) => {
+        validateObv3RichInputs({
+          achievementType: item.achievementType,
+          achievementMetadata: item.achievementMetadata as AchievementMetadataDto | undefined,
+          subjectMetadata: item.subjectMetadata as AchievementSubjectMetadataDto | undefined,
+        });
+
         const achievementName = item.achievementName?.trim() || tpl?.defaultAchievementName;
         const achievementDescription =
           item.achievementDescription?.trim() || tpl?.defaultAchievementDescription;
@@ -485,6 +669,18 @@ export class B2bCredentialsService {
         }
 
         const isPreRevoked = historical.revokedAt !== null;
+        const mergedAchievementMeta = mergeTemplateAndOverrideMeta(
+          (tpl?.achievementMetadataJson as AchievementMetadataDto | null) ?? null,
+          item.achievementMetadata as AchievementMetadataDto | undefined,
+        );
+        const itemCryptosuite: CredentialCryptosuiteKey | undefined =
+          item.cryptosuite ??
+          (tpl?.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : undefined);
+        const itemMandatoryPointers =
+          item.mandatoryPointers ??
+          (Array.isArray(tpl?.defaultMandatoryPointersJson)
+            ? tpl.defaultMandatoryPointersJson.filter((p): p is string => typeof p === "string")
+            : undefined);
         return {
           index,
           recipientName: item.recipientName.trim(),
@@ -494,6 +690,11 @@ export class B2bCredentialsService {
           achievementCriteriaNarrative:
             item.achievementCriteriaNarrative?.trim() || tpl?.defaultCriteriaNarrative || undefined,
           achievementImageUrl: item.achievementImageUrl,
+          achievementType: item.achievementType?.trim() || tpl?.achievementType || undefined,
+          achievementMetadata: mergedAchievementMeta,
+          subjectMetadata: item.subjectMetadata as AchievementSubjectMetadataDto | undefined,
+          ...(itemCryptosuite ? { cryptosuite: itemCryptosuite } : {}),
+          ...(itemMandatoryPointers ? { mandatoryPointers: itemMandatoryPointers } : {}),
           issuedAt: item.issuedAt ? historical.issuedAt.toISOString() : undefined,
           expiresAt: historical.expiresAt ? historical.expiresAt.toISOString() : undefined,
           externalId: historical.externalId ?? undefined,
@@ -1034,12 +1235,20 @@ export class B2bCredentialsService {
         input.workspaceId,
         {
           standardType: "OBV3",
+          ...(input.item.cryptosuite ? { cryptosuite: input.item.cryptosuite } : {}),
+          ...(input.item.mandatoryPointers
+            ? { mandatoryPointers: input.item.mandatoryPointers }
+            : {}),
           recipientName: input.item.recipientName,
           recipientEmail: input.item.recipientEmail,
           achievementName: input.item.achievementName,
           achievementDescription: input.item.achievementDescription,
           achievementCriteriaNarrative: input.item.achievementCriteriaNarrative,
           achievementImageUrl: input.item.achievementImageUrl,
+          achievementType: input.item.achievementType,
+          achievementMetadata: input.item
+            .achievementMetadata as IssueV1CredentialDto["achievementMetadata"],
+          subjectMetadata: input.item.subjectMetadata as IssueV1CredentialDto["subjectMetadata"],
           expiresAt: input.item.expiresAt,
           customFields: input.item.customFields,
           evidence: input.item.evidence,

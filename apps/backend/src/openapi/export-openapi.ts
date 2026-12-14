@@ -11,6 +11,7 @@ import {
   AuditLogService,
   B2bCredentialsService,
   BillingService,
+  EndorsementsService,
   IdempotencyService,
   JwtTokenService,
   OrganizationsService,
@@ -24,6 +25,7 @@ import {
 import { V1AuditLogsController } from "../api/v1/v1-audit-logs.controller.js";
 import { V1BatchesController } from "../api/v1/v1-batches.controller.js";
 import { V1CredentialsController } from "../api/v1/v1-credentials.controller.js";
+import { V1EndorsementsController } from "../api/v1/v1-endorsements.controller.js";
 import { V1JobsController } from "../api/v1/v1-jobs.controller.js";
 import { V1OpenApiController } from "../api/v1/v1-openapi.controller.js";
 import { V1RostersController } from "../api/v1/v1-rosters.controller.js";
@@ -46,6 +48,7 @@ import { buildV1OpenApiDocument } from "./v1-openapi.builder.js";
   controllers: [
     V1AuditLogsController,
     V1CredentialsController,
+    V1EndorsementsController,
     V1BatchesController,
     V1JobsController,
     V1TemplatesController,
@@ -74,6 +77,7 @@ import { buildV1OpenApiDocument } from "./v1-openapi.builder.js";
     { provide: IdempotencyService, useValue: {} },
     { provide: BillingService, useValue: {} },
     { provide: B2bCredentialsService, useValue: {} },
+    { provide: EndorsementsService, useValue: {} },
     { provide: TemplatesService, useValue: {} },
     { provide: WebhooksService, useValue: {} },
     { provide: RateLimiterService, useValue: {} },

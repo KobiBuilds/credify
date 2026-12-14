@@ -133,12 +133,44 @@ export class PublicCredentialsController {
       .send(artifact.body);
   }
 
+  @Get(":id/achievement")
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "public:credential-achievement", limit: 180, windowSeconds: 60 })
+  async getPublicCredentialAchievement(
+    @Param("id") id: string,
+    @Headers("host") hostHeader: string | undefined,
+    @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
+    @Res() res: Response,
+  ): Promise<void> {
+    const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
+      hostHeader,
+      forwardedPortalHost,
+    );
+    const hostContext = await this.publicPortalService.resolveHostContext(effectiveHost);
+    const verifiedCustomOrgId = hostContext.isCustomDomain
+      ? (hostContext.issuer?.id ?? "__custom_domain_mismatch__")
+      : null;
+
+    const achievement = await this.credentialsService.getPublicCredentialAchievement(
+      id,
+      verifiedCustomOrgId,
+    );
+
+    res
+      .status(200)
+      .setHeader("Vary", "Host")
+      .setHeader("Content-Type", "application/ld+json; charset=utf-8")
+      .setHeader("Cache-Control", "public, max-age=300")
+      .setHeader("X-Content-Type-Options", "nosniff")
+      .send(JSON.stringify(achievement));
+  }
+
   @Get(":id")
   @UseGuards(AuthRateLimitGuard)
   @AuthRateLimit({ bucket: "public:credential-json", limit: 180, windowSeconds: 60 })
   async getPublicCredential(
     @Param("id") id: string,
-    @Headers("accept") accept: string | undefined,
+    @Headers("accept") _accept: string | undefined,
     @Headers("host") hostHeader: string | undefined,
     @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
     @Query("format") format: string | undefined,
@@ -159,29 +191,29 @@ export class PublicCredentialsController {
     }
 
     const normalizedFormat = format?.trim().toLowerCase();
-    const wantsJsonLd =
-      normalizedFormat === "jsonld" ||
-      (typeof accept === "string" &&
-        (accept.includes("application/vc+ld+json") || accept.includes("application/ld+json")));
+    const wantsEnvelope = normalizedFormat === "envelope";
     const wantsDownload = download === "1" || download === "true";
 
-    res.setHeader("Vary", "Host");
+    res.setHeader("Vary", "Host, Accept");
 
-    if (wantsJsonLd) {
+    if (wantsEnvelope) {
       res
         .status(200)
-        .setHeader("Content-Type", "application/vc+ld+json; charset=utf-8")
-        .setHeader("X-Content-Type-Options", "nosniff");
-      if (wantsDownload) {
-        res.setHeader(
-          "Content-Disposition",
-          `attachment; filename="credential-${credential.id}.json"`,
-        );
-      }
-      res.send(JSON.stringify(credential.signedPayloadJson));
+        .setHeader("Content-Type", "application/json; charset=utf-8")
+        .json({ credential });
       return;
     }
 
-    res.status(200).json({ credential });
+    res
+      .status(200)
+      .setHeader("Content-Type", "application/vc+ld+json; charset=utf-8")
+      .setHeader("X-Content-Type-Options", "nosniff");
+    if (wantsDownload) {
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="credential-${credential.id}.json"`,
+      );
+    }
+    res.send(JSON.stringify(credential.signedPayloadJson));
   }
 }

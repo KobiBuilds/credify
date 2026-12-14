@@ -139,6 +139,92 @@ const TEMPLATE_IMAGE_ELEMENT_SCHEMA: SchemaObject = {
   },
 };
 
+const OBV3_ALIGNMENT_ITEM_SCHEMA: SchemaObject = {
+  type: "object",
+  required: ["targetName", "targetUrl"],
+  properties: {
+    targetName: { type: "string", minLength: 1, maxLength: 200 },
+    targetUrl: { type: "string", format: "uri", maxLength: 2048 },
+    targetCode: { type: "string", maxLength: 100 },
+    targetDescription: { type: "string", maxLength: 1000 },
+    targetFramework: { type: "string", maxLength: 200 },
+    targetType: { type: "string", maxLength: 100 },
+  },
+};
+
+const OBV3_RESULT_DESCRIPTION_ITEM_SCHEMA: SchemaObject = {
+  type: "object",
+  required: ["name", "resultType"],
+  properties: {
+    id: { type: "string", maxLength: 2048 },
+    name: { type: "string", minLength: 1, maxLength: 200 },
+    resultType: { type: "string", maxLength: 100 },
+    valueMin: { type: "string", maxLength: 100 },
+    valueMax: { type: "string", maxLength: 100 },
+    requiredValue: { type: "string", maxLength: 100 },
+    requiredLevel: { type: "string", maxLength: 2048 },
+    allowedValue: { type: "array", maxItems: 50, items: { type: "string", maxLength: 100 } },
+    alignment: { type: "array", maxItems: 10, items: OBV3_ALIGNMENT_ITEM_SCHEMA },
+  },
+};
+
+const OBV3_RESULT_ITEM_SCHEMA: SchemaObject = {
+  type: "object",
+  properties: {
+    value: { type: "string", maxLength: 100 },
+    achievedLevel: { type: "string", maxLength: 2048 },
+    status: {
+      type: "string",
+      enum: ["Completed", "Enrolled", "Failed", "InProgress", "OnHold", "Provisional", "Withdrew"],
+    },
+    resultDescription: { type: "string", maxLength: 2048 },
+    alignment: { type: "array", maxItems: 10, items: OBV3_ALIGNMENT_ITEM_SCHEMA },
+  },
+};
+
+const ACHIEVEMENT_METADATA_SCHEMA: SchemaObject = {
+  type: "object",
+  properties: {
+    criteriaUrl: { type: "string", format: "uri", maxLength: 2048 },
+    externalAchievementId: { type: "string", format: "uri", maxLength: 2048 },
+    creditsAvailable: { type: "number", minimum: 0, maximum: 10000 },
+    humanCode: { type: "string", maxLength: 100 },
+    fieldOfStudy: { type: "string", maxLength: 200 },
+    specialization: { type: "string", maxLength: 200 },
+    tag: { type: "array", maxItems: 25, items: { type: "string", maxLength: 100 } },
+    version: { type: "string", maxLength: 64 },
+    inLanguage: { type: "string", maxLength: 32 },
+    alignment: { type: "array", maxItems: 25, items: OBV3_ALIGNMENT_ITEM_SCHEMA },
+    resultDescription: { type: "array", maxItems: 25, items: OBV3_RESULT_DESCRIPTION_ITEM_SCHEMA },
+  },
+};
+
+const ACHIEVEMENT_SUBJECT_METADATA_SCHEMA: SchemaObject = {
+  type: "object",
+  properties: {
+    recipientDid: { type: "string", maxLength: 512 },
+    creditsEarned: { type: "number", minimum: 0, maximum: 10000 },
+    activityStartDate: { type: "string", format: "date-time" },
+    activityEndDate: { type: "string", format: "date-time" },
+    licenseNumber: { type: "string", maxLength: 128 },
+    role: { type: "string", maxLength: 200 },
+    term: { type: "string", maxLength: 100 },
+    narrative: { type: "string", maxLength: 4000 },
+    result: { type: "array", maxItems: 25, items: OBV3_RESULT_ITEM_SCHEMA },
+  },
+};
+
+const CREDENTIAL_CRYPTOSUITES = ["eddsa-rdfc-2022", "ecdsa-sd-2023"];
+
+const MANDATORY_POINTERS_SCHEMA: SchemaObject = {
+  type: "array",
+  maxItems: 30,
+  items: {
+    type: "string",
+    pattern: "^(/([^/~]|~0|~1)*)+$",
+  },
+};
+
 const BATCH_CREDENTIAL_ITEM_SCHEMA: SchemaObject = {
   type: "object",
   required: ["recipientName", "recipientEmail"],
@@ -149,6 +235,9 @@ const BATCH_CREDENTIAL_ITEM_SCHEMA: SchemaObject = {
     achievementDescription: { type: "string", minLength: 1, maxLength: 4000 },
     achievementCriteriaNarrative: { type: "string", maxLength: 4000 },
     achievementImageUrl: { type: "string", format: "uri", maxLength: 2048 },
+    achievementType: { type: "string", maxLength: 100 },
+    achievementMetadata: ACHIEVEMENT_METADATA_SCHEMA,
+    subjectMetadata: ACHIEVEMENT_SUBJECT_METADATA_SCHEMA,
     issuedAt: { type: "string", format: "date-time" },
     expiresAt: { type: "string", format: "date-time" },
     externalId: { type: "string", minLength: 1, maxLength: 255 },
@@ -156,11 +245,141 @@ const BATCH_CREDENTIAL_ITEM_SCHEMA: SchemaObject = {
     revocationReason: { type: "string", minLength: 1, maxLength: 500 },
     customFields: CUSTOM_FIELDS_SCHEMA,
     evidence: { type: "array", items: CREDENTIAL_EVIDENCE_ITEM_SCHEMA },
+    cryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+    mandatoryPointers: MANDATORY_POINTERS_SCHEMA,
     sendRecipientEmail: { type: "boolean" },
   },
 };
 
 const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
+  AchievementMetadataDto: ACHIEVEMENT_METADATA_SCHEMA,
+  AchievementSubjectMetadataDto: ACHIEVEMENT_SUBJECT_METADATA_SCHEMA,
+  AttachedEndorsementRecordDto: {
+    type: "object",
+    required: [
+      "id",
+      "credentialId",
+      "format",
+      "endorserDid",
+      "endorserName",
+      "endorsementComment",
+      "payload",
+      "attachedAt",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      credentialId: { type: "string" },
+      format: { type: "string", enum: ["DATA_INTEGRITY", "VC_JWT"] },
+      endorserDid: { type: "string" },
+      endorserName: { type: "string", nullable: true },
+      endorsementComment: { type: "string", nullable: true },
+      payload: {
+        oneOf: [{ type: "object", additionalProperties: true }, { type: "string" }],
+      },
+      attachedAt: { type: "string", format: "date-time" },
+    },
+  },
+  AttachEndorsementDto: {
+    type: "object",
+    required: ["endorsement"],
+    properties: {
+      endorsement: {
+        oneOf: [{ type: "object", additionalProperties: true }, { type: "string" }],
+      },
+    },
+  },
+  AttachEndorsementResponseDto: {
+    type: "object",
+    required: ["attachment", "items"],
+    properties: {
+      attachment: { $ref: "#/components/schemas/AttachedEndorsementRecordDto" },
+      items: {
+        type: "array",
+        items: { $ref: "#/components/schemas/AttachedEndorsementRecordDto" },
+      },
+    },
+  },
+  DetachEndorsementResponseDto: {
+    type: "object",
+    required: ["deleted", "items"],
+    properties: {
+      deleted: { type: "boolean", enum: [true] },
+      items: {
+        type: "array",
+        items: { $ref: "#/components/schemas/AttachedEndorsementRecordDto" },
+      },
+    },
+  },
+  CreateEndorsementDto: {
+    type: "object",
+    required: ["name", "endorsedTargetId", "endorsedTargetType"],
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: 200 },
+      description: { type: "string", maxLength: 2000 },
+      endorsedTargetId: { type: "string", maxLength: 2048 },
+      endorsedTargetType: { type: "string", enum: ["PROFILE", "ACHIEVEMENT", "CREDENTIAL"] },
+      endorsementComment: { type: "string", maxLength: 2000 },
+      expiresAt: { type: "string", format: "date-time" },
+      isTest: { type: "boolean" },
+      externalId: { type: "string", minLength: 1, maxLength: 255 },
+    },
+  },
+  IssuedEndorsementDto: {
+    type: "object",
+    required: [
+      "id",
+      "organizationId",
+      "workspaceId",
+      "status",
+      "name",
+      "description",
+      "endorsedTargetId",
+      "endorsedTargetType",
+      "endorsementComment",
+      "publicUrl",
+      "signedPayloadJson",
+      "issuedAt",
+      "expiresAt",
+      "revokedAt",
+      "revocationReason",
+      "externalId",
+      "isTest",
+      "createdAt",
+      "updatedAt",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      organizationId: { type: "string", format: "uuid" },
+      workspaceId: { type: "string", format: "uuid" },
+      status: { type: "string", enum: CREDENTIAL_STATUSES },
+      name: { type: "string" },
+      description: { type: "string", nullable: true },
+      endorsedTargetId: { type: "string" },
+      endorsedTargetType: { type: "string", enum: ["PROFILE", "ACHIEVEMENT", "CREDENTIAL"] },
+      endorsementComment: { type: "string", nullable: true },
+      publicUrl: { type: "string", format: "uri" },
+      signedPayloadJson: { type: "object", additionalProperties: true },
+      issuedAt: { type: "string", format: "date-time" },
+      expiresAt: { type: "string", format: "date-time", nullable: true },
+      revokedAt: { type: "string", format: "date-time", nullable: true },
+      revocationReason: { type: "string", nullable: true },
+      externalId: { type: "string", nullable: true },
+      isTest: { type: "boolean" },
+      createdAt: { type: "string", format: "date-time" },
+      updatedAt: { type: "string", format: "date-time" },
+    },
+  },
+  PaginatedEndorsementsDto: {
+    type: "object",
+    required: ["items", "total", "page", "limit", "totalPages"],
+    properties: {
+      items: { type: "array", items: { $ref: "#/components/schemas/IssuedEndorsementDto" } },
+      total: { type: "integer" },
+      page: { type: "integer" },
+      limit: { type: "integer" },
+      totalPages: { type: "integer" },
+    },
+  },
   TemplateOverlayElementDto: {
     oneOf: [
       TEMPLATE_TEXT_ELEMENT_SCHEMA,
@@ -198,6 +417,10 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       defaultAchievementName: { type: "string", minLength: 1, maxLength: 200 },
       defaultAchievementDescription: { type: "string", minLength: 1, maxLength: 4000 },
       defaultCriteriaNarrative: { type: "string", maxLength: 4000 },
+      achievementType: { type: "string", maxLength: 100 },
+      achievementMetadata: ACHIEVEMENT_METADATA_SCHEMA,
+      defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      defaultMandatoryPointers: MANDATORY_POINTERS_SCHEMA,
     },
   },
   UpdateTemplateDto: {
@@ -219,6 +442,10 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       defaultAchievementName: { type: "string", minLength: 1, maxLength: 200 },
       defaultAchievementDescription: { type: "string", minLength: 1, maxLength: 4000 },
       defaultCriteriaNarrative: { type: "string", maxLength: 4000, nullable: true },
+      achievementType: { type: "string", maxLength: 100, nullable: true },
+      achievementMetadata: { ...ACHIEVEMENT_METADATA_SCHEMA, nullable: true },
+      defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      defaultMandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
     },
   },
   PreviewTemplateDto: {
@@ -251,6 +478,13 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "defaultAchievementDescription",
       "defaultCriteriaNarrative",
       "defaultBadgeImageKey",
+      "achievementType",
+      "achievementMetadata",
+      "defaultCryptosuite",
+      "defaultMandatoryPointers",
+      "attachedEndorsements",
+      "publicAchievementUrl",
+      "canonicalAchievementId",
       "createdAt",
       "updatedAt",
     ],
@@ -274,6 +508,16 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       defaultAchievementDescription: { type: "string" },
       defaultCriteriaNarrative: { type: "string", nullable: true },
       defaultBadgeImageKey: { type: "string", nullable: true },
+      achievementType: { type: "string", nullable: true },
+      achievementMetadata: { ...ACHIEVEMENT_METADATA_SCHEMA, nullable: true },
+      defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      defaultMandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
+      attachedEndorsements: {
+        type: "array",
+        items: { $ref: "#/components/schemas/AttachedEndorsementRecordDto" },
+      },
+      publicAchievementUrl: { type: "string", format: "uri" },
+      canonicalAchievementId: { type: "string", format: "uri" },
       createdAt: { type: "string", format: "date-time" },
       updatedAt: { type: "string", format: "date-time" },
     },
@@ -319,6 +563,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       achievementDescription: { type: "string", minLength: 1, maxLength: 4000 },
       achievementCriteriaNarrative: { type: "string", maxLength: 4000 },
       achievementImageUrl: { type: "string", format: "uri", maxLength: 2048 },
+      achievementType: { type: "string", maxLength: 100 },
+      achievementMetadata: ACHIEVEMENT_METADATA_SCHEMA,
+      subjectMetadata: ACHIEVEMENT_SUBJECT_METADATA_SCHEMA,
       issuedAt: { type: "string", format: "date-time" },
       expiresAt: { type: "string", format: "date-time" },
       externalId: { type: "string", minLength: 1, maxLength: 255 },
@@ -326,6 +573,8 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       revocationReason: { type: "string", minLength: 1, maxLength: 500 },
       customFields: CUSTOM_FIELDS_SCHEMA,
       evidence: { type: "array", items: CREDENTIAL_EVIDENCE_ITEM_SCHEMA },
+      cryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      mandatoryPointers: MANDATORY_POINTERS_SCHEMA,
       isTest: { type: "boolean" },
       sendRecipientEmail: { type: "boolean" },
     },
@@ -337,6 +586,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "organizationId",
       "workspaceId",
       "standardType",
+      "cryptosuite",
       "status",
       "effectiveStatus",
       "revision",
@@ -346,6 +596,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "achievementDescription",
       "achievementCriteriaNarrative",
       "achievementImageUrl",
+      "achievementType",
+      "achievementMetadata",
+      "subjectMetadata",
       "evidence",
       "customFields",
       "signedPayloadJson",
@@ -368,6 +621,8 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       organizationId: { type: "string", format: "uuid" },
       workspaceId: { type: "string", format: "uuid" },
       standardType: { type: "string", enum: ["OBV3"] },
+      cryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      mandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
       status: { type: "string", enum: CREDENTIAL_STATUSES },
       effectiveStatus: { type: "string", enum: CREDENTIAL_STATUSES },
       revision: { type: "integer" },
@@ -377,6 +632,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       achievementDescription: { type: "string" },
       achievementCriteriaNarrative: { type: "string", nullable: true },
       achievementImageUrl: { type: "string", nullable: true },
+      achievementType: { type: "string", nullable: true },
+      achievementMetadata: { ...ACHIEVEMENT_METADATA_SCHEMA, nullable: true },
+      subjectMetadata: { ...ACHIEVEMENT_SUBJECT_METADATA_SCHEMA, nullable: true },
       evidence: { type: "array", items: CREDENTIAL_EVIDENCE_ITEM_SCHEMA, nullable: true },
       customFields: { ...CUSTOM_FIELDS_SCHEMA, nullable: true },
       signedPayloadJson: { type: "object", additionalProperties: true },
@@ -431,6 +689,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       valid: { type: "boolean", enum: [true] },
       isTest: { type: "boolean" },
       standardType: { type: "string", enum: ["OBV3"] },
+      cryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
       issuerDid: { type: "string" },
       templateId: { type: "string", format: "uuid", nullable: true },
       warnings: { type: "array", items: { $ref: "#/components/schemas/RenderWarningDto" } },
@@ -527,6 +786,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       achievementDescription: { type: "string", minLength: 1, maxLength: 4000 },
       achievementCriteriaNarrative: { type: "string", maxLength: 4000, nullable: true },
       achievementImageUrl: { type: "string", format: "uri", nullable: true },
+      achievementType: { type: "string", maxLength: 100, nullable: true },
+      achievementMetadata: { ...ACHIEVEMENT_METADATA_SCHEMA, nullable: true },
+      subjectMetadata: { ...ACHIEVEMENT_SUBJECT_METADATA_SCHEMA, nullable: true },
       expiresAt: { type: "string", format: "date-time", nullable: true },
       customFields: { ...CUSTOM_FIELDS_SCHEMA, nullable: true },
       evidence: { type: "array", items: CREDENTIAL_EVIDENCE_ITEM_SCHEMA, nullable: true },
@@ -1450,6 +1712,71 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
         description: "Formula-injection-neutralized CSV of failed batch rows.",
         contentType: "text/csv",
         schema: { type: "string" },
+      },
+    },
+  },
+  V1TemplatesController_attachEndorsement: {
+    responses: {
+      "201": {
+        description: "Verified and attached OB 3.0 EndorsementCredential to template.",
+        schema: { $ref: "#/components/schemas/AttachEndorsementResponseDto" },
+      },
+    },
+  },
+  V1TemplatesController_detachEndorsement: {
+    responses: {
+      "200": {
+        description: "Detached OB 3.0 EndorsementCredential from template.",
+        schema: { $ref: "#/components/schemas/DetachEndorsementResponseDto" },
+      },
+    },
+  },
+  V1EndorsementsController_list: {
+    queryParams: [
+      PAGE_QUERY_PARAM,
+      LIMIT_QUERY_PARAM,
+      {
+        name: "status",
+        in: "query",
+        required: false,
+        schema: { type: "string", enum: ["ACTIVE", "REVOKED", "EXPIRED"] },
+      },
+      {
+        name: "isTest",
+        in: "query",
+        required: false,
+        schema: { type: "string", enum: ["true", "false"] },
+      },
+      { name: "q", in: "query", required: false, schema: { type: "string" } },
+    ],
+    responses: {
+      "200": {
+        description: "Paginated issued OB 3.0 EndorsementCredentials.",
+        schema: { $ref: "#/components/schemas/PaginatedEndorsementsDto" },
+      },
+    },
+  },
+  V1EndorsementsController_issue: {
+    responses: {
+      "201": {
+        description: "Issued signed OB 3.0 EndorsementCredential.",
+        schema: { $ref: "#/components/schemas/IssuedEndorsementDto" },
+      },
+    },
+  },
+  V1EndorsementsController_getById: {
+    responses: {
+      "200": {
+        description: "Issued OB 3.0 EndorsementCredential.",
+        schema: { $ref: "#/components/schemas/IssuedEndorsementDto" },
+      },
+    },
+  },
+  V1EndorsementsController_revoke: {
+    responses: {
+      "200": {
+        description: "Revoked OB 3.0 EndorsementCredential.",
+        schema: { $ref: "#/components/schemas/IssuedEndorsementDto" },
       },
     },
   },

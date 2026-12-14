@@ -9,6 +9,10 @@ import {
 } from "@nestjs/common";
 import {
   AUDIT_ACTIONS,
+  type AchievementMetadataDto,
+  type AchievementSubjectMetadataDto,
+  type AttachedEndorsementRecord,
+  type CredentialCryptosuiteKey,
   type CredentialEvidenceItem,
   type CredentialStandardKey,
   type CredentialStatusKey,
@@ -18,6 +22,7 @@ import {
 } from "@credify/helpers";
 import { Prisma } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
+import { CredentialTemplateRepository } from "../../database/repositories/credential-template.repository.js";
 import {
   IssuedCredentialRepository,
   type IssuedCredentialIssuerRecord,
@@ -27,20 +32,73 @@ import { LearnerVisibilityRepository } from "../../database/repositories/learner
 import { MetricsService } from "../../observability/metrics.service.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
+import { SelectiveDisclosurePointerError } from "../../providers/credentials/data-integrity-ecdsa-sd.util.js";
+import {
+  OBV3_CONTEXT_3_0_3_URL,
+  OBV3_EXTENSIONS_CONTEXT_URL,
+  W3C_VC_V2_CONTEXT_URL,
+} from "../../providers/credentials/offline-context-loader.js";
 import type { CreateCredentialDto } from "../../dtos/credentials/create-credential.dto.js";
 import type { ListCredentialsQueryDto } from "../../dtos/credentials/list-credentials-query.dto.js";
+import { validateObv3RichInputs } from "../../dtos/credentials/obv3-rich.dto.js";
 import type { PatchCredentialDto } from "../../dtos/credentials/patch-credential.dto.js";
 import { normalizeEmail } from "../auth/auth.crypto.js";
 import { BillingService } from "../billing/billing.service.js";
+import {
+  filterAttachedEndorsementsForTarget,
+  parseAttachedEndorsementsJson,
+} from "../endorsements/endorsements.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
 import { SigningKeyService } from "../keys/signing-key.service.js";
-import { PortalUrlService } from "../portal/portal-url.service.js";
+import {
+  PortalUrlService,
+  resolveAbsoluteCredentialAssetUrl,
+  sanitizeIssuerProfileUrl,
+} from "../portal/portal-url.service.js";
 import {
   CREDENTIAL_ASSET_LIFECYCLE_PORT,
   type CredentialAssetLifecyclePort,
 } from "./credential-asset-lifecycle.port.js";
+import { computeNextMonotonicValidFrom, extractStoredValidFrom } from "./valid-from.util.js";
 import { StatusListService } from "./status-list.service.js";
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function mergeMetadataObject<T extends object>(
+  base: T | null | undefined,
+  override: T | null | undefined,
+): T | null {
+  if (override === null) {
+    return null;
+  }
+  const merged: Record<string, unknown> = {
+    ...(base ? (base as Record<string, unknown>) : {}),
+  };
+  if (override) {
+    for (const [k, v] of Object.entries(override as Record<string, unknown>)) {
+      if (v === null) {
+        delete merged[k];
+      } else if (v !== undefined) {
+        merged[k] = v;
+      }
+    }
+  }
+  return Object.keys(merged).length > 0 ? (merged as T) : null;
+}
+
+function extractStoredAchievementId(signedPayloadJson: unknown): string | null {
+  const doc = asRecord(signedPayloadJson);
+  const subject = asRecord(doc?.credentialSubject);
+  const achievement = asRecord(subject?.achievement);
+  return typeof achievement?.id === "string" && achievement.id.trim().length > 0
+    ? achievement.id.trim()
+    : null;
+}
 
 export function computeEffectiveCredentialStatus(
   status: CredentialStatusKey,
@@ -78,11 +136,29 @@ export class CredentialsService {
     private readonly metricsService?: MetricsService,
     @Optional()
     private readonly auditLogService?: AuditLogService,
+    @Optional()
+    private readonly templateRepository?: CredentialTemplateRepository,
   ) {}
 
   buildPublicCredentialUrl(credentialId: string): string {
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
     return `${baseOrigin}/api/public/credentials/${encodeURIComponent(credentialId)}`;
+  }
+
+  resolveCanonicalAchievementId(input: {
+    credentialId: string;
+    templateId?: string | null;
+    achievementMetadata?: AchievementMetadataDto | null;
+  }): string {
+    const externalId = input.achievementMetadata?.externalAchievementId?.trim();
+    if (externalId) {
+      return externalId;
+    }
+    const baseOrigin = this.didService.getConfiguredBaseOrigin();
+    if (input.templateId) {
+      return `${baseOrigin}/api/public/achievements/${encodeURIComponent(input.templateId)}`;
+    }
+    return `${baseOrigin}/api/public/credentials/${encodeURIComponent(input.credentialId)}/achievement`;
   }
 
   private getFallbackPortalOrigin(): string {
@@ -108,11 +184,17 @@ export class CredentialsService {
 
   toIssuerDto(row: IssuedCredentialIssuerRecord, portalOrigin?: string): IssuedCredentialDto {
     const status = row.status as CredentialStatusKey;
+    const cryptosuite: CredentialCryptosuiteKey =
+      row.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
     return {
       id: row.id,
       organizationId: row.organizationId,
       workspaceId: row.workspaceId,
       standardType: row.standardType as CredentialStandardKey,
+      cryptosuite,
+      mandatoryPointers: Array.isArray(row.mandatoryPointersJson)
+        ? row.mandatoryPointersJson.filter((p): p is string => typeof p === "string")
+        : null,
       status,
       effectiveStatus: computeEffectiveCredentialStatus(status, row.expiresAt),
       revision: row.revision,
@@ -122,6 +204,9 @@ export class CredentialsService {
       achievementDescription: row.achievementDescription,
       achievementCriteriaNarrative: row.achievementCriteriaNarrative,
       achievementImageUrl: row.achievementImageUrl,
+      achievementType: row.achievementType ?? null,
+      achievementMetadata: (row.achievementMetadataJson as AchievementMetadataDto | null) ?? null,
+      subjectMetadata: (row.subjectMetadataJson as AchievementSubjectMetadataDto | null) ?? null,
       evidence: (row.evidenceJson as CredentialEvidenceItem[] | null) ?? null,
       customFields:
         (row.customFieldsJson as Record<string, string | number | boolean> | null) ?? null,
@@ -156,11 +241,20 @@ export class CredentialsService {
     portalOrigin?: string,
   ): PublicCredentialResponseDto {
     const status = row.status as CredentialStatusKey;
+    const cryptosuite: CredentialCryptosuiteKey =
+      row.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
+    const isSelectiveDisclosure = cryptosuite === "ecdsa-sd-2023";
+    // F028 §4.2: Public endpoints NEVER serve an ecdsa-sd-2023 base proof (0xd9 0x5d 0x00 / hmacKey).
+    const publicPayload = (row.publicSignedPayloadJson ?? row.signedPayloadJson) as Record<
+      string,
+      unknown
+    >;
     return {
       id: row.id,
       organizationId: row.organizationId,
       workspaceId: row.workspaceId,
       standardType: row.standardType as CredentialStandardKey,
+      cryptosuite,
       status,
       effectiveStatus: computeEffectiveCredentialStatus(status, row.expiresAt),
       revision: row.revision,
@@ -169,8 +263,15 @@ export class CredentialsService {
       achievementDescription: row.achievementDescription,
       achievementCriteriaNarrative: row.achievementCriteriaNarrative,
       achievementImageUrl: row.achievementImageUrl,
-      evidence: (row.evidenceJson as CredentialEvidenceItem[] | null) ?? null,
-      signedPayloadJson: row.signedPayloadJson as Record<string, unknown>,
+      achievementType: row.achievementType ?? null,
+      achievementMetadata: (row.achievementMetadataJson as AchievementMetadataDto | null) ?? null,
+      subjectMetadata: isSelectiveDisclosure
+        ? null
+        : ((row.subjectMetadataJson as AchievementSubjectMetadataDto | null) ?? null),
+      evidence: isSelectiveDisclosure
+        ? null
+        : ((row.evidenceJson as CredentialEvidenceItem[] | null) ?? null),
+      signedPayloadJson: publicPayload,
       proofSummaryJson: row.proofSummaryJson as Record<string, unknown>,
       publicCredentialUrl: this.buildPublicCredentialUrl(row.id),
       portalUrl: this.formatPortalUrl(row.id, portalOrigin),
@@ -315,6 +416,12 @@ export class CredentialsService {
       skipQuotaReservation?: boolean;
     },
   ): Promise<{ credential: IssuedCredentialDto; deduplicated: boolean }> {
+    validateObv3RichInputs({
+      achievementType: dto.achievementType,
+      achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | undefined,
+      subjectMetadata: dto.subjectMetadata as AchievementSubjectMetadataDto | undefined,
+    });
+
     const org = await this.organizationRepository.findActiveById(organizationId);
     if (!org) {
       throw new NotFoundException("Organization not found.");
@@ -348,12 +455,77 @@ export class CredentialsService {
       }
     }
 
+    // Load org endorsements & optional template defaults outside prisma.$transaction
+    const [orgEndorsementsRow, templateRow] = await Promise.all([
+      typeof this.organizationRepository.findAttachedEndorsementsById === "function"
+        ? this.organizationRepository.findAttachedEndorsementsById(organizationId)
+        : Promise.resolve(null),
+      options?.templateId && this.templateRepository
+        ? this.templateRepository.findActiveByIdInWorkspace(
+            organizationId,
+            workspaceId,
+            options.templateId,
+          )
+        : Promise.resolve(null),
+    ]);
+
+    const templateAchievementMeta =
+      (templateRow?.achievementMetadataJson as AchievementMetadataDto | null) ?? null;
+    const resolvedAchievementType =
+      dto.achievementType?.trim() || templateRow?.achievementType || null;
+    const resolvedAchievementMeta = mergeMetadataObject<AchievementMetadataDto>(
+      templateAchievementMeta,
+      dto.achievementMetadata as AchievementMetadataDto | undefined,
+    );
+    const resolvedSubjectMeta =
+      (dto.subjectMetadata as AchievementSubjectMetadataDto | undefined) ?? null;
+
+    const templateDefaultCryptosuite: CredentialCryptosuiteKey =
+      templateRow?.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
+    const resolvedCryptosuite: CredentialCryptosuiteKey =
+      dto.cryptosuite ?? templateDefaultCryptosuite;
+    const explicitPointersProvided = dto.mandatoryPointers !== undefined;
+    const templateDefaultPointers = Array.isArray(templateRow?.defaultMandatoryPointersJson)
+      ? templateRow.defaultMandatoryPointersJson.filter((p): p is string => typeof p === "string")
+      : undefined;
+    const resolvedMandatoryPointers = explicitPointersProvided
+      ? dto.mandatoryPointers
+      : templateDefaultPointers;
+    const requiredAlgorithm = resolvedCryptosuite === "ecdsa-sd-2023" ? "P-256" : "Ed25519";
+
+    const rawOrgEndorsements = parseAttachedEndorsementsJson(
+      orgEndorsementsRow?.attachedEndorsementsJson,
+    );
+    const rawTemplateEndorsements = parseAttachedEndorsementsJson(
+      templateRow?.attachedEndorsementsJson,
+    );
+
     const standardType: CredentialStandardKey = dto.standardType ?? "OBV3";
     const provider = this.credentialStandardManager.getProvider(standardType);
     const credentialId = randomUUID();
     const credentialUri = this.buildPublicCredentialUrl(credentialId);
+    const resolvedAchievementId = this.resolveCanonicalAchievementId({
+      credentialId,
+      templateId: options?.templateId ?? null,
+      achievementMetadata: resolvedAchievementMeta,
+    });
     const normalizedEmail = normalizeEmail(dto.recipientEmail);
     const identitySalt = randomBytes(16).toString("hex");
+    const baseOrigin = this.didService.getConfiguredBaseOrigin();
+    const issuerProfileUrl = this.portalUrlService
+      ? await this.portalUrlService.resolveIssuerProfileUrl(organizationId, org.issuerWebsiteUrl)
+      : (sanitizeIssuerProfileUrl(org.issuerWebsiteUrl) ??
+        sanitizeIssuerProfileUrl(this.getFallbackPortalOrigin()));
+    const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin);
+    const achievementImageUrl = resolveAbsoluteCredentialAssetUrl(
+      dto.achievementImageUrl,
+      baseOrigin,
+    );
+
+    const matchedAchievementEndorsements = filterAttachedEndorsementsForTarget(
+      rawTemplateEndorsements,
+      resolvedAchievementId,
+    );
 
     let created;
     let meterQueued = false;
@@ -374,27 +546,49 @@ export class CredentialsService {
         const signingKey = await this.signingKeyService.getActiveSigningMaterial(
           organizationId,
           tx,
+          requiredAlgorithm,
+        );
+        const matchedOrgEndorsements = filterAttachedEndorsementsForTarget(
+          rawOrgEndorsements,
+          signingKey.issuerDid,
         );
 
         const envelope = await provider.sign({
           credentialId,
           credentialUri,
+          refreshServiceUrl: credentialUri,
+          cryptosuite: resolvedCryptosuite,
+          ...(resolvedMandatoryPointers
+            ? {
+                mandatoryPointers: resolvedMandatoryPointers,
+                ignoreMissingMandatoryPointers: !explicitPointersProvided,
+              }
+            : {}),
           issuer: {
             did: signingKey.issuerDid,
             name: org.name,
-            url: this.didService.getConfiguredBaseOrigin(),
-            ...(org.logoUrl ? { imageUrl: org.logoUrl } : {}),
+            ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
+            ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
+            ...(matchedOrgEndorsements.length > 0 ? { endorsements: matchedOrgEndorsements } : {}),
           },
           subject: {
             recipientName: dto.recipientName.trim(),
             recipientEmail: normalizedEmail,
             identitySalt,
+            achievementId: resolvedAchievementId,
             achievementName: dto.achievementName.trim(),
             achievementDescription: dto.achievementDescription.trim(),
             ...(dto.achievementCriteriaNarrative
               ? { achievementCriteriaNarrative: dto.achievementCriteriaNarrative.trim() }
               : {}),
-            ...(dto.achievementImageUrl ? { achievementImageUrl: dto.achievementImageUrl } : {}),
+            ...(achievementImageUrl ? { achievementImageUrl } : {}),
+            ...(resolvedAchievementType ? { achievementType: resolvedAchievementType } : {}),
+            ...(resolvedAchievementMeta ? { achievementMetadata: resolvedAchievementMeta } : {}),
+            ...(resolvedSubjectMeta ? { subjectMetadata: resolvedSubjectMeta } : {}),
+            ...(matchedAchievementEndorsements.length > 0
+              ? { achievementEndorsements: matchedAchievementEndorsements }
+              : {}),
+            awardedAt: historical.issuedAt,
             issuedAt: historical.issuedAt,
             ...(historical.expiresAt ? { expiresAt: historical.expiresAt } : {}),
             statusListEntry: {
@@ -420,6 +614,11 @@ export class CredentialsService {
             workspaceId,
             signingKeyId: signingKey.keyId,
             standardType,
+            cryptosuite: envelope.cryptosuite ?? resolvedCryptosuite,
+            mandatoryPointersJson:
+              envelope.mandatoryPointers && envelope.mandatoryPointers.length > 0
+                ? (envelope.mandatoryPointers as unknown as Prisma.InputJsonValue)
+                : Prisma.JsonNull,
             status: isPreRevoked ? "REVOKED" : "ACTIVE",
             revision: 1,
             recipientName: dto.recipientName.trim(),
@@ -429,6 +628,13 @@ export class CredentialsService {
             achievementDescription: dto.achievementDescription.trim(),
             achievementCriteriaNarrative: dto.achievementCriteriaNarrative?.trim() ?? null,
             achievementImageUrl: dto.achievementImageUrl ?? null,
+            achievementType: resolvedAchievementType,
+            achievementMetadataJson: resolvedAchievementMeta
+              ? (resolvedAchievementMeta as unknown as Prisma.InputJsonValue)
+              : Prisma.JsonNull,
+            subjectMetadataJson: resolvedSubjectMeta
+              ? (resolvedSubjectMeta as unknown as Prisma.InputJsonValue)
+              : Prisma.JsonNull,
             evidenceJson: dto.evidence
               ? (dto.evidence as unknown as Prisma.InputJsonValue)
               : Prisma.JsonNull,
@@ -436,6 +642,9 @@ export class CredentialsService {
               ? (dto.customFields as Prisma.InputJsonValue)
               : Prisma.JsonNull,
             signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
+            publicSignedPayloadJson: envelope.publicSignedPayloadJson
+              ? (envelope.publicSignedPayloadJson as Prisma.InputJsonValue)
+              : Prisma.JsonNull,
             proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
             statusListId: slot.statusListId,
             statusListIndex: slot.statusListIndex,
@@ -453,6 +662,9 @@ export class CredentialsService {
         );
       });
     } catch (err) {
+      if (err instanceof SelectiveDisclosurePointerError) {
+        throw new BadRequestException(err.message);
+      }
       // Concurrent P2002 unique violation on issued_credentials_active_workspace_external_id_uidx
       if (
         historical.externalId &&
@@ -574,6 +786,29 @@ export class CredentialsService {
     return this.toPublicDto(row, portalOrigin);
   }
 
+  async getPublicCredentialAchievement(
+    credentialId: string,
+    verifiedCustomOrgId?: string | null,
+  ): Promise<Record<string, unknown>> {
+    const row = await this.issuedCredentialRepository.findPublicById(credentialId);
+    if (!row) {
+      throw new NotFoundException("Credential achievement not found.");
+    }
+    if (verifiedCustomOrgId && row.organizationId !== verifiedCustomOrgId) {
+      throw new NotFoundException("Credential achievement not found.");
+    }
+    const payload = asRecord(row.signedPayloadJson);
+    const subject = asRecord(payload?.credentialSubject);
+    const achievement = asRecord(subject?.achievement);
+    if (!achievement) {
+      throw new NotFoundException("Credential achievement not found.");
+    }
+    return {
+      "@context": [W3C_VC_V2_CONTEXT_URL, OBV3_CONTEXT_3_0_3_URL, OBV3_EXTENSIONS_CONTEXT_URL],
+      ...structuredClone(achievement),
+    };
+  }
+
   async patchCredential(
     organizationId: string,
     workspaceId: string,
@@ -581,10 +816,32 @@ export class CredentialsService {
     dto: PatchCredentialDto,
     isTestFilter?: boolean,
   ): Promise<IssuedCredentialDto> {
-    const org = await this.organizationRepository.findActiveById(organizationId);
+    validateObv3RichInputs({
+      achievementType: dto.achievementType,
+      achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | null | undefined,
+      subjectMetadata: dto.subjectMetadata as AchievementSubjectMetadataDto | null | undefined,
+    });
+
+    const [org, orgEndorsementsRow] = await Promise.all([
+      this.organizationRepository.findActiveById(organizationId),
+      typeof this.organizationRepository.findAttachedEndorsementsById === "function"
+        ? this.organizationRepository.findAttachedEndorsementsById(organizationId)
+        : Promise.resolve(null),
+    ]);
     if (!org) {
       throw new NotFoundException("Organization not found.");
     }
+
+    const rawOrgEndorsements = parseAttachedEndorsementsJson(
+      orgEndorsementsRow?.attachedEndorsementsJson,
+    );
+
+    const baseOrigin = this.didService.getConfiguredBaseOrigin();
+    const issuerProfileUrl = this.portalUrlService
+      ? await this.portalUrlService.resolveIssuerProfileUrl(organizationId, org.issuerWebsiteUrl)
+      : (sanitizeIssuerProfileUrl(org.issuerWebsiteUrl) ??
+        sanitizeIssuerProfileUrl(this.getFallbackPortalOrigin()));
+    const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin);
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const existing = await this.issuedCredentialRepository.findInternalForPatch(
@@ -635,12 +892,77 @@ export class CredentialsService {
         dto.achievementImageUrl !== undefined
           ? dto.achievementImageUrl
           : existing.achievementImageUrl;
+      const nextAchievementImageUrl = resolveAbsoluteCredentialAssetUrl(nextImageUrl, baseOrigin);
+      const nextAchievementType =
+        dto.achievementType !== undefined
+          ? dto.achievementType === null
+            ? null
+            : dto.achievementType.trim()
+          : existing.achievementType;
+
+      const existingAchievementMeta =
+        (existing.achievementMetadataJson as AchievementMetadataDto | null) ?? null;
+      const nextAchievementMeta =
+        dto.achievementMetadata !== undefined
+          ? mergeMetadataObject<AchievementMetadataDto>(
+              existingAchievementMeta,
+              dto.achievementMetadata as AchievementMetadataDto | null,
+            )
+          : existingAchievementMeta;
+
+      const existingSubjectMeta =
+        (existing.subjectMetadataJson as AchievementSubjectMetadataDto | null) ?? null;
+      const nextSubjectMeta =
+        dto.subjectMetadata !== undefined
+          ? mergeMetadataObject<AchievementSubjectMetadataDto>(
+              existingSubjectMeta,
+              dto.subjectMetadata as AchievementSubjectMetadataDto | null,
+            )
+          : existingSubjectMeta;
+
+      const callerTouchedExternalAchievementId =
+        dto.achievementMetadata === null ||
+        (dto.achievementMetadata !== undefined &&
+          Object.prototype.hasOwnProperty.call(dto.achievementMetadata, "externalAchievementId"));
+      const existingAchievementId = extractStoredAchievementId(existing.signedPayloadJson);
+      const resolvedAchievementId = callerTouchedExternalAchievementId
+        ? this.resolveCanonicalAchievementId({
+            credentialId: existing.id,
+            templateId: existing.templateId,
+            achievementMetadata: nextAchievementMeta,
+          })
+        : (existingAchievementId ??
+          this.resolveCanonicalAchievementId({
+            credentialId: existing.id,
+            templateId: existing.templateId,
+            achievementMetadata: nextAchievementMeta,
+          }));
+
+      let rawTemplateEndorsements: AttachedEndorsementRecord[] = [];
+      if (existing.templateId && this.templateRepository) {
+        const tpl = await this.templateRepository.findPublicById(existing.templateId, tx);
+        rawTemplateEndorsements = parseAttachedEndorsementsJson(tpl?.attachedEndorsementsJson);
+      }
+
       const nextExpiresAt =
         dto.expiresAt !== undefined
           ? dto.expiresAt === null
             ? null
             : new Date(dto.expiresAt)
           : existing.expiresAt;
+      const prevValidFrom = extractStoredValidFrom(existing.signedPayloadJson, existing.issuedAt);
+      if (
+        dto.expiresAt !== undefined &&
+        dto.expiresAt !== null &&
+        nextExpiresAt !== null &&
+        nextExpiresAt.getTime() <= Math.max(Date.now(), prevValidFrom.getTime() + 1)
+      ) {
+        throw new BadRequestException("Expiration timestamp must be after credential validFrom.");
+      }
+      const nextValidFrom = await computeNextMonotonicValidFrom({
+        previousValidFrom: prevValidFrom,
+        expiresAt: nextExpiresAt,
+      });
       const nextEvidence =
         dto.evidence !== undefined
           ? dto.evidence
@@ -651,33 +973,71 @@ export class CredentialsService {
           : ((existing.customFieldsJson as Record<string, string | number | boolean> | null) ??
             null);
 
+      const existingCryptosuite: CredentialCryptosuiteKey =
+        existing.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
+      const existingMandatoryPointers = Array.isArray(existing.mandatoryPointersJson)
+        ? existing.mandatoryPointersJson.filter((p): p is string => typeof p === "string")
+        : undefined;
+      const patchAlgorithm = existingCryptosuite === "ecdsa-sd-2023" ? "P-256" : "Ed25519";
+
       const provider = this.credentialStandardManager.getProvider(
         existing.standardType as CredentialStandardKey,
       );
-      const signingKey = await this.signingKeyService.getActiveSigningMaterial(organizationId, tx);
+      const signingKey = await this.signingKeyService.getActiveSigningMaterial(
+        organizationId,
+        tx,
+        patchAlgorithm,
+      );
       const statusListUrl = this.statusListService.buildStatusListUrl(
         org.slug,
         existing.statusListId,
       );
+      const credentialUri = this.buildPublicCredentialUrl(existing.id);
+
+      const matchedOrgEndorsements = filterAttachedEndorsementsForTarget(
+        rawOrgEndorsements,
+        signingKey.issuerDid,
+      );
+      const matchedAchievementEndorsements = filterAttachedEndorsementsForTarget(
+        rawTemplateEndorsements,
+        resolvedAchievementId,
+      );
 
       const envelope = await provider.sign({
         credentialId: existing.id,
-        credentialUri: this.buildPublicCredentialUrl(existing.id),
+        credentialUri,
+        refreshServiceUrl: credentialUri,
+        cryptosuite: existingCryptosuite,
+        ...(existingMandatoryPointers
+          ? {
+              mandatoryPointers: existingMandatoryPointers,
+              ignoreMissingMandatoryPointers: true,
+            }
+          : {}),
         issuer: {
           did: signingKey.issuerDid,
           name: org.name,
-          url: this.didService.getConfiguredBaseOrigin(),
-          ...(org.logoUrl ? { imageUrl: org.logoUrl } : {}),
+          ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
+          ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
+          ...(matchedOrgEndorsements.length > 0 ? { endorsements: matchedOrgEndorsements } : {}),
         },
         subject: {
           recipientName: nextRecipientName,
           recipientEmail: nextRecipientEmail,
           identitySalt: nextIdentitySalt,
+          achievementId: resolvedAchievementId,
           achievementName: nextAchievementName,
           achievementDescription: nextAchievementDescription,
           ...(nextCriteriaNarrative ? { achievementCriteriaNarrative: nextCriteriaNarrative } : {}),
-          ...(nextImageUrl ? { achievementImageUrl: nextImageUrl } : {}),
-          issuedAt: existing.issuedAt,
+          ...(nextAchievementImageUrl ? { achievementImageUrl: nextAchievementImageUrl } : {}),
+          ...(nextAchievementType ? { achievementType: nextAchievementType } : {}),
+          ...(nextAchievementMeta ? { achievementMetadata: nextAchievementMeta } : {}),
+          ...(nextSubjectMeta ? { subjectMetadata: nextSubjectMeta } : {}),
+          ...(matchedAchievementEndorsements.length > 0
+            ? { achievementEndorsements: matchedAchievementEndorsements }
+            : {}),
+          awardedAt: existing.issuedAt,
+          issuedAt: nextValidFrom,
           ...(nextExpiresAt ? { expiresAt: nextExpiresAt } : {}),
           statusListEntry: {
             id: `${statusListUrl}#${existing.statusListIndex}`,
@@ -708,13 +1068,27 @@ export class CredentialsService {
           achievementDescription: nextAchievementDescription,
           achievementCriteriaNarrative: nextCriteriaNarrative,
           achievementImageUrl: nextImageUrl,
+          achievementType: nextAchievementType,
+          achievementMetadataJson: nextAchievementMeta
+            ? (nextAchievementMeta as unknown as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
+          subjectMetadataJson: nextSubjectMeta
+            ? (nextSubjectMeta as unknown as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
           evidenceJson: nextEvidence
             ? (nextEvidence as unknown as Prisma.InputJsonValue)
             : Prisma.JsonNull,
           customFieldsJson: nextCustomFields
-            ? (nextCustomFields as Prisma.InputJsonValue)
+            ? (nextCustomFields as unknown as Prisma.InputJsonValue)
             : Prisma.JsonNull,
+          mandatoryPointersJson:
+            envelope.mandatoryPointers && envelope.mandatoryPointers.length > 0
+              ? (envelope.mandatoryPointers as unknown as Prisma.InputJsonValue)
+              : Prisma.JsonNull,
           signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
+          publicSignedPayloadJson: envelope.publicSignedPayloadJson
+            ? (envelope.publicSignedPayloadJson as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
           proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
           expiresAt: nextExpiresAt,
           ...(emailChanged ? { claimedAt: null } : {}),

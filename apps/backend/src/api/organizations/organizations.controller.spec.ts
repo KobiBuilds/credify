@@ -7,6 +7,7 @@ import cookieParser from "cookie-parser";
 import request from "supertest";
 import {
   BillingService,
+  EndorsementsService,
   JwtTokenService,
   OrganizationsService,
   OrgInvitesService,
@@ -103,6 +104,7 @@ describe("OrganizationsController (Tenant Headers & RBAC)", () => {
         PlanGateGuard,
         { provide: OrganizationsService, useValue: orgsServiceMock },
         { provide: OrgInvitesService, useValue: invitesServiceMock },
+        { provide: EndorsementsService, useValue: {} },
         { provide: BillingService, useValue: billingServiceMock },
         { provide: JwtTokenService, useValue: jwtService },
         { provide: UserRepository, useValue: userRepoMock },

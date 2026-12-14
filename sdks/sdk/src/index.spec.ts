@@ -110,14 +110,17 @@ describe("@credify/sdk", () => {
     await client.rosters.patchRow("pf-1", 0, { recipientName: "Grace Hopper" });
     expect(calls[3]!.url).toBe("https://certs.example.edu/subpath/api/v1/rosters/pf-1/rows/0");
 
-    // 4. subpath-safe verify.json wraps payload in { credential }
-    const verifyRes = await client.verify.json({
-      "@context": ["https://www.w3.org/ns/credentials/v2"],
-    });
+    // 4. subpath-safe verify.json wraps payload in { credential } and supports VerifyJsonOptions + VC-JWT string (F026)
+    const verifyRes = await client.verify.json(
+      { "@context": ["https://www.w3.org/ns/credentials/v2"] },
+      { recipientIdentifier: "ada@example.edu", skipRefresh: true },
+    );
     expect(verifyRes.valid).toBe(true);
     expect(calls[4]!.url).toBe("https://certs.example.edu/subpath/api/verify");
     expect(JSON.parse(String(calls[4]!.init.body))).toEqual({
       credential: { "@context": ["https://www.w3.org/ns/credentials/v2"] },
+      skipRefresh: true,
+      recipientIdentifier: "ada@example.edu",
     });
   });
 
@@ -413,5 +416,80 @@ describe("@credify/sdk", () => {
     expect(requestedUrls[0]).toContain("/audit-logs?");
     expect(requestedUrls[0]).toContain("action=credential.revoked");
     expect(requestedUrls[0]).toContain("actorType=USER");
+  });
+
+  it("supports client.endorsements CRUD/revoke and template attach/detach endorsements (F027)", async () => {
+    const calls: Array<{ url: string; method?: string; headers?: Record<string, string> }> = [];
+    const mockFetch = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = String(input);
+      calls.push({
+        url,
+        method: init.method,
+        headers: init.headers as Record<string, string> | undefined,
+      });
+      if (url.endsWith("/templates/tpl-1/endorsements") && init.method === "POST") {
+        return jsonResponse({ attachment: { id: "att-1" }, items: [{ id: "att-1" }] }, 201);
+      }
+      if (url.endsWith("/templates/tpl-1/endorsements/att-1") && init.method === "DELETE") {
+        return jsonResponse({ deleted: true, items: [] });
+      }
+      if (url.includes("/endorsements?") && init.method === "GET") {
+        return jsonResponse({
+          items: [{ id: "end-1", status: "ACTIVE" }],
+          total: 1,
+          page: 1,
+          limit: 20,
+          totalPages: 1,
+        });
+      }
+      if (url.endsWith("/endorsements") && init.method === "POST") {
+        return jsonResponse({ id: "end-1", status: "ACTIVE", name: "Board Seal" }, 201);
+      }
+      if (url.endsWith("/endorsements/end-1") && init.method === "GET") {
+        return jsonResponse({ id: "end-1", status: "ACTIVE", name: "Board Seal" });
+      }
+      if (url.endsWith("/endorsements/end-1/revoke") && init.method === "POST") {
+        return jsonResponse({ id: "end-1", status: "REVOKED", revocationReason: "Withdrawn" });
+      }
+      return jsonResponse({ message: "Not found" }, 404);
+    });
+
+    const client = new CredifyClient({
+      apiKey: "cred_live_test",
+      baseUrl: "https://api.example.edu/api/v1",
+      fetch: mockFetch as typeof globalThis.fetch,
+    });
+
+    const created = await client.endorsements.create(
+      {
+        name: "Board Seal",
+        endorsedTargetId: "https://issuer.example.edu/api/public/achievements/tpl-1",
+        endorsedTargetType: "ACHIEVEMENT",
+      },
+      { idempotencyKey: "end-idem-1" },
+    );
+    expect(created.id).toBe("end-1");
+    expect(calls[0]?.headers?.["Idempotency-Key"]).toBe("end-idem-1");
+
+    const listed = await client.endorsements.list({ status: "ACTIVE", limit: 20 });
+    expect(listed.total).toBe(1);
+
+    const fetched = await client.endorsements.get("end-1");
+    expect(fetched.id).toBe("end-1");
+
+    const revoked = await client.endorsements.revoke("end-1", {
+      reason: "Withdrawn",
+      idempotencyKey: "end-rev-1",
+    });
+    expect(revoked.status).toBe("REVOKED");
+    expect(calls[3]?.headers?.["Idempotency-Key"]).toBe("end-rev-1");
+
+    const attached = await client.templates.attachEndorsement("tpl-1", {
+      endorsement: { id: "https://endorser.example.edu/end-1" },
+    });
+    expect(attached.attachment.id).toBe("att-1");
+
+    const detached = await client.templates.detachEndorsement("tpl-1", "att-1");
+    expect(detached.deleted).toBe(true);
   });
 });

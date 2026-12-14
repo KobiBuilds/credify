@@ -1,0 +1,21 @@
+name: OB 3.0 Upstream Spec & Schema Canary
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  obv3-drift-check:
+    name: Check Upstream 1EdTech & W3C OB 3.0 Drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Verify OB 3.0 vendored contexts, schemas & spec version
+        run: node scripts/check-obv3-upstream-drift.mjs

@@ -4,7 +4,7 @@ title: Open Badges 3.0 Core Conformance (v1.4.5), Spec-Compliant PNG/SVG Baking,
 milestone: M5
 wedge: W1 / Core
 license_zone: AGPL-3.0
-status: approved
+status: verified
 depends_on: [F005, F006, F007, F011, F024]
 ---
 

@@ -173,6 +173,9 @@ describe("PrivacyDsarService (F023)", () => {
             achievementDescription: "Passed exam",
             achievementCriteriaNarrative: null,
             achievementImageUrl: null,
+            signedPayloadJson: {
+              validFrom: "2026-10-01T00:00:00.000Z",
+            },
             issuedAt: new Date("2026-10-01T00:00:00.000Z"),
             expiresAt: null,
             pdfKey: "private/cred-1.pdf",

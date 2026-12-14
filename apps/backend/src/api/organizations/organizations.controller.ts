@@ -11,9 +11,16 @@ import {
   Post,
   UseGuards,
 } from "@nestjs/common";
+import type {
+  AttachEndorsementResponseDto,
+  DetachEndorsementResponseDto,
+  OrgEndorsementsListResponseDto,
+} from "@credify/helpers";
 import {
+  AttachEndorsementDto,
   CreateOrgInviteDto,
   CreateOrganizationDto,
+  EndorsementsService,
   InviteTokenDto,
   OrgInvitesService,
   OrganizationsService,
@@ -43,6 +50,7 @@ export class OrganizationsController {
   constructor(
     private readonly organizationsService: OrganizationsService,
     private readonly orgInvitesService: OrgInvitesService,
+    private readonly endorsementsService: EndorsementsService,
   ) {}
 
   @Get()
@@ -89,6 +97,37 @@ export class OrganizationsController {
     @Body() dto: UpdateOrgBrandingDto,
   ) {
     return this.organizationsService.updateBranding(organizationId, dto);
+  }
+
+  @Get("current/endorsements")
+  @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
+  @RequireOrgPermissions("org:read")
+  async listCurrentOrganizationEndorsements(
+    @GetOrgId() organizationId: string,
+  ): Promise<OrgEndorsementsListResponseDto> {
+    return this.endorsementsService.listOrgEndorsements(organizationId);
+  }
+
+  @Post("current/endorsements")
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
+  @RequireOrgPermissions("org:update")
+  async attachCurrentOrganizationEndorsement(
+    @GetOrgId() organizationId: string,
+    @Body() dto: AttachEndorsementDto,
+  ): Promise<AttachEndorsementResponseDto> {
+    return this.endorsementsService.attachOrgEndorsement(organizationId, dto.endorsement);
+  }
+
+  @Delete("current/endorsements/:attachmentId")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
+  @RequireOrgPermissions("org:update")
+  async detachCurrentOrganizationEndorsement(
+    @GetOrgId() organizationId: string,
+    @Param("attachmentId") attachmentId: string,
+  ): Promise<DetachEndorsementResponseDto> {
+    return this.endorsementsService.detachOrgEndorsement(organizationId, attachmentId);
   }
 
   @Delete("current")

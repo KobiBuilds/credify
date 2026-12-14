@@ -33,20 +33,47 @@ export function decodeBitstringToBuffer(encodedList: string): Buffer {
   return decompressed;
 }
 
+export const VALID_BITSTRING_STATUS_SIZES = new Set([1, 2, 4, 8]);
+
 export function getBitstringBit(encodedList: string, index: number): boolean {
-  if (!Number.isInteger(index) || index < 0) {
-    throw new Error(`Bitstring index ${index} must be a non-negative integer.`);
+  return getBitstringStatusValue(encodedList, index, 1) !== 0;
+}
+
+/**
+ * Reads an unsigned `statusSize`-bit integer from a W3C Bitstring Status List v1.0 `encodedList`
+ * using MSB-first bit ordering (bit 7 down to bit 0 per byte) per W3C Bitstring Status List v1.0 §3.1.
+ */
+export function getBitstringStatusValue(
+  encodedList: string,
+  statusIndex: number,
+  statusSize = 1,
+): number {
+  if (!Number.isInteger(statusIndex) || statusIndex < 0) {
+    throw new Error(`Bitstring index ${statusIndex} must be a non-negative integer.`);
+  }
+  if (!Number.isInteger(statusSize) || !VALID_BITSTRING_STATUS_SIZES.has(statusSize)) {
+    throw new Error(`Bitstring statusSize ${statusSize} must be one of 1, 2, 4, or 8.`);
   }
 
   const bytes = decodeBitstringToBuffer(encodedList);
   const bitLength = bytes.length * 8;
-  if (index >= bitLength) {
-    throw new Error(`Bitstring index ${index} out of bounds (bitLength=${bitLength}).`);
+  const startBit = statusIndex * statusSize;
+  if (startBit + statusSize > bitLength) {
+    throw new Error(
+      `Bitstring index ${statusIndex} (statusSize=${statusSize}) out of bounds (bitLength=${bitLength}).`,
+    );
   }
 
-  const byteIndex = Math.floor(index / 8);
-  const bitMask = 1 << (7 - (index % 8));
-  return (bytes[byteIndex] & bitMask) !== 0;
+  let value = 0;
+  for (let i = 0; i < statusSize; i += 1) {
+    const bitPos = startBit + i;
+    const byteIndex = Math.floor(bitPos / 8);
+    const bitInByte = 7 - (bitPos % 8);
+    const bit = (bytes[byteIndex] >> bitInByte) & 1;
+    value = (value << 1) | bit;
+  }
+
+  return value;
 }
 
 export function setBitstringBit(

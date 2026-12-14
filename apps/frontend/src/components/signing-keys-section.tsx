@@ -10,6 +10,7 @@ import {
   Dialog,
   EmptyState,
   Input,
+  Select,
   importOrgSigningKey,
   revokeOrgSigningKey,
   rotateOrgSigningKey,
@@ -18,12 +19,18 @@ import {
   useVariables,
   type DataTableColumn,
   type PublicOrganizationKeyDto,
+  type SigningKeyAlgorithm,
 } from "@credify/react-shared";
 
 interface SigningKeysSectionProps {
   orgId: string;
   orgRole: string;
 }
+
+const ALGORITHM_OPTIONS: Array<{ value: SigningKeyAlgorithm; label: string }> = [
+  { value: "Ed25519", label: "Ed25519 — Default (eddsa-rdfc-2022)" },
+  { value: "P-256", label: "P-256 — Selective Disclosure (ecdsa-sd-2023)" },
+];
 
 function statusBadgeVariant(
   status: PublicOrganizationKeyDto["status"],
@@ -44,11 +51,13 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
 
   // Rotate / Generate dialog state
   const [rotateOpen, setRotateOpen] = useState(false);
+  const [rotateAlgorithm, setRotateAlgorithm] = useState<SigningKeyAlgorithm>("Ed25519");
   const [rotateFragment, setRotateFragment] = useState("");
   const [rotating, setRotating] = useState(false);
 
   // BYOK Import dialog state
   const [importOpen, setImportOpen] = useState(false);
+  const [importAlgorithm, setImportAlgorithm] = useState<SigningKeyAlgorithm>("Ed25519");
   const [importFormat, setImportFormat] = useState<"jwk" | "pem">("jwk");
   const [importKeyInput, setImportKeyInput] = useState("");
   const [importFragment, setImportFragment] = useState("");
@@ -66,6 +75,7 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
 
   function closeImportDialog() {
     setImportOpen(false);
+    setImportAlgorithm("Ed25519");
     setImportKeyInput("");
     setImportFragment("");
     setActivateImmediately(true);
@@ -85,13 +95,16 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
     try {
       await rotateOrgSigningKey(
         orgId,
-        rotateFragment.trim() ? { keyFragment: rotateFragment.trim() } : {},
+        {
+          algorithm: rotateAlgorithm,
+          ...(rotateFragment.trim() ? { keyFragment: rotateFragment.trim() } : {}),
+        },
         apiBaseUrl,
       );
       setRotateOpen(false);
       setRotateFragment("");
       await mutate();
-      toast({ title: "Signing key rotated successfully", variant: "success" });
+      toast({ title: `${rotateAlgorithm} signing key rotated successfully`, variant: "success" });
     } catch (err) {
       toast({
         title: "Failed to rotate signing key",
@@ -113,7 +126,10 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
         } catch {
           toast({
             title: "Invalid JSON",
-            description: "Provide a valid OKP Ed25519 JWK JSON object.",
+            description:
+              importAlgorithm === "P-256"
+                ? "Provide a valid EC P-256 JWK JSON object."
+                : "Provide a valid OKP Ed25519 JWK JSON object.",
             variant: "error",
           });
           setImporting(false);
@@ -123,6 +139,7 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
           orgId,
           {
             format: "jwk",
+            algorithm: importAlgorithm,
             privateKeyJwk: parsedJwk,
             ...(importFragment.trim() ? { keyFragment: importFragment.trim() } : {}),
             activateImmediately,
@@ -134,6 +151,7 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
           orgId,
           {
             format: "pem",
+            algorithm: importAlgorithm,
             privateKeyPem: importKeyInput,
             ...(importFragment.trim() ? { keyFragment: importFragment.trim() } : {}),
             activateImmediately,
@@ -143,7 +161,7 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
       }
       closeImportDialog();
       await mutate();
-      toast({ title: "BYOK Ed25519 key imported", variant: "success" });
+      toast({ title: `BYOK ${importAlgorithm} key imported`, variant: "success" });
     } catch (err) {
       toast({
         title: "Failed to import BYOK key",
@@ -171,7 +189,7 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
       toast({
         title: "Signing key revoked",
         description: res.replacementKey
-          ? `Provisioned replacement ACTIVE key "${res.replacementKey.keyFragment}".`
+          ? `Provisioned replacement ACTIVE ${res.replacementKey.algorithm} key "${res.replacementKey.keyFragment}".`
           : undefined,
         variant: "success",
       });
@@ -191,9 +209,11 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
       key: "keyFragment",
       header: "Key Fragment",
       cell: (row) => (
-        <div className="space-y-0.5">
+        <div className="flex flex-wrap items-center gap-2">
           <code className="font-mono text-xs font-medium text-fg">{row.keyFragment}</code>
-          <div className="text-[11px] text-muted">{row.algorithm}</div>
+          <Badge variant={row.algorithm === "P-256" ? "warning" : "neutral"}>
+            {row.algorithm === "P-256" ? "P-256 (ecdsa-sd-2023)" : row.algorithm}
+          </Badge>
         </div>
       ),
     },
@@ -267,7 +287,8 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
             Signing Keys &amp; did:web Identity
           </h2>
           <p className="text-xs text-muted">
-            Per-organization Ed25519 keys encrypted at rest and published via W3C did:web discovery.
+            Per-organization Ed25519 (default) and optional P-256 (selective disclosure) keys
+            encrypted at rest and published via W3C did:web discovery.
           </p>
         </div>
 
@@ -277,6 +298,7 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
               variant="secondary"
               size="sm"
               onClick={() => {
+                setImportAlgorithm("Ed25519");
                 setImportKeyInput("");
                 setImportFragment("");
                 setImportOpen(true);
@@ -288,6 +310,7 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
             <Button
               size="sm"
               onClick={() => {
+                setRotateAlgorithm("Ed25519");
                 setRotateFragment("");
                 setRotateOpen(true);
               }}
@@ -379,7 +402,7 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
         <EmptyState
           icon={<KeyRound className="h-6 w-6" aria-hidden="true" />}
           title="No signing keys provisioned yet"
-          description="Generate an Ed25519 signing key or import your own BYOK key, or one will be auto-provisioned on first credential issuance."
+          description="Generate an Ed25519 or P-256 signing key or import your own BYOK key, or an Ed25519 key will be auto-provisioned on first credential issuance."
         />
       ) : (
         <DataTable columns={columns} data={data.keys} rowKey={(row) => row.id} />
@@ -389,8 +412,8 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
       <Dialog
         open={rotateOpen}
         onClose={() => setRotateOpen(false)}
-        title="Generate / Rotate Ed25519 Signing Key"
-        description="Generating a new ACTIVE key safely retires the previous ACTIVE key while keeping its public key in did.json so previously issued credentials continue verifying."
+        title={`Generate / Rotate ${rotateAlgorithm} Signing Key`}
+        description="Generating a new ACTIVE key safely retires the previous ACTIVE key for the selected algorithm while keeping its public key in did.json so previously issued credentials continue verifying."
         footer={
           <>
             <Button variant="secondary" onClick={() => setRotateOpen(false)}>
@@ -402,20 +425,28 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
           </>
         }
       >
-        <Input
-          label="Key fragment (optional)"
-          value={rotateFragment}
-          onChange={(e) => setRotateFragment(e.target.value)}
-          placeholder="key-2026-q4"
-          hint="1–64 characters: letters, digits, underscores, or hyphens. Leave blank to auto-generate."
-        />
+        <div className="space-y-4">
+          <Select
+            label="Key Algorithm"
+            value={rotateAlgorithm}
+            onChange={(e) => setRotateAlgorithm(e.target.value as SigningKeyAlgorithm)}
+            options={ALGORITHM_OPTIONS}
+          />
+          <Input
+            label="Key fragment (optional)"
+            value={rotateFragment}
+            onChange={(e) => setRotateFragment(e.target.value)}
+            placeholder={rotateAlgorithm === "P-256" ? "p256-2026-q4" : "key-2026-q4"}
+            hint="1–64 characters: letters, digits, underscores, or hyphens. Leave blank to auto-generate."
+          />
+        </div>
       </Dialog>
 
       {/* Import BYOK Key Dialog */}
       <Dialog
         open={importOpen}
         onClose={closeImportDialog}
-        title="Import Bring-Your-Own-Key (Ed25519)"
+        title={`Import Bring-Your-Own-Key (${importAlgorithm})`}
         description="Private key material is encrypted at rest using EncryptionService and is never stored in browser storage."
         footer={
           <>
@@ -433,6 +464,16 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
         }
       >
         <div className="space-y-4">
+          <Select
+            label="Key Algorithm"
+            value={importAlgorithm}
+            onChange={(e) => {
+              setImportAlgorithm(e.target.value as SigningKeyAlgorithm);
+              setImportKeyInput("");
+            }}
+            options={ALGORITHM_OPTIONS}
+          />
+
           <div className="flex gap-2">
             <Button
               type="button"
@@ -443,7 +484,7 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
                 setImportKeyInput("");
               }}
             >
-              Ed25519 JWK (JSON)
+              {importAlgorithm} JWK (JSON)
             </Button>
             <Button
               type="button"
@@ -462,7 +503,7 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
             label="Key fragment (optional)"
             value={importFragment}
             onChange={(e) => setImportFragment(e.target.value)}
-            placeholder="byok-key-1"
+            placeholder={importAlgorithm === "P-256" ? "byok-p256-1" : "byok-key-1"}
           />
 
           <div className="space-y-1.5">
@@ -476,8 +517,10 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
               onChange={(e) => setImportKeyInput(e.target.value)}
               placeholder={
                 importFormat === "jwk"
-                  ? '{"kty":"OKP","crv":"Ed25519","d":"...","x":"..."}'
-                  : "Paste Ed25519 PKCS#8 PEM block..."
+                  ? importAlgorithm === "P-256"
+                    ? '{"kty":"EC","crv":"P-256","d":"...","x":"...","y":"..."}'
+                    : '{"kty":"OKP","crv":"Ed25519","d":"...","x":"..."}'
+                  : `Paste ${importAlgorithm} PKCS#8 PEM block...`
               }
               className="w-full rounded-lg border border-border bg-bg px-3 py-2 font-mono text-xs text-fg focus:border-brand focus:outline-none"
             />
@@ -489,7 +532,7 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
               checked={activateImmediately}
               onChange={(e) => setActivateImmediately(e.target.checked)}
             />
-            Activate immediately (retires any existing ACTIVE key)
+            Activate immediately (retires any existing ACTIVE {importAlgorithm} key)
           </label>
         </div>
       </Dialog>
@@ -502,7 +545,7 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
           setRevokeReason("");
         }}
         title={`Revoke signing key "${revokeTarget?.keyFragment ?? ""}"?`}
-        description="Revoking a key marks it as compromised in did.json and removes it from assertionMethod. If this key is ACTIVE, a replacement key will be generated automatically."
+        description="Revoking a key marks it as compromised in did.json and removes it from assertionMethod. If this key is ACTIVE, a replacement key for the same algorithm will be generated automatically."
         footer={
           <>
             <Button

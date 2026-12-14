@@ -27,10 +27,18 @@ import { CredentialStandardManager } from "../../providers/credentials/credentia
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 import { StatusListService } from "../credentials/status-list.service.js";
+import {
+  computeNextMonotonicValidFrom,
+  extractStoredValidFrom,
+} from "../credentials/valid-from.util.js";
 import { AsyncJobsService } from "../jobs/async-jobs.service.js";
 import { DidService } from "../keys/did.service.js";
 import { SigningKeyService } from "../keys/signing-key.service.js";
-import { PortalUrlService } from "../portal/portal-url.service.js";
+import {
+  PortalUrlService,
+  resolveAbsoluteCredentialAssetUrl,
+  sanitizeIssuerProfileUrl,
+} from "../portal/portal-url.service.js";
 import { AuditLogService } from "./audit-log.service.js";
 
 function normalizeEmail(raw: string): string {
@@ -143,6 +151,9 @@ export class PrivacyDsarService {
           recipientEmail: true,
           achievementName: true,
           achievementDescription: true,
+          achievementType: true,
+          achievementMetadataJson: true,
+          subjectMetadataJson: true,
           issuedAt: true,
           expiresAt: true,
           revokedAt: true,
@@ -211,6 +222,19 @@ export class PrivacyDsarService {
         recipientEmail: c.recipientEmail,
         achievementName: c.achievementName,
         achievementDescription: c.achievementDescription,
+        achievementType: c.achievementType ?? null,
+        achievementMetadata:
+          c.achievementMetadataJson &&
+          typeof c.achievementMetadataJson === "object" &&
+          !Array.isArray(c.achievementMetadataJson)
+            ? (c.achievementMetadataJson as DsarExportPayloadDto["credentials"][number]["achievementMetadata"])
+            : null,
+        subjectMetadata:
+          c.subjectMetadataJson &&
+          typeof c.subjectMetadataJson === "object" &&
+          !Array.isArray(c.subjectMetadataJson)
+            ? (c.subjectMetadataJson as DsarExportPayloadDto["credentials"][number]["subjectMetadata"])
+            : null,
         portalUrl: `${portalOrigin}/c/${encodeURIComponent(c.id)}`,
         issuedAt: c.issuedAt.toISOString(),
         expiresAt: c.expiresAt ? c.expiresAt.toISOString() : null,
@@ -382,8 +406,35 @@ export class PrivacyDsarService {
     let scrubbedBatchErrorsCount = 0;
 
     try {
-      // Ensure active Ed25519 key exists before transaction so every erased credential is cleanly re-signed
-      const signingKey = await this.signingKeyService.getActiveSigningMaterial(organizationId);
+      // Resolve issuer profile URLs before transaction; lazily cache signing keys per algorithm
+      const signingKeyCache = new Map<
+        "Ed25519" | "P-256",
+        Awaited<ReturnType<SigningKeyService["getActiveSigningMaterial"]>>
+      >();
+      const getSigningKeyForAlg = async (algorithm: "Ed25519" | "P-256") => {
+        const cached = signingKeyCache.get(algorithm);
+        if (cached) {
+          return cached;
+        }
+        const resolved = await this.signingKeyService.getActiveSigningMaterial(
+          organizationId,
+          undefined,
+          algorithm,
+        );
+        signingKeyCache.set(algorithm, resolved);
+        return resolved;
+      };
+      // Preserve pre-transaction check for default Ed25519 signing material
+      await getSigningKeyForAlg("Ed25519");
+
+      const baseOrigin = this.didService.getConfiguredBaseOrigin();
+      const issuerProfileUrl = this.portalUrlService
+        ? await this.portalUrlService.resolveIssuerProfileUrl(organizationId, org.issuerWebsiteUrl)
+        : (sanitizeIssuerProfileUrl(org.issuerWebsiteUrl) ??
+          sanitizeIssuerProfileUrl(
+            process.env.FRONTEND_URL?.trim() || process.env.MAIN_URL?.trim(),
+          ));
+      const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin);
       const now = new Date();
       const emailPlaceholder = `erased-${subjectEmailHash.slice(0, 16)}@erased.invalid`;
 
@@ -397,13 +448,19 @@ export class PrivacyDsarService {
           select: {
             id: true,
             standardType: true,
+            cryptosuite: true,
+            mandatoryPointersJson: true,
             revision: true,
+            templateId: true,
             statusListId: true,
             statusListIndex: true,
             achievementName: true,
             achievementDescription: true,
             achievementCriteriaNarrative: true,
             achievementImageUrl: true,
+            achievementType: true,
+            achievementMetadataJson: true,
+            signedPayloadJson: true,
             issuedAt: true,
             expiresAt: true,
             pdfKey: true,
@@ -424,6 +481,19 @@ export class PrivacyDsarService {
           const nextIdentitySalt = randomBytes(16).toString("hex");
           const anonymizedEmail = `erased-${sha256Hex(cred.id).slice(0, 16)}@erased.invalid`;
           const anonymizedName = "Redacted Recipient";
+          const normalizedAchievementImageUrl = resolveAbsoluteCredentialAssetUrl(
+            cred.achievementImageUrl,
+            baseOrigin,
+          );
+
+          const credCryptosuite =
+            cred.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
+          const signingKey = await getSigningKeyForAlg(
+            credCryptosuite === "ecdsa-sd-2023" ? "P-256" : "Ed25519",
+          );
+          const storedMandatoryPointers = Array.isArray(cred.mandatoryPointersJson)
+            ? cred.mandatoryPointersJson.filter((p): p is string => typeof p === "string")
+            : undefined;
 
           const provider = this.credentialStandardManager.getProvider(
             cred.standardType as CredentialStandardKey,
@@ -432,29 +502,89 @@ export class PrivacyDsarService {
             org.slug,
             cred.statusListId,
           );
+          const credentialUri = this.buildPublicCredentialUrl(cred.id);
+          const prevValidFrom = extractStoredValidFrom(cred.signedPayloadJson, cred.issuedAt);
+          const nextValidFrom = await computeNextMonotonicValidFrom({
+            previousValidFrom: prevValidFrom,
+            expiresAt: cred.expiresAt,
+          });
+
+          const achievementMetadata =
+            cred.achievementMetadataJson &&
+            typeof cred.achievementMetadataJson === "object" &&
+            !Array.isArray(cred.achievementMetadataJson)
+              ? (cred.achievementMetadataJson as Record<string, unknown>)
+              : null;
+
+          // Preserve non-PII achievement.id from signedPayloadJson (falling back to canonical HTTPS URI)
+          const signedDoc =
+            cred.signedPayloadJson &&
+            typeof cred.signedPayloadJson === "object" &&
+            !Array.isArray(cred.signedPayloadJson)
+              ? (cred.signedPayloadJson as Record<string, unknown>)
+              : null;
+          const signedSubject =
+            signedDoc?.credentialSubject &&
+            typeof signedDoc.credentialSubject === "object" &&
+            !Array.isArray(signedDoc.credentialSubject)
+              ? (signedDoc.credentialSubject as Record<string, unknown>)
+              : null;
+          const signedAchievement =
+            signedSubject?.achievement &&
+            typeof signedSubject.achievement === "object" &&
+            !Array.isArray(signedSubject.achievement)
+              ? (signedSubject.achievement as Record<string, unknown>)
+              : null;
+          const preservedAchievementId =
+            typeof signedAchievement?.id === "string" && signedAchievement.id.trim().length > 0
+              ? signedAchievement.id.trim()
+              : typeof achievementMetadata?.externalAchievementId === "string" &&
+                  achievementMetadata.externalAchievementId.trim().length > 0
+                ? achievementMetadata.externalAchievementId.trim()
+                : cred.templateId
+                  ? `${baseOrigin}/api/public/achievements/${encodeURIComponent(cred.templateId)}`
+                  : `${baseOrigin}/api/public/credentials/${encodeURIComponent(cred.id)}/achievement`;
 
           const envelope = await provider.sign({
             credentialId: cred.id,
-            credentialUri: this.buildPublicCredentialUrl(cred.id),
+            credentialUri,
+            refreshServiceUrl: credentialUri,
+            cryptosuite: credCryptosuite,
+            ...(storedMandatoryPointers
+              ? {
+                  mandatoryPointers: storedMandatoryPointers,
+                  ignoreMissingMandatoryPointers: true,
+                }
+              : {}),
             issuer: {
               did: signingKey.issuerDid,
               name: org.name,
-              url: this.didService.getConfiguredBaseOrigin(),
-              ...(org.logoUrl ? { imageUrl: org.logoUrl } : {}),
+              ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
+              ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
             },
             subject: {
               recipientName: anonymizedName,
               recipientEmail: anonymizedEmail,
               identitySalt: nextIdentitySalt,
+              achievementId: preservedAchievementId,
               achievementName: cred.achievementName,
               achievementDescription: cred.achievementDescription,
               ...(cred.achievementCriteriaNarrative
                 ? { achievementCriteriaNarrative: cred.achievementCriteriaNarrative }
                 : {}),
-              ...(cred.achievementImageUrl
-                ? { achievementImageUrl: cred.achievementImageUrl }
+              ...(normalizedAchievementImageUrl
+                ? { achievementImageUrl: normalizedAchievementImageUrl }
                 : {}),
-              issuedAt: cred.issuedAt,
+              ...(cred.achievementType ? { achievementType: cred.achievementType } : {}),
+              ...(achievementMetadata
+                ? {
+                    achievementMetadata:
+                      achievementMetadata as DsarExportPayloadDto["credentials"][number]["achievementMetadata"] &
+                        object,
+                  }
+                : {}),
+              awardedAt: cred.issuedAt,
+              issuedAt: nextValidFrom,
               ...(cred.expiresAt ? { expiresAt: cred.expiresAt } : {}),
               statusListEntry: {
                 id: `${statusListUrl}#${cred.statusListIndex}`,
@@ -467,6 +597,7 @@ export class PrivacyDsarService {
           });
 
           // Law #5: NEVER touch status, statusListId, statusListIndex, revokedAt, revocationReason, or deletedAt!
+          // F027 §4.2 / F028 §4.2: Scrub recipient PII while regenerating ecdsa-sd-2023 hmacKey & publicSignedPayloadJson.
           await tx.issuedCredential.update({
             where: { id: cred.id },
             data: {
@@ -476,8 +607,16 @@ export class PrivacyDsarService {
               identitySalt: envelope.identitySalt,
               customFieldsJson: Prisma.JsonNull,
               evidenceJson: Prisma.JsonNull,
+              subjectMetadataJson: Prisma.JsonNull,
               claimedAt: null,
+              mandatoryPointersJson:
+                envelope.mandatoryPointers && envelope.mandatoryPointers.length > 0
+                  ? (envelope.mandatoryPointers as unknown as Prisma.InputJsonValue)
+                  : Prisma.JsonNull,
               signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
+              publicSignedPayloadJson: envelope.publicSignedPayloadJson
+                ? (envelope.publicSignedPayloadJson as Prisma.InputJsonValue)
+                : Prisma.JsonNull,
               proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
               revision: cred.revision + 1,
               erasedAt: now,

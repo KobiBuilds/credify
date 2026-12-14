@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 import { ConfigModule } from "@nestjs/config";
 import { ServerModule } from "@credify/server";
+import { ApiRootController } from "./api-root.controller.js";
 import { HealthController } from "./health.controller.js";
 import { SystemFlagsController } from "./api/system/system-flags.controller.js";
 import { AuthController } from "./api/auth/auth.controller.js";
@@ -13,7 +14,10 @@ import { StripeWebhookController } from "./api/webhooks/stripe-webhook.controlle
 import { DidController } from "./api/did/did.controller.js";
 import { OrgKeysController } from "./api/keys/org-keys.controller.js";
 import { StatusListsController } from "./api/status-lists/status-lists.controller.js";
+import { PublicAchievementsController } from "./api/achievements/public-achievements.controller.js";
 import { PublicCredentialsController } from "./api/credentials/public-credentials.controller.js";
+import { EndorsementsController } from "./api/endorsements/endorsements.controller.js";
+import { PublicEndorsementsController } from "./api/endorsements/public-endorsements.controller.js";
 import { VerifyController } from "./api/verify/verify.controller.js";
 import { CredentialsController } from "./api/credentials/credentials.controller.js";
 import { TemplatesController } from "./api/templates/templates.controller.js";
@@ -24,6 +28,7 @@ import { AuditLogsController } from "./api/governance/audit-logs.controller.js";
 import { PrivacyDsarController } from "./api/governance/privacy-dsar.controller.js";
 import { V1AuditLogsController } from "./api/v1/v1-audit-logs.controller.js";
 import { V1CredentialsController } from "./api/v1/v1-credentials.controller.js";
+import { V1EndorsementsController } from "./api/v1/v1-endorsements.controller.js";
 import { V1BatchesController } from "./api/v1/v1-batches.controller.js";
 import { V1JobsController } from "./api/v1/v1-jobs.controller.js";
 import { V1TemplatesController } from "./api/v1/v1-templates.controller.js";
@@ -65,10 +70,14 @@ import { IdempotencyInterceptor } from "./common/interceptors/idempotency.interc
 import { CredifyVersionInterceptor } from "./common/interceptors/credify-version.interceptor.js";
 import { PublicWalletController } from "./api/wallet/public-wallet.controller.js";
 import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-service.controller.js";
+import { Obv3HostApiController } from "./api/obv3-host/obv3-host-api.controller.js";
+import { Obv3OAuthController } from "./api/obv3-host/obv3-oauth.controller.js";
+import { Obv3OAuthGuard } from "./api/obv3-host/obv3-oauth.guard.js";
 
 @Module({
   imports: [ConfigModule.forRoot({ isGlobal: true }), ServerModule],
   controllers: [
+    ApiRootController,
     HealthController,
     SystemFlagsController,
     AuthController,
@@ -80,7 +89,9 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
     DidController,
     OrgKeysController,
     StatusListsController,
+    PublicAchievementsController,
     PublicCredentialsController,
+    PublicEndorsementsController,
     PublicPortalController,
     PublicWalletController,
     ApplePassWebServiceController,
@@ -88,6 +99,8 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
     AnalyticsController,
     LearnerBackpackController,
     PublicBackpackController,
+    Obv3HostApiController,
+    Obv3OAuthController,
     McpWellKnownController,
     McpOAuthController,
     McpGrantsController,
@@ -98,6 +111,7 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
     LmsIntegrationsController,
     VerifyController,
     CredentialsController,
+    EndorsementsController,
     TemplatesController,
     ApiKeysController,
     WebhooksController,
@@ -106,6 +120,7 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
     PrivacyDsarController,
     V1AuditLogsController,
     V1CredentialsController,
+    V1EndorsementsController,
     V1BatchesController,
     V1JobsController,
     V1TemplatesController,
@@ -138,6 +153,7 @@ import { ApplePassWebServiceController } from "./api/wallet/apple-pass-web-servi
     IdempotencyGuard,
     McpAuthGuard,
     McpOriginGuard,
+    Obv3OAuthGuard,
     IdempotencyInterceptor,
     CredifyVersionInterceptor,
   ],

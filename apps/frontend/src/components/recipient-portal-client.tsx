@@ -70,6 +70,18 @@ function isSafeClientHref(raw: string | null | undefined, mainUrl: string): stri
   }
 }
 
+function isStrictHttpsHref(raw: string | null | undefined): string | null {
+  if (!raw || !raw.trim()) {
+    return null;
+  }
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 function formatUtcDate(iso: string | null): string {
   if (!iso) return "No expiration";
   const dt = new Date(iso);
@@ -540,7 +552,9 @@ export function RecipientPortalClient({
                 variant={
                   isRevoked
                     ? "danger"
-                    : isExpired
+                    : isExpired ||
+                        verification.status === "SUSPENDED" ||
+                        verification.status === "NOT_YET_VALID"
                       ? "warning"
                       : verification.valid
                         ? "success"
@@ -570,23 +584,70 @@ export function RecipientPortalClient({
             </div>
 
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted">
-                Achievement
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                  Achievement
+                </p>
+                {credential.achievementType ? (
+                  <Badge variant="neutral" data-testid="portal-achievement-type">
+                    {credential.achievementType}
+                  </Badge>
+                ) : null}
+              </div>
               <h2 className="mt-1 text-lg font-semibold text-fg">{credential.achievementName}</h2>
               <p className="mt-1.5 text-sm leading-relaxed text-muted">
                 {credential.achievementDescription}
               </p>
+
+              {(credential.achievementMetadata?.humanCode ||
+                credential.achievementMetadata?.fieldOfStudy ||
+                credential.achievementMetadata?.specialization ||
+                (Array.isArray(credential.achievementMetadata?.tag) &&
+                  credential.achievementMetadata.tag.length > 0)) && (
+                <div
+                  data-testid="portal-rich-pills"
+                  className="mt-3 flex flex-wrap items-center gap-1.5"
+                >
+                  {credential.achievementMetadata?.humanCode ? (
+                    <Badge variant="neutral">{credential.achievementMetadata.humanCode}</Badge>
+                  ) : null}
+                  {credential.achievementMetadata?.fieldOfStudy ? (
+                    <Badge variant="neutral">{credential.achievementMetadata.fieldOfStudy}</Badge>
+                  ) : null}
+                  {credential.achievementMetadata?.specialization ? (
+                    <Badge variant="neutral">{credential.achievementMetadata.specialization}</Badge>
+                  ) : null}
+                  {credential.achievementMetadata?.tag?.map((tag, idx) => (
+                    <Badge key={`${tag}-${idx}`} variant="neutral">
+                      #{tag}
+                    </Badge>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {credential.achievementCriteriaNarrative ? (
-              <div className="rounded-xl border border-border bg-surface-elevated/60 p-4">
+            {credential.achievementCriteriaNarrative ||
+            isStrictHttpsHref(credential.achievementMetadata?.criteriaUrl) ? (
+              <div className="rounded-xl border border-border bg-surface-elevated/60 p-4 space-y-2">
                 <p className="text-xs font-semibold uppercase tracking-wider text-muted">
                   Earning Criteria
                 </p>
-                <p className="mt-1.5 text-sm leading-relaxed text-fg">
-                  {credential.achievementCriteriaNarrative}
-                </p>
+                {credential.achievementCriteriaNarrative ? (
+                  <p className="text-sm leading-relaxed text-fg">
+                    {credential.achievementCriteriaNarrative}
+                  </p>
+                ) : null}
+                {isStrictHttpsHref(credential.achievementMetadata?.criteriaUrl) ? (
+                  <a
+                    href={isStrictHttpsHref(credential.achievementMetadata?.criteriaUrl)!}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline"
+                  >
+                    View official criteria
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </a>
+                ) : null}
               </div>
             ) : null}
 
@@ -601,7 +662,141 @@ export function RecipientPortalClient({
                   {formatUtcDate(credential.expiresAt)}
                 </dd>
               </div>
+              {credential.achievementMetadata?.creditsAvailable !== undefined ? (
+                <div>
+                  <dt className="text-xs text-muted">Credits Available</dt>
+                  <dd className="mt-0.5 font-medium text-fg">
+                    {credential.achievementMetadata.creditsAvailable}
+                  </dd>
+                </div>
+              ) : null}
+              {credential.subjectMetadata?.creditsEarned !== undefined ? (
+                <div>
+                  <dt className="text-xs text-muted">Credits Earned</dt>
+                  <dd className="mt-0.5 font-medium text-fg">
+                    {credential.subjectMetadata.creditsEarned}
+                  </dd>
+                </div>
+              ) : null}
+              {(credential.subjectMetadata?.activityStartDate ||
+                credential.subjectMetadata?.activityEndDate) && (
+                <div className="col-span-2">
+                  <dt className="text-xs text-muted">Activity Period</dt>
+                  <dd className="mt-0.5 font-medium text-fg">
+                    {credential.subjectMetadata.activityStartDate
+                      ? formatUtcDate(credential.subjectMetadata.activityStartDate)
+                      : "—"}
+                    {" — "}
+                    {credential.subjectMetadata.activityEndDate
+                      ? formatUtcDate(credential.subjectMetadata.activityEndDate)
+                      : "Present"}
+                  </dd>
+                </div>
+              )}
             </dl>
+
+            {/* Subject Results */}
+            {Array.isArray(credential.subjectMetadata?.result) &&
+            credential.subjectMetadata.result.length > 0 ? (
+              <div className="border-t border-border pt-4" data-testid="portal-results">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted">Results</p>
+                <ul className="mt-2 space-y-1.5">
+                  {credential.subjectMetadata.result.map((res, idx) => (
+                    <li
+                      key={`${res.resultDescription ?? res.value ?? "result"}-${idx}`}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-elevated/60 px-3 py-2 text-xs"
+                    >
+                      <span className="font-medium text-fg">
+                        {res.value ?? res.achievedLevel ?? "Result"}
+                      </span>
+                      {res.status ? <Badge variant="neutral">{res.status}</Badge> : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {/* OB 3.0 Competency Alignments (strictly https://) */}
+            {Array.isArray(credential.achievementMetadata?.alignment) &&
+            credential.achievementMetadata.alignment.length > 0 ? (
+              <div className="border-t border-border pt-4" data-testid="portal-alignments">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                  Skills &amp; Competency Alignments
+                </p>
+                <ul className="mt-2 space-y-2">
+                  {credential.achievementMetadata.alignment.map((item, idx) => {
+                    const safeAlignmentHref = isStrictHttpsHref(item.targetUrl);
+                    return (
+                      <li
+                        key={`${item.targetCode ?? item.targetName}-${idx}`}
+                        className="rounded-lg border border-border bg-surface-elevated/60 p-3 text-xs space-y-1"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="font-semibold text-fg">
+                            {item.targetName}
+                            {item.targetCode ? ` (${item.targetCode})` : ""}
+                          </span>
+                          {safeAlignmentHref ? (
+                            <a
+                              href={safeAlignmentHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex shrink-0 items-center gap-1 font-medium text-brand hover:underline"
+                            >
+                              Standard
+                              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                            </a>
+                          ) : null}
+                        </div>
+                        {item.targetFramework ? (
+                          <p className="text-muted">Framework: {item.targetFramework}</p>
+                        ) : null}
+                        {item.targetDescription ? (
+                          <p className="text-muted">{item.targetDescription}</p>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : null}
+
+            {/* Verified Endorsements (F027 §9.2) */}
+            {Array.isArray(verification.endorsements) && verification.endorsements.length > 0 ? (
+              <div
+                className="border-t border-border pt-4"
+                data-testid="portal-verified-endorsements"
+              >
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                  Verified Endorsements ({verification.endorsements.filter((e) => e.valid).length}/
+                  {verification.endorsements.length})
+                </p>
+                <ul className="mt-2 space-y-2">
+                  {verification.endorsements.map((endorsement, idx) => (
+                    <li
+                      key={`${endorsement.endorsementId ?? idx}-${idx}`}
+                      className="rounded-lg border border-border bg-surface-elevated/60 p-3 text-xs space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-fg">
+                          {endorsement.endorserName ?? endorsement.endorserDid ?? "Endorser"}
+                        </span>
+                        <Badge variant={endorsement.valid ? "success" : "danger"}>
+                          {endorsement.valid ? "VERIFIED" : endorsement.status}
+                        </Badge>
+                      </div>
+                      {endorsement.endorsementComment ? (
+                        <p className="text-fg">&ldquo;{endorsement.endorsementComment}&rdquo;</p>
+                      ) : null}
+                      <p className="break-all font-mono text-[11px] text-muted">
+                        Target: {endorsement.targetType}
+                        {endorsement.endorserDid ? ` · ${endorsement.endorserDid}` : ""}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
 
             {/* Issuer Identity */}
             <div className="border-t border-border pt-4">
@@ -696,7 +891,9 @@ export function RecipientPortalClient({
                   variant={
                     verification.status === "VALID"
                       ? "success"
-                      : verification.status === "EXPIRED"
+                      : verification.status === "EXPIRED" ||
+                          verification.status === "SUSPENDED" ||
+                          verification.status === "NOT_YET_VALID"
                         ? "warning"
                         : "danger"
                   }
@@ -738,9 +935,9 @@ export function RecipientPortalClient({
               Verification Checks
             </h3>
             <ul className="space-y-2">
-              {verification.checks.map((chk) => (
+              {verification.checks.map((chk, idx) => (
                 <li
-                  key={chk.name}
+                  key={`${chk.name}-${idx}`}
                   className="flex items-start gap-2.5 rounded-lg border border-border bg-surface p-3 text-sm"
                 >
                   {chk.passed ? (
