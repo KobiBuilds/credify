@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
@@ -34,6 +34,12 @@ import type {
 import type { IssueV1CredentialDto } from "../../dtos/b2b/issue-v1-credential.dto.js";
 import type { ListCredentialsQueryDto } from "../../dtos/credentials/list-credentials-query.dto.js";
 import type { PatchCredentialDto } from "../../dtos/credentials/patch-credential.dto.js";
+import { OBV3_ACHIEVEMENT_SCHEMA_URL } from "../../providers/credentials/obv3-schema-validator.util.js";
+import {
+  OBV3_CONTEXT_3_0_3_URL,
+  OBV3_EXTENSIONS_CONTEXT_URL,
+  W3C_VC_V2_CONTEXT_URL,
+} from "../../providers/credentials/offline-context-loader.js";
 import { EmailService } from "../../providers/mail/email.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 import {
@@ -42,6 +48,7 @@ import {
   type RenderTemplateConfig,
 } from "../../rendering/credential-render.service.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
+import { normalizeEmail } from "../auth/auth.crypto.js";
 import { BillingService } from "../billing/billing.service.js";
 import { CredentialsService } from "../credentials/credentials.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
@@ -283,12 +290,15 @@ export class B2bCredentialsService {
       customFields: dto.customFields ?? null,
     });
 
+    const previewCredentialUri = `${baseOrigin}/api/public/credentials/${previewId}`;
+    const previewSalt = "dry-run-preview";
+    const previewIdentityHash = `sha256$${createHash("sha256")
+      .update(`${normalizeEmail(dto.recipientEmail)}${previewSalt}`)
+      .digest("hex")}`;
+
     const previewPayloadJson: Record<string, unknown> = {
-      "@context": [
-        "https://www.w3.org/ns/credentials/v2",
-        "https://purl.imsglobal.org/spec/ob/v3p0/context-3.0.3.json",
-      ],
-      id: `${baseOrigin}/api/public/credentials/${previewId}`,
+      "@context": [W3C_VC_V2_CONTEXT_URL, OBV3_CONTEXT_3_0_3_URL, OBV3_EXTENSIONS_CONTEXT_URL],
+      id: previewCredentialUri,
       type: ["VerifiableCredential", "OpenBadgeCredential"],
       name: resolved.achievementName,
       issuer: {
@@ -298,20 +308,41 @@ export class B2bCredentialsService {
         ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
         ...(issuerImageUrl ? { image: { id: issuerImageUrl, type: "Image" } } : {}),
       },
+      awardedDate: issuedAt.toISOString(),
       validFrom: issuedAt.toISOString(),
       ...(historical.expiresAt ? { validUntil: historical.expiresAt.toISOString() } : {}),
+      credentialSchema: [
+        {
+          id: OBV3_ACHIEVEMENT_SCHEMA_URL,
+          type: "1EdTechJsonSchemaValidator2019",
+        },
+      ],
+      refreshService: {
+        id: previewCredentialUri,
+        type: "1EdTechCredentialRefresh",
+      },
       credentialSubject: {
         type: ["AchievementSubject"],
         name: dto.recipientName.trim(),
+        identifier: [
+          {
+            type: "IdentityObject",
+            identityHash: previewIdentityHash,
+            identityType: "emailAddress",
+            hashed: true,
+            salt: previewSalt,
+          },
+        ],
         achievement: {
           id: `${baseOrigin}/api/public/credentials/${previewId}#achievement`,
           type: ["Achievement"],
           name: resolved.achievementName,
           description: resolved.achievementDescription,
           ...(achievementImageUrl ? { image: { id: achievementImageUrl, type: "Image" } } : {}),
-          ...(resolved.achievementCriteriaNarrative
-            ? { criteria: { narrative: resolved.achievementCriteriaNarrative } }
-            : {}),
+          criteria: {
+            narrative:
+              resolved.achievementCriteriaNarrative?.trim() || resolved.achievementDescription,
+          },
         },
       },
     };

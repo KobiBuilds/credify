@@ -32,11 +32,15 @@ describe("OpenBadgesV3Provider & CredentialStandardManager (F005)", () => {
     };
   }
 
-  it("loads all 6 W3C/OBv3 JSON-LD contexts strictly offline and rejects unknown remote URLs", async () => {
+  it("loads all 10 W3C/OBv3 JSON-LD contexts strictly offline and rejects unknown remote URLs", async () => {
     const urls = getBundledContextUrls();
-    expect(urls).toHaveLength(6);
+    expect(urls).toHaveLength(10);
     expect(urls).toContain("https://www.w3.org/ns/credentials/v2");
+    expect(urls).toContain("https://www.w3.org/2018/credentials/v1");
+    expect(urls).toContain("https://www.w3.org/ns/credentials/status/v1");
     expect(urls).toContain("https://purl.imsglobal.org/spec/ob/v3p0/context-3.0.3.json");
+    expect(urls).toContain("https://purl.imsglobal.org/spec/ob/v3p0/context-3.0.2.json");
+    expect(urls).toContain("https://purl.imsglobal.org/spec/ob/v3p0/context.json");
 
     await expect(offlineDocumentLoader("https://evil.example.com/context.json")).rejects.toThrow(
       /refused remote URL/i,

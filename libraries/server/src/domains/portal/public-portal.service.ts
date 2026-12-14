@@ -231,6 +231,7 @@ export class PublicPortalService {
 
     const verification = await this.verifierService.verifyJsonCredential(
       row.signedPayloadJson as Record<string, unknown>,
+      { skipRefresh: true },
     );
 
     const isRevoked = row.status === "REVOKED";

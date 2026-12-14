@@ -308,15 +308,125 @@ describe("F006 Bitstring Revocation, Live PATCH & Public Verifier E2E (live PG 1
     });
     expect(((await verifyExpiredRes.json()) as { status: string }).status).toBe("EXPIRED");
 
-    // 8. SSRF probe to metadata IP is blocked by VerifierService
+    // 8. F026: Live refresh of r1 copy -> refreshes to r2 and detects REVOKED; skipRefresh keeps r1 metadata (still REVOKED via Bitstring)
+    expect(issued.signedPayloadJson.awardedDate).toBeDefined();
+    expect(patched.signedPayloadJson.awardedDate).toBe(issued.signedPayloadJson.awardedDate);
+    expect(Date.parse(String(patched.signedPayloadJson.validFrom))).toBeGreaterThan(
+      Date.parse(String(issued.signedPayloadJson.validFrom)),
+    );
+
+    const verifyR1RefreshedRes = await fetch(`${live.baseUrl}/api/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ credential: issued.signedPayloadJson }),
+    });
+    const verifyR1Refreshed = (await verifyR1RefreshedRes.json()) as {
+      valid: boolean;
+      status: string;
+      refreshed?: boolean;
+      originalValidFrom?: string | null;
+      subjectName: string | null;
+    };
+    expect(verifyR1Refreshed.valid).toBe(false);
+    expect(verifyR1Refreshed.status).toBe("REVOKED");
+    expect(verifyR1Refreshed.refreshed).toBe(true);
+    expect(verifyR1Refreshed.originalValidFrom).toBe(issued.signedPayloadJson.validFrom);
+    expect(verifyR1Refreshed.subjectName).toBe("Ada Lovelace");
+
+    const verifyR1SkipRefreshRes = await fetch(`${live.baseUrl}/api/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ credential: issued.signedPayloadJson, skipRefresh: true }),
+    });
+    const verifyR1SkipRefresh = (await verifyR1SkipRefreshRes.json()) as {
+      status: string;
+      refreshed?: boolean;
+      subjectName: string | null;
+    };
+    expect(verifyR1SkipRefresh.status).toBe("REVOKED");
+    expect(verifyR1SkipRefresh.refreshed).toBe(false);
+    expect(verifyR1SkipRefresh.subjectName).toBe("Ada Lvelace");
+
+    // 8b. F026: Issue active credential, verify OB-30 §9.3 recipientIdentifier match & RECIPIENT_MISMATCH
+    const recipientIssueRes = await fetch(`${live.baseUrl}/api/credentials`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${owner.token}`,
+        "x-credify-org": owner.orgId,
+        "x-credify-workspace": owner.workspaceId,
+      },
+      body: JSON.stringify({
+        recipientName: "Katherine Johnson",
+        recipientEmail: "katherine@nasa.example.org",
+        achievementName: "Orbital Mechanics",
+        achievementDescription: "Verified trajectory calculations.",
+      }),
+    });
+    expect(recipientIssueRes.status).toBe(201);
+    const recipientCred = (await recipientIssueRes.json()) as {
+      signedPayloadJson: Record<string, unknown>;
+    };
+
+    const matchRes = await fetch(`${live.baseUrl}/api/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        credential: recipientCred.signedPayloadJson,
+        recipientIdentifier: "KATHERINE@nasa.example.org",
+      }),
+    });
+    expect(matchRes.status).toBe(200);
+    const matchBody = (await matchRes.json()) as {
+      valid: boolean;
+      status: string;
+      recipientVerified: boolean | null;
+    };
+    expect(matchBody.valid).toBe(true);
+    expect(matchBody.status).toBe("VALID");
+    expect(matchBody.recipientVerified).toBe(true);
+
+    const mismatchRes = await fetch(`${live.baseUrl}/api/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        credential: recipientCred.signedPayloadJson,
+        recipientIdentifier: "impostor@example.org",
+      }),
+    });
+    expect(mismatchRes.status).toBe(200);
+    const mismatchBody = (await mismatchRes.json()) as {
+      valid: boolean;
+      status: string;
+      recipientVerified: boolean | null;
+    };
+    expect(mismatchBody.valid).toBe(false);
+    expect(mismatchBody.status).toBe("RECIPIENT_MISMATCH");
+    expect(mismatchBody.recipientVerified).toBe(false);
+
+    // 8c. SSRF probe to metadata IP passes Step 1 OB 3.0 schema conformance and is blocked at Step 2 by VerifierService
     const ssrfProbe = {
       "@context": [
         "https://www.w3.org/ns/credentials/v2",
         "https://purl.imsglobal.org/spec/ob/v3p0/context-3.0.3.json",
       ],
+      id: "https://ssrf.example.org/credentials/probe-1",
       type: ["VerifiableCredential", "OpenBadgeCredential"],
+      name: "Probe Credential",
       issuer: { id: "did:web:169.254.169.254", type: ["Profile"], name: "Metadata" },
-      credentialSubject: { type: ["AchievementSubject"], name: "Probe" },
+      validFrom: "2026-11-28T00:00:00.000Z",
+      credentialSubject: {
+        id: "did:example:probe-subject",
+        type: ["AchievementSubject"],
+        name: "Probe",
+        achievement: {
+          id: "urn:uuid:11111111-1111-4111-8111-111111111111",
+          type: ["Achievement"],
+          name: "Probe Achievement",
+          description: "Probe description.",
+          criteria: { narrative: "Probe criteria." },
+        },
+      },
       proof: {
         type: "DataIntegrityProof",
         cryptosuite: "eddsa-rdfc-2022",

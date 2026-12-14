@@ -44,6 +44,7 @@ import {
   CREDENTIAL_ASSET_LIFECYCLE_PORT,
   type CredentialAssetLifecyclePort,
 } from "./credential-asset-lifecycle.port.js";
+import { computeNextMonotonicValidFrom, extractStoredValidFrom } from "./valid-from.util.js";
 import { StatusListService } from "./status-list.service.js";
 
 export function computeEffectiveCredentialStatus(
@@ -393,6 +394,7 @@ export class CredentialsService {
         const envelope = await provider.sign({
           credentialId,
           credentialUri,
+          refreshServiceUrl: credentialUri,
           issuer: {
             did: signingKey.issuerDid,
             name: org.name,
@@ -409,6 +411,7 @@ export class CredentialsService {
               ? { achievementCriteriaNarrative: dto.achievementCriteriaNarrative.trim() }
               : {}),
             ...(achievementImageUrl ? { achievementImageUrl } : {}),
+            awardedAt: historical.issuedAt,
             issuedAt: historical.issuedAt,
             ...(historical.expiresAt ? { expiresAt: historical.expiresAt } : {}),
             statusListEntry: {
@@ -663,6 +666,19 @@ export class CredentialsService {
             ? null
             : new Date(dto.expiresAt)
           : existing.expiresAt;
+      const prevValidFrom = extractStoredValidFrom(existing.signedPayloadJson, existing.issuedAt);
+      if (
+        dto.expiresAt !== undefined &&
+        dto.expiresAt !== null &&
+        nextExpiresAt !== null &&
+        nextExpiresAt.getTime() <= Math.max(Date.now(), prevValidFrom.getTime() + 1)
+      ) {
+        throw new BadRequestException("Expiration timestamp must be after credential validFrom.");
+      }
+      const nextValidFrom = await computeNextMonotonicValidFrom({
+        previousValidFrom: prevValidFrom,
+        expiresAt: nextExpiresAt,
+      });
       const nextEvidence =
         dto.evidence !== undefined
           ? dto.evidence
@@ -681,10 +697,12 @@ export class CredentialsService {
         org.slug,
         existing.statusListId,
       );
+      const credentialUri = this.buildPublicCredentialUrl(existing.id);
 
       const envelope = await provider.sign({
         credentialId: existing.id,
-        credentialUri: this.buildPublicCredentialUrl(existing.id),
+        credentialUri,
+        refreshServiceUrl: credentialUri,
         issuer: {
           did: signingKey.issuerDid,
           name: org.name,
@@ -699,7 +717,8 @@ export class CredentialsService {
           achievementDescription: nextAchievementDescription,
           ...(nextCriteriaNarrative ? { achievementCriteriaNarrative: nextCriteriaNarrative } : {}),
           ...(nextAchievementImageUrl ? { achievementImageUrl: nextAchievementImageUrl } : {}),
-          issuedAt: existing.issuedAt,
+          awardedAt: existing.issuedAt,
+          issuedAt: nextValidFrom,
           ...(nextExpiresAt ? { expiresAt: nextExpiresAt } : {}),
           statusListEntry: {
             id: `${statusListUrl}#${existing.statusListIndex}`,

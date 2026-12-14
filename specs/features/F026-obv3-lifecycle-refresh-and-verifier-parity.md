@@ -4,7 +4,7 @@ title: Open Badges 3.0 Lifecycle Refresh (awardedDate, validFrom, 1EdTechCredent
 milestone: M5
 wedge: W1 / Core
 license_zone: AGPL-3.0 + MIT
-status: approved
+status: in-progress
 depends_on: [F025]
 ---
 

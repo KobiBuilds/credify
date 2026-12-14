@@ -45,16 +45,37 @@ export type DeletedResponse = Schemas["DeletedResponseDto"];
 
 export interface VerificationResult {
   valid: boolean;
-  status: "VALID" | "REVOKED" | "EXPIRED" | "INVALID_SIGNATURE" | "UNTRUSTED_ISSUER" | "MALFORMED";
+  status:
+    | "VALID"
+    | "REVOKED"
+    | "SUSPENDED"
+    | "EXPIRED"
+    | "NOT_YET_VALID"
+    | "RECIPIENT_MISMATCH"
+    | "INVALID_SIGNATURE"
+    | "UNTRUSTED_ISSUER"
+    | "MALFORMED";
   standardType: string | null;
   issuerDid: string | null;
   subjectName: string | null;
   achievementName: string | null;
   issuedAt: string | null;
+  awardedAt?: string | null;
   expiresAt: string | null;
   revokedAt: string | null;
   revocationReason: string | null;
+  statusMessage?: string | null;
+  refreshed?: boolean;
+  originalValidFrom?: string | null;
+  recipientVerified?: boolean | null;
+  proofFormat?: "DATA_INTEGRITY" | "VC_JWT" | null;
   checks: Array<{ name: string; passed: boolean; detail: string }>;
+}
+
+export interface VerifyJsonOptions {
+  skipRefresh?: boolean;
+  recipientIdentifier?: string;
+  recipientIdentifierType?: string;
 }
 
 export interface CredifyClientOptions {
@@ -255,7 +276,10 @@ export class CredifyClient {
   };
 
   public readonly verify: {
-    json: (credentialJson: Record<string, unknown>) => Promise<VerificationResult>;
+    json: (
+      credential: Record<string, unknown> | string,
+      options?: VerifyJsonOptions,
+    ) => Promise<VerificationResult>;
   };
 
   constructor(options: CredifyClientOptions) {
@@ -513,12 +537,21 @@ export class CredifyClient {
     };
 
     this.verify = {
-      json: (credentialJson) => {
+      json: (credential, options) => {
         const apiRoot = this.baseUrl.replace(/\/v1\/?$/, "");
         return this.request<VerificationResult>({
           method: "POST",
           absoluteUrl: `${apiRoot}/verify`,
-          body: { credential: credentialJson },
+          body: {
+            credential,
+            ...(options?.skipRefresh !== undefined ? { skipRefresh: options.skipRefresh } : {}),
+            ...(options?.recipientIdentifier
+              ? { recipientIdentifier: options.recipientIdentifier }
+              : {}),
+            ...(options?.recipientIdentifierType
+              ? { recipientIdentifierType: options.recipientIdentifierType }
+              : {}),
+          },
           omitAuth: true,
         });
       },

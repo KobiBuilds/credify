@@ -110,14 +110,17 @@ describe("@credify/sdk", () => {
     await client.rosters.patchRow("pf-1", 0, { recipientName: "Grace Hopper" });
     expect(calls[3]!.url).toBe("https://certs.example.edu/subpath/api/v1/rosters/pf-1/rows/0");
 
-    // 4. subpath-safe verify.json wraps payload in { credential }
-    const verifyRes = await client.verify.json({
-      "@context": ["https://www.w3.org/ns/credentials/v2"],
-    });
+    // 4. subpath-safe verify.json wraps payload in { credential } and supports VerifyJsonOptions + VC-JWT string (F026)
+    const verifyRes = await client.verify.json(
+      { "@context": ["https://www.w3.org/ns/credentials/v2"] },
+      { recipientIdentifier: "ada@example.edu", skipRefresh: true },
+    );
     expect(verifyRes.valid).toBe(true);
     expect(calls[4]!.url).toBe("https://certs.example.edu/subpath/api/verify");
     expect(JSON.parse(String(calls[4]!.init.body))).toEqual({
       credential: { "@context": ["https://www.w3.org/ns/credentials/v2"] },
+      skipRefresh: true,
+      recipientIdentifier: "ada@example.edu",
     });
   });
 

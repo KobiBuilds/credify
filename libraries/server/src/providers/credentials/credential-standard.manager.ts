@@ -23,7 +23,7 @@ export class CredentialStandardManager {
     return provider;
   }
 
-  detectProvider(payload: Record<string, unknown>): CredentialStandardProvider | null {
+  detectProvider(payload: Record<string, unknown> | string): CredentialStandardProvider | null {
     for (const provider of this.providers.values()) {
       if (provider.supportsPayload(payload)) {
         return provider;

@@ -277,9 +277,11 @@ export type {
   CredentialVerificationCheck,
   CredentialVerificationInput,
   CredentialVerificationOutput,
+  NormalizedCredentialPayload,
   ResolvedVerificationMethod,
   SignedCredentialEnvelope,
   SigningKeyMaterial,
+  VerificationKeyReference,
 } from "./providers/credentials/credential-standard-provider.interface.js";
 export {
   canonicalizeJsonJcs,
@@ -294,15 +296,36 @@ export {
   publicKeyObjectFromMultibase,
 } from "./providers/credentials/ed25519-multikey.util.js";
 export {
+  OBV3_CONTEXT_3_0_2_URL,
   OBV3_CONTEXT_3_0_3_URL,
+  OBV3_CONTEXT_UNVERSIONED_URL,
   OBV3_EXTENSIONS_CONTEXT_URL,
   W3C_DATA_INTEGRITY_V2_CONTEXT_URL,
   W3C_DID_V1_CONTEXT_URL,
   W3C_MULTIKEY_V1_CONTEXT_URL,
+  W3C_VC_STATUS_V1_CONTEXT_URL,
+  W3C_VC_V1_CONTEXT_URL,
   W3C_VC_V2_CONTEXT_URL,
   getBundledContextUrls,
   offlineDocumentLoader,
 } from "./providers/credentials/offline-context-loader.js";
+export {
+  OBV3_ACHIEVEMENT_SCHEMA_URL,
+  OBV3_ANY_ACHIEVEMENT_SCHEMA_URL,
+  OBV3_PROFILE_SCHEMA_URL,
+  validateAchievementForVerifier,
+  validateStrictIssuanceSchema,
+  validateStrictProfileSchema,
+} from "./providers/credentials/obv3-schema-validator.util.js";
+export {
+  ALLOWED_VC_JWT_ALGS,
+  MAX_VC_JWT_BYTES,
+  isCompactJws,
+  parseVcJwtUnverified,
+  verifyVcJwt,
+  type AllowedVcJwtAlg,
+  type ParsedVcJwt,
+} from "./providers/credentials/vc-jwt.util.js";
 export {
   extractIssuerDid,
   signDocumentEddsaJcs2022,
@@ -353,12 +376,18 @@ export {
 export {
   DEFAULT_BITSTRING_LENGTH,
   MAX_DECOMPRESSED_BITSTRING_BYTES,
+  VALID_BITSTRING_STATUS_SIZES,
   createEmptyEncodedBitstring,
   decodeBitstringToBuffer,
   encodeBitstringBuffer,
   getBitstringBit,
+  getBitstringStatusValue,
   setBitstringBit,
 } from "./domains/credentials/bitstring.util.js";
+export {
+  computeNextMonotonicValidFrom,
+  extractStoredValidFrom,
+} from "./domains/credentials/valid-from.util.js";
 export {
   StatusListService,
   type AllocatedStatusListSlot,
@@ -373,7 +402,15 @@ export {
   type SsrfSafeFetchOptions,
   type SsrfSafeHttpResponse,
 } from "./domains/verifier/ssrf-safe-http.client.js";
-export { VerifierService, didWebToDocumentUrl } from "./domains/verifier/verifier.service.js";
+export {
+  VerificationKeyResolverService,
+  isSafePublicVerificationJwk,
+} from "./domains/verifier/verification-key-resolver.service.js";
+export {
+  VerifierService,
+  didWebToDocumentUrl,
+  type VerifyCredentialOptions,
+} from "./domains/verifier/verifier.service.js";
 export {
   CreateCredentialDto,
   CredentialEvidenceItemDto,
@@ -381,7 +418,11 @@ export {
 export { PatchCredentialDto } from "./dtos/credentials/patch-credential.dto.js";
 export { RevokeCredentialDto } from "./dtos/credentials/revoke-credential.dto.js";
 export { ListCredentialsQueryDto } from "./dtos/credentials/list-credentials-query.dto.js";
-export { VerifyCredentialDto } from "./dtos/credentials/verify-credential.dto.js";
+export {
+  IsCredentialPayloadConstraint,
+  VerifyCredentialDto,
+  VerifyFileBodyDto,
+} from "./dtos/credentials/verify-credential.dto.js";
 
 // F007 — Deterministic Zero-Chromium Rendering, Templates & Baking
 export {

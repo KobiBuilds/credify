@@ -2,7 +2,11 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 export const W3C_VC_V2_CONTEXT_URL = "https://www.w3.org/ns/credentials/v2";
+export const W3C_VC_V1_CONTEXT_URL = "https://www.w3.org/2018/credentials/v1";
+export const W3C_VC_STATUS_V1_CONTEXT_URL = "https://www.w3.org/ns/credentials/status/v1";
 export const OBV3_CONTEXT_3_0_3_URL = "https://purl.imsglobal.org/spec/ob/v3p0/context-3.0.3.json";
+export const OBV3_CONTEXT_3_0_2_URL = "https://purl.imsglobal.org/spec/ob/v3p0/context-3.0.2.json";
+export const OBV3_CONTEXT_UNVERSIONED_URL = "https://purl.imsglobal.org/spec/ob/v3p0/context.json";
 export const OBV3_EXTENSIONS_CONTEXT_URL =
   "https://purl.imsglobal.org/spec/ob/v3p0/extensions.json";
 export const W3C_DID_V1_CONTEXT_URL = "https://www.w3.org/ns/did/v1";
@@ -11,7 +15,11 @@ export const W3C_DATA_INTEGRITY_V2_CONTEXT_URL = "https://w3id.org/security/data
 
 const CONTEXT_FILE_MAP: ReadonlyArray<readonly [string, string]> = [
   [W3C_VC_V2_CONTEXT_URL, "./obv3-contexts/w3c-credentials-v2.json"],
+  [W3C_VC_V1_CONTEXT_URL, "./obv3-contexts/w3c-credentials-v1.json"],
+  [W3C_VC_STATUS_V1_CONTEXT_URL, "./obv3-contexts/w3c-credentials-status-v1.json"],
   [OBV3_CONTEXT_3_0_3_URL, "./obv3-contexts/obv3-context-3.0.3.json"],
+  [OBV3_CONTEXT_3_0_2_URL, "./obv3-contexts/obv3-context-3.0.2.json"],
+  [OBV3_CONTEXT_UNVERSIONED_URL, "./obv3-contexts/obv3-context-unversioned.json"],
   [OBV3_EXTENSIONS_CONTEXT_URL, "./obv3-contexts/obv3-extensions.json"],
   [W3C_DID_V1_CONTEXT_URL, "./obv3-contexts/did-v1.json"],
   [W3C_MULTIKEY_V1_CONTEXT_URL, "./obv3-contexts/multikey-v1.json"],

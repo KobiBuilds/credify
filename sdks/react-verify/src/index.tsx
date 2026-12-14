@@ -1,7 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 
 export type VerificationStatus =
-  "VALID" | "REVOKED" | "EXPIRED" | "INVALID_SIGNATURE" | "UNTRUSTED_ISSUER" | "MALFORMED";
+  | "VALID"
+  | "REVOKED"
+  | "SUSPENDED"
+  | "EXPIRED"
+  | "NOT_YET_VALID"
+  | "RECIPIENT_MISMATCH"
+  | "INVALID_SIGNATURE"
+  | "UNTRUSTED_ISSUER"
+  | "MALFORMED";
 
 export interface VerificationCheck {
   name: string;
@@ -20,9 +28,15 @@ export interface VerifiedCredentialData {
   achievementName: string | null;
   achievementDescription: string | null;
   issuedAt: string | null;
+  awardedAt?: string | null;
   expiresAt: string | null;
   revokedAt: string | null;
   revocationReason: string | null;
+  statusMessage?: string | null;
+  refreshed?: boolean;
+  originalValidFrom?: string | null;
+  recipientVerified?: boolean | null;
+  proofFormat?: "DATA_INTEGRITY" | "VC_JWT" | null;
   portalUrl: string | null;
   checks: VerificationCheck[];
 }
@@ -35,7 +49,10 @@ export type VerifierState =
 
 export interface CredentialVerifierProps {
   credentialId?: string;
-  credentialJson?: Record<string, unknown>;
+  credentialJson?: Record<string, unknown> | string;
+  recipientIdentifier?: string;
+  recipientIdentifierType?: string;
+  skipRefresh?: boolean;
   apiBaseUrl?: string;
   didWebDomain?: string;
   theme?: "light" | "dark" | "auto";
@@ -46,7 +63,10 @@ export interface CredentialVerifierProps {
 
 export interface UseCredentialVerificationInput {
   credentialId?: string;
-  credentialJson?: Record<string, unknown>;
+  credentialJson?: Record<string, unknown> | string;
+  recipientIdentifier?: string;
+  recipientIdentifierType?: string;
+  skipRefresh?: boolean;
   apiBaseUrl?: string;
   didWebDomain?: string;
 }
@@ -186,25 +206,54 @@ function applyDidWebPinning(
   };
 }
 
+interface RawVerifyApiResponse {
+  valid?: boolean;
+  status?: VerificationStatus;
+  issuerDid?: string | null;
+  subjectName?: string | null;
+  achievementName?: string | null;
+  issuedAt?: string | null;
+  awardedAt?: string | null;
+  expiresAt?: string | null;
+  revokedAt?: string | null;
+  revocationReason?: string | null;
+  statusMessage?: string | null;
+  refreshed?: boolean;
+  originalValidFrom?: string | null;
+  recipientVerified?: boolean | null;
+  proofFormat?: "DATA_INTEGRITY" | "VC_JWT" | null;
+  checks?: VerificationCheck[];
+}
+
 export function useCredentialVerification({
   credentialId,
   credentialJson,
+  recipientIdentifier,
+  recipientIdentifierType,
+  skipRefresh,
   apiBaseUrl = DEFAULT_API_BASE,
   didWebDomain,
 }: UseCredentialVerificationInput): VerifierState {
   const normalizedBase = useMemo(() => apiBaseUrl.replace(/\/+$/, ""), [apiBaseUrl]);
-  const serializedJson = useMemo(
-    () => (credentialJson ? JSON.stringify(credentialJson) : null),
-    [credentialJson],
-  );
+  const serializedInput = useMemo(() => {
+    if (typeof credentialJson === "string") {
+      const trimmed = credentialJson.trim();
+      return trimmed.length > 0 ? { kind: "raw" as const, value: trimmed } : null;
+    }
+    return credentialJson ? { kind: "json" as const, value: JSON.stringify(credentialJson) } : null;
+  }, [credentialJson]);
+
+  const trimmedRecipient = recipientIdentifier?.trim() || "";
+  const trimmedRecipientType = recipientIdentifierType?.trim() || "";
+
   const [state, setState] = useState<VerifierState>(() =>
-    credentialId || serializedJson
+    credentialId || serializedInput
       ? { state: "loading", data: null, error: null }
       : { state: "idle", data: null, error: null },
   );
 
   useEffect(() => {
-    if (!credentialId && !serializedJson) {
+    if (!credentialId && !serializedInput) {
       setState({ state: "idle", data: null, error: null });
       return;
     }
@@ -214,7 +263,11 @@ export function useCredentialVerification({
 
     const run = async () => {
       try {
-        if (credentialId) {
+        const needsPostVerifyForId = Boolean(
+          credentialId && (trimmedRecipient.length > 0 || skipRefresh === true),
+        );
+
+        if (credentialId && !needsPostVerifyForId) {
           const url = `${normalizedBase}/public/portal/credentials/${encodeURIComponent(credentialId)}`;
           const res = await fetch(url, {
             method: "GET",
@@ -241,18 +294,7 @@ export function useCredentialVerification({
               logoUrl?: string | null;
               activeDidUri?: string | null;
             };
-            verification?: {
-              valid?: boolean;
-              status?: VerificationStatus;
-              issuerDid?: string | null;
-              subjectName?: string | null;
-              achievementName?: string | null;
-              issuedAt?: string | null;
-              expiresAt?: string | null;
-              revokedAt?: string | null;
-              revocationReason?: string | null;
-              checks?: VerificationCheck[];
-            };
+            verification?: RawVerifyApiResponse;
             canonicalPortalUrl?: string | null;
           };
 
@@ -269,9 +311,15 @@ export function useCredentialVerification({
             achievementName: v?.achievementName ?? c?.achievementName ?? null,
             achievementDescription: c?.achievementDescription ?? null,
             issuedAt: v?.issuedAt ?? c?.issuedAt ?? null,
+            awardedAt: v?.awardedAt ?? null,
             expiresAt: v?.expiresAt ?? c?.expiresAt ?? null,
             revokedAt: v?.revokedAt ?? c?.revokedAt ?? null,
             revocationReason: v?.revocationReason ?? c?.revocationReason ?? null,
+            statusMessage: v?.statusMessage ?? null,
+            refreshed: v?.refreshed ?? false,
+            originalValidFrom: v?.originalValidFrom ?? null,
+            recipientVerified: v?.recipientVerified ?? null,
+            proofFormat: v?.proofFormat ?? null,
             portalUrl: sanitizeHrefOrAssetUrl(
               body.canonicalPortalUrl ?? c?.portalUrl,
               normalizedBase,
@@ -286,35 +334,60 @@ export function useCredentialVerification({
           return;
         }
 
-        const parsedPayload = JSON.parse(serializedJson!) as Record<string, unknown>;
+        let payloadToVerify: Record<string, unknown> | string;
+        let resolvedCredId: string | null = credentialId ?? null;
+
+        if (credentialId) {
+          const rawRes = await fetch(
+            `${normalizedBase}/public/credentials/${encodeURIComponent(credentialId)}`,
+            {
+              method: "GET",
+              headers: { Accept: "application/vc+ld+json, application/json" },
+              signal: controller.signal,
+            },
+          );
+          if (!rawRes.ok) {
+            throw new Error(`Verification lookup failed (HTTP ${rawRes.status}).`);
+          }
+          const rawJson = (await rawRes.json()) as Record<string, unknown>;
+          const maybeEnvelope = rawJson.credential as
+            { signedPayloadJson?: Record<string, unknown> } | undefined;
+          payloadToVerify =
+            maybeEnvelope && typeof maybeEnvelope === "object" && maybeEnvelope.signedPayloadJson
+              ? maybeEnvelope.signedPayloadJson
+              : rawJson;
+        } else if (serializedInput!.kind === "raw") {
+          payloadToVerify = serializedInput!.value;
+        } else {
+          const parsedObj = JSON.parse(serializedInput!.value) as Record<string, unknown>;
+          payloadToVerify = parsedObj;
+          if (typeof parsedObj.id === "string") {
+            resolvedCredId = parsedObj.id;
+          }
+        }
+
         const res = await fetch(`${normalizedBase}/verify`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Accept: "application/json",
           },
-          body: JSON.stringify({ credential: parsedPayload }),
+          body: JSON.stringify({
+            credential: payloadToVerify,
+            ...(skipRefresh !== undefined ? { skipRefresh } : {}),
+            ...(trimmedRecipient ? { recipientIdentifier: trimmedRecipient } : {}),
+            ...(trimmedRecipientType ? { recipientIdentifierType: trimmedRecipientType } : {}),
+          }),
           signal: controller.signal,
         });
         if (!res.ok) {
           throw new Error(`Credential verification failed (HTTP ${res.status}).`);
         }
-        const v = (await res.json()) as {
-          valid?: boolean;
-          status?: VerificationStatus;
-          issuerDid?: string | null;
-          subjectName?: string | null;
-          achievementName?: string | null;
-          issuedAt?: string | null;
-          expiresAt?: string | null;
-          revokedAt?: string | null;
-          revocationReason?: string | null;
-          checks?: VerificationCheck[];
-        };
+        const v = (await res.json()) as RawVerifyApiResponse;
         const normalized: VerifiedCredentialData = {
           valid: Boolean(v.valid),
           status: v.status ?? "MALFORMED",
-          credentialId: typeof parsedPayload.id === "string" ? parsedPayload.id : null,
+          credentialId: resolvedCredId,
           issuerDid: v.issuerDid ?? null,
           issuerName: null,
           issuerLogoUrl: null,
@@ -322,9 +395,15 @@ export function useCredentialVerification({
           achievementName: v.achievementName ?? null,
           achievementDescription: null,
           issuedAt: v.issuedAt ?? null,
+          awardedAt: v.awardedAt ?? null,
           expiresAt: v.expiresAt ?? null,
           revokedAt: v.revokedAt ?? null,
           revocationReason: v.revocationReason ?? null,
+          statusMessage: v.statusMessage ?? null,
+          refreshed: v.refreshed ?? false,
+          originalValidFrom: v.originalValidFrom ?? null,
+          recipientVerified: v.recipientVerified ?? null,
+          proofFormat: v.proofFormat ?? null,
           portalUrl: null,
           checks: Array.isArray(v.checks) ? v.checks : [],
         };
@@ -347,7 +426,15 @@ export function useCredentialVerification({
 
     void run();
     return () => controller.abort();
-  }, [credentialId, serializedJson, normalizedBase, didWebDomain]);
+  }, [
+    credentialId,
+    serializedInput,
+    trimmedRecipient,
+    trimmedRecipientType,
+    skipRefresh,
+    normalizedBase,
+    didWebDomain,
+  ]);
 
   return state;
 }
@@ -355,7 +442,10 @@ export function useCredentialVerification({
 const STATUS_BADGE_STYLES: Record<VerificationStatus, { bg: string; fg: string; label: string }> = {
   VALID: { bg: "#064e3b", fg: "#6ee7b7", label: "VALID" },
   REVOKED: { bg: "#7f1d1d", fg: "#fca5a5", label: "REVOKED" },
+  SUSPENDED: { bg: "#78350f", fg: "#fcd34d", label: "SUSPENDED" },
   EXPIRED: { bg: "#78350f", fg: "#fcd34d", label: "EXPIRED" },
+  NOT_YET_VALID: { bg: "#78350f", fg: "#fcd34d", label: "NOT YET VALID" },
+  RECIPIENT_MISMATCH: { bg: "#7f1d1d", fg: "#fca5a5", label: "RECIPIENT MISMATCH" },
   INVALID_SIGNATURE: { bg: "#7f1d1d", fg: "#fca5a5", label: "INVALID SIGNATURE" },
   UNTRUSTED_ISSUER: { bg: "#7c2d12", fg: "#fdba74", label: "UNTRUSTED ISSUER" },
   MALFORMED: { bg: "#3f3f46", fg: "#e4e4e7", label: "MALFORMED" },
@@ -371,6 +461,9 @@ function formatIsoDate(value: string | null): string | null {
 export function CredentialVerifier({
   credentialId,
   credentialJson,
+  recipientIdentifier,
+  recipientIdentifierType,
+  skipRefresh,
   apiBaseUrl = DEFAULT_API_BASE,
   didWebDomain,
   theme = "dark",
@@ -381,6 +474,9 @@ export function CredentialVerifier({
   const result = useCredentialVerification({
     credentialId,
     credentialJson,
+    recipientIdentifier,
+    recipientIdentifierType,
+    skipRefresh,
     apiBaseUrl,
     didWebDomain,
   });
@@ -503,6 +599,8 @@ export function CredentialVerifier({
             {result.data.expiresAt ? (
               <span>Expires: {formatIsoDate(result.data.expiresAt)}</span>
             ) : null}
+            {result.data.refreshed ? <span>Refreshed to latest issuer revision</span> : null}
+            {result.data.statusMessage ? <span>Status: {result.data.statusMessage}</span> : null}
           </div>
 
           {result.data.status === "REVOKED" ? (
@@ -550,8 +648,8 @@ export function CredentialVerifier({
                     color: mutedColor,
                   }}
                 >
-                  {result.data.checks.map((check) => (
-                    <li key={check.name} style={{ marginBottom: "4px" }}>
+                  {result.data.checks.map((check, idx) => (
+                    <li key={`${check.name}-${idx}`} style={{ marginBottom: "4px" }}>
                       <strong>{check.passed ? "PASS" : "FAIL"}</strong> {check.name}: {check.detail}
                     </li>
                   ))}

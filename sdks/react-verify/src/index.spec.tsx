@@ -184,6 +184,65 @@ describe("@credify/react-verify", () => {
       }),
     );
     await v3.unmount();
+
+    // 4. F026: credentialId + recipientIdentifier routes through /public/credentials/:id + POST /verify
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: "https://acme.edu/api/public/credentials/cred-93" }), {
+          status: 200,
+          headers: { "Content-Type": "application/vc+ld+json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            valid: false,
+            status: "RECIPIENT_MISMATCH",
+            issuerDid: "did:web:acme.edu",
+            recipientVerified: false,
+            checks: [{ name: "recipient_match", passed: false, detail: "Mismatch" }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    const v4 = await renderVerifier({
+      credentialId: "cred-93",
+      recipientIdentifier: "other@example.org",
+      apiBaseUrl: "https://api.acme.edu/api",
+    });
+    expect(v4.container.querySelector("[data-credify-status='RECIPIENT_MISMATCH']")).not.toBeNull();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "https://api.acme.edu/api/verify",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          credential: { id: "https://acme.edu/api/public/credentials/cred-93" },
+          recipientIdentifier: "other@example.org",
+        }),
+      }),
+    );
+    await v4.unmount();
+
+    // 5. F026: Compact JWS string passed directly via credentialJson
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          valid: false,
+          status: "SUSPENDED",
+          statusMessage: "Under audit",
+          proofFormat: "VC_JWT",
+          checks: [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const v5 = await renderVerifier({
+      credentialJson: "eyJhbGciOiJFZERTQSJ9.eyJ0eXBlIjoiVmVyaWZpYWJsZUNyZWRlbnRpYWwifQ.sig",
+      apiBaseUrl: "https://api.acme.edu/api",
+    });
+    expect(v5.container.querySelector("[data-credify-status='SUSPENDED']")).not.toBeNull();
+    expect(v5.container.textContent).toContain("Under audit");
+    await v5.unmount();
   });
 
   it("verifies detached Ed25519 signatures via WebCrypto", async () => {

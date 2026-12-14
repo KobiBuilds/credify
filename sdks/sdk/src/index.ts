@@ -44,6 +44,7 @@ export {
   type UpdateTemplateInput,
   type UpdateWebhookEndpointInput,
   type VerificationResult,
+  type VerifyJsonOptions,
   type WaitForBatchOptions,
   type WebhookDelivery,
   type WebhookEndpoint,

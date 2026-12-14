@@ -1155,6 +1155,10 @@ export class McpServerService {
               mode,
             );
             payloadToVerify = cred.signedPayloadJson;
+            const verified = await this.verifierService.verifyJsonCredential(payloadToVerify, {
+              skipRefresh: true,
+            });
+            return formatToolSuccess(verified);
           }
           const verified = await this.verifierService.verifyJsonCredential(payloadToVerify);
           return formatToolSuccess(verified);

@@ -289,6 +289,7 @@ export function configureBackendApp(app: INestApplication): void {
   app.use("/api/mcp", json10mb);
   app.use("/api/v1/templates", json8mb);
   app.use("/api/templates", json8mb);
+  app.use("/api/verify", express.json({ limit: "256kb", verify: captureRawBody }));
 
   app.use(express.json({ limit: "100kb", verify: captureRawBody }));
   app.use(express.urlencoded({ extended: true, limit: "100kb", verify: captureRawBody }));

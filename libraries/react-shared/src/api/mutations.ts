@@ -413,14 +413,30 @@ export function fetchPublicCredential(
   );
 }
 
+export interface VerifyCredentialClientOptions {
+  skipRefresh?: boolean;
+  recipientIdentifier?: string;
+  recipientIdentifierType?: string;
+}
+
 export function verifyCredentialJson(
-  credential: Record<string, unknown>,
+  credential: Record<string, unknown> | string,
   baseUrl?: string,
+  options?: VerifyCredentialClientOptions,
 ): Promise<import("./types.js").VerificationResultDto> {
   return apiFetch<import("./types.js").VerificationResultDto>("/verify", {
     method: "POST",
     credentials: "omit",
-    body: { credential },
+    body: {
+      credential,
+      ...(options?.skipRefresh !== undefined ? { skipRefresh: options.skipRefresh } : {}),
+      ...(options?.recipientIdentifier?.trim()
+        ? { recipientIdentifier: options.recipientIdentifier.trim() }
+        : {}),
+      ...(options?.recipientIdentifierType?.trim()
+        ? { recipientIdentifierType: options.recipientIdentifierType.trim() }
+        : {}),
+    },
     skipAuthRefresh: true,
     baseUrl,
   });
@@ -429,9 +445,19 @@ export function verifyCredentialJson(
 export function verifyCredentialFile(
   file: File,
   baseUrl?: string,
+  options?: VerifyCredentialClientOptions,
 ): Promise<import("./types.js").VerificationResultDto> {
   const formData = new FormData();
   formData.append("file", file);
+  if (options?.skipRefresh !== undefined) {
+    formData.append("skipRefresh", options.skipRefresh ? "true" : "false");
+  }
+  if (options?.recipientIdentifier?.trim()) {
+    formData.append("recipientIdentifier", options.recipientIdentifier.trim());
+  }
+  if (options?.recipientIdentifierType?.trim()) {
+    formData.append("recipientIdentifierType", options.recipientIdentifierType.trim());
+  }
   return apiFetch<import("./types.js").VerificationResultDto>("/verify/file", {
     method: "POST",
     credentials: "omit",

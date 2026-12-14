@@ -140,7 +140,7 @@ export class CredentialBakingService implements BakedCredentialExtractorPort {
     return Buffer.concat(outChunks);
   }
 
-  extractFromPng(pngBuffer: Buffer): Record<string, unknown> {
+  extractFromPng(pngBuffer: Buffer): Record<string, unknown> | string {
     if (pngBuffer.length < 24 || !pngBuffer.subarray(0, 8).equals(PNG_SIGNATURE)) {
       throw new BadRequestException("Invalid PNG file.");
     }
@@ -201,6 +201,14 @@ export class CredentialBakingService implements BakedCredentialExtractorPort {
       );
     }
 
+    const trimmed = selected.trim();
+    if (
+      !trimmed.startsWith("{") &&
+      /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(trimmed)
+    ) {
+      return trimmed;
+    }
+
     return parseJsonObject(selected, "PNG");
   }
 
@@ -212,12 +220,13 @@ export class CredentialBakingService implements BakedCredentialExtractorPort {
     const safeJson = serializeJsonForSafeSvgCdata(signedPayloadJson);
     const credentialBlock = `<openbadges:credential><![CDATA[${safeJson}]]></openbadges:credential>`;
 
-    // Strip all existing baked credential blocks (both legacy <metadata>-wrapped and direct)
+    // Strip all existing baked credential blocks (legacy <metadata>-wrapped, paired, and self-closing)
     const withoutOld = svgText
       .replace(
-        /<metadata>\s*<openbadges:credential\b[\s\S]*?<\/openbadges:credential>\s*<\/metadata>/gi,
+        /<metadata>\s*<openbadges:credential\b(?:[^>]*\/>|[\s\S]*?<\/openbadges:credential>)\s*<\/metadata>/gi,
         "",
       )
+      .replace(/<openbadges:credential\b[^>]*\/>/gi, "")
       .replace(/<openbadges:credential\b[\s\S]*?<\/openbadges:credential>/gi, "");
 
     const tagMatch = withoutOld.match(/<svg\b[^>]*>/i);
@@ -241,18 +250,48 @@ export class CredentialBakingService implements BakedCredentialExtractorPort {
     return baked;
   }
 
-  extractFromSvg(svgBuffer: Buffer): Record<string, unknown> {
+  extractFromSvg(svgBuffer: Buffer): Record<string, unknown> | string {
     const svgText = svgBuffer.toString("utf8");
-    const match = svgText.match(
-      /<openbadges:credential\b[^>]*>([\s\S]*?)<\/openbadges:credential>/i,
+    const selfClosingMatch = svgText.match(/<openbadges:credential\b([^>]*?)\/>/i);
+    const pairedMatch = svgText.match(
+      /<openbadges:credential\b([^>]*)>([\s\S]*?)<\/openbadges:credential>/i,
     );
-    if (!match || !match[1]) {
+
+    const attrs = selfClosingMatch?.[1] ?? pairedMatch?.[1] ?? null;
+    const inner = pairedMatch?.[2] ?? null;
+
+    if (attrs === null && inner === null) {
       throw new BadRequestException("No baked <openbadges:credential> metadata found in SVG file.");
     }
 
-    const trimmedInner = match[1].trim();
+    // Check OB-30 §5.3.2.1 `verify="..."` attribute for Compact JWS first
+    if (attrs) {
+      const verifyAttrMatch = attrs.match(/\bverify\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+      const rawVerify = (verifyAttrMatch?.[1] ?? verifyAttrMatch?.[2] ?? "").trim();
+      if (rawVerify.length > 0) {
+        const unescapedVerify = unescapeXml(rawVerify).trim();
+        if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(unescapedVerify)) {
+          return unescapedVerify;
+        }
+        throw new BadRequestException(
+          'Baked SVG <openbadges:credential verify="..."> attribute is not a valid Compact JWS.',
+        );
+      }
+    }
+
+    if (inner === null || inner.trim().length === 0) {
+      throw new BadRequestException("No baked <openbadges:credential> payload found in SVG file.");
+    }
+
+    const trimmedInner = inner.trim();
     const cdataMatch = trimmedInner.match(/^<!\[CDATA\[([\s\S]*?)\]\]>$/);
-    const rawPayload = cdataMatch ? cdataMatch[1].trim() : unescapeXml(trimmedInner);
+    const rawPayload = cdataMatch ? cdataMatch[1].trim() : unescapeXml(trimmedInner).trim();
+    if (
+      !rawPayload.startsWith("{") &&
+      /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(rawPayload)
+    ) {
+      return rawPayload;
+    }
     return parseJsonObject(rawPayload, "SVG");
   }
 
@@ -328,7 +367,7 @@ export class CredentialBakingService implements BakedCredentialExtractorPort {
   async extractFromBuffer(
     buffer: Buffer,
     contentType?: string,
-  ): Promise<{ format: "png" | "svg" | "pdf"; payload: Record<string, unknown> }> {
+  ): Promise<{ format: "png" | "svg" | "pdf"; payload: Record<string, unknown> | string }> {
     if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
       throw new BadRequestException("Uploaded credential file is empty.");
     }

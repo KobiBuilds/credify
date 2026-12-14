@@ -540,7 +540,9 @@ export function RecipientPortalClient({
                 variant={
                   isRevoked
                     ? "danger"
-                    : isExpired
+                    : isExpired ||
+                        verification.status === "SUSPENDED" ||
+                        verification.status === "NOT_YET_VALID"
                       ? "warning"
                       : verification.valid
                         ? "success"
@@ -696,7 +698,9 @@ export function RecipientPortalClient({
                   variant={
                     verification.status === "VALID"
                       ? "success"
-                      : verification.status === "EXPIRED"
+                      : verification.status === "EXPIRED" ||
+                          verification.status === "SUSPENDED" ||
+                          verification.status === "NOT_YET_VALID"
                         ? "warning"
                         : "danger"
                   }
@@ -738,9 +742,9 @@ export function RecipientPortalClient({
               Verification Checks
             </h3>
             <ul className="space-y-2">
-              {verification.checks.map((chk) => (
+              {verification.checks.map((chk, idx) => (
                 <li
-                  key={chk.name}
+                  key={`${chk.name}-${idx}`}
                   className="flex items-start gap-2.5 rounded-lg border border-border bg-surface p-3 text-sm"
                 >
                   {chk.passed ? (

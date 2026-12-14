@@ -81,6 +81,7 @@ import { CREDENTIAL_ASSET_LIFECYCLE_PORT } from "./domains/credentials/credentia
 import { StatusListService } from "./domains/credentials/status-list.service.js";
 import { CredentialsService } from "./domains/credentials/credentials.service.js";
 import { SsrfSafeHttpClient } from "./domains/verifier/ssrf-safe-http.client.js";
+import { VerificationKeyResolverService } from "./domains/verifier/verification-key-resolver.service.js";
 import { VerifierService } from "./domains/verifier/verifier.service.js";
 import { FontRegistryService } from "./rendering/font-registry.service.js";
 import { SvgTemplateImporter } from "./rendering/svg-template-importer.js";
@@ -278,6 +279,7 @@ const SERVICES = [
   },
   PortalUrlService,
   CredentialsService,
+  VerificationKeyResolverService,
   VerifierService,
   PublicPortalService,
   WalletPassService,

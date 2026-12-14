@@ -131,7 +131,15 @@ export interface PublicCredentialResponseDto {
 }
 
 export type VerificationStatusKey =
-  "VALID" | "REVOKED" | "EXPIRED" | "INVALID_SIGNATURE" | "UNTRUSTED_ISSUER" | "MALFORMED";
+  | "VALID"
+  | "REVOKED"
+  | "SUSPENDED"
+  | "EXPIRED"
+  | "NOT_YET_VALID"
+  | "RECIPIENT_MISMATCH"
+  | "INVALID_SIGNATURE"
+  | "UNTRUSTED_ISSUER"
+  | "MALFORMED";
 
 export interface VerificationResultDto {
   valid: boolean;
@@ -141,8 +149,14 @@ export interface VerificationResultDto {
   subjectName: string | null;
   achievementName: string | null;
   issuedAt: string | null;
+  awardedAt?: string | null;
   expiresAt: string | null;
   revokedAt: string | null;
   revocationReason: string | null;
+  statusMessage?: string | null;
+  refreshed?: boolean;
+  originalValidFrom?: string | null;
+  recipientVerified?: boolean | null;
+  proofFormat?: "DATA_INTEGRITY" | "VC_JWT" | null;
   checks: Array<{ name: string; passed: boolean; detail: string }>;
 }

@@ -27,6 +27,10 @@ import { CredentialStandardManager } from "../../providers/credentials/credentia
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 import { StatusListService } from "../credentials/status-list.service.js";
+import {
+  computeNextMonotonicValidFrom,
+  extractStoredValidFrom,
+} from "../credentials/valid-from.util.js";
 import { AsyncJobsService } from "../jobs/async-jobs.service.js";
 import { DidService } from "../keys/did.service.js";
 import { SigningKeyService } from "../keys/signing-key.service.js";
@@ -416,6 +420,7 @@ export class PrivacyDsarService {
             achievementDescription: true,
             achievementCriteriaNarrative: true,
             achievementImageUrl: true,
+            signedPayloadJson: true,
             issuedAt: true,
             expiresAt: true,
             pdfKey: true,
@@ -448,10 +453,17 @@ export class PrivacyDsarService {
             org.slug,
             cred.statusListId,
           );
+          const credentialUri = this.buildPublicCredentialUrl(cred.id);
+          const prevValidFrom = extractStoredValidFrom(cred.signedPayloadJson, cred.issuedAt);
+          const nextValidFrom = await computeNextMonotonicValidFrom({
+            previousValidFrom: prevValidFrom,
+            expiresAt: cred.expiresAt,
+          });
 
           const envelope = await provider.sign({
             credentialId: cred.id,
-            credentialUri: this.buildPublicCredentialUrl(cred.id),
+            credentialUri,
+            refreshServiceUrl: credentialUri,
             issuer: {
               did: signingKey.issuerDid,
               name: org.name,
@@ -470,7 +482,8 @@ export class PrivacyDsarService {
               ...(normalizedAchievementImageUrl
                 ? { achievementImageUrl: normalizedAchievementImageUrl }
                 : {}),
-              issuedAt: cred.issuedAt,
+              awardedAt: cred.issuedAt,
+              issuedAt: nextValidFrom,
               ...(cred.expiresAt ? { expiresAt: cred.expiresAt } : {}),
               statusListEntry: {
                 id: `${statusListUrl}#${cred.statusListIndex}`,
