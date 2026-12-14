@@ -579,8 +579,8 @@ export class Obv3HostApiService {
         }
         return {
           httpStatus: HttpStatus.OK,
-          contentType: responseContentType,
-          body: inputPayload,
+          contentType: "application/json",
+          body: storedDoc,
         };
       }
     }
@@ -610,26 +610,32 @@ export class Obv3HostApiService {
         );
       }
 
-      await this.learnerExternalCredentialRepository.updateExisting(existingExternal.id, {
-        issuerName,
-        achievementName,
-        proofFormat,
-        cryptosuite: verification.cryptosuite ?? null,
-        rawPayloadJson:
-          typeof inputPayload === "object"
-            ? (inputPayload as Prisma.InputJsonValue)
-            : Prisma.JsonNull,
-        rawCompactJws: typeof inputPayload === "string" ? inputPayload : null,
-        recipientVerified,
-        validFrom: incomingValidFrom,
-        validUntil: incomingValidUntil,
-        sourceClientId: tokenContext.clientId,
-      });
+      const updated = await this.learnerExternalCredentialRepository.updateExisting(
+        existingExternal.id,
+        {
+          issuerName,
+          achievementName,
+          proofFormat,
+          cryptosuite: verification.cryptosuite ?? null,
+          rawPayloadJson:
+            typeof inputPayload === "object"
+              ? (inputPayload as Prisma.InputJsonValue)
+              : Prisma.JsonNull,
+          rawCompactJws: typeof inputPayload === "string" ? inputPayload : null,
+          recipientVerified,
+          validFrom: incomingValidFrom,
+          validUntil: incomingValidUntil,
+          sourceClientId: tokenContext.clientId,
+        },
+      );
 
       return {
         httpStatus: HttpStatus.OK,
         contentType: responseContentType,
-        body: inputPayload,
+        body:
+          responseContentType === "text/plain"
+            ? (updated.rawCompactJws ?? "")
+            : (asRecord(updated.rawPayloadJson) ?? {}),
       };
     }
 
@@ -645,7 +651,7 @@ export class Obv3HostApiService {
       );
     }
 
-    await this.learnerExternalCredentialRepository.create({
+    const created = await this.learnerExternalCredentialRepository.create({
       learnerProfileId: tokenContext.learnerProfile.id,
       credentialUri: normalizedCredUri,
       issuerId: normalizedIssuerId,
@@ -667,7 +673,10 @@ export class Obv3HostApiService {
     return {
       httpStatus: HttpStatus.CREATED,
       contentType: responseContentType,
-      body: inputPayload,
+      body:
+        responseContentType === "text/plain"
+          ? (created.rawCompactJws ?? "")
+          : (asRecord(created.rawPayloadJson) ?? {}),
     };
   }
 

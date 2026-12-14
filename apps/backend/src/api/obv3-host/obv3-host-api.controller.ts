@@ -64,24 +64,21 @@ export class Obv3HostApiController {
   async upsertCredential(
     @Req() req: Obv3AuthenticatedRequest,
     @Headers("content-type") contentType: string | undefined,
-    @Res() res: Response,
-  ): Promise<void> {
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<Record<string, unknown> | string> {
     const result = await this.obv3HostApiService.upsertCredential(
       req.obv3Auth!,
       req.body,
       contentType,
     );
+    res.status(result.httpStatus);
     res.setHeader("X-Content-Type-Options", "nosniff");
     if (result.contentType === "text/plain" && typeof result.body === "string") {
-      // Compact JWS characters ([A-Za-z0-9_.-]) are RFC 3986 unreserved, so
-      // encodeURIComponent is byte-for-byte lossless while preventing reflected XSS.
-      res
-        .status(result.httpStatus)
-        .setHeader("Content-Type", "text/plain; charset=utf-8")
-        .send(encodeURIComponent(result.body));
-      return;
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      return encodeURIComponent(result.body);
     }
-    res.status(result.httpStatus).json(result.body);
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    return result.body;
   }
 
   @Get("profile")
