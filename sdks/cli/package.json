@@ -30,7 +30,7 @@
     "@credify/react-certificate": "workspace:*",
     "@credify/sdk": "workspace:*",
     "csv-parse": "^7.0.3",
-    "fflate": "^0.8.2",
+    "fflate": "^0.8.4",
     "react": "^19.3.1",
     "sucrase": "^3.35.1"
   },
