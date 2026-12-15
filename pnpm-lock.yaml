@@ -553,8 +553,8 @@ importers:
         specifier: workspace:*
         version: link:../helpers
       '@google-cloud/kms':
-        specifier: ^6.3.0
-        version: 6.3.0(supports-color@8.1.1)
+        specifier: ^6.5.0
+        version: 6.5.0(supports-color@8.1.1)
       '@google-cloud/storage':
         specifier: ^9.0.0
         version: 9.0.0(supports-color@8.1.1)
@@ -1286,8 +1286,8 @@ packages:
       '@noble/hashes':
         optional: true
 
-  '@google-cloud/kms@6.3.0':
-    resolution: {integrity: sha512-hL0J9fZ5TqGLxGH3KE1GuAEEm9Z8+jPFoqR0R46lpS3A/NmoS0p0M4BMBaE7Zev+l5xMmZfveJkNKo4lV/KLEw==}
+  '@google-cloud/kms@6.5.0':
+    resolution: {integrity: sha512-gK/yTr81GEBRD73lHWvnEjmiBhExRnr/ChIXKhJFaRdCWOf7tZhzCtIJDNxI/KxeDDX4NAl0ep9S9Wh/E6P/hA==}
     engines: {node: '>=22'}
 
   '@google-cloud/paginator@7.2.0':
@@ -6391,7 +6391,7 @@ snapshots:
     optionalDependencies:
       '@noble/hashes': 1.8.0
 
-  '@google-cloud/kms@6.3.0(supports-color@8.1.1)':
+  '@google-cloud/kms@6.5.0(supports-color@8.1.1)':
     dependencies:
       google-gax: 6.17.0(supports-color@8.1.1)
     transitivePeerDependencies:
