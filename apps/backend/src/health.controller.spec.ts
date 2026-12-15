@@ -1,7 +1,8 @@
 import { HttpStatus } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import type { Response } from "express";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_APP_VERSION } from "@credify/helpers";
 import { HealthProbeService } from "@credify/server";
 import { HealthController } from "./health.controller.js";
 
@@ -11,7 +12,15 @@ function createMockResponse() {
 }
 
 describe("HealthController (F019 Probes)", () => {
-  it("returns ok health payload for backwards-compatible GET /api/health", async () => {
+  const savedVersion = process.env.CREDIFY_VERSION;
+
+  afterEach(() => {
+    if (savedVersion === undefined) delete process.env.CREDIFY_VERSION;
+    else process.env.CREDIFY_VERSION = savedVersion;
+  });
+
+  it("returns ok health payload for backwards-compatible GET /api/health with dynamic CREDIFY_VERSION", async () => {
+    delete process.env.CREDIFY_VERSION;
     const moduleRef = await Test.createTestingModule({
       controllers: [HealthController],
     }).compile();
@@ -21,8 +30,11 @@ describe("HealthController (F019 Probes)", () => {
 
     expect(result.status).toBe("ok");
     expect(result.service).toBe("credify-backend");
-    expect(result.version).toBe("0.1.0");
+    expect(result.version).toBe(DEFAULT_APP_VERSION);
     expect(typeof result.timestamp).toBe("string");
+
+    process.env.CREDIFY_VERSION = "v0.5.0";
+    expect(controller.getHealth().version).toBe("0.5.0");
   });
 
   it("returns 200 on /api/health/live while running and 503 when draining (AC-1)", async () => {

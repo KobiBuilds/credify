@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { resolveAppVersion } from "@credify/helpers";
 import {
   THEME_INIT_SCRIPT,
   ThemeProvider,
@@ -38,7 +39,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           oauthDisplayName={process.env.GENERIC_OIDC_DISPLAY_NAME ?? "SSO"}
           storageProvider={storageProvider}
           disableRegistration={process.env.DISABLE_REGISTRATION === "true"}
-          version="0.1.0"
+          version={resolveAppVersion()}
         >
           <ThemeProvider>
             <ToastProvider>{children}</ToastProvider>

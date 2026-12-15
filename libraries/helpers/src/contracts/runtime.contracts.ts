@@ -36,3 +36,18 @@ export type RuntimeFlagsSnapshot = Record<RuntimeFlagKey, boolean>;
 export function isRuntimeFlagKey(value: string): value is RuntimeFlagKey {
   return (RUNTIME_FLAG_KEYS as readonly string[]).includes(value);
 }
+
+export const DEFAULT_APP_VERSION = "0.0.0-dev";
+export const SAFE_APP_VERSION_REGEX = /^[A-Za-z0-9._+-]{1,64}$/;
+const LEADING_V_SEMVER_PREFIX_REGEX = /^v\d+\.\d+\.\d+/;
+
+export function resolveAppVersion(
+  env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {},
+): string {
+  const raw = env.CREDIFY_VERSION?.trim();
+  if (!raw) {
+    return DEFAULT_APP_VERSION;
+  }
+  const normalized = LEADING_V_SEMVER_PREFIX_REGEX.test(raw) ? raw.slice(1) : raw;
+  return SAFE_APP_VERSION_REGEX.test(normalized) ? normalized : DEFAULT_APP_VERSION;
+}

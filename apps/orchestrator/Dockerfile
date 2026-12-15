@@ -42,6 +42,9 @@ COPY --from=builder --chown=node:node /app/apps/orchestrator/dist ./apps/orchest
 
 RUN mkdir -p /app/uploads && chown -R node:node /app/uploads
 
+ARG CREDIFY_VERSION=0.0.0-dev
+ENV CREDIFY_VERSION=${CREDIFY_VERSION}
+
 USER node
 EXPOSE 4100
 

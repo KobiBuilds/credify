@@ -1,6 +1,6 @@
 import { SLUG_REGEX } from "../contracts/credentials.contracts.js";
 import { DOMAIN_HOSTNAME_REGEX } from "../contracts/domains.contracts.js";
-import { RUNTIME_FLAG_KEYS } from "../contracts/runtime.contracts.js";
+import { RUNTIME_FLAG_KEYS, SAFE_APP_VERSION_REGEX } from "../contracts/runtime.contracts.js";
 
 export type ConfigSeverity = "error" | "warning";
 
@@ -1321,6 +1321,15 @@ export class ConfigurationChecker {
           "SENTRY_TRACES_SAMPLE_RATE must be a finite number between 0 and 1.",
         );
       }
+    }
+
+    const credifyVersion = this.get("CREDIFY_VERSION");
+    if (credifyVersion && !SAFE_APP_VERSION_REGEX.test(credifyVersion)) {
+      this.addIssue(
+        "CREDIFY_VERSION",
+        "warning",
+        "CREDIFY_VERSION must be 1-64 characters matching [A-Za-z0-9._+-]; falling back to default dev version.",
+      );
     }
 
     this.checkMaintenanceCleanup();

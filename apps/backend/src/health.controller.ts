@@ -1,7 +1,7 @@
 import { Controller, Get, HttpStatus, Optional, Res } from "@nestjs/common";
 import type { Response } from "express";
-import type { ReadinessResponse } from "@credify/helpers";
-import { HealthProbeService, SERVER_VERSION } from "@credify/server";
+import { resolveAppVersion, type ReadinessResponse } from "@credify/helpers";
+import { HealthProbeService } from "@credify/server";
 
 @Controller("health")
 export class HealthController {
@@ -12,7 +12,7 @@ export class HealthController {
     return {
       status: "ok",
       service: "credify-backend",
-      version: SERVER_VERSION,
+      version: resolveAppVersion(),
       timestamp: new Date().toISOString(),
     };
   }
@@ -28,7 +28,7 @@ export class HealthController {
     return {
       status: draining ? "draining" : "ok",
       service: "credify-backend",
-      version: SERVER_VERSION,
+      version: resolveAppVersion(),
       timestamp: new Date().toISOString(),
       draining,
     };
@@ -41,7 +41,7 @@ export class HealthController {
       return {
         status: "degraded",
         service: "credify-backend",
-        version: SERVER_VERSION,
+        version: resolveAppVersion(),
         timestamp: new Date().toISOString(),
         draining: false,
         checks: {},

@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, type ReactNode, useContext, useEffect } from "react";
+import { DEFAULT_APP_VERSION } from "@credify/helpers";
 
 export interface CredifyRuntimeVars {
   mainUrl: string;
@@ -25,7 +26,7 @@ const DEFAULT_VARS: CredifyRuntimeVars = {
   oauthDisplayName: "SSO",
   storageProvider: "local",
   disableRegistration: false,
-  version: "0.1.0",
+  version: DEFAULT_APP_VERSION,
 };
 
 const VariableContext = createContext<CredifyRuntimeVars>(DEFAULT_VARS);

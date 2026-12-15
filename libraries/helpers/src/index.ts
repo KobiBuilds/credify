@@ -159,8 +159,11 @@ export {
 } from "./contracts/lms.contracts.js";
 
 export {
+  DEFAULT_APP_VERSION,
   RUNTIME_FLAG_KEYS,
+  SAFE_APP_VERSION_REGEX,
   isRuntimeFlagKey,
+  resolveAppVersion,
   type DependencyHealthCheck,
   type HealthComponentStatus,
   type ReadinessResponse,

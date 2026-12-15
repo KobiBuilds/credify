@@ -1,5 +1,5 @@
 import { Controller, Get, HttpStatus, Res } from "@nestjs/common";
-import { SERVER_VERSION } from "@credify/server";
+import { resolveAppVersion } from "@credify/helpers";
 import { TemporalWorkerService } from "./temporal-worker.service.js";
 
 interface HttpStatusResponse {
@@ -28,7 +28,7 @@ export class HealthController {
     return {
       status: snapshot.status,
       service: "credify-orchestrator",
-      version: SERVER_VERSION,
+      version: resolveAppVersion(),
       timestamp: new Date().toISOString(),
       draining: snapshot.status === "stopping",
     };
@@ -51,7 +51,7 @@ export class HealthController {
     return {
       status: snapshot.status,
       service: "credify-orchestrator",
-      version: SERVER_VERSION,
+      version: resolveAppVersion(),
       timestamp: new Date().toISOString(),
       draining: snapshot.status === "stopping",
       temporal: {

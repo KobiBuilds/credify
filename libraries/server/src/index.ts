@@ -1,4 +1,7 @@
-export const SERVER_VERSION = "0.1.0";
+import { DEFAULT_APP_VERSION, resolveAppVersion } from "@credify/helpers";
+
+export { DEFAULT_APP_VERSION, resolveAppVersion };
+export const SERVER_VERSION = resolveAppVersion();
 
 export { PrismaService } from "./database/prisma.service.js";
 export { DatabaseModule } from "./database/database.module.js";

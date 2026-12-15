@@ -1,5 +1,6 @@
 import { Controller, Get, Head, HttpCode, HttpStatus, UseGuards } from "@nestjs/common";
-import { SERVER_VERSION, sanitizeIssuerProfileUrl } from "@credify/server";
+import { resolveAppVersion } from "@credify/helpers";
+import { sanitizeIssuerProfileUrl } from "@credify/server";
 import { AuthRateLimit } from "./common/decorators/auth.decorators.js";
 import { AuthRateLimitGuard } from "./common/guards/auth-rate-limit.guard.js";
 
@@ -19,7 +20,7 @@ export class ApiRootController {
     return {
       service: "credify-backend",
       status: "ok",
-      version: SERVER_VERSION,
+      version: resolveAppVersion(),
       ...(docsUrl ? { docsUrl } : {}),
     };
   }
