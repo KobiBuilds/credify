@@ -25,6 +25,14 @@ function assertSafeTargetUrl(rawUrl: string): string {
   return parsed.toString();
 }
 
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 export function normalizeLegacyRedirectPath(
   rawLegacy: string,
   legacyBaseUrl?: string,
@@ -43,7 +51,7 @@ export function normalizeLegacyRedirectPath(
   if (/^https?:\/\//i.test(trimmed)) {
     parsed = new URL(trimmed);
   } else {
-    const base = (legacyBaseUrl ?? "https://legacy.example.invalid").trim().replace(/\/+$/, "");
+    const base = trimTrailingSlashes((legacyBaseUrl ?? "https://legacy.example.invalid").trim());
     if (FORBIDDEN_DIRECTIVE_CHARS.test(base)) {
       throw new Error(`Legacy base URL contains forbidden characters: "${base}"`);
     }

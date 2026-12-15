@@ -9,6 +9,7 @@ import {
 } from "@nestjs/common";
 import {
   AUDIT_ACTIONS,
+  trimTrailingSlashes,
   type AchievementMetadataDto,
   type AchievementSubjectMetadataDto,
   type AttachedEndorsementRecord,
@@ -164,7 +165,7 @@ export class CredentialsService {
   private getFallbackPortalOrigin(): string {
     const raw =
       process.env.FRONTEND_URL?.trim() || process.env.MAIN_URL?.trim() || "http://localhost:3000";
-    return raw.replace(/\/+$/, "");
+    return trimTrailingSlashes(raw);
   }
 
   private async resolvePortalOrigin(organizationId: string): Promise<string> {
@@ -175,7 +176,7 @@ export class CredentialsService {
   }
 
   private formatPortalUrl(credentialId: string, portalOrigin?: string): string {
-    const origin = (portalOrigin ?? this.getFallbackPortalOrigin()).replace(/\/+$/, "");
+    const origin = trimTrailingSlashes(portalOrigin ?? this.getFallbackPortalOrigin());
     if (this.portalUrlService) {
       return this.portalUrlService.formatCredentialPortalUrl(origin, credentialId);
     }

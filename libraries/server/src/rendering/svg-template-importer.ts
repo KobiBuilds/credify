@@ -41,7 +41,22 @@ function mapTextAnchor(anchor: string | null): TemplateElementAlign {
 }
 
 function stripTags(value: string): string {
-  return value.replace(/<[^>]+>/g, "").trim();
+  let out = "";
+  let inTag = false;
+  for (const ch of value) {
+    if (ch === "<") {
+      inTag = true;
+      continue;
+    }
+    if (ch === ">") {
+      inTag = false;
+      continue;
+    }
+    if (!inTag) {
+      out += ch;
+    }
+  }
+  return out.trim();
 }
 
 @Injectable()

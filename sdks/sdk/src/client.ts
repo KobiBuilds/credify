@@ -350,7 +350,12 @@ export class CredifyClient {
       throw new Error("CredifyClient requires an apiKey.");
     }
     this.apiKey = options.apiKey;
-    this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+    const rawBaseUrl = options.baseUrl ?? DEFAULT_BASE_URL;
+    let baseEnd = rawBaseUrl.length;
+    while (baseEnd > 0 && rawBaseUrl.charCodeAt(baseEnd - 1) === 47) {
+      baseEnd -= 1;
+    }
+    this.baseUrl = baseEnd === rawBaseUrl.length ? rawBaseUrl : rawBaseUrl.slice(0, baseEnd);
     this.apiVersion = options.apiVersion ?? DEFAULT_API_VERSION;
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.maxRetries = options.maxRetries ?? 2;

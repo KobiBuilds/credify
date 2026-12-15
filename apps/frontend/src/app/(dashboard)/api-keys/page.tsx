@@ -2,6 +2,7 @@
 
 import { type FormEvent, useState } from "react";
 import { Ban, Bot, Copy, KeyRound, Plus } from "lucide-react";
+import { trimTrailingSlashes } from "@credify/helpers";
 import {
   ALL_API_KEY_SCOPES,
   ApiError,
@@ -57,7 +58,7 @@ export default function ApiKeysPage() {
   const [revokeGrantTarget, setRevokeGrantTarget] = useState<McpConnectedGrantDto | null>(null);
   const [revokingGrant, setRevokingGrant] = useState(false);
 
-  const mcpServerUrl = `${apiBaseUrl.replace(/\/+$/, "")}/mcp`;
+  const mcpServerUrl = `${trimTrailingSlashes(apiBaseUrl)}/mcp`;
   const mcpConfigSnippet = JSON.stringify(
     {
       mcpServers: {

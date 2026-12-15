@@ -1,7 +1,7 @@
 import { isIP } from "node:net";
 import { domainToASCII } from "node:url";
 import { BadRequestException } from "@nestjs/common";
-import { DOMAIN_HOSTNAME_REGEX } from "@credify/helpers";
+import { DOMAIN_HOSTNAME_REGEX, trimTrailingDots } from "@credify/helpers";
 
 export function normalizeIncomingHostname(rawHost: string | null | undefined): string | null {
   if (!rawHost) {
@@ -30,7 +30,7 @@ export function normalizeIncomingHostname(rawHost: string | null | undefined): s
     }
   }
 
-  candidate = candidate.replace(/\.+$/, "");
+  candidate = trimTrailingDots(candidate);
   if (!candidate) {
     return null;
   }
@@ -99,7 +99,7 @@ export function normalizeAndValidateCustomDomainHostname(
     );
   }
 
-  const stripped = trimmed.replace(/\.+$/, "").toLowerCase();
+  const stripped = trimTrailingDots(trimmed).toLowerCase();
   const ascii = domainToASCII(stripped).toLowerCase();
   if (!ascii || ascii.length > 253) {
     throw new BadRequestException("Hostname is not a valid domain name.");

@@ -2,7 +2,11 @@ import { createHash, hkdfSync, timingSafeEqual } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import { Resvg } from "@resvg/resvg-js";
 import satori from "satori";
-import { BRAND_HEX_COLOR_REGEX, type WalletShareActionDto } from "@credify/helpers";
+import {
+  BRAND_HEX_COLOR_REGEX,
+  trimTrailingSlashes,
+  type WalletShareActionDto,
+} from "@credify/helpers";
 import { FontRegistryService } from "../../rendering/font-registry.service.js";
 import { createDetachedPkcs7Signature } from "./pkcs7-detached-signer.js";
 import type {
@@ -128,7 +132,7 @@ export class ApplePassKitProvider implements WalletProvider {
   }
 
   async buildShareAction(input: WalletShareInput): Promise<WalletShareActionDto> {
-    const apiBase = input.apiBaseUrl.replace(/\/+$/, "");
+    const apiBase = trimTrailingSlashes(input.apiBaseUrl);
     return {
       provider: this.id,
       label: "Add to Apple Wallet",
@@ -262,7 +266,7 @@ export class ApplePassKitProvider implements WalletProvider {
     }
 
     const colors = formatPassColors(passInput.brandPrimaryColor);
-    const apiBase = passInput.apiBaseUrl.replace(/\/+$/, "");
+    const apiBase = trimTrailingSlashes(passInput.apiBaseUrl);
     const authenticationToken = this.derivePassAuthToken(passInput.credentialId);
     const isVoided = passInput.status === "REVOKED" || passInput.effectiveStatus === "EXPIRED";
 

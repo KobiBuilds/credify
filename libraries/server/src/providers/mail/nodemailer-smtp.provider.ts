@@ -2,6 +2,7 @@ import { isIP } from "node:net";
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import nodemailer, { type Transporter } from "nodemailer";
 import type SMTPTransport from "nodemailer/lib/smtp-transport/index.js";
+import { trimTrailingDots } from "@credify/helpers";
 import { isPrivateOrReservedIp } from "../../domains/verifier/ssrf-safe-http.client.js";
 import {
   DNS_LOOKUP_PORT,
@@ -54,7 +55,7 @@ export class NodemailerSmtpProvider implements EmailProvider {
     originalHost: string;
     pinnedAddress: string;
   }> {
-    const originalHost = rawHost.trim().toLowerCase().replace(/\.+$/, "");
+    const originalHost = trimTrailingDots(rawHost.trim().toLowerCase());
     if (!originalHost || /[\s/\\@:]/.test(originalHost.replace(/^\[|\]$/g, ""))) {
       if (isIP(originalHost.replace(/^\[|\]$/g, "")) === 0) {
         throw new Error("Invalid SMTP hostname.");

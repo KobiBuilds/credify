@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import useSWR, { type SWRResponse } from "swr";
+import { trimTrailingSlashes } from "@credify/helpers";
 import { ApiError, CREDIFY_API_VERSION, apiFetch, refreshAuthSession } from "../api/api-client.js";
 import type {
   AsyncJobDetailDto,
@@ -112,7 +113,7 @@ export async function downloadJobErrorsCsv(
   jobId: string,
   baseUrl?: string,
 ): Promise<string> {
-  const resolvedBase = (baseUrl ?? loadVars().apiBaseUrl).replace(/\/+$/, "");
+  const resolvedBase = trimTrailingSlashes(baseUrl ?? loadVars().apiBaseUrl);
   const url = `${resolvedBase}/jobs/${encodeURIComponent(jobId)}/errors.csv`;
 
   const exec = () =>
@@ -176,7 +177,7 @@ export function useAsyncJobsStream(options: UseAsyncJobsStreamOptions): {
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let retryDelayMs = 2_000;
 
-    const resolvedBase = apiBaseUrl.replace(/\/+$/, "");
+    const resolvedBase = trimTrailingSlashes(apiBaseUrl);
     const streamUrl = `${resolvedBase}/jobs/stream`;
 
     const connect = async (retriedAuth = false): Promise<void> => {

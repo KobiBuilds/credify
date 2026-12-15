@@ -15,6 +15,7 @@ import { Redis } from "ioredis";
 import { SignJWT, jwtVerify } from "jose";
 import {
   AUDIT_ACTIONS,
+  trimTrailingSlashes,
   type CompleteLtiDeepLinkResponseDto,
   type CreateLmsCourseRuleResponseDto,
   type LmsCourseRuleDto,
@@ -101,15 +102,13 @@ export function buildLmsRuleSecretAad(organizationId: string, ruleId: string): s
 }
 
 function getApiBaseUrl(): string {
-  return (process.env.API_BASE_URL?.trim() || "http://localhost:4000/api").replace(/\/+$/, "");
+  return trimTrailingSlashes(process.env.API_BASE_URL?.trim() || "http://localhost:4000/api");
 }
 
 function getFrontendBaseUrl(): string {
-  return (
-    process.env.FRONTEND_URL?.trim() ||
-    process.env.MAIN_URL?.trim() ||
-    "http://localhost:3000"
-  ).replace(/\/+$/, "");
+  return trimTrailingSlashes(
+    process.env.FRONTEND_URL?.trim() || process.env.MAIN_URL?.trim() || "http://localhost:3000",
+  );
 }
 
 function allowPrivateLmsUrls(): boolean {
@@ -128,7 +127,7 @@ function validateLmsEndpointUrl(raw: string, label: string): string {
   if (parsed.protocol !== "https:" && !(allowPrivate && parsed.protocol === "http:")) {
     throw new BadRequestException(`${label} must use https://.`);
   }
-  return parsed.toString().replace(/\/+$/, "");
+  return trimTrailingSlashes(parsed.toString());
 }
 
 function validateOptionalOrigin(raw: string | null | undefined, label: string): string | null {
@@ -834,7 +833,9 @@ export class LmsConnectorService implements OnModuleDestroy {
   private validateTargetLinkUri(rawTarget: string | undefined): string {
     const apiBase = getApiBaseUrl();
     const allowedTargets = new Set([`${apiBase}/lti/launch`, `${apiBase}/lti/deep-link`]);
-    const normalized = rawTarget?.trim().replace(/\/+$/, "") || `${apiBase}/lti/launch`;
+    const normalized = rawTarget
+      ? trimTrailingSlashes(rawTarget.trim()) || `${apiBase}/lti/launch`
+      : `${apiBase}/lti/launch`;
     if (!allowedTargets.has(normalized)) {
       throw new BadRequestException(
         `Invalid target_link_uri "${normalized}". Expected ${apiBase}/lti/launch or ${apiBase}/lti/deep-link.`,
@@ -855,7 +856,8 @@ export class LmsConnectorService implements OnModuleDestroy {
 
     const targetLinkUri = this.validateTargetLinkUri(asStringParam(params.target_link_uri));
     const ltiMessageHint = asStringParam(params.lti_message_hint);
-    const iss = asStringParam(params.iss)?.replace(/\/+$/, "");
+    const rawIss = asStringParam(params.iss);
+    const iss = rawIss ? trimTrailingSlashes(rawIss) : undefined;
     const clientId = asStringParam(params.client_id);
     const deploymentId = asStringParam(params.lti_deployment_id);
 
@@ -867,7 +869,7 @@ export class LmsConnectorService implements OnModuleDestroy {
       if (!registration) {
         throw new NotFoundException("Active LTI 1.3 registration not found.");
       }
-      if (iss && registration.issuer.replace(/\/+$/, "") !== iss) {
+      if (iss && trimTrailingSlashes(registration.issuer) !== iss) {
         throw new BadRequestException("OIDC login iss does not match the target LTI registration.");
       }
       if (clientId && registration.clientId !== clientId) {

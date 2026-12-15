@@ -5,6 +5,13 @@ export {
 } from "./configuration/configuration.checker.js";
 
 export {
+  trimTrailingChar,
+  trimTrailingChars,
+  trimTrailingDots,
+  trimTrailingSlashes,
+} from "./utils/string-trim.util.js";
+
+export {
   SLUG_REGEX,
   type CredentialCryptosuiteKey,
   type CredentialEvidenceItem,

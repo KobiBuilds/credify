@@ -1,7 +1,11 @@
 import { createPrivateKey } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import { SignJWT } from "jose";
-import { BRAND_HEX_COLOR_REGEX, type WalletShareActionDto } from "@credify/helpers";
+import {
+  BRAND_HEX_COLOR_REGEX,
+  trimTrailingSlashes,
+  type WalletShareActionDto,
+} from "@credify/helpers";
 import { normalizePemEnvValue } from "./pkcs7-detached-signer.js";
 import type {
   WalletPassRenderInput,
@@ -63,7 +67,7 @@ export class GoogleWalletProvider implements WalletProvider {
   }
 
   async buildShareAction(input: WalletShareInput): Promise<WalletShareActionDto> {
-    const apiBase = input.apiBaseUrl.replace(/\/+$/, "");
+    const apiBase = trimTrailingSlashes(input.apiBaseUrl);
     return {
       provider: this.id,
       label: "Add to Google Wallet",

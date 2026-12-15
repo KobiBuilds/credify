@@ -1,4 +1,5 @@
 import { Injectable, Optional } from "@nestjs/common";
+import { trimTrailingDots } from "@credify/helpers";
 import { OrgEmailConfigRepository } from "../../database/repositories/org-email-config.repository.js";
 import { buildOrgSmtpAad } from "../../domains/domains/org-email.service.js";
 import { MetricsService } from "../../observability/metrics.service.js";
@@ -35,11 +36,12 @@ function extractEmailDomain(email: string): string | null {
   if (atIndex <= 0 || atIndex === email.length - 1) {
     return null;
   }
-  return email
-    .slice(atIndex + 1)
-    .trim()
-    .toLowerCase()
-    .replace(/\.+$/, "");
+  return trimTrailingDots(
+    email
+      .slice(atIndex + 1)
+      .trim()
+      .toLowerCase(),
+  );
 }
 
 function isDomainEqualOrSubdomain(candidate: string, parent: string): boolean {

@@ -35,7 +35,7 @@ const AGS_RESULT_READONLY_SCOPE = "https://purl.imsglobal.org/spec/lti-ags/scope
 
 const JWKS_CACHE_TTL_MS = 5 * 60 * 1000;
 const WEBHOOK_MAX_CLOCK_SKEW_SECONDS = 300;
-const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -525,7 +525,11 @@ export class Lti13Provider implements LmsProvider {
       asNonEmptyString(body.email) ||
       ""
     ).toLowerCase();
-    if (!recipientEmail || !SIMPLE_EMAIL_REGEX.test(recipientEmail)) {
+    if (
+      !recipientEmail ||
+      recipientEmail.length > 320 ||
+      !SIMPLE_EMAIL_REGEX.test(recipientEmail)
+    ) {
       throw new BadRequestException("LMS webhook payload is missing a valid recipientEmail.");
     }
 

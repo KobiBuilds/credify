@@ -1,4 +1,5 @@
 import * as chrono from "chrono-node";
+import { trimTrailingChars } from "@credify/helpers";
 
 export interface NormalizedDateResult {
   iso: string | null;
@@ -56,8 +57,8 @@ function parseWithFullStringCheck(
   }
   const match = results[0];
   const matchedText = match.text.trim();
-  const normalizedInput = input.trim().replace(/[.,]+$/, "");
-  const normalizedMatch = matchedText.replace(/[.,]+$/, "");
+  const normalizedInput = trimTrailingChars(input.trim(), ".,");
+  const normalizedMatch = trimTrailingChars(matchedText, ".,");
   if (match.index > 0 || normalizedMatch.length < normalizedInput.length) {
     return null;
   }

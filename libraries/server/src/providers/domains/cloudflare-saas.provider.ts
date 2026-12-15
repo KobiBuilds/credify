@@ -1,5 +1,9 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
-import type { CustomDomainStatusValue, DnsInstructionRecord } from "@credify/helpers";
+import {
+  trimTrailingDots,
+  type CustomDomainStatusValue,
+  type DnsInstructionRecord,
+} from "@credify/helpers";
 import type {
   DomainProvider,
   ProvisionDomainInput,
@@ -295,9 +299,9 @@ export class CloudflareSaasProvider implements DomainProvider {
     }
 
     const { zoneId, apiToken } = this.getCredentials();
-    const cnameTarget = (input.cnameTarget || this.getCnameTarget())
-      .toLowerCase()
-      .replace(/\.+$/, "");
+    const cnameTarget = trimTrailingDots(
+      (input.cnameTarget || this.getCnameTarget()).toLowerCase(),
+    );
     const record = await this.apiClient.getCustomHostname({
       zoneId,
       apiToken,
