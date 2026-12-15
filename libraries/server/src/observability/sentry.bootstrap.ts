@@ -1,5 +1,6 @@
 import { trace } from "@opentelemetry/api";
 import * as Sentry from "@sentry/node";
+import { resolveAppVersion } from "@credify/helpers";
 import { redactSensitiveData } from "./redact.util.js";
 import { RequestContextStore } from "./request-context.store.js";
 
@@ -50,7 +51,7 @@ export function initSentry(options: InitSentryOptions): boolean {
   Sentry.init({
     dsn,
     environment: process.env.SENTRY_ENVIRONMENT?.trim() || process.env.NODE_ENV || "development",
-    release: options.release || process.env.CREDIFY_VERSION?.trim() || "0.1.0",
+    release: options.release || resolveAppVersion(),
     tracesSampleRate,
     enableOpenTelemetrySetup: !otelActive,
     beforeSend(event) {

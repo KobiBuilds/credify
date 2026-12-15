@@ -1,5 +1,6 @@
 // Next.js 16 server-only instrumentation hook (F021 §4.3 & §4.5).
 // Strictly isolated from @credify/server (Frontend Isolation ESLint rule).
+import { resolveAppVersion } from "@credify/helpers";
 
 const SENSITIVE_KEY_REGEX =
   /pass(word)?|secret|token|authorization|cookie|private.?key|api.?key|signature|set-cookie/i;
@@ -37,6 +38,7 @@ export async function register(): Promise<void> {
   }
 
   const serviceName = process.env.OTEL_SERVICE_NAME?.trim() || "credify-frontend";
+  const appVersion = resolveAppVersion();
   const otelEnabled = process.env.OTEL_ENABLED?.trim() === "true";
   const otlpEndpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim();
 
@@ -71,7 +73,7 @@ export async function register(): Promise<void> {
     const sdk = new NodeSDK({
       resource: new Resource({
         [ATTR_SERVICE_NAME]: serviceName,
-        [ATTR_SERVICE_VERSION]: process.env.CREDIFY_VERSION?.trim() || "0.1.0",
+        [ATTR_SERVICE_VERSION]: appVersion,
         "deployment.environment.name":
           process.env.SENTRY_ENVIRONMENT?.trim() || process.env.NODE_ENV || "development",
       }),
@@ -97,7 +99,7 @@ export async function register(): Promise<void> {
     Sentry.init({
       dsn: sentryDsn,
       environment: process.env.SENTRY_ENVIRONMENT?.trim() || process.env.NODE_ENV || "development",
-      release: process.env.CREDIFY_VERSION?.trim() || "0.1.0",
+      release: appVersion,
       tracesSampleRate,
       enableOpenTelemetrySetup: !otelEnabled,
       beforeSend(event) {

@@ -85,6 +85,9 @@ COPY var/docker/healthcheck-allinone.sh /app/var/docker/healthcheck-allinone.sh
 
 RUN chmod +x /app/var/docker/entrypoint-allinone.sh /app/var/docker/healthcheck-allinone.sh
 
+ARG CREDIFY_VERSION=0.0.0-dev
+ENV CREDIFY_VERSION=${CREDIFY_VERSION}
+
 EXPOSE 5000
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \

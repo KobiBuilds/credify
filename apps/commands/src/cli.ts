@@ -1,12 +1,16 @@
 import "reflect-metadata";
 import "dotenv/config";
 import { NestFactory } from "@nestjs/core";
-import { ConfigurationChecker, RUNTIME_FLAG_KEYS, isRuntimeFlagKey } from "@credify/helpers";
+import {
+  ConfigurationChecker,
+  RUNTIME_FLAG_KEYS,
+  isRuntimeFlagKey,
+  resolveAppVersion,
+} from "@credify/helpers";
 import {
   MaintenanceCleanupService,
   QaSeedService,
   RuntimeFlagsService,
-  SERVER_VERSION,
   ServerModule,
   TemporalClientModule,
   TemporalClientService,
@@ -18,7 +22,9 @@ export function runConfigCheck(env: Record<string, string | undefined> = process
   const issues = checker.check();
 
   if (issues.length === 0) {
-    console.log(`[credify-commands v${SERVER_VERSION}] Configuration check passed (0 issues).`);
+    console.log(
+      `[credify-commands v${resolveAppVersion(env)}] Configuration check passed (0 issues).`,
+    );
     return 0;
   }
 
@@ -44,7 +50,7 @@ export async function runTemporalPing(correlationId?: string): Promise<number> {
     return 0;
   } catch (err) {
     console.error(
-      `[credify-commands v${SERVER_VERSION}] temporal:ping failed: ${err instanceof Error ? err.message : String(err)}`,
+      `[credify-commands v${resolveAppVersion()}] temporal:ping failed: ${err instanceof Error ? err.message : String(err)}`,
     );
     return 1;
   } finally {
@@ -75,7 +81,7 @@ export async function runBillingSyncMeters(
     return 0;
   } catch (err) {
     console.error(
-      `[credify-commands v${SERVER_VERSION}] billing:sync-meters failed: ${err instanceof Error ? err.message : String(err)}`,
+      `[credify-commands v${resolveAppVersion(env)}] billing:sync-meters failed: ${err instanceof Error ? err.message : String(err)}`,
     );
     return 1;
   } finally {
@@ -95,7 +101,7 @@ export async function runFlagsList(): Promise<number> {
     return 0;
   } catch (err) {
     console.error(
-      `[credify-commands v${SERVER_VERSION}] flags:list failed: ${err instanceof Error ? err.message : String(err)}`,
+      `[credify-commands v${resolveAppVersion()}] flags:list failed: ${err instanceof Error ? err.message : String(err)}`,
     );
     return 1;
   } finally {
@@ -128,7 +134,7 @@ export async function runFlagsSet(flagKey?: string, rawValue?: string): Promise<
     return 0;
   } catch (err) {
     console.error(
-      `[credify-commands v${SERVER_VERSION}] flags:set failed: ${err instanceof Error ? err.message : String(err)}`,
+      `[credify-commands v${resolveAppVersion()}] flags:set failed: ${err instanceof Error ? err.message : String(err)}`,
     );
     return 1;
   } finally {
@@ -188,7 +194,7 @@ export function parseMaintenanceCleanupArgs(args: string[]): {
 export async function runMaintenanceCleanup(args: string[] = []): Promise<number> {
   const parsed = parseMaintenanceCleanupArgs(args);
   if (parsed.error) {
-    console.error(`[credify-commands v${SERVER_VERSION}] ${parsed.error}`);
+    console.error(`[credify-commands v${resolveAppVersion()}] ${parsed.error}`);
     return 1;
   }
 
@@ -206,7 +212,7 @@ export async function runMaintenanceCleanup(args: string[] = []): Promise<number
     return 0;
   } catch (err) {
     console.error(
-      `[credify-commands v${SERVER_VERSION}] maintenance:cleanup failed: ${err instanceof Error ? err.message : String(err)}`,
+      `[credify-commands v${resolveAppVersion()}] maintenance:cleanup failed: ${err instanceof Error ? err.message : String(err)}`,
     );
     return 1;
   } finally {
@@ -254,7 +260,7 @@ export async function runQaSeed(
 ): Promise<number> {
   const parsed = parseQaSeedArgs(args);
   if (parsed.error) {
-    console.error(`[credify-commands v${SERVER_VERSION}] ${parsed.error}`);
+    console.error(`[credify-commands v${resolveAppVersion(env)}] ${parsed.error}`);
     return 1;
   }
 
@@ -262,7 +268,7 @@ export async function runQaSeed(
     assertQaSeedAllowed(env);
   } catch (err) {
     console.error(
-      `[credify-commands v${SERVER_VERSION}] qa:seed blocked: ${err instanceof Error ? err.message : String(err)}`,
+      `[credify-commands v${resolveAppVersion(env)}] qa:seed blocked: ${err instanceof Error ? err.message : String(err)}`,
     );
     return 1;
   }
@@ -278,7 +284,7 @@ export async function runQaSeed(
     return 0;
   } catch (err) {
     console.error(
-      `[credify-commands v${SERVER_VERSION}] qa:seed failed: ${err instanceof Error ? err.message : String(err)}`,
+      `[credify-commands v${resolveAppVersion(env)}] qa:seed failed: ${err instanceof Error ? err.message : String(err)}`,
     );
     return 1;
   } finally {

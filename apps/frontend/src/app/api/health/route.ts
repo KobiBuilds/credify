@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { resolveAppVersion } from "@credify/helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -7,6 +8,7 @@ export function GET(): NextResponse {
     {
       status: "ok",
       service: "credify-frontend",
+      version: resolveAppVersion(),
       timestamp: new Date().toISOString(),
     },
     {

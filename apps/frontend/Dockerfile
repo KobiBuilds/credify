@@ -40,6 +40,9 @@ WORKDIR /app
 
 COPY --from=builder --chown=node:node /app/apps/frontend/.next/standalone ./
 
+ARG CREDIFY_VERSION=0.0.0-dev
+ENV CREDIFY_VERSION=${CREDIFY_VERSION}
+
 USER node
 EXPOSE 3000
 

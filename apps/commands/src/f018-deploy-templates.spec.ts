@@ -89,4 +89,21 @@ describe("F018 Container, Proxy & 1-Click Deploy Templates Validation (AC-5, AC-
     expect(railway.build.dockerfilePath).toBe("var/docker/Dockerfile.allinone");
     expect(railway.deploy.healthcheckPath).toBe("/api/health");
   });
+
+  it("wires tag-driven CREDIFY_VERSION build-arg across all five Dockerfiles and release-containers.yml", () => {
+    for (const rel of [
+      "apps/backend/Dockerfile",
+      "apps/orchestrator/Dockerfile",
+      "apps/frontend/Dockerfile",
+      "apps/commands/Dockerfile",
+      "var/docker/Dockerfile.allinone",
+    ]) {
+      const dockerfile = readRepoFile(rel);
+      expect(dockerfile).toContain("ARG CREDIFY_VERSION=0.0.0-dev");
+      expect(dockerfile).toContain("ENV CREDIFY_VERSION=${CREDIFY_VERSION}");
+    }
+
+    const workflow = readRepoFile(".github/workflows/release-containers.yml");
+    expect(workflow).toContain("CREDIFY_VERSION=${{ steps.version.outputs.credify_version }}");
+  });
 });

@@ -179,10 +179,12 @@ describe("F021 Observability Spine Unit Suite", () => {
 
     process.env.OTEL_ENABLED = "true";
     process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:4318";
+    process.env.CREDIFY_VERSION = "v0.5.0";
     const active = initObservability({ serviceName: "credify-test" });
     expect(active.enabled).toBe(true);
     expect(active.spanExporter).toBeDefined();
     expect(active.resource).toBeDefined();
+    expect(active.resource?.attributes["service.version"]).toBe("0.5.0");
     await active.shutdown();
   });
 

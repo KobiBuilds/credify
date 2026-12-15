@@ -1,5 +1,9 @@
 import { BeforeApplicationShutdown, Injectable } from "@nestjs/common";
-import type { DependencyHealthCheck, ReadinessResponse } from "@credify/helpers";
+import {
+  resolveAppVersion,
+  type DependencyHealthCheck,
+  type ReadinessResponse,
+} from "@credify/helpers";
 import { SystemMetaRepository } from "../../database/repositories/system-meta.repository.js";
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
@@ -7,7 +11,6 @@ import { TemporalClientService } from "../../temporal/temporal-client.service.js
 import { RateLimiterService } from "../auth/rate-limiter.service.js";
 
 const DEFAULT_CHECK_TIMEOUT_MS = 2_500;
-const SERVICE_VERSION = "0.1.0";
 
 async function runWithTimeout<T>(fn: () => Promise<T>, timeoutMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -138,7 +141,7 @@ export class HealthProbeService implements BeforeApplicationShutdown {
     return {
       status: !this.draining && allHealthy ? "ok" : "degraded",
       service: "credify-backend",
-      version: SERVICE_VERSION,
+      version: resolveAppVersion(),
       timestamp: new Date().toISOString(),
       draining: this.draining,
       checks,

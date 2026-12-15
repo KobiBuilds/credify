@@ -47,6 +47,9 @@ COPY --from=builder --chown=node:node /app/apps/commands/package.json ./apps/com
 COPY --from=builder --chown=node:node /app/apps/commands/node_modules ./apps/commands/node_modules
 COPY --from=builder --chown=node:node /app/apps/commands/dist ./apps/commands/dist
 
+ARG CREDIFY_VERSION=0.0.0-dev
+ENV CREDIFY_VERSION=${CREDIFY_VERSION}
+
 USER node
 
 CMD ["node", "apps/commands/dist/cli.js", "config:check"]
