@@ -8,7 +8,6 @@ const INLINE_EVENT_HANDLER_REGEX = /\bon[a-z0-9_-]+\s*=/i;
 const DTD_OR_ENTITY_REGEX = /<!(?:DOCTYPE|ENTITY)\b/i;
 const URI_ATTR_REGEX =
   /\b(?:href|xlink:href|src|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
-const CSS_URL_REGEX = /url\(([^)]*)\)/gi;
 const SAFE_RASTER_DATA_URI_PREFIXES = [
   "data:image/png",
   "data:image/jpeg",
@@ -103,6 +102,38 @@ function extractCssUrlValue(rawInsideParens: string): string {
   return trimmed;
 }
 
+/**
+ * Strictly single-pass O(n) CSS `url(...)` extractor avoiding regex backtracking
+ * on repeated unclosed `url((` sequences.
+ */
+function extractCssUrlValues(svgText: string): string[] {
+  const values: string[] = [];
+  const lower = svgText.toLowerCase();
+  let urlIdx = lower.indexOf("url(", 0);
+  let closeIdx = -1;
+
+  while (urlIdx !== -1) {
+    const contentStart = urlIdx + 4;
+    const nextUrlIdx = lower.indexOf("url(", contentStart);
+    if (closeIdx < contentStart) {
+      closeIdx = lower.indexOf(")", contentStart);
+    }
+    if (closeIdx === -1) {
+      const lastUrlIdx = nextUrlIdx === -1 ? urlIdx : lower.lastIndexOf("url(");
+      values.push(extractCssUrlValue(svgText.slice(lastUrlIdx + 4)));
+      break;
+    }
+    if (nextUrlIdx !== -1 && nextUrlIdx < closeIdx) {
+      urlIdx = nextUrlIdx;
+      continue;
+    }
+    values.push(extractCssUrlValue(svgText.slice(contentStart, closeIdx)));
+    urlIdx = nextUrlIdx;
+  }
+
+  return values;
+}
+
 function isDangerousUri(rawValue: string, blockExternalUris = false, depth = 0): boolean {
   if (typeof rawValue !== "string") {
     return true;
@@ -170,8 +201,7 @@ function hasUnsafeSvgMarkup(svgText: string, blockExternalUris = false, depth = 
     }
   }
 
-  for (const cssMatch of svgText.matchAll(CSS_URL_REGEX)) {
-    const val = extractCssUrlValue(cssMatch[1] ?? "");
+  for (const val of extractCssUrlValues(svgText)) {
     if (isDangerousUri(val, blockExternalUris, depth)) {
       return true;
     }

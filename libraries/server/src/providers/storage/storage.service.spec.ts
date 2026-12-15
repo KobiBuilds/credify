@@ -210,6 +210,11 @@ describe("StorageService", () => {
         body: `<svg><rect style='fill:url("javascript:alert(1)")'/></svg>`,
       },
       {
+        key: "public/css-nested-url.svg",
+        ct: "image/svg+xml",
+        body: `<svg><rect style="fill:url(foo url(javascript:alert(1)))"/></svg>`,
+      },
+      {
         // BOM + XML declaration + multiple comments before spoofed SVG
         key: "public/multi-header-spoof.png",
         ct: "image/png",
@@ -240,10 +245,10 @@ describe("StorageService", () => {
       }),
     ).resolves.toMatchObject({ key: "public/orgs/org-1/safe-raster-data.svg" });
 
-    // Adversarial ReDoS inputs (repeated spaces in CSS url() and repeated <?xml headers) complete linearly
+    // Adversarial ReDoS inputs (repeated spaces in CSS url(), repeated unclosed url((, repeated <?xml headers) complete linearly
     const startMs = performance.now();
     const redosSvg = Buffer.from(
-      `${"<?xml ".repeat(600)}<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:url(${" ".repeat(20_000)})"/></svg>`,
+      `${"<?xml ".repeat(600)}<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:url(${" ".repeat(20_000)});background:${"url((".repeat(10_000)}"/></svg>`,
       "utf8",
     );
     await expect(
