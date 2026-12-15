@@ -37,13 +37,33 @@ updates:
       # Keep @types/node aligned with pinned Node.js 24 LTS (.nvmrc & node:24-bookworm-slim)
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # Hold OpenTelemetry on JS SDK v2 until Temporal publishes OTel v3 interceptors
+      - dependency-name: "@opentelemetry/api"
+        versions: [">=1.10.0"]
+      - dependency-name: "@opentelemetry/exporter-trace-otlp-http"
+        versions: [">=0.300.0"]
+      - dependency-name: "@opentelemetry/resources"
+        versions: [">=3.0.0"]
+      - dependency-name: "@opentelemetry/sdk-trace-base"
+        versions: [">=3.0.0"]
+      - dependency-name: "@opentelemetry/sdk-trace-node"
+        versions: [">=3.0.0"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
   - package-ecosystem: "docker"
-    directory: "/"
+    directories:
+      - "/apps/backend"
+      - "/apps/commands"
+      - "/apps/frontend"
+      - "/apps/orchestrator"
+      - "/var/docker"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    ignore:
+      # Keep base images aligned with pinned Node.js 24 LTS (.nvmrc & engines.node)
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
