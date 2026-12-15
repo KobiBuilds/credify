@@ -20,6 +20,15 @@ updates:
       temporal:
         patterns:
           - "@temporalio/*"
+      opentelemetry:
+        patterns:
+          - "@opentelemetry/*"
+      eslint:
+        patterns:
+          - "eslint"
+          - "@eslint/*"
+          - "typescript-eslint"
+          - "eslint-plugin-*"
       react-types:
         patterns:
           - "@types/react"

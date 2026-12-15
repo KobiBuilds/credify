@@ -6,7 +6,7 @@ import {
   ScheduleOverlapPolicy,
   type WorkflowHandleWithFirstExecutionRunId,
 } from "@temporalio/client";
-import { OpenTelemetryWorkflowClientInterceptor } from "@temporalio/interceptors-opentelemetry";
+import { OpenTelemetryWorkflowClientInterceptor } from "@temporalio/interceptors-opentelemetry-v2";
 import type { MaintenanceCleanupResultDto } from "@credify/helpers";
 import {
   CANCEL_BATCH_SIGNAL,

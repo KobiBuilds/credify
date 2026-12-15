@@ -25,4 +25,7 @@ minimumReleaseAgeExclude:
   - lefthook-windows-x64@2.2.4
   - lefthook@2.2.4
 overrides:
+  "@opentelemetry/api": ">=1.9.1 <1.10.0"
   cross-spawn: ">=7.1.0"
+  effect: "^3.22.1"
+  "minimatch@>=11.0.6 <=11.0.9": ">=11.0.10"

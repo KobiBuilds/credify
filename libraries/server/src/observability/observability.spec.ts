@@ -183,6 +183,7 @@ describe("F021 Observability Spine Unit Suite", () => {
     const active = initObservability({ serviceName: "credify-test" });
     expect(active.enabled).toBe(true);
     expect(active.spanExporter).toBeDefined();
+    expect(active.spanProcessor).toBeDefined();
     expect(active.resource).toBeDefined();
     expect(active.resource?.attributes["service.version"]).toBe("0.5.0");
     await active.shutdown();

@@ -1,6 +1,6 @@
 // Next.js 16 server-only instrumentation hook (F021 §4.3 & §4.5).
 // Strictly isolated from @credify/server (Frontend Isolation ESLint rule).
-import { resolveAppVersion } from "@credify/helpers";
+import { resolveAppVersion, trimTrailingSlashes } from "@credify/helpers";
 
 const SENSITIVE_KEY_REGEX =
   /pass(word)?|secret|token|authorization|cookie|private.?key|api.?key|signature|set-cookie/i;
@@ -44,22 +44,23 @@ export async function register(): Promise<void> {
 
   if (otelEnabled && otlpEndpoint) {
     const [
-      { NodeSDK },
+      { NodeTracerProvider },
       { OTLPTraceExporter },
-      { Resource },
-      { ParentBasedSampler, TraceIdRatioBasedSampler },
+      { resourceFromAttributes },
+      { BatchSpanProcessor, ParentBasedSampler, TraceIdRatioBasedSampler },
       { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION },
     ] = await Promise.all([
-      import("@opentelemetry/sdk-node"),
+      import("@opentelemetry/sdk-trace-node"),
       import("@opentelemetry/exporter-trace-otlp-http"),
       import("@opentelemetry/resources"),
       import("@opentelemetry/sdk-trace-base"),
       import("@opentelemetry/semantic-conventions"),
     ]);
 
-    const normalizedUrl = otlpEndpoint.replace(/\/+$/, "").endsWith("/v1/traces")
-      ? otlpEndpoint.replace(/\/+$/, "")
-      : `${otlpEndpoint.replace(/\/+$/, "")}/v1/traces`;
+    const trimmedEndpoint = trimTrailingSlashes(otlpEndpoint);
+    const normalizedUrl = trimmedEndpoint.endsWith("/v1/traces")
+      ? trimmedEndpoint
+      : `${trimmedEndpoint}/v1/traces`;
 
     const rawRatio = process.env.OTEL_TRACES_SAMPLER_RATIO?.trim();
     const parsedRatio = rawRatio ? Number(rawRatio) : Number.NaN;
@@ -70,22 +71,24 @@ export async function register(): Promise<void> {
           ? 0.2
           : 1;
 
-    const sdk = new NodeSDK({
-      resource: new Resource({
+    const traceExporter = new OTLPTraceExporter({
+      url: normalizedUrl,
+      headers: parseHeaders(process.env.OTEL_EXPORTER_OTLP_HEADERS),
+    });
+
+    const provider = new NodeTracerProvider({
+      resource: resourceFromAttributes({
         [ATTR_SERVICE_NAME]: serviceName,
         [ATTR_SERVICE_VERSION]: appVersion,
         "deployment.environment.name":
           process.env.SENTRY_ENVIRONMENT?.trim() || process.env.NODE_ENV || "development",
       }),
-      traceExporter: new OTLPTraceExporter({
-        url: normalizedUrl,
-        headers: parseHeaders(process.env.OTEL_EXPORTER_OTLP_HEADERS),
-      }),
       sampler: new ParentBasedSampler({
         root: new TraceIdRatioBasedSampler(ratio),
       }),
+      spanProcessors: [new BatchSpanProcessor(traceExporter)],
     });
-    sdk.start();
+    provider.register();
   }
 
   const sentryDsn = process.env.SENTRY_DSN?.trim();
