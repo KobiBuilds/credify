@@ -83,7 +83,7 @@ jobs:
           artifact-name: sbom-${{ matrix.name }}.cdx.json
           upload-release-assets: false
       - name: Attest CycloneDX SBOM on immutable digest
-        uses: actions/attest-sbom@v2
+        uses: actions/attest-sbom@v4
         with:
           subject-name: ${{ env.IMAGE_PREFIX }}/${{ matrix.name }}
           subject-digest: ${{ steps.build.outputs.digest }}
