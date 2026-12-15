@@ -105,5 +105,6 @@ describe("F018 Container, Proxy & 1-Click Deploy Templates Validation (AC-5, AC-
 
     const workflow = readRepoFile(".github/workflows/release-containers.yml");
     expect(workflow).toContain("CREDIFY_VERSION=${{ steps.version.outputs.credify_version }}");
+    expect(workflow).toContain("upload-release-assets: false");
   });
 });
