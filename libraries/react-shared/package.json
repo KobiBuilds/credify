@@ -23,7 +23,7 @@
   },
   "dependencies": {
     "@credify/helpers": "workspace:*",
-    "lucide-react": "^1.76.0"
+    "lucide-react": "^1.84.0"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",
