@@ -26,10 +26,10 @@
     "db:seed": "prisma db seed"
   },
   "dependencies": {
-    "@aws-sdk/client-kms": "^3.1178.0",
-    "@aws-sdk/client-s3": "^3.1178.0",
-    "@aws-sdk/client-sesv2": "^3.1178.0",
-    "@aws-sdk/s3-request-presigner": "^3.1178.0",
+    "@aws-sdk/client-kms": "^3.1187.0",
+    "@aws-sdk/client-s3": "^3.1187.0",
+    "@aws-sdk/client-sesv2": "^3.1187.0",
+    "@aws-sdk/s3-request-presigner": "^3.1187.0",
     "@credify/helpers": "workspace:*",
     "@google-cloud/kms": "^6.3.0",
     "@google-cloud/storage": "^9.0.0",
