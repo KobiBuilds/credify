@@ -49,7 +49,6 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
             type=sha,prefix=sha-
       - name: Resolve release version
         id: version
@@ -82,6 +81,7 @@ jobs:
           output-file: sbom-${{ matrix.name }}.cdx.json
           upload-artifact: true
           artifact-name: sbom-${{ matrix.name }}.cdx.json
+          upload-release-assets: false
       - name: Attest CycloneDX SBOM on immutable digest
         uses: actions/attest-sbom@v2
         with:
