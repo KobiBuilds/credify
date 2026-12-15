@@ -625,8 +625,8 @@ importers:
         specifier: ^11.3.4
         version: 11.3.4(supports-color@8.1.1)
       ioredis:
-        specifier: ^6.1.0
-        version: 6.1.0(supports-color@8.1.1)
+        specifier: ^6.1.1
+        version: 6.1.1(supports-color@8.1.1)
       jose:
         specifier: ^6.3.1
         version: 6.3.1
@@ -4160,8 +4160,8 @@ packages:
     resolution: {integrity: sha512-5Hh7Y1wQbvY5ooGgPbDaL5iYLAPzMTUrjMulskHLH6wnv/A+1q5rgEaiuqEjB+oxGXIVZs1FF+R/KPN3ZSQYYg==}
     engines: {node: '>=12'}
 
-  ioredis@6.1.0:
-    resolution: {integrity: sha512-0ooWUoxEiWEcCA0FFBsmCnYHnjiFgWPQwA144NxpQzLIVkW20JUjAoKtMg+7spFn+6OAI68XwpcLcGKW5xe4UA==}
+  ioredis@6.1.1:
+    resolution: {integrity: sha512-aLLXoW/hhTysX3B2DFhVRZSaJ2J58xWDh7Z96Eyvph8sYQI7TBTzQ2emR7dqdHO+2+JpfVJut5zaXHYFJQRhVQ==}
     engines: {node: '>=20.0.0'}
 
   ipaddr.js@1.9.1:
@@ -9289,7 +9289,7 @@ snapshots:
 
   internmap@2.0.3: {}
 
-  ioredis@6.1.0(supports-color@8.1.1):
+  ioredis@6.1.1(supports-color@8.1.1):
     dependencies:
       '@ioredis/commands': 2.4.0
       debug: 4.4.3(supports-color@8.1.1)
