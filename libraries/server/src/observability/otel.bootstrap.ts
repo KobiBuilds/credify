@@ -7,7 +7,7 @@ import {
   type SpanExporter,
 } from "@opentelemetry/sdk-trace-base";
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from "@opentelemetry/semantic-conventions";
-import { resolveAppVersion } from "@credify/helpers";
+import { resolveAppVersion, trimTrailingSlashes } from "@credify/helpers";
 
 export interface InitObservabilityOptions {
   serviceName: string;
@@ -25,7 +25,7 @@ export interface ObservabilityHandle {
 let activeHandle: ObservabilityHandle | null = null;
 
 export function resolveOtlpTracesUrl(rawEndpoint: string): string {
-  const trimmed = rawEndpoint.trim().replace(/\/+$/, "");
+  const trimmed = trimTrailingSlashes(rawEndpoint.trim());
   if (trimmed.endsWith("/v1/traces")) {
     return trimmed;
   }

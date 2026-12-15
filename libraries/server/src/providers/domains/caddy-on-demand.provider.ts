@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import type { DnsInstructionRecord } from "@credify/helpers";
+import { trimTrailingDots, type DnsInstructionRecord } from "@credify/helpers";
 import { DNS_LOOKUP_PORT, type DnsLookupPort } from "./dns-lookup.port.js";
 import type {
   DomainProvider,
@@ -10,7 +10,7 @@ import type {
 } from "./domain-provider.interface.js";
 
 function normalizeHostRecord(value: string): string {
-  return value.trim().toLowerCase().replace(/\.+$/, "");
+  return trimTrailingDots(value.trim().toLowerCase());
 }
 
 function buildCaddyDnsRecords(

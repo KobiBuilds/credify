@@ -54,8 +54,16 @@ function extractApplePassToken(authHeader: string | undefined): string | null {
   if (!authHeader) {
     return null;
   }
-  const match = /^ApplePass\s+(.+)$/i.exec(authHeader.trim());
-  return match?.[1]?.trim() || null;
+  const trimmed = authHeader.trim();
+  if (trimmed.length < 10 || trimmed.slice(0, 9).toLowerCase() !== "applepass") {
+    return null;
+  }
+  const rest = trimmed.slice(9);
+  if (!/^\s/.test(rest)) {
+    return null;
+  }
+  const token = rest.trim();
+  return token.length > 0 ? token : null;
 }
 
 export interface ApplePassDownloadResult {

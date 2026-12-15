@@ -10,6 +10,7 @@ import {
 } from "@nestjs/common";
 import {
   AUDIT_ACTIONS,
+  trimTrailingDots,
   type DnsInstructionRecord,
   type OrgEmailConfigDto,
   type TestOrgSmtpResponseDto,
@@ -46,11 +47,12 @@ function extractEmailDomain(email: string): string | null {
   if (atIndex <= 0 || atIndex === email.length - 1) {
     return null;
   }
-  return email
-    .slice(atIndex + 1)
-    .trim()
-    .toLowerCase()
-    .replace(/\.+$/, "");
+  return trimTrailingDots(
+    email
+      .slice(atIndex + 1)
+      .trim()
+      .toLowerCase(),
+  );
 }
 
 function isDomainEqualOrSubdomain(candidate: string, parent: string): boolean {
@@ -159,7 +161,7 @@ export class OrgEmailService {
     organizationId: string,
     dto: UpsertOrgSmtpConfigDto,
   ): Promise<{ config: OrgEmailConfigDto }> {
-    const normalizedHost = dto.smtpHost.trim().toLowerCase().replace(/\.+$/, "");
+    const normalizedHost = trimTrailingDots(dto.smtpHost.trim().toLowerCase());
     const fromName = stripHeaderLineBreaks(dto.fromName);
     const fromAddress = stripHeaderLineBreaks(dto.fromAddress).toLowerCase();
     const replyTo = dto.replyTo ? stripHeaderLineBreaks(dto.replyTo).toLowerCase() : null;

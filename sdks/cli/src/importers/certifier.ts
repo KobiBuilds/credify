@@ -140,12 +140,20 @@ export function parseCertifierCsv(inputPath: string): MigrationParseResult {
   };
 }
 
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 export async function fetchCertifierFromApi(options: {
   apiKey: string;
   baseUrl?: string;
   fetchFn?: typeof globalThis.fetch;
 }): Promise<MigrationParseResult> {
-  const baseUrl = (options.baseUrl ?? "https://api.certifier.io/v1").replace(/\/+$/, "");
+  const baseUrl = trimTrailingSlashes(options.baseUrl ?? "https://api.certifier.io/v1");
   const fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
   const headers = {
     Authorization: `Bearer ${options.apiKey}`,

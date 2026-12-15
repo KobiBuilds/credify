@@ -11,9 +11,12 @@ import {
 import type { AuthenticatedRequest } from "../types/request-context.js";
 
 function extractBearerToken(authHeader: string | undefined): string | null {
-  if (!authHeader) return null;
-  const match = authHeader.match(/^Bearer\s+(.+)$/i);
-  return match ? match[1].trim() : null;
+  if (!authHeader || authHeader.length < 7) return null;
+  if (authHeader.slice(0, 6).toLowerCase() !== "bearer") return null;
+  const rest = authHeader.slice(6);
+  if (!/^\s/.test(rest)) return null;
+  const token = rest.trim();
+  return token.length > 0 ? token : null;
 }
 
 @Injectable()

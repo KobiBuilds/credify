@@ -145,12 +145,20 @@ export function sanitizeHrefOrAssetUrl(
   }
 }
 
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 export function normalizeDidWebDomain(rawDomain: string): string {
-  const stripped = rawDomain
-    .trim()
-    .replace(/^https?:\/\//i, "")
-    .replace(/\/.*$/, "")
-    .toLowerCase();
+  const withoutScheme = rawDomain.trim().replace(/^https?:\/\//i, "");
+  const slashIdx = withoutScheme.indexOf("/");
+  const stripped = (
+    slashIdx === -1 ? withoutScheme : withoutScheme.slice(0, slashIdx)
+  ).toLowerCase();
   return encodeURIComponent(stripped);
 }
 
@@ -268,7 +276,7 @@ export function useCredentialVerification({
   apiBaseUrl = DEFAULT_API_BASE,
   didWebDomain,
 }: UseCredentialVerificationInput): VerifierState {
-  const normalizedBase = useMemo(() => apiBaseUrl.replace(/\/+$/, ""), [apiBaseUrl]);
+  const normalizedBase = useMemo(() => trimTrailingSlashes(apiBaseUrl), [apiBaseUrl]);
   const serializedInput = useMemo(() => {
     if (typeof credentialJson === "string") {
       const trimmed = credentialJson.trim();

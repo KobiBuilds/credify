@@ -8,7 +8,15 @@ const INLINE_EVENT_HANDLER_REGEX = /\bon[a-z0-9_-]+\s*=/i;
 const DTD_OR_ENTITY_REGEX = /<!(?:DOCTYPE|ENTITY)\b/i;
 const URI_ATTR_REGEX =
   /\b(?:href|xlink:href|src|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
-const CSS_URL_REGEX = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]+))\s*\)/gi;
+const CSS_URL_REGEX = /url\(([^)]*)\)/gi;
+const SAFE_RASTER_DATA_URI_PREFIXES = [
+  "data:image/png",
+  "data:image/jpeg",
+  "data:image/jpg",
+  "data:image/webp",
+  "data:image/gif",
+] as const;
+const MAX_NESTED_SVG_DATA_URI_DEPTH = 3;
 
 export function canonicalizeStorageKey(rawKey: string): string {
   if (typeof rawKey !== "string" || rawKey.length === 0) {
@@ -68,58 +76,76 @@ function decodeHtmlEntities(value: string): string {
     .replace(/&colon;/gi, ":");
 }
 
-function isDangerousUri(rawValue: string, blockExternalUris = false): boolean {
-  const decoded = decodeHtmlEntities(rawValue);
-  // Strip whitespace and control characters that browsers ignore inside URI schemes
+function stripAsciiWhitespaceAndControls(value: string): string {
   let compact = "";
-  for (let i = 0; i < decoded.length; i++) {
-    const code = decoded.charCodeAt(i);
+  for (const ch of value) {
+    const code = ch.charCodeAt(0);
     if (code > 0x20 && code !== 0x7f) {
-      compact += decoded[i];
+      compact += ch;
     }
   }
-  const lower = compact.toLowerCase();
+  return compact;
+}
 
-  if (
-    lower.startsWith("javascript:") ||
-    lower.startsWith("vbscript:") ||
-    lower.startsWith("data:text/html") ||
-    lower.startsWith("data:application/javascript")
-  ) {
+function isSafeRasterDataUri(lowerCompact: string): boolean {
+  return SAFE_RASTER_DATA_URI_PREFIXES.some(
+    (prefix) => lowerCompact.startsWith(`${prefix},`) || lowerCompact.startsWith(`${prefix};`),
+  );
+}
+
+function extractCssUrlValue(rawInsideParens: string): string {
+  const trimmed = rawInsideParens.trim();
+  if (trimmed.startsWith('"') || trimmed.startsWith("'")) {
+    const quote = trimmed[0];
+    const closingIdx = trimmed.indexOf(quote, 1);
+    return closingIdx !== -1 ? trimmed.slice(1, closingIdx) : trimmed.slice(1);
+  }
+  return trimmed;
+}
+
+function isDangerousUri(rawValue: string, blockExternalUris = false, depth = 0): boolean {
+  if (typeof rawValue !== "string") {
+    return true;
+  }
+  const decoded = decodeHtmlEntities(rawValue);
+  // Strip whitespace and control characters that browsers ignore inside URI schemes
+  const lower = stripAsciiWhitespaceAndControls(decoded).toLowerCase();
+
+  if (lower.startsWith("javascript:") || lower.startsWith("vbscript:")) {
     return true;
   }
 
-  if (lower.startsWith("data:image/svg+xml")) {
-    const commaIdx = decoded.indexOf(",");
-    if (commaIdx === -1) {
-      return true;
-    }
-    const meta = decoded.slice(0, commaIdx).toLowerCase();
-    const payloadRaw = decoded.slice(commaIdx + 1);
-    let nestedSvg: string;
-    if (meta.includes(";base64")) {
-      nestedSvg = Buffer.from(payloadRaw, "base64").toString("utf8");
-    } else {
-      try {
-        nestedSvg = decodeURIComponent(payloadRaw);
-      } catch {
-        nestedSvg = payloadRaw;
+  if (lower.startsWith("data:")) {
+    if (lower.startsWith("data:image/svg+xml,") || lower.startsWith("data:image/svg+xml;")) {
+      if (depth >= MAX_NESTED_SVG_DATA_URI_DEPTH) {
+        return true;
       }
+      const commaIdx = decoded.indexOf(",");
+      if (commaIdx === -1) {
+        return true;
+      }
+      const meta = decoded.slice(0, commaIdx).toLowerCase();
+      const payloadRaw = decoded.slice(commaIdx + 1);
+      let nestedSvg: string;
+      if (meta.includes(";base64")) {
+        nestedSvg = Buffer.from(payloadRaw, "base64").toString("utf8");
+      } else {
+        try {
+          nestedSvg = decodeURIComponent(payloadRaw);
+        } catch {
+          nestedSvg = payloadRaw;
+        }
+      }
+      return hasUnsafeSvgMarkup(nestedSvg, blockExternalUris, depth + 1);
     }
-    return hasUnsafeSvgMarkup(nestedSvg, blockExternalUris);
+
+    // Strict allowlist for all data: URIs: permit only safe raster image payloads,
+    // blocking data:text/html, data:application/xhtml+xml, data:text/javascript, etc.
+    return !isSafeRasterDataUri(lower);
   }
 
   if (blockExternalUris) {
     if (lower.length === 0 || lower.startsWith("#")) {
-      return false;
-    }
-    if (
-      lower.startsWith("data:image/png") ||
-      lower.startsWith("data:image/jpeg") ||
-      lower.startsWith("data:image/jpg") ||
-      lower.startsWith("data:image/webp") ||
-      lower.startsWith("data:image/gif")
-    ) {
       return false;
     }
     return true;
@@ -128,7 +154,7 @@ function isDangerousUri(rawValue: string, blockExternalUris = false): boolean {
   return false;
 }
 
-function hasUnsafeSvgMarkup(svgText: string, blockExternalUris = false): boolean {
+function hasUnsafeSvgMarkup(svgText: string, blockExternalUris = false, depth = 0): boolean {
   if (
     DANGEROUS_SVG_ELEMENTS_REGEX.test(svgText) ||
     INLINE_EVENT_HANDLER_REGEX.test(svgText) ||
@@ -139,14 +165,14 @@ function hasUnsafeSvgMarkup(svgText: string, blockExternalUris = false): boolean
 
   for (const attrMatch of svgText.matchAll(URI_ATTR_REGEX)) {
     const val = attrMatch[1] ?? attrMatch[2] ?? attrMatch[3] ?? "";
-    if (isDangerousUri(val, blockExternalUris)) {
+    if (isDangerousUri(val, blockExternalUris, depth)) {
       return true;
     }
   }
 
   for (const cssMatch of svgText.matchAll(CSS_URL_REGEX)) {
-    const val = cssMatch[1] ?? cssMatch[2] ?? cssMatch[3] ?? "";
-    if (isDangerousUri(val, blockExternalUris)) {
+    const val = extractCssUrlValue(cssMatch[1] ?? "");
+    if (isDangerousUri(val, blockExternalUris, depth)) {
       return true;
     }
   }
@@ -156,13 +182,32 @@ function hasUnsafeSvgMarkup(svgText: string, blockExternalUris = false): boolean
 
 function looksLikeSvgHeader(body: Buffer): boolean {
   const head = body.subarray(0, 4096).toString("utf8");
-  const stripped = head
-    .replace(/^\uFEFF/, "")
-    .replace(/<\?xml[\s\S]*?\?>/gi, "")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .trimStart();
+  let pos = head.startsWith("\uFEFF") ? 1 : 0;
 
-  return /<svg(?:\s|>|\/|$)/i.test(stripped);
+  while (pos < head.length) {
+    while (pos < head.length && head.charCodeAt(pos) <= 0x20) {
+      pos += 1;
+    }
+    if (head.slice(pos, pos + 5).toLowerCase() === "<?xml") {
+      const endIdx = head.indexOf("?>", pos + 5);
+      if (endIdx === -1) {
+        break;
+      }
+      pos = endIdx + 2;
+      continue;
+    }
+    if (head.startsWith("<!--", pos)) {
+      const endIdx = head.indexOf("-->", pos + 4);
+      if (endIdx === -1) {
+        break;
+      }
+      pos = endIdx + 3;
+      continue;
+    }
+    break;
+  }
+
+  return /<svg(?:\s|>|\/|$)/i.test(head.slice(pos));
 }
 
 export function assertSafeSvgPayload(

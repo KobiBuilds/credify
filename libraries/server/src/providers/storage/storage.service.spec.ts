@@ -183,6 +183,38 @@ describe("StorageService", () => {
         ct: "image/svg+xml",
         body: `<svg><a href="&#x9999999999;javascript:alert(1)">x</a></svg>`,
       },
+      {
+        // Non-raster data: URIs (application/xhtml+xml, text/javascript, bare data:, spoofed image/png+xml) must be rejected
+        key: "public/data-xhtml.svg",
+        ct: "image/svg+xml",
+        body: `<svg><a href="data:application/xhtml+xml,<html xmlns='http://www.w3.org/1999/xhtml'><script>alert(1)</script></html>">x</a></svg>`,
+      },
+      {
+        key: "public/data-text-js.svg",
+        ct: "image/svg+xml",
+        body: `<svg><a href="data:text/javascript,alert(1)">x</a></svg>`,
+      },
+      {
+        key: "public/data-bare.svg",
+        ct: "image/svg+xml",
+        body: `<svg><a href="data:;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==">x</a></svg>`,
+      },
+      {
+        key: "public/data-spoofed-png.svg",
+        ct: "image/svg+xml",
+        body: `<svg><image href="data:image/png+xml;base64,AAAA"/></svg>`,
+      },
+      {
+        key: "public/css-quoted-paren.svg",
+        ct: "image/svg+xml",
+        body: `<svg><rect style='fill:url("javascript:alert(1)")'/></svg>`,
+      },
+      {
+        // BOM + XML declaration + multiple comments before spoofed SVG
+        key: "public/multi-header-spoof.png",
+        ct: "image/png",
+        body: `\uFEFF<?xml version="1.0"?><!-- a --><!-- b --><svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`,
+      },
     ];
 
     for (const item of unsafePayloads) {
@@ -194,6 +226,34 @@ describe("StorageService", () => {
         }),
       ).rejects.toBeInstanceOf(BadRequestException);
     }
+
+    // Safe raster data:image/png URIs and benign nested data:image/svg+xml remain allowed
+    const safeRasterDataSvg = Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/png;base64,iVBORw0KGgo="/></svg>`,
+      "utf8",
+    );
+    await expect(
+      service.upload({
+        key: "public/orgs/org-1/safe-raster-data.svg",
+        body: safeRasterDataSvg,
+        contentType: "image/svg+xml",
+      }),
+    ).resolves.toMatchObject({ key: "public/orgs/org-1/safe-raster-data.svg" });
+
+    // Adversarial ReDoS inputs (repeated spaces in CSS url() and repeated <?xml headers) complete linearly
+    const startMs = performance.now();
+    const redosSvg = Buffer.from(
+      `${"<?xml ".repeat(600)}<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:url(${" ".repeat(20_000)})"/></svg>`,
+      "utf8",
+    );
+    await expect(
+      service.upload({
+        key: "public/orgs/org-1/redos-check.svg",
+        body: redosSvg,
+        contentType: "image/svg+xml",
+      }),
+    ).resolves.toMatchObject({ key: "public/orgs/org-1/redos-check.svg" });
+    expect(performance.now() - startMs).toBeLessThan(500);
 
     // Out-of-range numeric entities in benign SVG URIs should not throw RangeError
     const benignOverflowEntitySvg = Buffer.from(

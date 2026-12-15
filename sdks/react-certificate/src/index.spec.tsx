@@ -33,6 +33,14 @@ describe("@credify/react-certificate", () => {
     expect(normalizeTemplateBinding(undefined, "Certificate of Completion")).toBe(
       "Certificate of Completion",
     );
+    expect(normalizeTemplateBinding("Awarded to {{  recipient.name  }}")).toBe(
+      "Awarded to {{recipient_name}}",
+    );
+
+    const start = performance.now();
+    const adversarial = `{{{{${" ".repeat(30_000)}}} done`;
+    expect(normalizeTemplateBinding(adversarial)).toBe(adversarial);
+    expect(performance.now() - start).toBeLessThan(200);
   });
 
   it("compiles JSX <Certificate> into 144-DPI A4 landscape template payload matching F007 schema", () => {

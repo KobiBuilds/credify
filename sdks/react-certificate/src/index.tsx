@@ -198,8 +198,9 @@ export function normalizeTemplateBinding(binding?: string, text?: string): strin
 
   // If the string already contains {{...}} placeholders, normalize each token inside braces.
   if (raw.includes("{{") && raw.includes("}}")) {
-    return raw.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_match, inner: string) => {
-      return `{{${normalizeTokenName(inner)}}}`;
+    return raw.replace(/\{\{([^{}]+)\}\}/g, (match, inner: string) => {
+      const trimmed = inner.trim();
+      return trimmed ? `{{${normalizeTokenName(trimmed)}}}` : match;
     });
   }
 

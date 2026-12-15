@@ -115,11 +115,41 @@ async function main() {
   // 3. Verify upstream OB 3.0 spec Document Version & referenced context-*.json URL
   try {
     const html = await fetchTextWithTimeout(manifest.specUrl, "text/html, */*;q=0.8");
-    const collapsedText = html
-      .replace(/<script[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style[\s\S]*?<\/style>/gi, " ")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/\s+/g, " ");
+    const extractPlainText = (rawHtml) => {
+      const lower = rawHtml.toLowerCase();
+      let out = "";
+      let pos = 0;
+      let inTag = false;
+      while (pos < rawHtml.length) {
+        if (!inTag && lower.startsWith("<script", pos)) {
+          const closeStart = lower.indexOf("</script", pos + 7);
+          const closeEnd = closeStart === -1 ? -1 : rawHtml.indexOf(">", closeStart + 8);
+          pos = closeEnd === -1 ? rawHtml.length : closeEnd + 1;
+          out += " ";
+          continue;
+        }
+        if (!inTag && lower.startsWith("<style", pos)) {
+          const closeStart = lower.indexOf("</style", pos + 6);
+          const closeEnd = closeStart === -1 ? -1 : rawHtml.indexOf(">", closeStart + 7);
+          pos = closeEnd === -1 ? rawHtml.length : closeEnd + 1;
+          out += " ";
+          continue;
+        }
+        const ch = rawHtml[pos];
+        if (ch === "<") {
+          inTag = true;
+          out += " ";
+        } else if (ch === ">") {
+          inTag = false;
+          out += " ";
+        } else if (!inTag) {
+          out += ch;
+        }
+        pos += 1;
+      }
+      return out.replace(/\s+/g, " ");
+    };
+    const collapsedText = extractPlainText(html);
 
     const versionMatch = collapsedText.match(/Document\s+Version\s*:?\s*([0-9]+(?:\.[0-9]+)+)/i);
     const detectedVersion = versionMatch ? versionMatch[1] : null;

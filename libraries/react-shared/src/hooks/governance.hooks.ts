@@ -1,6 +1,7 @@
 "use client";
 
 import useSWR, { type SWRResponse } from "swr";
+import { trimTrailingSlashes } from "@credify/helpers";
 import { ApiError, CREDIFY_API_VERSION, apiFetch, refreshAuthSession } from "../api/api-client.js";
 import type {
   AuditActorTypeValue,
@@ -75,7 +76,7 @@ async function fetchAuthenticatedOrgText(
   path: string,
   baseUrl?: string,
 ): Promise<{ text: string; filename: string | null; contentType: string }> {
-  const resolvedBase = (baseUrl ?? loadVars().apiBaseUrl).replace(/\/+$/, "");
+  const resolvedBase = trimTrailingSlashes(baseUrl ?? loadVars().apiBaseUrl);
   const url = `${resolvedBase}${path}`;
 
   const exec = () =>

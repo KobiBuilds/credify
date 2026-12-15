@@ -282,5 +282,25 @@ describe("F016 Lti13Provider unit suite", () => {
         nowSeconds: nowSec,
       }),
     ).toThrow(/5-minute window/i);
+
+    // Oversized / adversarial repeated-dot email -> rejected in linear time
+    const evilBody = JSON.stringify({
+      eventId: "evt-redos",
+      lmsUserSub: "learner-99",
+      recipientEmail: `a@${"a.".repeat(200)}`,
+    });
+    const evilSig = createHmac("sha256", secret)
+      .update(`${nowSec}.${evilBody}`, "utf8")
+      .digest("hex");
+    const startMs = performance.now();
+    expect(() =>
+      provider.verifyCompletionWebhook({
+        rawBody: Buffer.from(evilBody, "utf8"),
+        signatureHeader: `t=${nowSec},v1=${evilSig}`,
+        webhookSecret: secret,
+        nowSeconds: nowSec,
+      }),
+    ).toThrow(/valid recipientEmail/i);
+    expect(performance.now() - startMs).toBeLessThan(100);
   });
 });

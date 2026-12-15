@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   XCircle,
 } from "lucide-react";
+import { trimTrailingSlashes } from "@credify/helpers";
 import {
   Badge,
   Button,
@@ -129,7 +130,7 @@ export function RecipientPortalClient({
       : null;
   const showBackpackButton =
     !isTest && !isRevoked && (!portal.isCustomDomain || !issuer.hideCredifyBranding);
-  const backpackHref = `${(frontendUrl || mainUrl).replace(/\/+$/, "")}/backpack?credentialId=${encodeURIComponent(credential.id)}`;
+  const backpackHref = `${trimTrailingSlashes(frontendUrl || mainUrl)}/backpack?credentialId=${encodeURIComponent(credential.id)}`;
 
   useEffect(() => {
     if (didFireMountBeacons.current) {
