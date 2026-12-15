@@ -1,9 +1,155 @@
-import ExcelJS from "exceljs";
+import { crc32, deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { escapeCsvCell, serializeCsvRows } from "./csv-escape.util.js";
 import { RosterDateNormalizer } from "./roster-date.normalizer.js";
 import { RosterFileParser, detectRosterFormat } from "./roster-file.parser.js";
 import { RosterHeaderMapper, levenshteinDistance } from "./roster-header.mapper.js";
+
+function escapeXml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
+function columnIndexToLetters(index: number): string {
+  let letters = "";
+  let n = index + 1;
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    letters = String.fromCharCode(65 + rem) + letters;
+    n = Math.floor((n - 1) / 26);
+  }
+  return letters;
+}
+
+function buildZipBuffer(entries: Array<{ name: string; content: string }>): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, "utf8");
+    const rawBuf = Buffer.from(entry.content, "utf8");
+    const compressedBuf = deflateRawSync(rawBuf);
+    const checksum = crc32(rawBuf) >>> 0;
+
+    const localHeader = Buffer.alloc(30 + nameBuf.length);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(8, 8);
+    localHeader.writeUInt32LE(checksum, 14);
+    localHeader.writeUInt32LE(compressedBuf.length, 18);
+    localHeader.writeUInt32LE(rawBuf.length, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(localHeader, 30);
+
+    const centralHeader = Buffer.alloc(46 + nameBuf.length);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(8, 10);
+    centralHeader.writeUInt32LE(checksum, 16);
+    centralHeader.writeUInt32LE(compressedBuf.length, 20);
+    centralHeader.writeUInt32LE(rawBuf.length, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt32LE(offset, 42);
+    nameBuf.copy(centralHeader, 46);
+
+    localParts.push(localHeader, compressedBuf);
+    centralParts.push(centralHeader);
+    offset += localHeader.length + compressedBuf.length;
+  }
+
+  const centralDir = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDir.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+
+  return Buffer.concat([...localParts, centralDir, eocd]);
+}
+
+function createTestXlsxBuffer(
+  sheets: Array<{ name: string; rows: Array<Array<string | number | boolean | Date | null>> }>,
+): Buffer {
+  const sheetOverrides = sheets
+    .map(
+      (_, idx) =>
+        `<Override PartName="/xl/worksheets/sheet${idx + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`,
+    )
+    .join("");
+  const workbookSheetsXml = sheets
+    .map(
+      (sheet, idx) =>
+        `<sheet name="${escapeXml(sheet.name)}" sheetId="${idx + 1}" r:id="rId${idx + 1}"/>`,
+    )
+    .join("");
+  const workbookRelsXml = sheets
+    .map(
+      (_, idx) =>
+        `<Relationship Id="rId${idx + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${idx + 1}.xml"/>`,
+    )
+    .join("");
+
+  const entries: Array<{ name: string; content: string }> = [
+    {
+      name: "[Content_Types].xml",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheetOverrides}</Types>`,
+    },
+    {
+      name: "_rels/.rels",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    },
+    {
+      name: "xl/workbook.xml",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${workbookSheetsXml}</sheets></workbook>`,
+    },
+    {
+      name: "xl/_rels/workbook.xml.rels",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${workbookRelsXml}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
+    },
+    {
+      name: "xl/styles.xml",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font/></fonts><fills count="1"><fill/></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs></styleSheet>`,
+    },
+  ];
+
+  sheets.forEach((sheet, sheetIdx) => {
+    const rowsXml = sheet.rows
+      .map((row, rowIdx) => {
+        const cellsXml = row
+          .map((cell, colIdx) => {
+            if (cell === null || cell === undefined) return "";
+            const ref = `${columnIndexToLetters(colIdx)}${rowIdx + 1}`;
+            if (cell instanceof Date) {
+              const excelSerial = (cell.getTime() - Date.UTC(1899, 11, 30)) / 86_400_000;
+              return `<c r="${ref}" s="1"><v>${excelSerial}</v></c>`;
+            }
+            if (typeof cell === "number") {
+              return `<c r="${ref}"><v>${cell}</v></c>`;
+            }
+            if (typeof cell === "boolean") {
+              return `<c r="${ref}" t="b"><v>${cell ? 1 : 0}</v></c>`;
+            }
+            return `<c r="${ref}" t="inlineStr"><is><t>${escapeXml(cell)}</t></is></c>`;
+          })
+          .join("");
+        return `<row r="${rowIdx + 1}">${cellsXml}</row>`;
+      })
+      .join("");
+    entries.push({
+      name: `xl/worksheets/sheet${sheetIdx + 1}.xml`,
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rowsXml}</sheetData></worksheet>`,
+    });
+  });
+
+  return buildZipBuffer(entries);
+}
 
 describe("F010 Roster Parser, Fuzzy Header Mapper, Date Normalizer & CSV Neutralizer", () => {
   it("parses CSV with UTF-8 BOM, semicolons, duplicate headers, and rejects >5,000 rows", async () => {
@@ -28,18 +174,29 @@ describe("F010 Roster Parser, Fuzzy Header Mapper, Date Normalizer & CSV Neutral
     expect(() => parser.parseCsvText(manyRows, "too-big.csv")).toThrow(/maximum limit of 5000/i);
   });
 
-  it("parses streaming XLSX workbooks via ExcelJS and converts Date cells to ISO", async () => {
-    const wb = new ExcelJS.Workbook();
-    const ws = wb.addWorksheet("Graduates");
-    ws.addRow(["Studnt Nam", "E-Mail Address", "Course Title", "Description", "Valid Until"]);
-    ws.addRow([
-      "Ada Lovelace",
-      "ada@acme.edu",
-      "Analytical Engines",
-      "Completed advanced computing track",
-      new Date(Date.UTC(2028, 10, 29, 0, 0, 0)),
+  it("parses XLSX workbooks, converts Date cells to ISO, and supports explicit sheet selection", async () => {
+    const buf = createTestXlsxBuffer([
+      {
+        name: "Graduates",
+        rows: [
+          ["Studnt Nam", "E-Mail Address", "Course Title", "Description", "Valid Until"],
+          [
+            "Ada Lovelace",
+            "ada@acme.edu",
+            "Analytical Engines",
+            "Completed advanced computing track",
+            new Date(Date.UTC(2028, 10, 29, 0, 0, 0)),
+          ],
+        ],
+      },
+      {
+        name: "Instructors",
+        rows: [
+          ["Full Name", "Email"],
+          ["Grace Hopper", "grace@navy.mil"],
+        ],
+      },
     ]);
-    const buf = Buffer.from(await wb.xlsx.writeBuffer());
 
     const parser = new RosterFileParser();
     const parsed = await parser.parseBuffer({
@@ -50,10 +207,28 @@ describe("F010 Roster Parser, Fuzzy Header Mapper, Date Normalizer & CSV Neutral
 
     expect(parsed.fileFormat).toBe("xlsx");
     expect(parsed.sheetName).toBe("Graduates");
-    expect(parsed.availableSheets).toEqual(["Graduates"]);
+    expect(parsed.availableSheets).toEqual(["Graduates", "Instructors"]);
     expect(parsed.rows).toHaveLength(1);
     expect(parsed.rows[0][0]).toBe("Ada Lovelace");
     expect(parsed.rows[0][4]).toContain("2028-11-29");
+
+    const secondSheet = await parser.parseBuffer({
+      buffer: buf,
+      fileName: "graduates.xlsx",
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      sheetName: "instructors",
+    });
+    expect(secondSheet.sheetName).toBe("Instructors");
+    expect(secondSheet.rows).toEqual([["Grace Hopper", "grace@navy.mil"]]);
+
+    await expect(
+      parser.parseBuffer({
+        buffer: buf,
+        fileName: "graduates.xlsx",
+        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        sheetName: "MissingSheet",
+      }),
+    ).rejects.toThrow(/was not found/i);
   });
 
   it("auto-maps exact, synonym, misspelled Levenshtein, and template {{custom.<key>}} headers", () => {

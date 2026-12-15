@@ -1,7 +1,6 @@
-import { Readable, Transform } from "node:stream";
 import { BadRequestException, PayloadTooLargeException } from "@nestjs/common";
 import { parse as parseCsvSync } from "csv-parse/sync";
-import ExcelJS from "exceljs";
+import readXlsxFile from "read-excel-file/node";
 import {
   ROSTER_MAX_CELL_CHARS,
   ROSTER_MAX_COLUMNS,
@@ -160,7 +159,7 @@ export function detectRosterFormat(fileName: string, mimeType?: string): RosterF
 
 /**
  * Inspects the ZIP End-of-Central-Directory (EOCD) and Central Directory headers
- * before decompressing any entry into ExcelJS, blocking zip bombs hidden in
+ * before decompressing any entry, blocking zip bombs hidden in
  * sharedStrings.xml, styles.xml, or worksheet XML (> 50 MB uncompressed).
  */
 export function assertZipUncompressedWithinCap(buffer: Buffer, maxUncompressedBytes: number): void {
@@ -351,112 +350,9 @@ export class RosterFileParser {
 
     assertZipUncompressedWithinCap(buffer, ROSTER_MAX_UNCOMPRESSED_BYTES);
 
-    // Track cumulative uncompressed payload bytes while streaming worksheet XML
-    let estimatedUncompressedBytes = 0;
-    const sourceStream = Readable.from([buffer]);
-    const passthrough = new Transform({
-      transform(chunk, _enc, cb) {
-        cb(null, chunk);
-      },
-    });
-    sourceStream.pipe(passthrough);
-
-    const ExcelCtor = (ExcelJS as unknown as { default?: typeof ExcelJS }).default ?? ExcelJS;
-    const workbookReader = new ExcelCtor.stream.xlsx.WorkbookReader(passthrough, {
-      entries: "emit",
-      sharedStrings: "cache",
-      hyperlinks: "ignore",
-      styles: "cache",
-      worksheets: "emit",
-    });
-
-    const availableSheets: string[] = [];
-    let selectedSheetName: string | null = null;
-    let headers: string[] | null = null;
-    const rows: string[][] = [];
-
+    let workbookSheets: Array<{ sheet: string; data: unknown[][] }>;
     try {
-      for await (const worksheetReader of workbookReader) {
-        const currentSheetName =
-          (worksheetReader as unknown as { name?: string }).name?.trim() ||
-          `Sheet${availableSheets.length + 1}`;
-        availableSheets.push(currentSheetName);
-
-        const shouldRead = requestedSheetName
-          ? currentSheetName.toLowerCase() === requestedSheetName.trim().toLowerCase()
-          : selectedSheetName === null;
-
-        if (!shouldRead) {
-          for await (const _row of worksheetReader) {
-            // Drain skipped sheet safely while checking uncompressed size
-            estimatedUncompressedBytes += 64;
-            if (estimatedUncompressedBytes > ROSTER_MAX_UNCOMPRESSED_BYTES) {
-              throw new BadRequestException({
-                code: "ROSTER_FILE_TOO_LARGE_UNCOMPRESSED",
-                message: "XLSX workbook exceeds the 50 MB uncompressed safety cap.",
-              });
-            }
-          }
-          continue;
-        }
-
-        let sheetHeaders: string[] | null = null;
-        const sheetRows: string[][] = [];
-
-        for await (const row of worksheetReader) {
-          const rawValues = row.values;
-          const valuesArray: unknown[] = Array.isArray(rawValues) ? rawValues.slice(1) : [];
-          if (valuesArray.length > ROSTER_MAX_COLUMNS) {
-            throw new BadRequestException({
-              code: "ROSTER_COLUMN_LIMIT_EXCEEDED",
-              message: `Worksheet "${currentSheetName}" exceeds the maximum of ${ROSTER_MAX_COLUMNS} columns.`,
-            });
-          }
-
-          const stringCells = valuesArray.map((val) => {
-            const text = extractExcelCellValue(val);
-            estimatedUncompressedBytes += Buffer.byteLength(text, "utf8") + 16;
-            if (estimatedUncompressedBytes > ROSTER_MAX_UNCOMPRESSED_BYTES) {
-              throw new BadRequestException({
-                code: "ROSTER_FILE_TOO_LARGE_UNCOMPRESSED",
-                message: "XLSX workbook exceeds the 50 MB uncompressed safety cap.",
-              });
-            }
-            return sanitizeCell(text);
-          });
-
-          if (isBlankRow(stringCells)) {
-            continue;
-          }
-
-          if (!sheetHeaders) {
-            sheetHeaders = disambiguateHeaders(stringCells);
-            continue;
-          }
-
-          const padded = sheetHeaders.map((_, colIdx) => stringCells[colIdx] ?? "");
-          if (isBlankRow(padded)) {
-            continue;
-          }
-
-          sheetRows.push(padded);
-          if (sheetRows.length > ROSTER_MAX_ROWS) {
-            throw new BadRequestException({
-              code: "ROSTER_ROW_LIMIT_EXCEEDED",
-              message: `Roster exceeds the maximum limit of ${ROSTER_MAX_ROWS} rows.`,
-            });
-          }
-        }
-
-        if (sheetHeaders && sheetRows.length > 0) {
-          selectedSheetName = currentSheetName;
-          headers = sheetHeaders;
-          rows.push(...sheetRows);
-        } else if (requestedSheetName) {
-          selectedSheetName = currentSheetName;
-          headers = sheetHeaders;
-        }
-      }
+      workbookSheets = await readXlsxFile(buffer, { trim: false });
     } catch (err) {
       if (err instanceof BadRequestException || err instanceof PayloadTooLargeException) {
         throw err;
@@ -465,6 +361,88 @@ export class RosterFileParser {
         code: "INVALID_XLSX_FILE",
         message: `Failed to parse XLSX workbook: ${err instanceof Error ? err.message : String(err)}`,
       });
+    }
+
+    const availableSheets: string[] = [];
+    let selectedSheetName: string | null = null;
+    let headers: string[] | null = null;
+    const rows: string[][] = [];
+    let estimatedUncompressedBytes = 0;
+
+    for (const worksheet of workbookSheets) {
+      const currentSheetName = worksheet.sheet?.trim() || `Sheet${availableSheets.length + 1}`;
+      availableSheets.push(currentSheetName);
+
+      const shouldRead = requestedSheetName
+        ? currentSheetName.toLowerCase() === requestedSheetName.trim().toLowerCase()
+        : selectedSheetName === null;
+
+      if (!shouldRead) {
+        estimatedUncompressedBytes += worksheet.data.length * 64;
+        if (estimatedUncompressedBytes > ROSTER_MAX_UNCOMPRESSED_BYTES) {
+          throw new BadRequestException({
+            code: "ROSTER_FILE_TOO_LARGE_UNCOMPRESSED",
+            message: "XLSX workbook exceeds the 50 MB uncompressed safety cap.",
+          });
+        }
+        continue;
+      }
+
+      let sheetHeaders: string[] | null = null;
+      const sheetRows: string[][] = [];
+
+      for (const rawRow of worksheet.data) {
+        const valuesArray: unknown[] = Array.isArray(rawRow) ? rawRow : [];
+        if (valuesArray.length > ROSTER_MAX_COLUMNS) {
+          throw new BadRequestException({
+            code: "ROSTER_COLUMN_LIMIT_EXCEEDED",
+            message: `Worksheet "${currentSheetName}" exceeds the maximum of ${ROSTER_MAX_COLUMNS} columns.`,
+          });
+        }
+
+        const stringCells = valuesArray.map((val) => {
+          const text = extractExcelCellValue(val);
+          estimatedUncompressedBytes += Buffer.byteLength(text, "utf8") + 16;
+          if (estimatedUncompressedBytes > ROSTER_MAX_UNCOMPRESSED_BYTES) {
+            throw new BadRequestException({
+              code: "ROSTER_FILE_TOO_LARGE_UNCOMPRESSED",
+              message: "XLSX workbook exceeds the 50 MB uncompressed safety cap.",
+            });
+          }
+          return sanitizeCell(text);
+        });
+
+        if (isBlankRow(stringCells)) {
+          continue;
+        }
+
+        if (!sheetHeaders) {
+          sheetHeaders = disambiguateHeaders(stringCells);
+          continue;
+        }
+
+        const padded = sheetHeaders.map((_, colIdx) => stringCells[colIdx] ?? "");
+        if (isBlankRow(padded)) {
+          continue;
+        }
+
+        sheetRows.push(padded);
+        if (sheetRows.length > ROSTER_MAX_ROWS) {
+          throw new BadRequestException({
+            code: "ROSTER_ROW_LIMIT_EXCEEDED",
+            message: `Roster exceeds the maximum limit of ${ROSTER_MAX_ROWS} rows.`,
+          });
+        }
+      }
+
+      if (sheetHeaders && sheetRows.length > 0) {
+        selectedSheetName = currentSheetName;
+        headers = sheetHeaders;
+        rows.push(...sheetRows);
+      } else if (requestedSheetName) {
+        selectedSheetName = currentSheetName;
+        headers = sheetHeaders;
+      }
     }
 
     if (requestedSheetName && !selectedSheetName) {

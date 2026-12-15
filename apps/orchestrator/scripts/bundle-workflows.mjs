@@ -8,7 +8,7 @@ async function main() {
   const workflowsPath = fileURLToPath(new URL("../dist/workflows/index.js", import.meta.url));
   const outPath = fileURLToPath(new URL("../dist/workflows-bundle.js", import.meta.url));
   const otelWorkflowInterceptorPath =
-    require.resolve("@temporalio/interceptors-opentelemetry/lib/workflow");
+    require.resolve("@temporalio/interceptors-opentelemetry-v2/workflow");
 
   const { code } = await bundleWorkflowCode({
     workflowsPath,

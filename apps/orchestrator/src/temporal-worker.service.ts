@@ -7,7 +7,7 @@ import {
   OpenTelemetryActivityInboundInterceptor,
   OpenTelemetryActivityOutboundInterceptor,
   makeWorkflowExporter,
-} from "@temporalio/interceptors-opentelemetry";
+} from "@temporalio/interceptors-opentelemetry-v2";
 import { NativeConnection, Worker, type State as WorkerState } from "@temporalio/worker";
 import {
   TEMPORAL_TASK_QUEUES,
@@ -207,8 +207,8 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
     // Always register `sinks.exporter` on main worker so pre-bundled OTel workflow interceptors
     // never throw "Workflow referenced an unregistered external sink" when OTEL_ENABLED=false.
     const exporterSink =
-      otelEnabled && otelHandle?.spanExporter && otelHandle?.resource
-        ? makeWorkflowExporter(otelHandle.spanExporter, otelHandle.resource)
+      otelEnabled && otelHandle?.spanProcessor && otelHandle?.resource
+        ? makeWorkflowExporter(otelHandle.spanProcessor, otelHandle.resource)
         : {
             export: {
               fn: () => {},
@@ -227,7 +227,7 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
 
     const unbundledWorkflowModules =
       "workflowsPath" in workflowOptions
-        ? [require.resolve("@temporalio/interceptors-opentelemetry/lib/workflow")]
+        ? [require.resolve("@temporalio/interceptors-opentelemetry-v2/workflow")]
         : undefined;
 
     const mainInterceptors =

@@ -1,4 +1,4 @@
-import ExcelJS from "exceljs";
+import { crc32, deflateRawSync } from "node:zlib";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaService } from "@credify/server";
 import {
@@ -7,6 +7,99 @@ import {
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
 } from "./helpers/e2e-app.js";
+
+function escapeXml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
+function buildSingleSheetXlsxBuffer(sheetName: string, rows: string[][]): Buffer {
+  const rowsXml = rows
+    .map((row, rowIdx) => {
+      const cellsXml = row
+        .map((val, colIdx) => {
+          const colLetter = String.fromCharCode(65 + colIdx);
+          return `<c r="${colLetter}${rowIdx + 1}" t="inlineStr"><is><t>${escapeXml(val)}</t></is></c>`;
+        })
+        .join("");
+      return `<row r="${rowIdx + 1}">${cellsXml}</row>`;
+    })
+    .join("");
+
+  const entries: Array<{ name: string; content: string }> = [
+    {
+      name: "[Content_Types].xml",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`,
+    },
+    {
+      name: "_rels/.rels",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    },
+    {
+      name: "xl/workbook.xml",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${escapeXml(sheetName)}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    },
+    {
+      name: "xl/_rels/workbook.xml.rels",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+    },
+    {
+      name: "xl/worksheets/sheet1.xml",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rowsXml}</sheetData></worksheet>`,
+    },
+  ];
+
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, "utf8");
+    const rawBuf = Buffer.from(entry.content, "utf8");
+    const compressedBuf = deflateRawSync(rawBuf);
+    const checksum = crc32(rawBuf) >>> 0;
+
+    const localHeader = Buffer.alloc(30 + nameBuf.length);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(8, 8);
+    localHeader.writeUInt32LE(checksum, 14);
+    localHeader.writeUInt32LE(compressedBuf.length, 18);
+    localHeader.writeUInt32LE(rawBuf.length, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(localHeader, 30);
+
+    const centralHeader = Buffer.alloc(46 + nameBuf.length);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(8, 10);
+    centralHeader.writeUInt32LE(checksum, 16);
+    centralHeader.writeUInt32LE(compressedBuf.length, 20);
+    centralHeader.writeUInt32LE(rawBuf.length, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt32LE(offset, 42);
+    nameBuf.copy(centralHeader, 46);
+
+    localParts.push(localHeader, compressedBuf);
+    centralParts.push(centralHeader);
+    offset += localHeader.length + compressedBuf.length;
+  }
+
+  const centralDir = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDir.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+
+  return Buffer.concat([...localParts, centralDir, eocd]);
+}
 
 describe("F010 Live E2E: Fuzzy Roster Preflight, Inline Fixes, Errors CSV & Batch V2 Dispatch", () => {
   let live: LiveBackendApp;
@@ -240,11 +333,10 @@ describe("F010 Live E2E: Fuzzy Roster Preflight, Inline Fixes, Errors CSV & Batc
     expect(batchesBody.items[0].sourceFileName).toBe("cohort.csv");
 
     // 9. Multipart XLSX upload also works end-to-end
-    const wb = new ExcelJS.Workbook();
-    const ws = wb.addWorksheet("Cohort");
-    ws.addRow(["Student Name", "Email", "Course", "Description"]);
-    ws.addRow(["Linus Torvalds", "linus@kernel.org", "Linux Kernel", "Completed kernel track"]);
-    const xlsxBuf = Buffer.from(await wb.xlsx.writeBuffer());
+    const xlsxBuf = buildSingleSheetXlsxBuffer("Cohort", [
+      ["Student Name", "Email", "Course", "Description"],
+      ["Linus Torvalds", "linus@kernel.org", "Linux Kernel", "Completed kernel track"],
+    ]);
 
     const xlsxForm = new FormData();
     xlsxForm.append(

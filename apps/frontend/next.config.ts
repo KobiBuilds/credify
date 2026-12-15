@@ -15,7 +15,7 @@ const nextConfig: NextConfig = {
   transpilePackages: ["@credify/react-shared", "@credify/helpers"],
   serverExternalPackages: [
     "@opentelemetry/api",
-    "@opentelemetry/sdk-node",
+    "@opentelemetry/sdk-trace-node",
     "@opentelemetry/exporter-trace-otlp-http",
     "@opentelemetry/resources",
     "@opentelemetry/sdk-trace-base",
