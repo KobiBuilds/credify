@@ -251,7 +251,7 @@ jobs:
 
       - name: Run SonarCloud Scan
         if: steps.check.outputs.enabled == 'true'
-        uses: SonarSource/sonarqube-scan-action@v5
+        uses: SonarSource/sonarqube-scan-action@v8
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
