@@ -48,8 +48,8 @@ describe("McpOAuthService (F013)", () => {
   it("emits consistent <API_ORIGIN> metadata across RFC 9728 and RFC 8414", () => {
     const prevApi = process.env.API_BASE_URL;
     const prevFrontend = process.env.FRONTEND_URL;
-    process.env.API_BASE_URL = "https://api.credify.dev/api";
-    process.env.FRONTEND_URL = "https://app.credify.dev";
+    process.env.API_BASE_URL = "https://api.example.com/api";
+    process.env.FRONTEND_URL = "https://app.example.com";
 
     try {
       const svc = new McpOAuthService(
@@ -63,12 +63,12 @@ describe("McpOAuthService (F013)", () => {
       const prm = svc.getProtectedResourceMetadata();
       const asm = svc.getAuthorizationServerMetadata();
 
-      expect(prm.resource).toBe("https://api.credify.dev/api/mcp");
-      expect(prm.authorization_servers).toEqual(["https://api.credify.dev"]);
-      expect(asm.issuer).toBe("https://api.credify.dev");
-      expect(asm.authorization_endpoint).toBe("https://app.credify.dev/oauth/authorize");
-      expect(asm.token_endpoint).toBe("https://api.credify.dev/api/oauth/token");
-      expect(asm.registration_endpoint).toBe("https://api.credify.dev/api/oauth/register");
+      expect(prm.resource).toBe("https://api.example.com/api/mcp");
+      expect(prm.authorization_servers).toEqual(["https://api.example.com"]);
+      expect(asm.issuer).toBe("https://api.example.com");
+      expect(asm.authorization_endpoint).toBe("https://app.example.com/oauth/authorize");
+      expect(asm.token_endpoint).toBe("https://api.example.com/api/oauth/token");
+      expect(asm.registration_endpoint).toBe("https://api.example.com/api/oauth/register");
     } finally {
       if (prevApi === undefined) delete process.env.API_BASE_URL;
       else process.env.API_BASE_URL = prevApi;

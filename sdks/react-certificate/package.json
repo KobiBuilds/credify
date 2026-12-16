@@ -4,14 +4,45 @@
   "type": "module",
   "license": "MIT",
   "description": "Code-first JSX & Tailwind certificate template primitives for Credify",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/KobiBuilds/credify.git",
+    "directory": "sdks/react-certificate"
+  },
+  "homepage": "https://github.com/KobiBuilds/credify/tree/main/sdks/react-certificate#readme",
+  "bugs": {
+    "url": "https://github.com/KobiBuilds/credify/issues"
+  },
+  "keywords": [
+    "credify",
+    "react",
+    "certificates",
+    "open-badges",
+    "templates",
+    "jsx",
+    "satori"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "sideEffects": false,
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     }
   },
   "files": [

@@ -4,14 +4,46 @@
   "type": "module",
   "license": "MIT",
   "description": "Official TypeScript SDK for Credify digital credentials (Open Badges 3.0 & W3C VC)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/KobiBuilds/credify.git",
+    "directory": "sdks/sdk"
+  },
+  "homepage": "https://github.com/KobiBuilds/credify/tree/main/sdks/sdk#readme",
+  "bugs": {
+    "url": "https://github.com/KobiBuilds/credify/issues"
+  },
+  "keywords": [
+    "credify",
+    "open-badges",
+    "open-badges-3",
+    "verifiable-credentials",
+    "w3c-vc",
+    "did-web",
+    "digital-credentials",
+    "sdk"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "sideEffects": false,
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     }
   },
   "files": [

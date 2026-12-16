@@ -15,6 +15,12 @@
     "test": {
       "dependsOn": ["db:generate", "^db:generate", "^build"]
     },
+    "@credify/react-verify#test": {
+      "dependsOn": ["build"]
+    },
+    "@credify/react-certificate#test": {
+      "dependsOn": ["build"]
+    },
     "test:e2e": {
       "cache": false,
       "dependsOn": ["db:generate", "^db:generate", "^build"],

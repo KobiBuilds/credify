@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { zipSync } from "fflate";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -36,7 +36,15 @@ describe("@credify/cli F015 unit suite", () => {
     }
   });
 
-  it("exports CLI_VERSION and supports --version", async () => {
+  it("exports CLI_VERSION synced with package.json and supports --version", async () => {
+    const pkg = JSON.parse(
+      readFileSync(
+        path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../package.json"),
+        "utf8",
+      ),
+    ) as { version: string };
+    expect(CLI_VERSION).toBe(pkg.version);
+
     const spy = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       const code = await runCli(["--version"]);
@@ -44,6 +52,63 @@ describe("@credify/cli F015 unit suite", () => {
       expect(spy).toHaveBeenCalledWith(`@credify/cli v${CLI_VERSION}`);
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  it("rejects template push when --base-url and CREDIFY_BASE_URL are unset", async () => {
+    const prevBase = process.env.CREDIFY_BASE_URL;
+    delete process.env.CREDIFY_BASE_URL;
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const code = await runCli(["template", "push", "demo.tsx", "--api-key", "cred_test_123"]);
+      expect(code).toBe(1);
+      expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("--base-url"));
+    } finally {
+      errSpy.mockRestore();
+      if (prevBase !== undefined) process.env.CREDIFY_BASE_URL = prevBase;
+    }
+  });
+
+  it("runs offline template preview even when CREDIFY_API_KEY is set without CREDIFY_BASE_URL", async () => {
+    const dir = makeTempDir();
+    tempDirs.push(dir);
+    const tsxPath = path.join(dir, "offline.tsx");
+    writeFileSync(
+      tsxPath,
+      [
+        `import React from "react";`,
+        `import { Certificate, TextField } from "@credify/react-certificate";`,
+        `export default function OfflineCert() {`,
+        `  return (`,
+        `    <Certificate`,
+        `      name="Offline Cert"`,
+        `      format="BADGE_SQUARE"`,
+        `      defaultAchievementName="Offline Badge"`,
+        `      defaultAchievementDescription="Compiled without server calls"`,
+        `    >`,
+        `      <TextField id="title" text="Offline" x={40} y={40} width={400} height={60} />`,
+        `    </Certificate>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "utf8",
+    );
+
+    const prevKey = process.env.CREDIFY_API_KEY;
+    const prevBase = process.env.CREDIFY_BASE_URL;
+    process.env.CREDIFY_API_KEY = "cred_test_offline";
+    delete process.env.CREDIFY_BASE_URL;
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const code = await runCli(["template", "preview", tsxPath]);
+      expect(code).toBe(0);
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("Offline Cert"));
+    } finally {
+      logSpy.mockRestore();
+      if (prevKey === undefined) delete process.env.CREDIFY_API_KEY;
+      else process.env.CREDIFY_API_KEY = prevKey;
+      if (prevBase === undefined) delete process.env.CREDIFY_BASE_URL;
+      else process.env.CREDIFY_BASE_URL = prevBase;
     }
   });
 

@@ -112,9 +112,15 @@ export async function runTemplatePush(
   options: TemplatePushOptions,
 ): Promise<{ template: CredentialTemplate; action: "created" | "updated" }> {
   const compiled = await loadCompiledTemplateFile(options.inputPath);
+  const resolvedBaseUrl = (options.baseUrl ?? process.env.CREDIFY_BASE_URL)?.trim();
+  if (!resolvedBaseUrl) {
+    throw new Error(
+      "--base-url (or CREDIFY_BASE_URL) is required to push templates (for example, https://your-credify.example.com/api/v1).",
+    );
+  }
   const client = new CredifyClient({
     apiKey: options.apiKey,
-    baseUrl: options.baseUrl,
+    baseUrl: resolvedBaseUrl,
     fetch: options.fetchFn,
   });
 
@@ -146,13 +152,20 @@ export async function runTemplatePreview(options: TemplatePreviewOptions): Promi
 }> {
   const compiled = await loadCompiledTemplateFile(options.inputPath);
 
-  if (!options.apiKey) {
+  if (!options.apiKey || (!options.templateId && !options.pushTemp)) {
     return { compiled };
+  }
+
+  const resolvedBaseUrl = (options.baseUrl ?? process.env.CREDIFY_BASE_URL)?.trim();
+  if (!resolvedBaseUrl) {
+    throw new Error(
+      "--base-url (or CREDIFY_BASE_URL) is required for server-side template previews (for example, https://your-credify.example.com/api/v1).",
+    );
   }
 
   const client = new CredifyClient({
     apiKey: options.apiKey,
-    baseUrl: options.baseUrl,
+    baseUrl: resolvedBaseUrl,
     fetch: options.fetchFn,
   });
 

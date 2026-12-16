@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
-import { act } from "react";
+import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
   AutoShrinkText,
@@ -211,10 +213,71 @@ describe("@credify/react-certificate", () => {
     await act(async () => root.unmount());
 
     const distPath = path.join(pkgRoot, "dist/index.js");
+    const distCjsPath = path.join(pkgRoot, "dist/index.cjs");
+    if (process.env.CI === "true") {
+      expect(existsSync(distPath)).toBe(true);
+      expect(existsSync(distCjsPath)).toBe(true);
+    }
     if (existsSync(distPath)) {
       const distBuf = readFileSync(distPath);
       expect(distBuf.byteLength).toBeLessThan(40 * 1024);
       expect(gzipSync(distBuf).byteLength).toBeLessThan(15 * 1024);
+
+      const esmMod = (await import(pathToFileURL(distPath).href)) as {
+        Certificate: typeof Certificate;
+        TextField: typeof TextField;
+        QrCodeSlot: typeof QrCodeSlot;
+      };
+      const esmHtml = renderToStaticMarkup(
+        createElement(
+          esmMod.Certificate,
+          {
+            name: "Dist Smoke Cert",
+            format: "BADGE_SQUARE",
+            defaultAchievementName: "Badge",
+            defaultAchievementDescription: "Desc",
+          },
+          createElement(esmMod.TextField, {
+            id: "t1",
+            text: "Dist ESM Title",
+            x: 50,
+            y: 50,
+            width: 400,
+            height: 60,
+          }),
+          createElement(esmMod.QrCodeSlot, { id: "q1", x: 400, y: 400, size: 120 }),
+        ),
+      );
+      expect(esmHtml).toContain("Dist ESM Title");
+    }
+    if (existsSync(distCjsPath)) {
+      const requireCjs = createRequire(import.meta.url);
+      const cjsMod = requireCjs(distCjsPath) as {
+        Certificate: typeof Certificate;
+        TextField: typeof TextField;
+        QrCodeSlot: typeof QrCodeSlot;
+      };
+      const cjsHtml = renderToStaticMarkup(
+        createElement(
+          cjsMod.Certificate,
+          {
+            name: "Dist Smoke Cert",
+            format: "BADGE_SQUARE",
+            defaultAchievementName: "Badge",
+            defaultAchievementDescription: "Desc",
+          },
+          createElement(cjsMod.TextField, {
+            id: "t1",
+            text: "Dist CJS Title",
+            x: 50,
+            y: 50,
+            width: 400,
+            height: 60,
+          }),
+          createElement(cjsMod.QrCodeSlot, { id: "q1", x: 400, y: 400, size: 120 }),
+        ),
+      );
+      expect(cjsHtml).toContain("Dist CJS Title");
     }
   });
 });

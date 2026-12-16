@@ -67,7 +67,7 @@ Deliver Credify's permissive **MIT Developer & Embeddable Ecosystem (`Wedge #3`,
   - `"license": "MIT"`, local `LICENSE` file, **zero runtime `"dependencies"`**, dual ESM (`dist/index.js`) + CJS (`dist/index.cjs`) + `.d.ts` (`dist/index.d.ts`).
   - Dev script `"openapi:types": "openapi-typescript ../../specs/openapi/v1.openapi.json -o src/generated/v1-openapi.ts"` (committed to `sdks/sdk/src/generated/v1-openapi.ts` and verified in `sdks/sdk` unit tests against `specs/openapi/v1.openapi.json` so schema drift fails `pnpm run verify`).
 - **`CredifyClient` Surface (`sdks/sdk/src/client.ts`):**
-  - `new CredifyClient({ apiKey, baseUrl = "https://api.credify.dev/api/v1", apiVersion = "2026-11-01", timeoutMs = 30_000, maxRetries = 2, fetch?: typeof globalThis.fetch })`
+  - `new CredifyClient({ apiKey, baseUrl, apiVersion = "2026-11-01", timeoutMs = 30_000, maxRetries = 2, fetch?: typeof globalThis.fetch })` (`baseUrl` is required — e.g., `"https://your-credify.example.com/api/v1"` — with zero hardcoded SaaS host defaults)
   - Automatically omits `"Content-Type": "application/json"` when request `body` is `FormData` (e.g. multipart CSV/XLSX upload on `rosters.preflight`) so the runtime attaches the multipart boundary cleanly.
   - Resource namespaces:
     - `client.credentials.issue(input, { idempotencyKey?, dryRun?: false })` → `Promise<IssuedCredential>` (auto-generates `Idempotency-Key: cred_idem_<uuid>` when omitted so safe network retries on `429`/`503`/timeout never double-issue)
@@ -85,7 +85,7 @@ Deliver Credify's permissive **MIT Developer & Embeddable Ecosystem (`Wedge #3`,
   - `verifyWebhookSignature({ payload: string | Uint8Array, signatureHeader?: string, headers?: Headers | Record<string, string | string[] | undefined>, secret: string, toleranceSeconds?: number }): Promise<VerifiedWebhookHeader>`
   - Extracts **`X-Credify-Signature: t=<unixSeconds>,v1=<hexHmacSha256>`** (matching `WebhooksService.deliverAttempt` in `F008`!), enforces replay window (`default 300s`), computes HMAC-SHA256 over `${timestamp}.${rawBody}` via universal WebCrypto (`globalThis.crypto.subtle`), performs constant-time byte comparison, and throws `CredifySignatureVerificationError` on mismatch or stale timestamp.
 - **`CertifierCompatClient` Drop-In Shim (`sdks/sdk/src/compat/certifier.ts`):**
-  - `new CertifierCompatClient({ apiKey, baseUrl?, defaultTemplateId? })` wrapping `CredifyClient`:
+  - `new CertifierCompatClient({ apiKey, baseUrl, defaultTemplateId? })` wrapping `CredifyClient`:
     - Resolves `templateId` via `input.templateId ?? input.designId ?? input.groupId ?? options.defaultTemplateId`.
     - `credentials.create({ recipient: { name, email }, templateId?, designId?, groupId?, expiryDate?, customAttributes? })` → maps onto `CredifyClient.credentials.issue({ ..., sendRecipientEmail: false })`.
     - `credentials.createAndIssue({ ... })` → maps onto `CredifyClient.credentials.issue({ ..., sendRecipientEmail: true })`.
@@ -99,7 +99,7 @@ Deliver Credify's permissive **MIT Developer & Embeddable Ecosystem (`Wedge #3`,
   - `export interface CredentialVerifierProps`:
     - `credentialId?: string` — fetches `GET ${apiBaseUrl}/public/portal/credentials/${encodeURIComponent(credentialId)}`
     - `credentialJson?: Record<string, unknown>` — posts **`{ credential: credentialJson }`** to `POST ${apiBaseUrl}/verify`
-    - `apiBaseUrl?: string` (default `"https://api.credify.dev/api"`, normalized without trailing slash)
+    - `apiBaseUrl?: string` (default `"/api"`, normalized without trailing slash)
     - `didWebDomain?: string` — optional expected issuer domain/authority (normalizes optional `https?://` scheme + lowercase host + percent-encoded `:port` via `encodeURIComponent(authority)` so `localhost:4000` matches `did:web:localhost%3A4000`, and requires exact `did:web:${encodedAuthority}` or `did:web:${encodedAuthority}:orgs:${slug}` segment match — preventing `acme.edu.evil.com` from matching `acme.edu` and overriding mismatched credentials to `UNTRUSTED_ISSUER`, `valid: false`!)
     - `theme?: "light" | "dark" | "auto"` (default `"dark"`)
     - `compact?: boolean` (default `false`)

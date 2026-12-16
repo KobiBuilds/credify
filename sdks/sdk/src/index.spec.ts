@@ -40,7 +40,15 @@ describe("@credify/sdk", () => {
       "Idempotency-Key": "idem-123",
     });
 
-    expect(() => new CredifyClient({ apiKey: "" })).toThrow("CredifyClient requires an apiKey.");
+    expect(
+      () => new CredifyClient({ apiKey: "", baseUrl: "https://certs.example.com/api/v1" }),
+    ).toThrow("CredifyClient requires an apiKey.");
+    expect(() => new CredifyClient({ apiKey: "cred_test_example", baseUrl: "" })).toThrow(
+      "CredifyClient requires a baseUrl",
+    );
+    expect(
+      () => new CredifyClient({ apiKey: "cred_test_example", baseUrl: "javascript:alert(1)" }),
+    ).toThrow("CredifyClient baseUrl must use http:// or https://");
   });
 
   it("auto-generates Idempotency-Key, retries 429 honoring Retry-After, handles FormData, 0-based patchRow, and verify.json envelope", async () => {

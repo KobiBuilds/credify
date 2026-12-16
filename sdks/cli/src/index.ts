@@ -1,11 +1,17 @@
 import { realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runMigrateCommand } from "./migrate-command.js";
 import { runTemplatePreview, runTemplatePush } from "./template-loader.js";
 import type { MigrationSource } from "./types.js";
 
-export const CLI_VERSION = "0.1.0";
+const requireJson = createRequire(import.meta.url);
+const cliPkg = requireJson("../package.json") as { version?: string };
+export const CLI_VERSION: string =
+  typeof cliPkg.version === "string" && cliPkg.version.trim().length > 0
+    ? cliPkg.version.trim()
+    : "0.1.0";
 
 export { parseBadgrExport } from "./importers/badgr.js";
 export { fetchCertifierFromApi, parseCertifierCsv } from "./importers/certifier.js";
@@ -96,9 +102,13 @@ function printUsage(): void {
       `Credify CLI v${CLI_VERSION} — Template DX & Badgr/Certifier/Credly migrations`,
       "",
       "Commands:",
-      "  credify template preview <file> [--api-key <key>] [--template-id <id>] [--push-temp] [--format svg|png] [--out <path>]",
-      "  credify template push <file> --api-key <key> [--base-url <url>] [--template-id <id>] [--json]",
-      "  credify migrate --source <badgr|certifier|credly> [--input <path>] [--from-api] [--dry-run] [--send-emails] [--redirects-out <dir>]",
+      "  credify template preview <file> [--base-url <url>] [--api-key <key>] [--template-id <id>] [--push-temp] [--format svg|png] [--out <path>]",
+      "  credify template push <file> --base-url <url> --api-key <key> [--template-id <id>] [--json]",
+      "  credify migrate --source <badgr|certifier|credly> [--base-url <url>] [--input <path>] [--from-api] [--dry-run] [--send-emails] [--redirects-out <dir>]",
+      "",
+      "Environment Variables:",
+      "  CREDIFY_BASE_URL  API v1 base URL (for example, https://your-credify.example.com/api/v1)",
+      "  CREDIFY_API_KEY   Scoped Credify API key (cred_live_* or cred_test_*)",
     ].join("\n"),
   );
 }
@@ -161,6 +171,12 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
       }
       if (!apiKey) {
         console.error("Missing --api-key (or CREDIFY_API_KEY).");
+        return 1;
+      }
+      if (!baseUrl) {
+        console.error(
+          "Missing --base-url (or CREDIFY_BASE_URL), e.g. https://your-credify.example.com/api/v1.",
+        );
         return 1;
       }
       const res = await runTemplatePush({

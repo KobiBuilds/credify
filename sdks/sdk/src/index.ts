@@ -1,7 +1,6 @@
 export {
   CredifyClient,
   DEFAULT_API_VERSION,
-  DEFAULT_BASE_URL,
   SDK_VERSION,
   type AsyncJob,
   type AsyncJobDetail,

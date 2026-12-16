@@ -106,30 +106,53 @@ export interface Ed25519PublicJwk {
   [key: string]: unknown;
 }
 
-const DEFAULT_API_BASE = "https://api.credify.dev/api";
+const DEFAULT_API_BASE = "/api";
+
+function hasAsciiControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function sanitizeHrefOrAssetUrl(
   rawUrl: string | null | undefined,
   apiBaseUrl = DEFAULT_API_BASE,
 ): string | null {
-  if (!rawUrl || typeof rawUrl !== "string") {
+  if (!rawUrl || typeof rawUrl !== "string" || hasAsciiControlChar(rawUrl)) {
     return null;
   }
   const trimmed = rawUrl.trim();
   if (!trimmed) {
     return null;
   }
-  let candidate = trimmed;
   if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.includes("\\")) {
+      return null;
+    }
+    const baseTrimmed = apiBaseUrl.trim();
+    if (baseTrimmed.startsWith("/") && !baseTrimmed.startsWith("//")) {
+      return trimmed;
+    }
     try {
-      const apiOrigin = new URL(apiBaseUrl).origin;
-      candidate = `${apiOrigin}${trimmed}`;
+      const parsedBase = new URL(baseTrimmed);
+      if (
+        parsedBase.protocol === "https:" ||
+        (parsedBase.protocol === "http:" &&
+          (parsedBase.hostname === "localhost" || parsedBase.hostname === "127.0.0.1"))
+      ) {
+        return `${parsedBase.origin}${trimmed}`;
+      }
+      return null;
     } catch {
       return null;
     }
   }
   try {
-    const parsed = new URL(candidate);
+    const parsed = new URL(trimmed);
     if (parsed.protocol === "https:") {
       return parsed.toString();
     }

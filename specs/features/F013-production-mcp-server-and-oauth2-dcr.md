@@ -129,7 +129,7 @@ Exported from `@credify/helpers` (`ADR-008` Hybrid Contract Strategy):
 
 ### 4.2 Well-Known OAuth 2.1 Discovery, DCR & Token Endpoints (`apps/backend`)
 
-Note: `/.well-known/{*path}` is already excluded from the `/api` global prefix in `apps/backend/src/app.bootstrap.ts`. Let `<API_ORIGIN> = new URL(API_BASE_URL).origin` (e.g. `http://localhost:4000` in dev/CI or `https://api.credify.dev` in split-origin Cloud, or `http://localhost:5000` in all-in-one self-host).
+Note: `/.well-known/{*path}` is already excluded from the `/api` global prefix in `apps/backend/src/app.bootstrap.ts`. Let `<API_ORIGIN> = new URL(API_BASE_URL).origin` (e.g. `http://localhost:4000` in dev/CI, `https://api.example.com` in split-origin deployments, or `http://localhost:5000` in all-in-one self-host).
 
 1. **`GET /.well-known/oauth-protected-resource` & `GET /.well-known/oauth-protected-resource/api/mcp`** (`McpWellKnownController`)
    - Unauthenticated, cookie-free wildcard CORS (`Access-Control-Allow-Origin: *`), rate limit `120 req / 60s`.

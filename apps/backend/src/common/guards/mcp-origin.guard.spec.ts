@@ -33,10 +33,10 @@ describe("McpOriginGuard (F013)", () => {
     const prevEnv = process.env.NODE_ENV;
     const prevApi = process.env.API_BASE_URL;
     process.env.NODE_ENV = "production";
-    process.env.API_BASE_URL = "https://api.credify.dev/api";
+    process.env.API_BASE_URL = "https://api.example.com/api";
 
     try {
-      expect(guard.canActivate(makeContext({ host: "api.credify.dev" }))).toBe(true);
+      expect(guard.canActivate(makeContext({ host: "api.example.com" }))).toBe(true);
       expect(() => guard.canActivate(makeContext({ host: "evil-rebind.example" }))).toThrow(
         ForbiddenException,
       );
