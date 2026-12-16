@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres_dev_only
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql
     healthcheck:
@@ -22,7 +22,7 @@ services:
     container_name: credify_redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -52,7 +52,7 @@ services:
     container_name: credify_temporal
     restart: unless-stopped
     ports:
-      - "7233:7233"
+      - "127.0.0.1:7233:7233"
     environment:
       DB: postgres12
       DB_PORT: "5432"
@@ -71,7 +71,7 @@ services:
     container_name: credify_temporal_ui
     restart: unless-stopped
     ports:
-      - "8233:8080"
+      - "127.0.0.1:8233:8080"
     environment:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_CORS_ORIGINS: http://localhost:3000

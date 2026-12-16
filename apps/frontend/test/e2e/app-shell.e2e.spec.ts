@@ -10,8 +10,21 @@ test.describe("F004 Frontend App Shell Browser E2E", () => {
     browser,
     page,
   }) => {
-    // 1. Unauthenticated access to / redirects cleanly to /login
-    await page.goto("/");
+    const cspErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (
+        msg.type() === "error" &&
+        /content security policy|refused to execute|refused to load/i.test(msg.text())
+      ) {
+        cspErrors.push(msg.text());
+      }
+    });
+
+    // 1. Unauthenticated access to / redirects cleanly to /login with strict per-request nonce CSP (SEC-H6)
+    const initialRes = await page.goto("/");
+    const cspHeader = initialRes?.headers()["content-security-policy"] ?? "";
+    expect(cspHeader).toMatch(/script-src 'self' 'nonce-[A-Za-z0-9+/=]+'/);
+    expect(cspHeader).toContain("frame-ancestors 'none'");
     await expect(page).toHaveURL(/\/login/);
 
     // 2. Register first user -> lands on /onboarding
@@ -120,5 +133,7 @@ test.describe("F004 Frontend App Shell Browser E2E", () => {
     await expect(page).toHaveURL(/\/login/);
     await page.goto("/");
     await expect(page).toHaveURL(/\/login/);
+
+    expect(cspErrors).toEqual([]);
   });
 });

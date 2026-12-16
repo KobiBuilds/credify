@@ -275,4 +275,79 @@ describe("F019 Production Runtime Hardening, Probes, Rate Limits & Runtime Flags
       flag: "wallet_passes_enabled",
     });
   });
+
+  it("rejects cross-site cookie-authenticated mutations while permitting same-origin and LTI form callbacks (SEC-M1)", async () => {
+    const crossSiteOriginRes = await fetch(`${live.baseUrl}/api/auth/logout`, {
+      method: "POST",
+      headers: {
+        Cookie: "access_token=dummy-session-token",
+        Origin: "https://evil.example.com",
+      },
+    });
+    expect(crossSiteOriginRes.status).toBe(403);
+
+    const crossSiteSecFetchRes = await fetch(`${live.baseUrl}/api/auth/logout`, {
+      method: "POST",
+      headers: {
+        Cookie: "access_token=dummy-session-token",
+        "Sec-Fetch-Site": "cross-site",
+      },
+    });
+    expect(crossSiteSecFetchRes.status).toBe(403);
+
+    const nullOriginRes = await fetch(`${live.baseUrl}/api/auth/logout`, {
+      method: "POST",
+      headers: {
+        Cookie: "access_token=dummy-session-token",
+        Origin: "null",
+      },
+    });
+    expect(nullOriginRes.status).toBe(403);
+
+    // Dummy Authorization header MUST NOT bypass cookie-mutation CSRF protection!
+    const dummyAuthOriginRes = await fetch(`${live.baseUrl}/api/auth/logout`, {
+      method: "POST",
+      headers: {
+        Cookie: "refresh_token=dummy-session-token",
+        Origin: "https://evil.example.com",
+        Authorization: "Bearer invalid",
+      },
+    });
+    expect(dummyAuthOriginRes.status).toBe(403);
+
+    const dummyAuthLearnerRes = await fetch(`${live.baseUrl}/api/learner/profile`, {
+      method: "PATCH",
+      headers: {
+        Cookie: "credify_learner_session=dummy-learner-token",
+        Origin: "https://evil.example.com",
+        Authorization: "x",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ displayName: "Spoofed" }),
+    });
+    expect(dummyAuthLearnerRes.status).toBe(403);
+
+    // Same-origin configured FRONTEND_URL is not blocked by CSRF guard
+    const sameOriginRes = await fetch(`${live.baseUrl}/api/auth/logout`, {
+      method: "POST",
+      headers: {
+        Cookie: "access_token=dummy-session-token",
+        Origin: process.env.FRONTEND_URL ?? "http://localhost:3000",
+      },
+    });
+    expect(sameOriginRes.status).not.toBe(403);
+
+    // LTI 1.3 cross-site POST callback remains exempted from CSRF cookie guard
+    const ltiCallbackRes = await fetch(`${live.baseUrl}/api/lti/launch`, {
+      method: "POST",
+      headers: {
+        Cookie: "access_token=dummy-session-token",
+        Origin: "https://canvas.instructure.com",
+        "Sec-Fetch-Site": "cross-site",
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: "id_token=invalid&state=invalid",
+    });
+    expect(ltiCallbackRes.status).not.toBe(403);
+  });
 });

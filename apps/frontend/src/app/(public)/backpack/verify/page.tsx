@@ -4,24 +4,17 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CheckCircle2, Loader2, ShieldAlert } from "lucide-react";
+import { isSafeBackpackOAuthReturnTo } from "@credify/helpers";
 import { useVariables, verifyLearnerMagicLink } from "@credify/react-shared";
-
-function isSafeOAuthReturnTo(value: string): boolean {
-  return (
-    value.startsWith("/backpack/oauth/authorize?") &&
-    !value.includes("://") &&
-    !value.startsWith("//") &&
-    !/[\r\n]/.test(value)
-  );
-}
 
 function VerifyMagicLinkInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { apiBaseUrl } = useVariables();
   const token = searchParams.get("token")?.trim() ?? "";
-  const rawReturnTo = searchParams.get("returnTo")?.trim() ?? "";
-  const safeDestination = isSafeOAuthReturnTo(rawReturnTo) ? rawReturnTo : "/backpack";
+  const rawReturnTo = searchParams.get("returnTo");
+  const safeDestination =
+    rawReturnTo && isSafeBackpackOAuthReturnTo(rawReturnTo) ? rawReturnTo.trim() : "/backpack";
 
   const [status, setStatus] = useState<"verifying" | "success" | "error">("verifying");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);

@@ -296,6 +296,35 @@ describe("F011 Live E2E: Login-Free White-Label Recipient Portal, Custom-Host Is
       .set("x-credify-portal-host", "localhost")
       .expect(404);
 
+    // SEC-M9: Vary header includes Host, X-Credify-Portal-Host, and Origin (no clobbering!)
+    const varyCheck = await request(live.app.getHttpServer())
+      .get(`/api/public/portal/host-context`)
+      .set("Host", "certs.acme.test")
+      .set("Origin", "http://localhost:3000")
+      .expect(200);
+    const varyValue = String(varyCheck.headers.vary ?? "").toLowerCase();
+    expect(varyValue).toContain("origin");
+    expect(varyValue).toContain("host");
+    expect(varyValue).toContain("x-credify-portal-host");
+
+    // SEC-M9: Spoofing x-credify-portal-host on a public platform API_BASE_URL Host is ignored
+    const prevApiBase = process.env.API_BASE_URL;
+    try {
+      process.env.API_BASE_URL = "https://api.credify.test/api";
+      const spoofedPublicRes = await request(live.app.getHttpServer())
+        .get(`/api/public/portal/host-context`)
+        .set("Host", "api.credify.test")
+        .set("x-credify-portal-host", "certs.acme.test")
+        .expect(200);
+      expect(spoofedPublicRes.body.isCustomDomain).toBe(false);
+    } finally {
+      if (prevApiBase === undefined) {
+        delete process.env.API_BASE_URL;
+      } else {
+        process.env.API_BASE_URL = prevApiBase;
+      }
+    }
+
     // 6. Revoke Acme credential -> portal returns 200 REVOKED, ogImageUrl null, downloads disabled, /preview & /og-image & /download return 409, JSON-LD still 200
     const revokeRes = await fetch(`${live.baseUrl}/api/credentials/${acmeCred.id}/revoke`, {
       method: "POST",

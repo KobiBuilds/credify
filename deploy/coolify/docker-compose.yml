@@ -24,7 +24,7 @@ services:
       UPLOAD_DIRECTORY: /uploads
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
       BILLING_ENABLED: "false"
-      TRUST_PROXY: "1"
+      TRUST_PROXY: ${TRUST_PROXY:-2}
     volumes:
       - credify_uploads:/uploads
     depends_on:

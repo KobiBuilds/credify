@@ -12,6 +12,12 @@ export {
 } from "./utils/string-trim.util.js";
 
 export {
+  hasAsciiControlChars,
+  isSafeBackpackOAuthReturnTo,
+  sanitizeRelativeReturnTo,
+} from "./utils/safe-return-to.util.js";
+
+export {
   SLUG_REGEX,
   type CredentialCryptosuiteKey,
   type CredentialEvidenceItem,
@@ -108,8 +114,12 @@ export {
 
 export {
   LINKEDIN_ORG_ID_REGEX,
+  extractTrustedForwardedHost,
+  isInternalApiHost,
   isPlatformHost,
+  isTrustProxyEnabled,
   normalizePortalHost,
+  resolveTrustedRequestHost,
   type PlatformHostEnv,
   type PortalHostContextDto,
   type PublicIssuerProfileDto,

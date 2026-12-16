@@ -113,10 +113,12 @@ export class WalletPassService {
     credentialId: string,
     hostHeader: string | undefined,
     forwardedPortalHostHeader: string | undefined,
+    portalSecretHeader?: string | undefined,
   ): Promise<{ renderInput: WalletPassRenderInput; updatedAt: Date }> {
     const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
       hostHeader,
       forwardedPortalHostHeader,
+      portalSecretHeader,
     );
     const row = await this.issuedCredentialRepository.findPublicById(credentialId);
     if (!row) {
@@ -198,6 +200,7 @@ export class WalletPassService {
     credentialId: string,
     hostHeader: string | undefined,
     forwardedPortalHostHeader: string | undefined,
+    portalSecretHeader?: string,
   ): Promise<ApplePassDownloadResult> {
     await this.runtimeFlagsService?.assertFeatureEnabled("wallet_passes_enabled");
 
@@ -209,6 +212,7 @@ export class WalletPassService {
       credentialId,
       hostHeader,
       forwardedPortalHostHeader,
+      portalSecretHeader,
     );
 
     const buffer = await this.applePassKitProvider.generatePkpassBuffer(renderInput);
@@ -227,6 +231,7 @@ export class WalletPassService {
     credentialId: string,
     hostHeader: string | undefined,
     forwardedPortalHostHeader: string | undefined,
+    portalSecretHeader?: string,
   ): Promise<{ redirectUrl: string }> {
     await this.runtimeFlagsService?.assertFeatureEnabled("wallet_passes_enabled");
 
@@ -238,6 +243,7 @@ export class WalletPassService {
       credentialId,
       hostHeader,
       forwardedPortalHostHeader,
+      portalSecretHeader,
     );
 
     const redirectUrl = await this.googleWalletProvider.buildSaveToWalletUrl(renderInput);

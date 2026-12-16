@@ -180,10 +180,41 @@ describe("F011 WalletProvider, PortalUrlService & PublicPortalService", () => {
       domainResolver,
     );
 
-    // 1. Platform internal Host trusts x-credify-portal-host
+    // 1. Internal backend Host trusts x-credify-portal-host
     expect(service.resolveEffectivePortalHost("backend:4000", "certs.acme.edu")).toBe(
       "certs.acme.edu",
     );
+
+    // 1b. Public platform Host (API_BASE_URL / FRONTEND_URL) MUST NOT trust x-credify-portal-host (SEC-M9)
+    expect(service.resolveEffectivePortalHost("api.credify.io", "certs.acme.edu")).toBe(
+      "api.credify.io",
+    );
+    expect(service.resolveEffectivePortalHost("app.credify.io", "certs.acme.edu")).toBe(
+      "app.credify.io",
+    );
+
+    // 1c. When INTERNAL_PORTAL_SECRET is configured, x-credify-portal-host requires matching secret (SEC-M9)
+    const prevSecret = process.env.INTERNAL_PORTAL_SECRET;
+    try {
+      process.env.INTERNAL_PORTAL_SECRET = "s3cr3t-internal-portal-key";
+      expect(service.resolveEffectivePortalHost("backend:4000", "certs.acme.edu")).toBe("backend");
+      expect(
+        service.resolveEffectivePortalHost("backend:4000", "certs.acme.edu", "wrong-secret"),
+      ).toBe("backend");
+      expect(
+        service.resolveEffectivePortalHost(
+          "backend:4000",
+          "certs.acme.edu",
+          "s3cr3t-internal-portal-key",
+        ),
+      ).toBe("certs.acme.edu");
+    } finally {
+      if (prevSecret === undefined) {
+        delete process.env.INTERNAL_PORTAL_SECRET;
+      } else {
+        process.env.INTERNAL_PORTAL_SECRET = prevSecret;
+      }
+    }
 
     // 2. Non-platform Host strictly ignores spoofed x-credify-portal-host
     expect(service.resolveEffectivePortalHost("certs.acme.edu", "app.credify.io")).toBe(

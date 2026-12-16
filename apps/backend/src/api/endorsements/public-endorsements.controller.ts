@@ -18,12 +18,14 @@ export class PublicEndorsementsController {
     @Param("id") id: string,
     @Headers("host") hostHeader: string | undefined,
     @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
+    @Headers("x-credify-portal-secret") portalSecret: string | undefined,
     @Query("format") format: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
     const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
       hostHeader,
       forwardedPortalHost,
+      portalSecret,
     );
     const hostContext = await this.publicPortalService.resolveHostContext(effectiveHost);
     const verifiedCustomOrgId = hostContext.isCustomDomain
@@ -35,7 +37,7 @@ export class PublicEndorsementsController {
       verifiedCustomOrgId,
     );
 
-    res.setHeader("Vary", "Host, Accept");
+    res.vary("Host").vary("X-Credify-Portal-Host").vary("Accept");
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
 

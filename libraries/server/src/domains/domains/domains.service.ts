@@ -245,13 +245,14 @@ export class DomainsService {
     providedSecret: string | undefined,
   ): Promise<{ allowed: true }> {
     const expectedSecret = process.env.CADDY_ASK_SECRET?.trim();
-    if (expectedSecret) {
-      const provided = providedSecret?.trim() ?? "";
-      const expectedDigest = sha256Buffer(expectedSecret);
-      const providedDigest = sha256Buffer(provided);
-      if (!provided || !timingSafeEqual(expectedDigest, providedDigest)) {
-        throw new ForbiddenException({ allowed: false });
-      }
+    if (!expectedSecret) {
+      throw new ForbiddenException({ allowed: false });
+    }
+    const provided = providedSecret?.trim() ?? "";
+    const expectedDigest = sha256Buffer(expectedSecret);
+    const providedDigest = sha256Buffer(provided);
+    if (!provided || !timingSafeEqual(expectedDigest, providedDigest)) {
+      throw new ForbiddenException({ allowed: false });
     }
 
     const normalized = normalizeIncomingHostname(rawDomain);

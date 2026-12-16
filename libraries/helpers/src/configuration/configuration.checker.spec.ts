@@ -666,4 +666,39 @@ describe("ConfigurationChecker", () => {
     });
     expect(valid.check()).toEqual([]);
   });
+
+  it("rejects TRUST_PROXY=true as an error (SEC-M7) and escalates missing CADDY_ASK_SECRET to error when CADDY_CNAME_TARGET is set in production (SEC-M10)", () => {
+    const badTrustProxy = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      TRUST_PROXY: "true",
+    });
+    badTrustProxy.check();
+    expect(badTrustProxy.hasErrors()).toBe(true);
+    expect(
+      badTrustProxy.getIssues().some((i) => i.key === "TRUST_PROXY" && i.severity === "error"),
+    ).toBe(true);
+
+    for (const validTrustProxy of ["false", "0", "1", "2", "loopback,linklocal,uniquelocal"]) {
+      const ok = new ConfigurationChecker({
+        ...VALID_SELFHOST_ENV,
+        TRUST_PROXY: validTrustProxy,
+      });
+      expect(ok.check()).toEqual([]);
+    }
+
+    // Production with CADDY_CNAME_TARGET configured MUST fail with error when CADDY_ASK_SECRET is missing
+    const prodCaddyNoSecret = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      NODE_ENV: "production",
+      DOMAIN_PROVIDER: "caddy",
+      CADDY_CNAME_TARGET: "proxy.credify.example",
+    });
+    prodCaddyNoSecret.check();
+    expect(prodCaddyNoSecret.hasErrors()).toBe(true);
+    expect(
+      prodCaddyNoSecret
+        .getIssues()
+        .some((i) => i.key === "CADDY_ASK_SECRET" && i.severity === "error"),
+    ).toBe(true);
+  });
 });

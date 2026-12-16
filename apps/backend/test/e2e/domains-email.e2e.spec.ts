@@ -295,16 +295,59 @@ describe("F009 Live E2E: Custom Domains, Branding & Per-Org Email", () => {
       expect((didRes.body as { id: string }).id).toBe("did:web:certs.acme.edu");
     }
 
-    // Dynamic CORS allows verified custom domain origin and rejects unverified origin
+    // Dynamic CORS allows cookie-free CORS for verified custom domain on public/health routes only (SEC-M1)
     const allowedCors = await fetch(`${live.baseUrl}/api/health`, {
       headers: { Origin: "https://certs.acme.edu" },
     });
     expect(allowedCors.headers.get("access-control-allow-origin")).toBe("https://certs.acme.edu");
+    expect(allowedCors.headers.get("access-control-allow-credentials")).toBeNull();
+
+    const publicPortalCors = await fetch(`${live.baseUrl}/api/public/portal/host-context`, {
+      headers: { Origin: "https://certs.acme.edu" },
+    });
+    expect(publicPortalCors.headers.get("access-control-allow-origin")).toBe(
+      "https://certs.acme.edu",
+    );
+    expect(publicPortalCors.headers.get("access-control-allow-credentials")).toBeNull();
+    expect((publicPortalCors.headers.get("vary") ?? "").toLowerCase()).toContain("origin");
+    expect((publicPortalCors.headers.get("vary") ?? "").toLowerCase()).toContain("host");
+    expect((publicPortalCors.headers.get("vary") ?? "").toLowerCase()).toContain(
+      "x-credify-portal-host",
+    );
+
+    // Custom domain origin MUST NOT receive ACAO on authenticated issuer/auth endpoints
+    const authMeCors = await fetch(`${live.baseUrl}/api/auth/me`, {
+      headers: { Origin: "https://certs.acme.edu" },
+    });
+    expect(authMeCors.headers.get("access-control-allow-origin")).toBeNull();
+    expect(authMeCors.headers.get("access-control-allow-credentials")).toBeNull();
+
+    const orgsCors = await fetch(`${live.baseUrl}/api/orgs/current`, {
+      headers: { Origin: "https://certs.acme.edu" },
+    });
+    expect(orgsCors.headers.get("access-control-allow-origin")).toBeNull();
 
     const rejectedCors = await fetch(`${live.baseUrl}/api/health`, {
       headers: { Origin: "https://unverified.evil.example" },
     });
     expect(rejectedCors.headers.get("access-control-allow-origin")).toBeNull();
+
+    const trailingDotCors = await fetch(`${live.baseUrl}/api/health`, {
+      headers: { Origin: "https://certs.acme.edu." },
+    });
+    expect(trailingDotCors.headers.get("access-control-allow-origin")).toBeNull();
+
+    // Caddy ask endpoint MUST fail closed with 403 when CADDY_ASK_SECRET is unset (SEC-M10)
+    const savedAskSecret = process.env.CADDY_ASK_SECRET;
+    try {
+      delete process.env.CADDY_ASK_SECRET;
+      const askUnconfigured = await fetch(
+        `${live.baseUrl}/api/domains/caddy/ask?domain=certs.acme.edu`,
+      );
+      expect(askUnconfigured.status).toBe(403);
+    } finally {
+      process.env.CADDY_ASK_SECRET = savedAskSecret;
+    }
 
     // Add second custom domain -> 409 DOMAIN_NOT_ACTIVE on PATCH /primary while PENDING_DNS
     const createD2Res = await fetch(`${live.baseUrl}/api/orgs/current/domains`, {

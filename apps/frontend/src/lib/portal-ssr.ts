@@ -2,6 +2,7 @@ import { cache } from "react";
 import {
   BRAND_HEX_COLOR_REGEX,
   normalizePortalHost,
+  resolveTrustedRequestHost as resolveTrustedRequestHostWithEnv,
   type PortalHostContextDto,
   type PublicLearnerProfileDto,
   type PublicPortalCredentialDto,
@@ -9,6 +10,20 @@ import {
 
 export type PortalSsrResult<T> =
   { status: "ok"; data: T } | { status: "not_found" } | { status: "error"; httpStatus: number };
+
+export function resolveTrustedRequestHost(hdrs: {
+  get(name: string): string | null;
+}): string | null {
+  return resolveTrustedRequestHostWithEnv(hdrs, {
+    mainUrl: process.env.MAIN_URL,
+    frontendUrl: process.env.FRONTEND_URL,
+    apiBaseUrl: process.env.API_BASE_URL,
+    internalApiUrl: process.env.INTERNAL_API_URL,
+    allowHttpDidWeb: process.env.ALLOW_HTTP_DID_WEB,
+    nodeEnv: process.env.NODE_ENV,
+    trustProxy: process.env.TRUST_PROXY,
+  });
+}
 
 function resolveInternalApiBaseUrl(): string {
   const internalRaw = process.env.INTERNAL_API_URL?.trim();
@@ -28,6 +43,10 @@ function buildSsrHeaders(rawHost: string | null | undefined): Record<string, str
   const normalized = normalizePortalHost(rawHost);
   if (normalized) {
     headers["x-credify-portal-host"] = normalized;
+  }
+  const internalPortalSecret = process.env.INTERNAL_PORTAL_SECRET?.trim();
+  if (internalPortalSecret) {
+    headers["x-credify-portal-secret"] = internalPortalSecret;
   }
   return headers;
 }

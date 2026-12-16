@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { headers } from "next/headers";
 import { resolveAppVersion } from "@credify/helpers";
 import {
   THEME_INIT_SCRIPT,
@@ -17,7 +18,9 @@ export const metadata: Metadata = {
     "Self-hostable, zero-tax white-label digital credentials and W3C Verifiable Credentials infrastructure.",
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const hdrs = await headers();
+  const nonce = hdrs.get("x-nonce") ?? undefined;
   const billingEnabled = process.env.BILLING_ENABLED === "true";
   const rawStorage = process.env.STORAGE_PROVIDER?.trim();
   const storageProvider: "local" | "s3" | "gcs" =
@@ -26,7 +29,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="min-h-screen bg-bg text-fg antialiased">
         <VariableContextComponent

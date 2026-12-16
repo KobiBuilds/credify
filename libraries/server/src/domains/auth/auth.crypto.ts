@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
+import { sanitizeRelativeReturnTo } from "@credify/helpers";
 
 export interface OAuthTransactionPayload {
   provider: string;
@@ -38,14 +39,7 @@ export function computePkceChallenge(verifier: string): string {
 }
 
 export function sanitizeReturnTo(returnTo?: string): string {
-  if (!returnTo || typeof returnTo !== "string") {
-    return "/";
-  }
-  const trimmed = returnTo.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\")) {
-    return "/";
-  }
-  return trimmed;
+  return sanitizeRelativeReturnTo(returnTo, "/");
 }
 
 function deriveOAuthTxKey(jwtSecret: string): Buffer {

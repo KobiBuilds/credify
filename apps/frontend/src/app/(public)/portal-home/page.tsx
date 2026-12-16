@@ -2,7 +2,7 @@ import { headers } from "next/headers";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ExternalLink, Search, ShieldCheck } from "lucide-react";
-import { fetchPortalHostContext } from "../../../lib/portal-ssr";
+import { fetchPortalHostContext, resolveTrustedRequestHost } from "../../../lib/portal-ssr";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +17,7 @@ async function lookupCredentialAction(formData: FormData) {
 
 export default async function PortalHomePage() {
   const hdrs = await headers();
-  const requestHost = hdrs.get("x-forwarded-host") || hdrs.get("host");
+  const requestHost = resolveTrustedRequestHost(hdrs);
   const hostResult = await fetchPortalHostContext(requestHost);
 
   if (hostResult.status !== "ok" || !hostResult.data.isCustomDomain || !hostResult.data.issuer) {

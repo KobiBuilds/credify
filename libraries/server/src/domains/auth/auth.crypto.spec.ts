@@ -39,11 +39,17 @@ describe("auth.crypto", () => {
     expect(() => decryptOAuthTx(expired, signingKey)).toThrow(/expired/i);
   });
 
-  it("sanitizes returnTo paths against open redirects", () => {
+  it("sanitizes returnTo paths against open redirects including ASCII control characters (SEC-H4)", () => {
     expect(sanitizeReturnTo("/dashboard?tab=orgs")).toBe("/dashboard?tab=orgs");
     expect(sanitizeReturnTo("https://evil.example.com")).toBe("/");
     expect(sanitizeReturnTo("//evil.example.com/phish")).toBe("/");
     expect(sanitizeReturnTo("/\\evil.example.com")).toBe("/");
+    expect(sanitizeReturnTo("/\t/evil.example.com")).toBe("/");
+    expect(sanitizeReturnTo("/\n/evil.example.com")).toBe("/");
+    expect(sanitizeReturnTo("/\r/evil.example.com")).toBe("/");
+    expect(sanitizeReturnTo("\t//evil.example.com")).toBe("/");
+    expect(sanitizeReturnTo("/\u0000/evil.example.com")).toBe("/");
+    expect(sanitizeReturnTo("java\tscript:alert(1)")).toBe("/");
     expect(sanitizeReturnTo("")).toBe("/");
     expect(sanitizeReturnTo(undefined)).toBe("/");
   });

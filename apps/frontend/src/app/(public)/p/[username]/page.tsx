@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { Award, ExternalLink, Globe, ShieldCheck } from "lucide-react";
-import { fetchPublicLearnerProfile } from "../../../../lib/portal-ssr";
+import { fetchPublicLearnerProfile, resolveTrustedRequestHost } from "../../../../lib/portal-ssr";
 
 export const dynamic = "force-dynamic";
 
@@ -43,7 +43,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { username } = await params;
   const reqHeaders = await headers();
-  const rawHost = reqHeaders.get("x-forwarded-host") || reqHeaders.get("host");
+  const rawHost = resolveTrustedRequestHost(reqHeaders);
   const result = await fetchPublicLearnerProfile(username, rawHost);
 
   if (result.status !== "ok") {
@@ -76,7 +76,7 @@ export default async function PublicLearnerPortfolioPage({
 }) {
   const { username } = await params;
   const reqHeaders = await headers();
-  const rawHost = reqHeaders.get("x-forwarded-host") || reqHeaders.get("host");
+  const rawHost = resolveTrustedRequestHost(reqHeaders);
   const result = await fetchPublicLearnerProfile(username, rawHost);
 
   if (result.status === "not_found") {

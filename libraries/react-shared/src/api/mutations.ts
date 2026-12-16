@@ -1118,6 +1118,7 @@ export function recordPublicAnalyticsEvent(
     {
       method: "POST",
       body: input,
+      credentials: "omit",
       skipAuthRefresh: true,
       baseUrl,
     },
