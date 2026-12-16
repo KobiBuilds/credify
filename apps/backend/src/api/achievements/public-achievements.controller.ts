@@ -18,11 +18,13 @@ export class PublicAchievementsController {
     @Param("templateId") templateId: string,
     @Headers("host") hostHeader: string | undefined,
     @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
+    @Headers("x-credify-portal-secret") portalSecret: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
     const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
       hostHeader,
       forwardedPortalHost,
+      portalSecret,
     );
     const hostContext = await this.publicPortalService.resolveHostContext(effectiveHost);
     const verifiedCustomOrgId = hostContext.isCustomDomain
@@ -36,7 +38,8 @@ export class PublicAchievementsController {
 
     res
       .status(200)
-      .setHeader("Vary", "Host")
+      .vary("Host")
+      .vary("X-Credify-Portal-Host")
       .setHeader("Content-Type", "application/ld+json; charset=utf-8")
       .setHeader("Cache-Control", "public, max-age=300")
       .setHeader("X-Content-Type-Options", "nosniff")

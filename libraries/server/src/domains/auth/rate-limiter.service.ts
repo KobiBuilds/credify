@@ -20,11 +20,23 @@ interface MemoryBucket {
 }
 
 const REDIS_HEALTH_TIMEOUT_MS = 1_500;
+const DEFAULT_MAX_MEMORY_BUCKETS = 10_000;
+
+const CONSUME_RATE_LIMIT_LUA = `
+local current = redis.call('INCR', KEYS[1])
+local ttl = redis.call('TTL', KEYS[1])
+if current == 1 or ttl < 0 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
+return {current, ttl}
+`;
 
 @Injectable()
 export class RateLimiterService implements OnModuleDestroy {
   private readonly logger = new Logger(RateLimiterService.name);
   private readonly memoryBuckets = new Map<string, MemoryBucket>();
+  private maxMemoryBuckets = DEFAULT_MAX_MEMORY_BUCKETS;
   private redis: Redis | null = null;
   private redisReady = false;
   private readonly redisConfigured: boolean;
@@ -114,21 +126,38 @@ export class RateLimiterService implements OnModuleDestroy {
     }
   }
 
+  private parseLuaInt(value: unknown): number | null {
+    if (typeof value === "number" && Number.isInteger(value)) {
+      return value;
+    }
+    if (typeof value === "string" && /^-?\d+$/.test(value)) {
+      const parsed = Number(value);
+      return Number.isSafeInteger(parsed) ? parsed : null;
+    }
+    return null;
+  }
+
   async consume(key: string, limit: number, windowSeconds: number): Promise<RateLimitResult> {
     if (this.redis && this.redisReady) {
       try {
         const redisKey = `credify:rl:${key}`;
-        const count = await this.redis.incr(redisKey);
-        if (count === 1) {
-          await this.redis.expire(redisKey, windowSeconds);
+        const rawResult = await this.redis.eval(
+          CONSUME_RATE_LIMIT_LUA,
+          1,
+          redisKey,
+          String(windowSeconds),
+        );
+        if (Array.isArray(rawResult) && rawResult.length >= 2) {
+          const count = this.parseLuaInt(rawResult[0]);
+          const ttl = this.parseLuaInt(rawResult[1]);
+          if (count !== null && count >= 1 && ttl !== null && ttl >= 0) {
+            return {
+              allowed: count <= limit,
+              remaining: Math.max(0, limit - count),
+              retryAfterSeconds: ttl > 0 ? ttl : 1,
+            };
+          }
         }
-        const ttl = await this.redis.ttl(redisKey);
-        const retryAfterSeconds = ttl > 0 ? ttl : windowSeconds;
-        return {
-          allowed: count <= limit,
-          remaining: Math.max(0, limit - count),
-          retryAfterSeconds,
-        };
       } catch {
         this.redisReady = false;
       }
@@ -137,12 +166,34 @@ export class RateLimiterService implements OnModuleDestroy {
     return this.consumeMemory(key, limit, windowSeconds);
   }
 
+  private evictMemoryBucketsIfNeeded(now: number): void {
+    if (this.memoryBuckets.size < this.maxMemoryBuckets) {
+      return;
+    }
+    for (const [bucketKey, bucket] of this.memoryBuckets) {
+      if (bucket.resetAtMs <= now) {
+        this.memoryBuckets.delete(bucketKey);
+      }
+    }
+    while (this.memoryBuckets.size >= this.maxMemoryBuckets) {
+      const oldestKey = this.memoryBuckets.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      this.memoryBuckets.delete(oldestKey);
+    }
+  }
+
   private consumeMemory(key: string, limit: number, windowSeconds: number): RateLimitResult {
     const now = Date.now();
     const windowMs = windowSeconds * 1000;
     const existing = this.memoryBuckets.get(key);
 
     if (!existing || existing.resetAtMs <= now) {
+      if (existing) {
+        this.memoryBuckets.delete(key);
+      }
+      this.evictMemoryBucketsIfNeeded(now);
       const resetAtMs = now + windowMs;
       this.memoryBuckets.set(key, { count: 1, resetAtMs });
       return {
@@ -159,6 +210,19 @@ export class RateLimiterService implements OnModuleDestroy {
       remaining: Math.max(0, limit - existing.count),
       retryAfterSeconds,
     };
+  }
+
+  setMaxMemoryBucketsForTesting(maxBuckets: number): void {
+    this.maxMemoryBuckets = Math.max(1, Math.floor(maxBuckets));
+  }
+
+  setRedisClientForTesting(client: Redis | null, ready = Boolean(client)): void {
+    this.redis = client;
+    this.redisReady = ready;
+  }
+
+  getMemoryBucketCountForTesting(): number {
+    return this.memoryBuckets.size;
   }
 
   resetMemoryBuckets(): void {

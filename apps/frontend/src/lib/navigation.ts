@@ -1,19 +1,7 @@
+import { sanitizeRelativeReturnTo } from "@credify/helpers";
+
 export function sanitizeClientReturnTo(raw: string | null | undefined, fallback = "/"): string {
-  if (!raw) {
-    return fallback;
-  }
-
-  const trimmed = raw.trim();
-  if (
-    !trimmed.startsWith("/") ||
-    trimmed.startsWith("//") ||
-    trimmed.includes("\\") ||
-    /^\/?[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
-  ) {
-    return fallback;
-  }
-
-  return trimmed;
+  return sanitizeRelativeReturnTo(raw, fallback);
 }
 
 export function slugifyName(input: string): string {

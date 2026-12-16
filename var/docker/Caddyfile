@@ -5,6 +5,19 @@
   }
 }
 
+(proxy_headers) {
+  header_up X-Forwarded-Host {host}
+  header_up -X-Credify-Portal-Host
+  header_up -X-Credify-Portal-Secret
+}
+
+(block_caddy_ask) {
+  @caddy_ask path_regexp (?i)^/+api/+domains/+caddy/+ask(?:/|$)
+  handle @caddy_ask {
+    respond 404
+  }
+}
+
 {$API_DOMAIN_NAME:api.localhost} {
   encode gzip zstd
   header {
@@ -13,18 +26,23 @@
     Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
     -Server
   }
+  import block_caddy_ask
   handle /api/mcp* {
     reverse_proxy backend:4000 {
+      import proxy_headers
       flush_interval -1
     }
   }
   handle /api/jobs/stream {
     reverse_proxy backend:4000 {
+      import proxy_headers
       flush_interval -1
     }
   }
   handle {
-    reverse_proxy backend:4000
+    reverse_proxy backend:4000 {
+      import proxy_headers
+    }
   }
 }
 
@@ -36,27 +54,38 @@
     Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
     -Server
   }
+  import block_caddy_ask
   handle /api/mcp* {
     reverse_proxy backend:4000 {
+      import proxy_headers
       flush_interval -1
     }
   }
   handle /api/jobs/stream {
     reverse_proxy backend:4000 {
+      import proxy_headers
       flush_interval -1
     }
   }
   handle /api/* {
-    reverse_proxy backend:4000
+    reverse_proxy backend:4000 {
+      import proxy_headers
+    }
   }
   handle /orgs/* {
-    reverse_proxy backend:4000
+    reverse_proxy backend:4000 {
+      import proxy_headers
+    }
   }
   handle /.well-known/* {
-    reverse_proxy backend:4000
+    reverse_proxy backend:4000 {
+      import proxy_headers
+    }
   }
   handle {
-    reverse_proxy frontend:3000
+    reverse_proxy frontend:3000 {
+      import proxy_headers
+    }
   }
 }
 
@@ -69,29 +98,40 @@
   header {
     X-Content-Type-Options "nosniff"
     Referrer-Policy "strict-origin-when-cross-origin"
-    Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+    Strict-Transport-Security "max-age=31536000"
     -Server
   }
+  import block_caddy_ask
   handle /api/mcp* {
     reverse_proxy backend:4000 {
+      import proxy_headers
       flush_interval -1
     }
   }
   handle /api/jobs/stream {
     reverse_proxy backend:4000 {
+      import proxy_headers
       flush_interval -1
     }
   }
   handle /api/* {
-    reverse_proxy backend:4000
+    reverse_proxy backend:4000 {
+      import proxy_headers
+    }
   }
   handle /orgs/* {
-    reverse_proxy backend:4000
+    reverse_proxy backend:4000 {
+      import proxy_headers
+    }
   }
   handle /.well-known/* {
-    reverse_proxy backend:4000
+    reverse_proxy backend:4000 {
+      import proxy_headers
+    }
   }
   handle {
-    reverse_proxy frontend:3000
+    reverse_proxy frontend:3000 {
+      import proxy_headers
+    }
   }
 }

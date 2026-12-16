@@ -1,6 +1,8 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import {
   BRAND_HEX_COLOR_REGEX,
+  isInternalApiHost,
   isPlatformHost,
   normalizePortalHost,
   type CredentialEvidenceItem,
@@ -21,6 +23,10 @@ import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "../keys/domain-re
 import { DidService } from "../keys/did.service.js";
 import { VerifierService } from "../verifier/verifier.service.js";
 import { PortalUrlService } from "./portal-url.service.js";
+
+function sha256Buffer(raw: string): Buffer {
+  return createHash("sha256").update(raw, "utf8").digest();
+}
 
 function readPlatformHostEnv(): PlatformHostEnv {
   return {
@@ -80,15 +86,19 @@ export class PublicPortalService {
   ) {}
 
   /**
-   * Trusted Host Resolution Rule (F011 §4.2):
-   * Honor `x-credify-portal-host` ONLY when the incoming HTTP `Host` header is itself
-   * a trusted platform/internal API host. If HTTP `Host` is already a custom domain
-   * (e.g. direct reverse proxy forwarding `Host: certs.acme.edu`), `Host` strictly wins
-   * and any spoofed `x-credify-portal-host` header is ignored.
+   * Trusted Host Resolution Rule (F011 §4.2, SEC-M9):
+   * Honor `x-credify-portal-host` ONLY when:
+   * 1. Incoming HTTP `Host` is strictly an internal/loopback SSR hop (`INTERNAL_API_URL`,
+   *    loopback, or Docker internal hostname — never public `API_BASE_URL`/`MAIN_URL`/`FRONTEND_URL`).
+   * 2. If `INTERNAL_PORTAL_SECRET` is configured, `x-credify-portal-secret` matches via
+   *    `timingSafeEqual`.
+   * If HTTP `Host` is a custom domain or public platform domain, `Host` strictly wins and any
+   * spoofed `x-credify-portal-host` header is ignored.
    */
   resolveEffectivePortalHost(
     reqHostHeader: string | undefined,
     forwardedPortalHostHeader: string | undefined,
+    providedPortalSecretHeader?: string | undefined,
   ): string | null {
     const env = readPlatformHostEnv();
     const normalizedReqHost = normalizePortalHost(reqHostHeader);
@@ -96,8 +106,16 @@ export class PublicPortalService {
       return null;
     }
 
-    if (!isPlatformHost(normalizedReqHost, env)) {
+    if (!isInternalApiHost(normalizedReqHost, env)) {
       return normalizedReqHost;
+    }
+
+    const expectedSecret = process.env.INTERNAL_PORTAL_SECRET?.trim();
+    if (expectedSecret) {
+      const provided = providedPortalSecretHeader?.trim() ?? "";
+      if (!provided || !timingSafeEqual(sha256Buffer(expectedSecret), sha256Buffer(provided))) {
+        return normalizedReqHost;
+      }
     }
 
     const normalizedForwarded = normalizePortalHost(forwardedPortalHostHeader);

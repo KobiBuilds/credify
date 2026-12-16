@@ -4,11 +4,15 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
 import { BRAND_HEX_COLOR_REGEX } from "@credify/helpers";
-import { computeBrandHoverHex, fetchPortalHostContext } from "../../lib/portal-ssr";
+import {
+  computeBrandHoverHex,
+  fetchPortalHostContext,
+  resolveTrustedRequestHost,
+} from "../../lib/portal-ssr";
 
 export default async function PublicLayout({ children }: { children: ReactNode }) {
   const hdrs = await headers();
-  const requestHost = hdrs.get("x-forwarded-host") || hdrs.get("host");
+  const requestHost = resolveTrustedRequestHost(hdrs);
   const hostResult = await fetchPortalHostContext(requestHost);
 
   // Fail closed for unrecognized custom domains (never fall back to Credify platform chrome)

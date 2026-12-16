@@ -15,15 +15,17 @@ export class PublicWalletController {
     @Param("id") id: string,
     @Headers("host") hostHeader: string | undefined,
     @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
+    @Headers("x-credify-portal-secret") portalSecret: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
     const result = await this.walletPassService.downloadApplePass(
       id,
       hostHeader,
       forwardedPortalHost,
+      portalSecret,
     );
 
-    res.setHeader("Vary", "Host");
+    res.vary("Host").vary("X-Credify-Portal-Host");
     res.setHeader("Content-Type", "application/vnd.apple.pkpass");
     res.setHeader("Content-Disposition", `attachment; filename="${result.filename}"`);
     res.setHeader("Last-Modified", result.updatedAt.toUTCString());
@@ -38,15 +40,17 @@ export class PublicWalletController {
     @Param("id") id: string,
     @Headers("host") hostHeader: string | undefined,
     @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
+    @Headers("x-credify-portal-secret") portalSecret: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
     const { redirectUrl } = await this.walletPassService.buildGoogleWalletRedirect(
       id,
       hostHeader,
       forwardedPortalHost,
+      portalSecret,
     );
 
-    res.setHeader("Vary", "Host");
+    res.vary("Host").vary("X-Credify-Portal-Host");
     res.setHeader("Cache-Control", "no-store");
     res.redirect(302, redirectUrl);
   }

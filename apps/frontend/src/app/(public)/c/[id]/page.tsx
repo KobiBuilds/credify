@@ -4,7 +4,11 @@ import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { BRAND_HEX_COLOR_REGEX } from "@credify/helpers";
 import { RecipientPortalClient } from "../../../../components/recipient-portal-client";
-import { computeBrandHoverHex, fetchPortalCredential } from "../../../../lib/portal-ssr";
+import {
+  computeBrandHoverHex,
+  fetchPortalCredential,
+  resolveTrustedRequestHost,
+} from "../../../../lib/portal-ssr";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +20,7 @@ interface CredentialPortalPageProps {
 export async function generateMetadata({ params }: CredentialPortalPageProps): Promise<Metadata> {
   const { id } = await params;
   const hdrs = await headers();
-  const requestHost = hdrs.get("x-forwarded-host") || hdrs.get("host");
+  const requestHost = resolveTrustedRequestHost(hdrs);
   const result = await fetchPortalCredential(id, requestHost);
 
   if (result.status !== "ok") {
@@ -73,7 +77,7 @@ export default async function CredentialPortalPage({
   const resolvedSearch = searchParams ? await searchParams : {};
   const isEmbed = resolvedSearch.embed === "1";
   const hdrs = await headers();
-  const requestHost = hdrs.get("x-forwarded-host") || hdrs.get("host");
+  const requestHost = resolveTrustedRequestHost(hdrs);
   const result = await fetchPortalCredential(id, requestHost);
 
   if (result.status === "not_found") {

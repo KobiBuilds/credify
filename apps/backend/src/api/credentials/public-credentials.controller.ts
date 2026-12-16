@@ -38,11 +38,13 @@ export class PublicCredentialsController {
     @Param("id") id: string,
     @Headers("host") hostHeader: string | undefined,
     @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
+    @Headers("x-credify-portal-secret") portalSecret: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
     const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
       hostHeader,
       forwardedPortalHost,
+      portalSecret,
     );
     const artifact = await this.credentialArtifactService.loadPublicPreviewArtifact(
       id,
@@ -51,7 +53,8 @@ export class PublicCredentialsController {
 
     res
       .status(200)
-      .setHeader("Vary", "Host")
+      .vary("Host")
+      .vary("X-Credify-Portal-Host")
       .setHeader("Content-Type", artifact.contentType)
       .setHeader("Content-Disposition", "inline")
       .setHeader("X-Content-Type-Options", "nosniff")
@@ -67,11 +70,13 @@ export class PublicCredentialsController {
     @Param("id") id: string,
     @Headers("host") hostHeader: string | undefined,
     @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
+    @Headers("x-credify-portal-secret") portalSecret: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
     const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
       hostHeader,
       forwardedPortalHost,
+      portalSecret,
     );
     const artifact = await this.credentialArtifactService.loadPublicOgImageArtifact(
       id,
@@ -80,7 +85,8 @@ export class PublicCredentialsController {
 
     res
       .status(200)
-      .setHeader("Vary", "Host")
+      .vary("Host")
+      .vary("X-Credify-Portal-Host")
       .setHeader("Content-Type", artifact.contentType)
       .setHeader("Content-Disposition", "inline")
       .setHeader("X-Content-Type-Options", "nosniff")
@@ -97,11 +103,13 @@ export class PublicCredentialsController {
     @Query("format") format: string | undefined,
     @Headers("host") hostHeader: string | undefined,
     @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
+    @Headers("x-credify-portal-secret") portalSecret: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
     const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
       hostHeader,
       forwardedPortalHost,
+      portalSecret,
     );
     const resolvedFormat = (format?.trim().toLowerCase() || "pdf") as DownloadArtifactFormat;
     const artifact = await this.credentialArtifactService.loadPublicDownloadArtifact(
@@ -122,7 +130,8 @@ export class PublicCredentialsController {
 
     res
       .status(200)
-      .setHeader("Vary", "Host")
+      .vary("Host")
+      .vary("X-Credify-Portal-Host")
       .setHeader("Content-Type", artifact.contentType)
       .setHeader("Content-Disposition", `attachment; filename="${artifact.fileName}"`)
       .setHeader("X-Content-Type-Options", "nosniff")
@@ -140,11 +149,13 @@ export class PublicCredentialsController {
     @Param("id") id: string,
     @Headers("host") hostHeader: string | undefined,
     @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
+    @Headers("x-credify-portal-secret") portalSecret: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
     const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
       hostHeader,
       forwardedPortalHost,
+      portalSecret,
     );
     const hostContext = await this.publicPortalService.resolveHostContext(effectiveHost);
     const verifiedCustomOrgId = hostContext.isCustomDomain
@@ -158,7 +169,8 @@ export class PublicCredentialsController {
 
     res
       .status(200)
-      .setHeader("Vary", "Host")
+      .vary("Host")
+      .vary("X-Credify-Portal-Host")
       .setHeader("Content-Type", "application/ld+json; charset=utf-8")
       .setHeader("Cache-Control", "public, max-age=300")
       .setHeader("X-Content-Type-Options", "nosniff")
@@ -173,6 +185,7 @@ export class PublicCredentialsController {
     @Headers("accept") _accept: string | undefined,
     @Headers("host") hostHeader: string | undefined,
     @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
+    @Headers("x-credify-portal-secret") portalSecret: string | undefined,
     @Query("format") format: string | undefined,
     @Query("download") download: string | undefined,
     @Res() res: Response,
@@ -180,6 +193,7 @@ export class PublicCredentialsController {
     const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
       hostHeader,
       forwardedPortalHost,
+      portalSecret,
     );
     const hostContext = await this.publicPortalService.resolveHostContext(effectiveHost);
     const credential = await this.credentialsService.getPublicCredential(
@@ -194,7 +208,7 @@ export class PublicCredentialsController {
     const wantsEnvelope = normalizedFormat === "envelope";
     const wantsDownload = download === "1" || download === "true";
 
-    res.setHeader("Vary", "Host, Accept");
+    res.vary("Host").vary("X-Credify-Portal-Host").vary("Accept");
 
     if (wantsEnvelope) {
       res

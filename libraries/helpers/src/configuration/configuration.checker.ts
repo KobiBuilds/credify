@@ -605,11 +605,17 @@ export class ConfigurationChecker {
           isNonLocalHttpsMain = false;
         }
       }
-      if (nodeEnv === "production" || Boolean(caddyTarget) || isNonLocalHttpsMain) {
+      if (nodeEnv === "production" && Boolean(caddyTarget)) {
+        this.addIssue(
+          "CADDY_ASK_SECRET",
+          "error",
+          "CADDY_ASK_SECRET is required in production when DOMAIN_PROVIDER=caddy and CADDY_CNAME_TARGET is configured.",
+        );
+      } else if (nodeEnv === "production" || Boolean(caddyTarget) || isNonLocalHttpsMain) {
         this.addIssue(
           "CADDY_ASK_SECRET",
           "warning",
-          "CADDY_ASK_SECRET is not configured; set a shared secret to protect /api/domains/caddy/ask in production.",
+          "CADDY_ASK_SECRET is not configured; /api/domains/caddy/ask fails closed until a shared secret is set.",
         );
       }
     }
@@ -905,7 +911,15 @@ export class ConfigurationChecker {
     }
 
     const lower = raw.toLowerCase();
-    if (lower === "true" || lower === "false") {
+    if (lower === "false") {
+      return;
+    }
+    if (lower === "true") {
+      this.addIssue(
+        "TRUST_PROXY",
+        "error",
+        'TRUST_PROXY="true" trusts all proxies and allows X-Forwarded-For spoofing. Set an explicit hop count (e.g. "1" or "2") or trusted subnet list (e.g. "loopback").',
+      );
       return;
     }
 
@@ -917,7 +931,7 @@ export class ConfigurationChecker {
       this.addIssue(
         "TRUST_PROXY",
         "error",
-        'TRUST_PROXY hop count must be an integer between 0 and 10 (or "true", "false", "loopback").',
+        'TRUST_PROXY hop count must be an integer between 0 and 10 (or "false", "loopback").',
       );
       return;
     }
@@ -937,7 +951,7 @@ export class ConfigurationChecker {
       this.addIssue(
         "TRUST_PROXY",
         "error",
-        'TRUST_PROXY must be "true", "false", a hop count (0..10), or a comma-separated list of Express trust-proxy subnets/IPs.',
+        'TRUST_PROXY must be "false", a hop count (0..10), or a comma-separated list of Express trust-proxy subnets/IPs (never "true").',
       );
     }
   }

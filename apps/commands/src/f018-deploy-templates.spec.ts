@@ -26,6 +26,7 @@ describe("F018 Container, Proxy & 1-Click Deploy Templates Validation (AC-5, AC-
     expect(dockerfile).toContain("FROM node:24-bookworm-slim AS builder");
     expect(dockerfile).toContain("FROM node:24-bookworm-slim AS runner");
     expect(dockerfile).toContain("adduser --system --ingroup www");
+    expect(dockerfile).toContain("pm2@7.1.4");
     expect(dockerfile).toContain("prisma.config.ts");
     expect(dockerfile).toContain("HEALTHCHECK");
     expect(dockerfile).toContain('ENTRYPOINT ["/app/var/docker/entrypoint-allinone.sh"]');
@@ -42,7 +43,11 @@ describe("F018 Container, Proxy & 1-Click Deploy Templates Validation (AC-5, AC-
     expect(healthcheck).toContain("http://127.0.0.1:5000/api/health");
 
     const nginx = readRepoFile("var/docker/nginx.conf");
+    expect(nginx).toContain("server_tokens");
     expect(nginx).toContain("location /orgs/");
+    expect(nginx).toContain('proxy_set_header X-Credify-Portal-Host "";');
+    expect(nginx).toContain('proxy_set_header X-Credify-Portal-Secret "";');
+    expect(nginx).toContain("caddy/ask");
     const mcpIdx = nginx.indexOf("location /api/mcp");
     const apiIdx = nginx.indexOf("location /api/ {");
     expect(mcpIdx).toBeGreaterThan(-1);
@@ -50,16 +55,32 @@ describe("F018 Container, Proxy & 1-Click Deploy Templates Validation (AC-5, AC-
     const mcpBlock = nginx.slice(mcpIdx, apiIdx);
     expect(mcpBlock).toContain("proxy_buffering off;");
     expect(mcpBlock).toContain("proxy_set_header Host $host;");
+    expect(mcpBlock).toContain("proxy_set_header X-Forwarded-Host $host;");
 
     const caddy = readRepoFile("var/docker/Caddyfile");
     expect(caddy).toContain("on_demand_tls");
     expect(caddy).toContain("/api/domains/caddy/ask?secret={$CADDY_ASK_SECRET:}");
+    expect(caddy).toContain("header_up X-Forwarded-Host {host}");
+    expect(caddy).toContain("header_up -X-Credify-Portal-Host");
     expect(caddy).toContain("handle /orgs/*");
     expect(caddy).toContain("flush_interval -1");
     expect(caddy).toContain(":443");
+    const customCnameBlock = caddy.slice(caddy.indexOf(":443"));
+    expect(customCnameBlock).toContain('Strict-Transport-Security "max-age=31536000"');
+    expect(customCnameBlock).not.toContain("includeSubDomains");
+
+    const devCompose = readRepoFile("docker-compose.yml");
+    expect(devCompose).toContain("127.0.0.1:5432:5432");
+    expect(devCompose).toContain("127.0.0.1:6379:6379");
+    expect(devCompose).toContain("127.0.0.1:7233:7233");
+    expect(devCompose).toContain("127.0.0.1:8233:8080");
+
+    const selfhostCompose = readRepoFile("docker-compose.selfhost.yml");
+    expect(selfhostCompose).toContain("TRUST_PROXY: ${TRUST_PROXY:-1}");
 
     const cloudCompose = readRepoFile("docker-compose.cloud.yml");
     expect(cloudCompose).toContain("CADDY_ASK_SECRET");
+    expect(cloudCompose).toContain("TRUST_PROXY: ${TRUST_PROXY:-1}");
     const orchSection = cloudCompose.slice(cloudCompose.indexOf("orchestrator:"));
     expect(orchSection).toContain('BILLING_ENABLED: "true"');
     expect(orchSection).toContain("STRIPE_SECRET_KEY");

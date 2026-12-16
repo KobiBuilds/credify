@@ -12,6 +12,7 @@ import {
 import {
   RESERVED_LEARNER_USERNAMES,
   SLUG_REGEX,
+  isSafeBackpackOAuthReturnTo,
   type CredentialCryptosuiteKey,
   type CredentialStatusKey,
   type DeriveSelectiveDisclosureResponseDto,
@@ -56,7 +57,6 @@ import { LearnerJwtService } from "./learner-jwt.service.js";
 
 const MAGIC_LINK_TTL_MS = 15 * 60 * 1000;
 const RESERVED_USERNAME_SET = new Set<string>(RESERVED_LEARNER_USERNAMES);
-const SAFE_OAUTH_RETURN_TO_REGEX = /^\/backpack\/oauth\/authorize\?/;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -178,18 +178,13 @@ export class LearnerBackpackService {
     const emailHash = sha256Hex(normalizedEmail);
 
     let safeReturnTo: string | null = null;
-    if (dto.returnTo !== undefined && dto.returnTo.trim().length > 0) {
-      const trimmedReturnTo = dto.returnTo.trim();
-      if (
-        !SAFE_OAUTH_RETURN_TO_REGEX.test(trimmedReturnTo) ||
-        trimmedReturnTo.includes("://") ||
-        trimmedReturnTo.startsWith("//")
-      ) {
+    if (dto.returnTo !== undefined && dto.returnTo.length > 0) {
+      if (!isSafeBackpackOAuthReturnTo(dto.returnTo)) {
         throw new BadRequestException(
           'returnTo must be a relative "/backpack/oauth/authorize?..." path.',
         );
       }
-      safeReturnTo = trimmedReturnTo;
+      safeReturnTo = dto.returnTo.trim();
     }
 
     // Uniform pre-lookup rate limit preserving anti-enumeration (F012 §4.3, AC-5)

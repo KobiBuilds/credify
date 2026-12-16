@@ -29,6 +29,7 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       BILLING_ENABLED: "false"
+      TRUST_PROXY: ${TRUST_PROXY:-1}
     volumes:
       - uploads_data:/uploads
     depends_on:

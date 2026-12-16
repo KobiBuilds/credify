@@ -39,9 +39,14 @@ vi.mock("../../../context/tenant-context", () => ({
   }),
 }));
 
-vi.mock("../../../lib/portal-ssr", () => ({
-  fetchPublicLearnerProfile: (...args: unknown[]) => mockFetchPublicLearnerProfile(...args),
-}));
+vi.mock("../../../lib/portal-ssr", async () => {
+  const actual =
+    await vi.importActual<typeof import("../../../lib/portal-ssr")>("../../../lib/portal-ssr");
+  return {
+    ...actual,
+    fetchPublicLearnerProfile: (...args: unknown[]) => mockFetchPublicLearnerProfile(...args),
+  };
+});
 
 vi.mock("@credify/react-shared", async () => {
   const actual =
@@ -311,23 +316,50 @@ describe("F012 Analytics & Learner Backpack UI", () => {
       ],
     };
 
-    mockHeaders.mockResolvedValue(
-      new Headers({
-        host: "frontend:3000",
-        "x-forwarded-host": "certs.acme.edu",
-      }),
-    );
-    mockFetchPublicLearnerProfile.mockResolvedValue({ status: "ok", data: publicProfile });
-    const node = await PublicLearnerPortfolioPage({
-      params: Promise.resolve({ username: "ada-lovelace" }),
-    });
-    const el = await mountWithProviders(node);
+    const prevTrustProxy = process.env.TRUST_PROXY;
+    try {
+      // With TRUST_PROXY unset, x-forwarded-host is ignored and host ("frontend") is forwarded
+      delete process.env.TRUST_PROXY;
+      mockHeaders.mockResolvedValue(
+        new Headers({
+          host: "frontend:3000",
+          "x-forwarded-host": "certs.acme.edu",
+        }),
+      );
+      mockFetchPublicLearnerProfile.mockResolvedValue({ status: "ok", data: publicProfile });
+      await PublicLearnerPortfolioPage({
+        params: Promise.resolve({ username: "ada-lovelace" }),
+      });
+      expect(mockFetchPublicLearnerProfile).toHaveBeenLastCalledWith("ada-lovelace", "frontend");
 
-    expect(mockFetchPublicLearnerProfile).toHaveBeenCalledWith("ada-lovelace", "certs.acme.edu");
-    expect(el.textContent).toContain("Ada Lovelace");
-    expect(el.textContent).toContain("@ada-lovelace");
-    expect(el.textContent).toContain("Showing verified credentials issued by Acme Academy");
-    expect(el.textContent).toContain("Distributed Systems");
-    expect(el.textContent).not.toContain("ada@example.com");
+      // With TRUST_PROXY=1, trusted proxy x-forwarded-host resolves custom domain
+      process.env.TRUST_PROXY = "1";
+      mockHeaders.mockResolvedValue(
+        new Headers({
+          host: "frontend:3000",
+          "x-forwarded-host": "certs.acme.edu",
+        }),
+      );
+      const node = await PublicLearnerPortfolioPage({
+        params: Promise.resolve({ username: "ada-lovelace" }),
+      });
+      const el = await mountWithProviders(node);
+
+      expect(mockFetchPublicLearnerProfile).toHaveBeenLastCalledWith(
+        "ada-lovelace",
+        "certs.acme.edu",
+      );
+      expect(el.textContent).toContain("Ada Lovelace");
+      expect(el.textContent).toContain("@ada-lovelace");
+      expect(el.textContent).toContain("Showing verified credentials issued by Acme Academy");
+      expect(el.textContent).toContain("Distributed Systems");
+      expect(el.textContent).not.toContain("ada@example.com");
+    } finally {
+      if (prevTrustProxy === undefined) {
+        delete process.env.TRUST_PROXY;
+      } else {
+        process.env.TRUST_PROXY = prevTrustProxy;
+      }
+    }
   });
 });
