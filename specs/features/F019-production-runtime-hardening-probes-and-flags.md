@@ -12,7 +12,7 @@ depends_on: [F018]
 
 ## 1. Objective & Market Link
 
-Prepare Credify's core runtime apps (`apps/backend`, `apps/orchestrator`, `apps/frontend`, and `apps/commands`) for zero-downtime production deployments across both Credify Cloud (`ADR-009` Smart-Hybrid GCE Docker Compose → Stage 3 GKE Autopilot) and self-hosted deployments (`CONSTITUTION.md` Law #3):
+Prepare Credify's core runtime apps (`apps/backend`, `apps/orchestrator`, `apps/frontend`, and `apps/commands`) for zero-downtime production deployments across both split-container Docker Compose / Kubernetes stacks and single-container self-hosted deployments (`CONSTITUTION.md` Law #3):
 
 - **Hardened Multi-Stage Non-Root Dockerfiles + `@credify/commands` Ops Image:** Upgrade `apps/{backend,orchestrator,frontend}/Dockerfile` from single-stage root builds to multi-stage `node:24-bookworm-slim` non-root (`USER node`) images with `curl`-free Node `fetch` `HEALTHCHECK` instructions (properly packaging Next.js `output: "standalone"` + `.next/static` + `HOSTNAME="0.0.0.0"` in `apps/frontend`), and add `apps/commands/Dockerfile` for atomic pre-deploy `config:check`, `prisma migrate deploy`, `seed.js`, `billing:sync-meters`, and `flags:*` runs.
 - **Liveness vs. Readiness Probes & Graceful Shutdown:** Separate process liveness (`/api/health/live`, `/health/live`) from real dependency readiness (`/api/health/ready`, `/health/ready`) covering PostgreSQL (via `SystemMetaRepository.ping()` — zero raw SQL per Law #4), Redis, Temporal gRPC, Encryption, and Storage; bypass host classification in `apps/frontend/src/proxy.ts` for `/api/health`; enable `app.enableShutdownHooks()`, `SIGTERM` drain, and `server.closeIdleConnections()` in `apps/backend`.
@@ -25,8 +25,8 @@ Prepare Credify's core runtime apps (`apps/backend`, `apps/orchestrator`, `apps/
 
 - Adding OpenTelemetry, Prometheus `/metrics`, or Sentry SDK instrumentation (owned by `F021`).
 - Adding GCP Cloud KMS or GCS providers (owned by `F020`).
-- Adding a web UI admin super-panel for toggling global system flags (Stage 1 operator control is via `apps/commands` CLI + environment variable overrides).
-- Bundling `temporal-sql-tool` or running `var/docker/init-temporal-db.sh` inside `apps/commands/Dockerfile` (Temporal schema initialization remains on the dedicated `temporalio/admin-tools` one-shot container per `ADR-005` and `docker-compose.cloud.yml`).
+- Adding a web UI admin super-panel for toggling global system flags (operator control is via `apps/commands` CLI + environment variable overrides).
+- Bundling `temporal-sql-tool` or running `var/docker/init-temporal-db.sh` inside `apps/commands/Dockerfile` (Temporal schema initialization remains on the dedicated `temporalio/admin-tools` one-shot container per `ADR-005` and `docker-compose.production.yml`).
 - Modifying `var/docker/Dockerfile.allinone` behavior in ways that break `F018` Coolify/Railway/Portainer templates.
 - Introducing any third-party UI libraries (`CONSTITUTION.md` Law #10).
 

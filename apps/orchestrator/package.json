@@ -5,7 +5,7 @@
   "type": "module",
   "license": "AGPL-3.0",
   "scripts": {
-    "dev": "node ../../scripts/dev-watch.mjs dist/main.js --clean-file dist/workflows-bundle.js",
+    "dev": "node ../../scripts/dev-watch.mjs dist/main.js --clean-file dist/workflows-bundle.js --default-env ORCHESTRATOR_PORT=4100",
     "build": "tsc -p tsconfig.build.json && node scripts/bundle-workflows.mjs",
     "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",

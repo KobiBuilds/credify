@@ -1,3 +1,5 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Module } from "@nestjs/common";
 import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 import { ConfigModule } from "@nestjs/config";
@@ -74,8 +76,13 @@ import { Obv3HostApiController } from "./api/obv3-host/obv3-host-api.controller.
 import { Obv3OAuthController } from "./api/obv3-host/obv3-oauth.controller.js";
 import { Obv3OAuthGuard } from "./api/obv3-host/obv3-oauth.guard.js";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ENV_FILE_PATHS = [
+  ...new Set([path.resolve(process.cwd(), ".env"), path.resolve(__dirname, "../../../.env")]),
+];
+
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true }), ServerModule],
+  imports: [ConfigModule.forRoot({ isGlobal: true, envFilePath: ENV_FILE_PATHS }), ServerModule],
   controllers: [
     ApiRootController,
     HealthController,

@@ -3,7 +3,7 @@
  * Watch-and-run development launcher for NestJS ESM services (apps/backend, apps/orchestrator).
  *
  * Usage:
- *   node ../../scripts/dev-watch.mjs dist/main.js [--clean-file dist/workflows-bundle.js]
+ *   node ../../scripts/dev-watch.mjs dist/main.js [--clean-file dist/workflows-bundle.js] [--default-env KEY=VALUE]
  *
  * 1. Optionally removes stale build artifacts (such as dist/workflows-bundle.js) so dev mode
  *    always executes freshly compiled modules.
@@ -20,9 +20,17 @@ import process from "node:process";
 const args = process.argv.slice(2);
 const entry = args[0] && !args[0].startsWith("--") ? args[0] : "dist/main.js";
 const cleanFiles = [];
+const defaultEnv = {};
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--clean-file" && args[i + 1]) {
     cleanFiles.push(args[i + 1]);
+    i++;
+  } else if (args[i] === "--default-env" && args[i + 1]) {
+    const pair = args[i + 1];
+    const eqIdx = pair.indexOf("=");
+    if (eqIdx > 0) {
+      defaultEnv[pair.slice(0, eqIdx)] = pair.slice(eqIdx + 1);
+    }
     i++;
   }
 }
@@ -71,8 +79,10 @@ const watcher = spawn(tscBin, ["-p", "tsconfig.build.json", "--watch", "--preser
 });
 children.push(watcher);
 
+const runnerEnv = { ...defaultEnv, ...process.env };
 const runner = spawn(process.execPath, ["--watch", entry], {
   cwd,
+  env: runnerEnv,
   stdio: "inherit",
 });
 children.push(runner);

@@ -21,6 +21,6 @@ description: >-
    Validate a local JSON-LD/PNG/SVG file, public URI, or complete 4-target credential bundle against `https://vc.1ed.tech/` (`OB30Inspector` or `TrustedCredentials10Inspector`):
    ```bash
    python3 .agents/skills/obv3-conformance/scripts/verify-obv3.py --file <path-to-credential-json-or-badge>
-   python3 .agents/skills/obv3-conformance/scripts/verify-obv3.py --uri "https://dev-api.opencredify.com/api/public/credentials/<id>"
-   python3 .agents/skills/obv3-conformance/scripts/verify-obv3.py --bundle "https://dev-api.opencredify.com/api/public/credentials/<id>"
+   python3 .agents/skills/obv3-conformance/scripts/verify-obv3.py --uri "https://api.example.com/api/public/credentials/<id>"
+   python3 .agents/skills/obv3-conformance/scripts/verify-obv3.py --bundle "https://api.example.com/api/public/credentials/<id>"
    ```

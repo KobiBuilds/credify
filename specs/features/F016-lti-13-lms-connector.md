@@ -63,7 +63,7 @@ Schema location: `libraries/server/src/database/prisma/schema.prisma` (Prisma 7,
    - `createdAt DateTime @default(now()) @map("created_at")`
    - `updatedAt DateTime @updatedAt @map("updated_at")`
    - Relations: `organization Organization`, `workspace Workspace`, `courseRules LmsCourseRule[]`, `issuanceEvents LmsIssuanceEvent[]`
-   - Indexes & Workspace-Scoped Partial Unique Constraint (in migration SQL — preventing cross-tenant `(issuer, clientId)` squatting on Credify Cloud!):
+   - Indexes & Workspace-Scoped Partial Unique Constraint (in migration SQL — preventing cross-tenant `(issuer, clientId)` squatting in multi-tenant deployments!):
      - `@@index([organizationId, workspaceId, deletedAt])`
      - `@@index([issuer, clientId, deletedAt])`
      - `CREATE UNIQUE INDEX lms_registrations_active_workspace_platform_uidx ON lms_registrations (workspace_id, issuer, client_id, COALESCE(deployment_id, '')) WHERE deleted_at IS NULL;`
@@ -212,7 +212,7 @@ Exported via `@credify/helpers`:
 ## 5. Security, Multi-Tenancy & Edge Cases
 
 - **SSRF & Split-Origin LMS Cloud Safety:** `Lti13Provider` fetches `jwksUrl`, `authTokenUrl`, and `agsLineItemUrl` exclusively through `SsrfSafeHttpClient`, validating `agsLineItemUrl` origin against `{ issuer, authTokenUrl, authLoginUrl, jwksUrl, platformInstanceOrigin, rule.agsLineItemUrl }` so Canvas Cloud (`<school>.instructure.com`) works cleanly while forged arbitrary third-party URLs are blocked.
-- **Per-Registration Tenant Isolation & Replay Defense:** Per-registration `/api/lti/registrations/:id/login` and workspace-scoped `lms_registrations_active_workspace_platform_uidx` eliminate cross-tenant `(issuer, clientId)` squatting on Credify Cloud; single-use Redis `credify:lti:state:<state>` (`GETDEL`) + `credify:lti:used-nonce:<regId>:<nonce>` (`SET NX EX 600`) block all `id_token` replays.
+- **Per-Registration Tenant Isolation & Replay Defense:** Per-registration `/api/lti/registrations/:id/login` and workspace-scoped `lms_registrations_active_workspace_platform_uidx` eliminate cross-tenant `(issuer, clientId)` squatting in multi-tenant deployments; single-use Redis `credify:lti:state:<state>` (`GETDEL`) + `credify:lti:used-nonce:<regId>:<nonce>` (`SET NX EX 600`) block all `id_token` replays.
 - **AES-GCM AAD Secret Binding & Soft-Delete Cascade (Law #4):** `encryptedToolPrivateKey` and `encryptedWebhookSecret` bind `(organizationId, recordId)` via AES-GCM AAD (`EncryptionService`) and are strictly omitted from Prisma `select` DTO projections (`scripts/repo-check.mjs`). Soft-deleting a registration atomically deactivates and soft-deletes its `LmsCourseRule` children.
 
 ---

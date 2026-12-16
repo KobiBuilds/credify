@@ -15,7 +15,7 @@ flowchart TD
     end
 
     subgraph Edge["White-Label Edge (DomainProvider)"]
-        Proxy["Caddy On-Demand TLS (Self-Host) / Cloudflare for SaaS (Cloud)"]
+        Proxy["Caddy On-Demand TLS / Cloudflare for SaaS"]
     end
 
     subgraph RuntimeApps["AGPL-3.0 Runtime Apps"]
@@ -35,7 +35,7 @@ flowchart TD
         PG[("PostgreSQL 18.7\n(App DB + Temporal Persistence)")]
         REDIS[("Redis 8\n(Rate Limits, Idempotency, Host Cache)")]
         TEMP["Temporal Server (No Elasticsearch)"]
-        S3[("StorageService\n(Hardened Local / S3 / Cloudflare R2)")]
+        S3[("StorageService\n(Hardened Local / S3 / R2 / GCS)")]
     end
 
     Dash --> Proxy
@@ -68,20 +68,20 @@ flowchart TD
 
 ## 3. Pluggable Provider Interfaces (`libraries/server/src/providers/`)
 
-| Domain | Interface | Planned Adapters |
+| Domain | Interface | Supported Adapters |
 | :--- | :--- | :--- |
-| **Credential Standards** | `CredentialStandardProvider` | `OpenBadgesV3Provider` (default), future `ClrV2Provider`, `W3cVcJwtProvider`, `EuEbsiProvider` |
+| **Credential Standards** | `CredentialStandardProvider` | `OpenBadgesV3Provider` (default), extensible for `ClrV2Provider`, `W3cVcJwtProvider`, `EuEbsiProvider` |
 | **Encryption** | `EncryptionProvider` | `LocalAesGcmProvider`, `AwsKmsProvider`, `GcpKmsProvider` (`F020`) |
 | **Storage** | `StorageProvider` | `LocalStorageProvider` (canonicalized traversal-safe), `S3StorageProvider` (AWS / R2 / MinIO), `GcsStorageProvider` (`F020`) |
 | **Email** | `EmailProvider` | `ConsoleEmailProvider`, `NodemailerSmtpProvider`, `ResendEmailProvider`, `AwsSesV2DkimProvider` |
 | **Authentication** | `AuthProvider` | `LocalScryptProvider`, `GoogleOidcProvider`, `GitHubOAuthProvider`, `GenericOidcProvider` |
-| **Custom Domains** | `DomainProvider` | `CaddyOnDemandProvider` (self-host), `CloudflareSaasProvider` (Cloud) |
+| **Custom Domains** | `DomainProvider` | `CaddyOnDemandProvider` (self-host default), `CloudflareSaasProvider` (Cloudflare for SaaS) |
 | **Wallets & Sharing** | `WalletProvider` | `LinkedInDeepLinkProvider`, `ApplePassKitProvider`, `GoogleWalletProvider` |
 | **LMS Connectors** | `LmsProvider` | `Lti13Provider` (Canvas, Moodle, Open edX) |
-| **Billing** | `BillingProvider` | `UnlimitedSelfHostProvider` (`!BILLING_ENABLED`), `StripeMeteredProvider` |
+| **Billing** | `BillingProvider` | `UnlimitedSelfHostProvider` (`!BILLING_ENABLED`), `StripeMeteredProvider` (runtime-configured `BILLING_PLANS_JSON` / `BILLING_PLANS_FILE`) |
 
 ## 4. Credential Envelope & Verification Lifecycle
 
-- `IssuedCredential` stores a **standard-agnostic envelope**: `standardType`, `signedPayloadJson`, `proofSummaryJson`, `status` (`PENDING | PROCESSING | ACTIVE | REVOKED | EXPIRED | FAILED`), `statusListId`, `statusListIndex`, `idempotencyKey`, `isDryRun`, and object storage keys (`pdfKey`, `pngKey`, `svgKey`, `ogImageKey`).
+- `IssuedCredential` stores a **standard-agnostic envelope**: `standardType`, `signedPayloadJson`, `proofSummaryJson`, `status` (`PENDING | PROCESSING | ACTIVE | SUSPENDED | REVOKED | EXPIRED | FAILED`), `statusListId`, `statusListIndex`, `idempotencyKey`, `isDryRun`, and object storage keys (`pdfKey`, `pngKey`, `svgKey`, `ogImageKey`).
 - Signing keys are stored per-organization in `OrganizationKey` encrypted via `EncryptionService` (`enc:v1:<keyId>:<payload>`) and exposed via `/.well-known/did.json` (`did:web`).
 - Revocation updates the credential's `status` + flips its bit in `StatusList` without touching `deletedAt`.

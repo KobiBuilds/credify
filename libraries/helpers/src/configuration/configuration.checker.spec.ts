@@ -732,13 +732,13 @@ describe("ConfigurationChecker", () => {
       ...VALID_SELFHOST_ENV,
       ENCRYPTION_PROVIDER: "gcp-kms",
       GCP_KMS_KEY_NAME:
-        "projects/credify-dev-123/locations/europe-west1/keyRings/credify/cryptoKeys/envelope-key",
+        "projects/example-project-123/locations/us-central1/keyRings/example-ring/cryptoKeys/envelope-key",
       GCP_KMS_KEY_ALIAS: "gcp-main",
       STORAGE_PROVIDER: "gcs",
-      GCS_BUCKET: "credify-dev-artifacts-eu",
+      GCS_BUCKET: "example-artifacts-bucket",
       GCS_PUBLIC_URL: "https://assets.example.com",
       GCS_API_ENDPOINT: "http://127.0.0.1:4443",
-      GCS_SIGNING_SERVICE_ACCOUNT_EMAIL: "credify-runtime@credify-dev-123.iam.gserviceaccount.com",
+      GCS_SIGNING_SERVICE_ACCOUNT_EMAIL: "app-signer@example-project-123.iam.gserviceaccount.com",
     });
     expect(valid.check()).toEqual([]);
   });

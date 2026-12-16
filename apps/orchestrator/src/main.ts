@@ -49,7 +49,7 @@ async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { logger });
   app.enableShutdownHooks();
 
-  const port = Number(process.env.PORT ?? 4100);
+  const port = Number(process.env.ORCHESTRATOR_PORT?.trim() || process.env.PORT?.trim() || 4100);
   await app.listen(port);
 
   let metricsServer: MetricsServerHandle | null = null;

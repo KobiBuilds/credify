@@ -11,7 +11,7 @@ No feature code may be implemented without an `approved` specification under `sp
 - Code under `sdks/*` must **never** import from `apps/*` or `libraries/server/*`. ESLint (`no-restricted-imports`) and CI enforce this boundary mechanically.
 
 ## 3. Zero-Fork Self-Hosted Parity
-Every product feature works identically in Self-Hosted and Credify Cloud deployments. When `BILLING_ENABLED !== "true"` (or Stripe is not configured), all plan limits and quota gates are completely bypassed. Paid Cloud tiers (`Starter`, `Growth`, `Scale`) unlock **all features** (CNAME white-labeling, custom SMTP/DKIM, OIDC/SAML SSO, MCP, unlimited workspaces) and scale solely by issuance volume, active hosted credentials, and managed infra tiers.
+Every product feature works identically whether billing is disabled (self-hosted default) or enabled (`BILLING_ENABLED="true"`). When `BILLING_ENABLED !== "true"` (or Stripe is not configured), all plan limits and quota gates are completely bypassed. Paid billing tiers (`STARTER`, `GROWTH`, `SCALE`) unlock **all features** (CNAME white-labeling, custom SMTP/DKIM, OIDC/SAML SSO, MCP, unlimited workspaces) and scale solely by operator-configured runtime plan quotas and issuance volume.
 
 ## 4. Three-Layer Backend & Explicit `select` Projections
 - Backend requests follow `DTO → Controller → Service → Repository`. Controllers stay thin HTTP/auth adapters; business logic and Prisma access live in `libraries/server`.

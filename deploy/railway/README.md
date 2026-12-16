@@ -28,3 +28,9 @@ Deploy Credify's multi-arch all-in-one container (`var/docker/Dockerfile.allinon
 | `UPLOAD_DIRECTORY` | `/uploads` |
 | `BILLING_ENABLED` | `false` |
 | `TRUST_PROXY` | `1` |
+
+## Operational Notes
+
+- **Container Port:** The all-in-one container serves Nginx on port `5000` (proxying Next.js on `3000` and NestJS on `4000`). Ensure Railway targets `PORT=5000` with healthcheck path `/api/health`.
+- **PostgreSQL 18 + Temporal Schema Setup:** `temporalio/auto-setup:1.28.1` bundles an older PostgreSQL client that can fail against PostgreSQL 18 if `SKIP_SCHEMA_SETUP` is left unset. When self-hosting Temporal on Railway against PostgreSQL 18, run the one-shot schema initializer (`temporalio/admin-tools:1.28.1-tctl-1.18.4-cli-1.4.1`) with `SQL_PLUGIN=postgres12` before starting Temporal with `SKIP_SCHEMA_SETUP=true` (see `docker-compose.selfhost.yml`), or connect to Temporal Cloud via `TEMPORAL_TLS=true` and `TEMPORAL_API_KEY`.
+

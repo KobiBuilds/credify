@@ -72,6 +72,11 @@
       import proxy_headers
     }
   }
+  handle /ims/ob/v3p0/* {
+    reverse_proxy backend:4000 {
+      import proxy_headers
+    }
+  }
   handle /orgs/* {
     reverse_proxy backend:4000 {
       import proxy_headers
@@ -115,6 +120,11 @@
     }
   }
   handle /api/* {
+    reverse_proxy backend:4000 {
+      import proxy_headers
+    }
+  }
+  handle /ims/ob/v3p0/* {
     reverse_proxy backend:4000 {
       import proxy_headers
     }

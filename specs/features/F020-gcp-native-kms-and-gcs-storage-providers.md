@@ -12,7 +12,7 @@ depends_on: [F003, F019]
 
 ## 1. Objective & Market Link
 
-Extend Credify's interface-first pluggable provider architecture (`CONSTITUTION.md` Law #9, `F003`, `ADR-009`) with native Google Cloud Platform providers so both Credify Cloud (`europe-west1` Smart-Hybrid GCE → Stage 3 GKE Autopilot) and GCP self-hosters operate **100% keylessly via Google Application Default Credentials (ADC / VM Service Account / GKE Workload Identity)** — eliminating static HMAC keys and raw master encryption keys from environment variables and VM disks:
+Extend Credify's interface-first pluggable provider architecture (`CONSTITUTION.md` Law #9, `F003`) with native Google Cloud Platform providers so GCP deployments (Compute Engine, GKE, or Cloud Run) operate **100% keylessly via Google Application Default Credentials (ADC / VM Service Account / GKE Workload Identity)** — eliminating static HMAC keys and raw master encryption keys from environment variables and VM disks:
 
 - **`GcpKmsProvider` (`ENCRYPTION_PROVIDER=gcp-kms`):** Envelope-encrypts per-organization Ed25519 private keys (`OrganizationKey`), SMTP credentials (`SmtpConfig`), webhook signing secrets (`WebhookEndpoint`), LTI 1.3 private keys/webhook secrets (`LmsRegistration`, `LmsCourseRule`), and Apple Wallet push tokens (`AppleWalletDeviceRegistration`) using Google Cloud KMS symmetric keys (`@google-cloud/kms`) with fail-closed CRC32C end-to-end integrity verification and zero plaintext key retention in memory.
 - **`GcsStorageProvider` (`STORAGE_PROVIDER=gcs`):** Stores and serves baked PDF/PNG/SVG/OG credential artifacts, uploaded template backgrounds, and staged roster preflights in Google Cloud Storage (`@google-cloud/storage`) with canonical traversal-safe keys (`CONSTITUTION.md` Law #10), keyless V4 signed URLs (via ADC / IAM Credentials `signBlob`), public CDN base-URL support, and emulator endpoint override (`GCS_API_ENDPOINT`) for deterministic testing — while keeping `apps/frontend` `VariableContext` (`storageProvider`) accurately synced with `"local" | "s3" | "gcs"`.
@@ -23,7 +23,7 @@ Extend Credify's interface-first pluggable provider architecture (`CONSTITUTION.
 
 - Removing or breaking `LocalAesGcmProvider`, `AwsKmsProvider`, `LocalStorageProvider`, or `S3StorageProvider` (all existing providers remain first-class citizens).
 - Automated online re-encryption/migration CLI from `local`/`aws-kms` to `gcp-kms` (key migration uses standard `ENCRYPTION_READ_ONLY` + offline re-wrap patterns).
-- Provisioning Terraform GCP IAM, KMS key rings, or GCS buckets inside the public `credify` repo (those live in the private `credify-cloud-infra` repo per `ADR-009`).
+- Provisioning Terraform GCP IAM, KMS key rings, or GCS buckets inside this application repository (infrastructure-as-code is managed externally by operators).
 - Adding GCP Cloud HSM asymmetric direct signing inside Cloud KMS (per-org Ed25519 signing keys remain envelope-encrypted in `OrganizationKey` for BYOK portability and OBv3 conformance per `ADR-004`).
 
 ---
@@ -125,8 +125,8 @@ Extend Credify's interface-first pluggable provider architecture (`CONSTITUTION.
 
 ## 5. Security, Multi-Tenancy & Edge Cases
 
-- **Required Least-Privilege GCP IAM Roles (`ADR-009` Alignment):**
-  - Runtime SA (`credify-dev` / `stage` / `prod`):
+- **Required Least-Privilege GCP IAM Roles:**
+  - Runtime SA:
     - Cloud KMS CryptoKey IAM: `roles/cloudkms.cryptoKeyEncrypterDecrypter` + `roles/cloudkms.viewer` (required for `verifyHealth()` `getCryptoKey`; never `roles/cloudkms.admin` or key destroy permissions).
     - GCS Bucket IAM: `roles/storage.objectAdmin` + `roles/storage.legacyBucketReader` (required for `verifyHealth()` `bucket.exists()`).
     - Service Account IAM (on itself or signing target SA): `roles/iam.serviceAccountTokenCreator` (enables keyless V4 signed URLs via `iamcredentials.googleapis.com`).

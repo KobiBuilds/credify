@@ -21,4 +21,4 @@ Credify targets Open Badges 3.0 first while remaining extensible to other digita
 
 ## Consequences
 - Revoked credentials always verify accurately with `"REVOKED"` state.
-- Credentials signed with `did:web` on a customer's CNAME remain verifiable even if the customer migrates off Credify Cloud to self-hosting.
+- Credentials signed with `did:web` on an issuer's custom domain remain verifiable even if the issuer migrates between managed and self-hosted deployments.

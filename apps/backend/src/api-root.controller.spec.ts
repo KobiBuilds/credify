@@ -21,7 +21,7 @@ describe("ApiRootController (F025 §4.1)", () => {
 
   it("returns 200 JSON service metadata with sanitized https docsUrl", () => {
     delete process.env.CREDIFY_VERSION;
-    process.env.FRONTEND_URL = "https://app.opencredify.com/";
+    process.env.FRONTEND_URL = "https://app.example.com/";
     delete process.env.ALLOW_HTTP_DID_WEB;
     const ctrl = new ApiRootController();
 
@@ -29,7 +29,7 @@ describe("ApiRootController (F025 §4.1)", () => {
       service: "credify-backend",
       status: "ok",
       version: DEFAULT_APP_VERSION,
-      docsUrl: "https://app.opencredify.com",
+      docsUrl: "https://app.example.com",
     });
     expect(ctrl.headRoot()).toBeUndefined();
 

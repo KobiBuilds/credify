@@ -2,7 +2,7 @@
 
 > **Reference:** `F024` (Pillar 2), `ADR-007` (4-Pillar QA Architecture), and `.agents/skills/live-qa-agent/SKILL.md`.
 >
-> Each scenario charter is scoped to a concrete persona so nightly, post-deploy (`credify-deployed`), and pre-release agentic QA runs are reproducible, comprehensive, and non-overlapping.
+> Each scenario charter is scoped to a concrete persona so scheduled, post-deploy, and pre-release agentic QA runs against any staging or self-hosted Credify deployment are reproducible, comprehensive, and non-overlapping.
 
 ---
 
@@ -10,7 +10,7 @@
 
 | Charter ID | Persona | Primary Surfaces | Key Assertions |
 | --- | --- | --- | --- |
-| `OWNER-01` | **Org Owner** | `/register`, `/onboarding`, `/settings`, `/templates`, `/credentials`, `/batches`, `/jobs`, `/audit-logs`, `/billing` | Org/workspace bootstrap, Ed25519 key rotation & `did:web` resolution, template preview render, credential issue/patch/revoke, CSV batch dispatch & `/jobs` SSE completion, `/audit-logs` trail + GDPR DSAR export, self-host/cloud billing parity. |
+| `OWNER-01` | **Org Owner** | `/register`, `/onboarding`, `/settings`, `/templates`, `/credentials`, `/batches`, `/jobs`, `/audit-logs`, `/billing` | Org/workspace bootstrap, Ed25519 key rotation & `did:web` resolution, template preview render, credential issue/patch/revoke, CSV batch dispatch & `/jobs` SSE completion, `/audit-logs` trail + GDPR DSAR export, self-host/metered billing parity. |
 | `OWNER-02` | **Org Owner (RBAC & Governance)** | `/team`, `/api-keys`, `/audit-logs`, `/api/orgs/current/privacy/dsar` | Invite creation, role change guards (last-`OWNER` protection), scoped API key creation (anti-escalation rejection), encrypted DSAR export download, Law #5 erasure preserves `VALID`/`REVOKED` public verification. |
 | `MEMBER-01` | **Org Member** | `/`, `/templates`, `/credentials`, `/batches`, `/jobs` | Can create templates, issue credentials, dispatch batches, and inspect own workspace jobs; MUST NOT access `/billing`, rotate org signing keys, export DSAR bundles, or manage team roles (`403`). |
 | `VIEWER-01` | **Org Viewer** | `/`, `/credentials`, `/jobs`, `/audit-logs` | Read-only visibility across workspaces; all mutating endpoints (`POST /credentials`, `POST /templates`, `POST /api-keys`, `POST /webhooks`, `POST /orgs/current/keys/rotate`) return `403`. |

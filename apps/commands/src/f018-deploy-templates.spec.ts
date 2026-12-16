@@ -16,7 +16,7 @@ describe("F018 Container, Proxy & 1-Click Deploy Templates Validation (AC-5, AC-
     expect(code).toBe(0);
   });
 
-  it("validates .dockerignore, multi-stage Dockerfile.allinone, entrypoint, healthcheck, nginx.conf, Caddyfile, and docker-compose.cloud.yml (AC-5)", () => {
+  it("validates .dockerignore, multi-stage Dockerfile.allinone, entrypoint, healthcheck, nginx.conf, Caddyfile, docker-compose.selfhost.yml, and docker-compose.production.yml (AC-5)", () => {
     const dockerignore = readRepoFile(".dockerignore");
     expect(dockerignore).toContain(".env");
     expect(dockerignore).toContain("node_modules");
@@ -44,6 +44,7 @@ describe("F018 Container, Proxy & 1-Click Deploy Templates Validation (AC-5, AC-
 
     const nginx = readRepoFile("var/docker/nginx.conf");
     expect(nginx).toContain("server_tokens");
+    expect(nginx).toContain("location /ims/ob/v3p0/");
     expect(nginx).toContain("location /orgs/");
     expect(nginx).toContain('proxy_set_header X-Credify-Portal-Host "";');
     expect(nginx).toContain('proxy_set_header X-Credify-Portal-Secret "";');
@@ -62,10 +63,12 @@ describe("F018 Container, Proxy & 1-Click Deploy Templates Validation (AC-5, AC-
     expect(caddy).toContain("/api/domains/caddy/ask?secret={$CADDY_ASK_SECRET:}");
     expect(caddy).toContain("header_up X-Forwarded-Host {host}");
     expect(caddy).toContain("header_up -X-Credify-Portal-Host");
+    expect(caddy).toContain("handle /ims/ob/v3p0/*");
     expect(caddy).toContain("handle /orgs/*");
     expect(caddy).toContain("flush_interval -1");
     expect(caddy).toContain(":443");
     const customCnameBlock = caddy.slice(caddy.indexOf(":443"));
+    expect(customCnameBlock).toContain("handle /ims/ob/v3p0/*");
     expect(customCnameBlock).toContain('Strict-Transport-Security "max-age=31536000"');
     expect(customCnameBlock).not.toContain("includeSubDomains");
 
@@ -77,12 +80,36 @@ describe("F018 Container, Proxy & 1-Click Deploy Templates Validation (AC-5, AC-
 
     const selfhostCompose = readRepoFile("docker-compose.selfhost.yml");
     expect(selfhostCompose).toContain("TRUST_PROXY: ${TRUST_PROXY:-1}");
+    expect(selfhostCompose).toContain("temporal-sql-tool");
+    expect(selfhostCompose).toContain("healthcheck:");
+    expect(selfhostCompose).toContain("ENCRYPTION_LOCAL_KEY: ${ENCRYPTION_LOCAL_KEY:?");
+    expect(selfhostCompose).not.toContain("init-temporal-db.sh");
 
-    const cloudCompose = readRepoFile("docker-compose.cloud.yml");
-    expect(cloudCompose).toContain("CADDY_ASK_SECRET");
-    expect(cloudCompose).toContain("TRUST_PROXY: ${TRUST_PROXY:-1}");
-    const orchSection = cloudCompose.slice(cloudCompose.indexOf("orchestrator:"));
-    expect(orchSection).toContain('BILLING_ENABLED: "true"');
+    const selfhostEnv = readRepoFile(".env.selfhost.example");
+    expect(selfhostEnv).toContain('MAIN_URL="http://localhost:5000"');
+    expect(selfhostEnv).toContain('POSTGRES_PASSWORD=""');
+    expect(selfhostEnv).toContain('ENCRYPTION_LOCAL_KEY=""');
+
+    const prodCompose = readRepoFile("docker-compose.production.yml");
+    expect(prodCompose).toContain("CADDY_ASK_SECRET");
+    expect(prodCompose).toContain("TRUST_PROXY: ${TRUST_PROXY:-1}");
+    expect(prodCompose).toContain("UPLOAD_DIRECTORY: /app/uploads");
+    expect(prodCompose).toContain("uploads_data:/app/uploads");
+    expect(prodCompose).toContain("temporal-sql-tool");
+    expect(prodCompose).not.toContain("init-temporal-db.sh");
+    const orchSection = prodCompose.slice(
+      prodCompose.indexOf("orchestrator:"),
+      prodCompose.indexOf("frontend:"),
+    );
+    expect(orchSection).toContain("MAIN_URL: https://${DOMAIN_NAME:?Set DOMAIN_NAME}");
+    expect(orchSection).toContain("FRONTEND_URL: https://${DOMAIN_NAME:?Set DOMAIN_NAME}");
+    expect(orchSection).toContain(
+      "API_BASE_URL: https://${API_DOMAIN_NAME:?Set API_DOMAIN_NAME}/api",
+    );
+    expect(orchSection).toContain("UPLOAD_DIRECTORY: /app/uploads");
+    expect(orchSection).toContain("BILLING_ENABLED: ${BILLING_ENABLED:-false}");
+    expect(orchSection).toContain("BILLING_PLANS_JSON");
+    expect(orchSection).toContain("BILLING_PLANS_FILE");
     expect(orchSection).toContain("STRIPE_SECRET_KEY");
     expect(orchSection).toContain("STRIPE_METER_OVERAGE_ENABLED");
     expect(orchSection).toContain("STRIPE_METER_EVENT_ISSUED");

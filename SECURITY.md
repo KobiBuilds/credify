@@ -7,7 +7,6 @@ This security policy applies to:
 - The core repository at `https://github.com/KobiBuilds/credify`
 - Official container images published under `ghcr.io/kobibuilds/credify*`
 - Official MIT-licensed public packages under `@credify/*`
-- Managed Credify Cloud infrastructure and public endpoints
 
 ## Supported Versions
 

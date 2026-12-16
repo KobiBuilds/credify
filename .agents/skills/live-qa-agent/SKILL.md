@@ -1,14 +1,14 @@
 ---
 name: live-qa-agent
-description: Autonomous deployed-environment exploratory & regression QA skill for Credify. Exercises live browser UI (desktop 1440x900 & mobile 390x844, light/dark themes, keyboard navigation, axe-core WCAG 2.1 AA), REST APIs, MCP tools, and @credify/cli against dev or stage deployments and emits structured qa-report.json and qa-report.md artifacts.
+description: Autonomous deployed-environment exploratory & regression QA skill for Credify. Exercises live browser UI (desktop 1440x900 & mobile 390x844, light/dark themes, keyboard navigation, axe-core WCAG 2.1 AA), REST APIs, MCP tools, and @credify/cli against a deployed Credify environment and emits structured qa-report.json and qa-report.md artifacts.
 ---
 # Credify Live QA Agent Skill
 
-Use this skill when executing autonomous exploratory or post-deployment regression QA against a deployed Credify environment (`dev`, `stage`, or a local built stack simulating deployment).
+Use this skill when executing autonomous exploratory or post-deployment regression QA against a non-production Credify deployment (staging, test environment, or a local built stack simulating deployment).
 
 ## 1. Mandatory Production Safety Guardrails
 
-1. **NEVER** run mutating exploratory journeys against a production hostname (`LIVE_PROD_HOST_DENYLIST` or `app.credify.*` / `api.credify.*`) unless explicitly running a read-only public smoke probe.
+1. **NEVER** run mutating exploratory journeys against a production hostname (enforce via `LIVE_PROD_HOST_DENYLIST`) unless explicitly running a read-only public smoke probe.
 2. Require explicit `LIVE_FRONTEND_URL` and `LIVE_API_BASE_URL` target URLs plus `CREDIFY_LIVE_QA_ALLOW_MUTATIONS=true` for any mutating run outside `localhost` / `127.0.0.1`.
 3. Never hardcode real credentials, tokens, or personal emails in reports or commits (`CONSTITUTION.md` Law #10). Use synthetic tenants prefixed with `qa-synthetic-<epoch>-<rand>` or pre-provisioned environment variables (`LIVE_QA_EMAIL` / `LIVE_QA_PASSWORD`).
 4. Always clean up synthetic artifacts at the end of a run strictly via API calls (revoke synthetic API keys, soft-delete synthetic webhooks/templates, revoke active synthetic credentials — honoring Law #5 no-delete semantics).
@@ -57,9 +57,9 @@ Emit BOTH `qa-report.json` and `qa-report.md` in the designated artifact/output 
 
 ```json
 {
-  "targetEnv": "dev | stage | local",
-  "frontendUrl": "https://dev-app.example.com",
-  "apiBaseUrl": "https://dev-api.example.com/api",
+  "targetEnv": "staging | test | local",
+  "frontendUrl": "https://your-credify.example.com",
+  "apiBaseUrl": "https://your-credify.example.com/api",
   "executedAt": "2026-01-01T00:00:00.000Z",
   "verdict": "PASS | FAIL",
   "chartersExecuted": ["OWNER-01", "VERIFIER-01"],

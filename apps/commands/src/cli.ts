@@ -1,6 +1,8 @@
 import "reflect-metadata";
-import "dotenv/config";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
 import { NestFactory } from "@nestjs/core";
 import {
   ConfigurationChecker,
@@ -17,6 +19,16 @@ import {
   TemporalClientService,
   assertQaSeedAllowed,
 } from "@credify/server";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+for (const envPath of new Set([
+  path.resolve(process.cwd(), ".env"),
+  path.resolve(__dirname, "../../../.env"),
+])) {
+  if (existsSync(envPath)) {
+    dotenv.config({ path: envPath, quiet: true });
+  }
+}
 
 export function runConfigCheck(env: Record<string, string | undefined> = process.env): number {
   const checker = new ConfigurationChecker(env, {
