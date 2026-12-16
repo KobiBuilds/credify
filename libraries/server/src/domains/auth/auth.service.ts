@@ -230,7 +230,7 @@ export class AuthService {
     const newTokenHash = hashOpaqueToken(newRawRefreshToken);
     const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
 
-    await this.refreshTokenRepository.rotateToken({
+    const rotated = await this.refreshTokenRepository.rotateToken({
       previousTokenId: stored.id,
       userId: user.id,
       familyId: stored.familyId,
@@ -239,6 +239,12 @@ export class AuthService {
       userAgent: meta.userAgent ?? null,
       ipAddress: meta.ipAddress ?? null,
     });
+
+    if (!rotated) {
+      // Concurrent refresh race lost: revoke entire session family outside the transaction
+      await this.refreshTokenRepository.revokeFamily(stored.familyId);
+      throw new UnauthorizedException("Refresh token reuse detected. Session family revoked.");
+    }
 
     const accessToken = await this.jwtTokenService.signAccessToken({
       id: user.id,
@@ -390,6 +396,11 @@ export class AuthService {
             "Cannot automatically link an unverified external email to an existing account.",
           );
         }
+        if (existingUser.emailVerifiedAt === null) {
+          throw new ConflictException(
+            "An unverified account with this email already exists. Sign in with your password or reset your password via email to verify ownership before linking SSO.",
+          );
+        }
 
         await this.oauthIdentityRepository.create({
           userId: existingUser.id,
@@ -400,13 +411,15 @@ export class AuthService {
           avatarUrl: profile.avatarUrl ?? null,
         });
 
-        if (!existingUser.emailVerifiedAt) {
-          user = await this.userRepository.markEmailVerified(existingUser.id, new Date());
-        } else {
-          const { deletedAt: _deletedAt, ...publicUser } = existingUser;
-          user = publicUser;
-        }
+        const { deletedAt: _deletedAt, ...publicUser } = existingUser;
+        user = publicUser;
       } else {
+        if (profile.emailVerified !== true) {
+          throw new ConflictException(
+            "Your identity provider did not return a verified email address. Verify your email with your provider before signing in.",
+          );
+        }
+
         // 3. New User creation — enforce DISABLE_REGISTRATION matrix without provider-name branches
         if (tx.inviteToken) {
           await this.orgInvitesService.validatePendingInviteForEmail(
@@ -441,7 +454,7 @@ export class AuthService {
           name: profile.name.trim() || normalizedEmail.split("@")[0],
           passwordHash: null,
           avatarUrl: profile.avatarUrl ?? null,
-          emailVerifiedAt: profile.emailVerified ? new Date() : null,
+          emailVerifiedAt: new Date(),
         });
 
         await this.oauthIdentityRepository.create({
@@ -521,11 +534,15 @@ export class AuthService {
       .getLocalProvider()
       .hashPassword(dto.newPassword);
 
-    await this.passwordResetTokenRepository.consumeAndResetPassword({
+    const consumed = await this.passwordResetTokenRepository.consumeAndResetPassword({
       tokenId: tokenRecord.id,
       userId: activeUser.id,
       newPasswordHash,
     });
+
+    if (!consumed) {
+      throw new BadRequestException("Password reset token is invalid, expired, or already used.");
+    }
 
     return { reset: true };
   }

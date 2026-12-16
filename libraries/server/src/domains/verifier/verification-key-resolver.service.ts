@@ -35,31 +35,151 @@ function extractFragment(url: string): string | null {
   return idx >= 0 && idx + 1 < url.length ? url.slice(idx + 1) : null;
 }
 
+const DID_WEB_FORBIDDEN_AUTHORITY_ENCODED_REGEX = /%(?:2f|3f|23|40|5c)/i;
+const DID_WEB_HOSTNAME_REGEX =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
+
+function hasForbiddenDidWebChars(value: string, rejectSpace: boolean): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (
+      code < 0x20 ||
+      code === 0x7f ||
+      (rejectSpace && code === 0x20) ||
+      code === 0x23 || // '#'
+      code === 0x2f || // '/'
+      code === 0x3f || // '?'
+      code === 0x5c // '\\'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function parseValidatedDidWebAuthority(rawSegment: string): {
+  authority: string;
+  hostOnly: string;
+} {
+  if (DID_WEB_FORBIDDEN_AUTHORITY_ENCODED_REGEX.test(rawSegment)) {
+    throw new Error(`Malformed did:web authority segment "${rawSegment}".`);
+  }
+
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(rawSegment);
+  } catch {
+    throw new Error(`Malformed percent-encoding in did:web authority "${rawSegment}".`);
+  }
+
+  if (
+    decoded.length === 0 ||
+    decoded.length > 260 ||
+    hasForbiddenDidWebChars(decoded, true) ||
+    decoded.includes("@")
+  ) {
+    throw new Error(`Invalid did:web authority "${decoded}".`);
+  }
+
+  let hostOnly = decoded;
+  let portPart: string | null = null;
+
+  if (decoded.startsWith("[")) {
+    const closeBracket = decoded.indexOf("]");
+    if (closeBracket === -1) {
+      throw new Error(`Malformed IPv6 did:web authority "${decoded}".`);
+    }
+    hostOnly = decoded.slice(0, closeBracket + 1);
+    const rest = decoded.slice(closeBracket + 1);
+    if (rest.length > 0) {
+      if (!rest.startsWith(":")) {
+        throw new Error(`Malformed IPv6 did:web authority "${decoded}".`);
+      }
+      portPart = rest.slice(1);
+    }
+    if (hostOnly.toLowerCase() !== "[::1]") {
+      throw new Error(`Unsupported IPv6 literal in did:web authority "${decoded}".`);
+    }
+  } else {
+    const firstColon = decoded.indexOf(":");
+    if (firstColon !== -1) {
+      if (decoded.indexOf(":", firstColon + 1) !== -1) {
+        throw new Error(`Malformed did:web authority "${decoded}".`);
+      }
+      hostOnly = decoded.slice(0, firstColon);
+      portPart = decoded.slice(firstColon + 1);
+    }
+    if (hostOnly.length === 0 || hostOnly.length > 253 || !DID_WEB_HOSTNAME_REGEX.test(hostOnly)) {
+      throw new Error(`Invalid hostname in did:web authority "${decoded}".`);
+    }
+  }
+
+  if (portPart !== null) {
+    if (!/^[1-9][0-9]{0,4}$/.test(portPart)) {
+      throw new Error(`Invalid port in did:web authority "${decoded}".`);
+    }
+    const portNum = Number.parseInt(portPart, 10);
+    if (portNum < 1 || portNum > 65_535) {
+      throw new Error(`Out-of-range port in did:web authority "${decoded}".`);
+    }
+  }
+
+  const normalizedHost = hostOnly.toLowerCase();
+  const authority = portPart !== null ? `${normalizedHost}:${portPart}` : normalizedHost;
+  return { authority, hostOnly: normalizedHost };
+}
+
 export function didWebToDocumentUrl(didUri: string, allowHttp = false): string {
-  if (!didUri.startsWith("did:web:")) {
-    throw new Error(`Unsupported DID method in "${didUri}"; only did:web is supported.`);
+  if (!didUri.startsWith("did:web:") || hasForbiddenDidWebChars(didUri, true)) {
+    throw new Error(`Unsupported or malformed did:web identifier "${didUri}".`);
   }
   const remainder = didUri.slice("did:web:".length);
-  const parts = remainder.split(":").filter((p) => p.length > 0);
-  if (parts.length === 0) {
+  const parts = remainder.split(":");
+  if (parts.length === 0 || parts.some((segment) => segment.length === 0)) {
     throw new Error(`Malformed did:web identifier "${didUri}".`);
   }
 
-  const hostAuthority = decodeURIComponent(parts[0]);
-  const scheme =
-    allowHttp && (hostAuthority.startsWith("localhost") || hostAuthority.startsWith("127.0.0.1"))
-      ? "http"
-      : "https";
+  const { authority, hostOnly } = parseValidatedDidWebAuthority(parts[0]);
+  const isLoopback = hostOnly === "localhost" || hostOnly === "127.0.0.1" || hostOnly === "[::1]";
+  const scheme = allowHttp && isLoopback ? "http" : "https";
 
+  let expectedPathname: string;
   if (parts.length === 1) {
-    return `${scheme}://${hostAuthority}/.well-known/did.json`;
+    expectedPathname = "/.well-known/did.json";
+  } else {
+    const encodedSegments: string[] = [];
+    for (const rawSeg of parts.slice(1)) {
+      let decodedSeg: string;
+      try {
+        decodedSeg = decodeURIComponent(rawSeg);
+      } catch {
+        throw new Error(`Malformed percent-encoding in did:web path segment "${rawSeg}".`);
+      }
+      if (
+        decodedSeg.length === 0 ||
+        decodedSeg === "." ||
+        decodedSeg === ".." ||
+        hasForbiddenDidWebChars(decodedSeg, false)
+      ) {
+        throw new Error(`Invalid did:web path segment "${rawSeg}".`);
+      }
+      encodedSegments.push(encodeURIComponent(decodedSeg));
+    }
+    expectedPathname = `/${encodedSegments.join("/")}/did.json`;
   }
 
-  const path = parts
-    .slice(1)
-    .map((segment) => encodeURIComponent(decodeURIComponent(segment)))
-    .join("/");
-  return `${scheme}://${hostAuthority}/${path}/did.json`;
+  const urlStr = `${scheme}://${authority}${expectedPathname}`;
+  const parsed = new URL(urlStr);
+  if (
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    parsed.search !== "" ||
+    parsed.hash !== "" ||
+    parsed.pathname !== expectedPathname
+  ) {
+    throw new Error(`Normalized did:web URL mismatch for "${didUri}".`);
+  }
+  return urlStr;
 }
 
 function getRsaModulusBitLength(nBase64Url: string): number {
@@ -583,7 +703,8 @@ export class VerificationKeyResolverService {
     if (issuerId.startsWith("did:web:")) {
       const doc = await this.fetchDidWebDocument(issuerId, timeoutMs);
       if (!doc) return [];
-      const docId = asTrimmedString(doc.id) ?? issuerId;
+      const docId = asTrimmedString(doc.id);
+      if (!docId || docId !== issuerId) return [];
       const vmList = Array.isArray(doc.verificationMethod) ? doc.verificationMethod : [];
       const assertionList = Array.isArray(doc.assertionMethod) ? doc.assertionMethod : [];
       const authorizedIds = new Set<string>();
@@ -601,7 +722,7 @@ export class VerificationKeyResolverService {
             const id = asTrimmedString(rec.id);
             if (id) authorizedIds.add(id);
             const controller = asTrimmedString(rec.controller) ?? docId;
-            if (controller === issuerId || controller === docId) {
+            if (controller === issuerId) {
               const m = extractMethodFromObject(rec, issuerId, id ?? issuerId, expectedAlg);
               if (m && !m.revoked) out.push(m);
             }
@@ -622,7 +743,7 @@ export class VerificationKeyResolverService {
           (fragId !== null && authorizedIds.has(fragId));
         if (!isAuthorized) continue;
         const controller = asTrimmedString(rec.controller) ?? docId;
-        if (controller !== issuerId && controller !== docId) continue;
+        if (controller !== issuerId) continue;
         const m = extractMethodFromObject(rec, issuerId, fullId, expectedAlg);
         if (m && !m.revoked) out.push(m);
       }
@@ -670,7 +791,10 @@ export class VerificationKeyResolverService {
       return null;
     }
 
-    const docId = asTrimmedString(doc.id) ?? issuerDid;
+    const docId = asTrimmedString(doc.id);
+    if (!docId || docId !== issuerDid) {
+      return null;
+    }
     const fullTarget = verificationMethodId.startsWith("#")
       ? `${docId}${verificationMethodId}`
       : verificationMethodId;
@@ -735,7 +859,7 @@ export class VerificationKeyResolverService {
     }
 
     const controller = asTrimmedString(matchedVm.controller) ?? docId;
-    if (controller !== issuerDid && controller !== docId) {
+    if (controller !== issuerDid) {
       return null;
     }
 
@@ -818,7 +942,7 @@ export class VerificationKeyResolverService {
   ): Promise<DidDocument | Record<string, unknown> | null> {
     const localDoc = await this.didService.resolveLocalDidDocumentByDidUri(didUri);
     if (localDoc) {
-      return localDoc;
+      return asTrimmedString(localDoc.id) === didUri ? localDoc : null;
     }
 
     const allowHttp = this.didService.isHttpDidWebAllowed();
@@ -830,11 +954,15 @@ export class VerificationKeyResolverService {
     }
 
     try {
-      return await this.ssrfSafeHttpClient.fetchJson(docUrl, {
-        allowHttp,
+      const remoteDoc = await this.ssrfSafeHttpClient.fetchJson(docUrl, {
+        allowHttp: allowHttp && docUrl.startsWith("http://"),
         allowPrivateIp: false,
         timeoutMs,
       });
+      if (!remoteDoc || asTrimmedString(remoteDoc.id) !== didUri) {
+        return null;
+      }
+      return remoteDoc;
     } catch {
       return null;
     }

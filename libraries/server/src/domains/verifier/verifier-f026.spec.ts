@@ -33,11 +33,12 @@ import { CredentialBakingService } from "../../rendering/credential-baking.servi
 import { encodeBitstringBuffer, getBitstringStatusValue } from "../credentials/bitstring.util.js";
 import type { StatusListService } from "../credentials/status-list.service.js";
 import { computeNextMonotonicValidFrom } from "../credentials/valid-from.util.js";
-import type { DidService } from "../keys/did.service.js";
+import { DidService } from "../keys/did.service.js";
 import type { DomainResolverPort } from "../keys/domain-resolver.port.js";
 import type { SsrfSafeHttpClient } from "./ssrf-safe-http.client.js";
 import {
   VerificationKeyResolverService,
+  didWebToDocumentUrl,
   isSafePublicVerificationJwk,
 } from "./verification-key-resolver.service.js";
 import { VerifierService } from "./verifier.service.js";
@@ -893,5 +894,108 @@ describe("F026 — OB 3.0 Lifecycle Refresh, Schema Validator, VC-JWT, Key Bindi
     expect(res.subjectName).toBe("Ada Lovelace");
     expect(res.selectiveDisclosure?.isBaseProof).toBe(true);
     expect(res.selectiveDisclosure?.isDerivedProof).toBe(false);
+  });
+
+  it("enforces strict did:web authority/path parsing, loopback-only HTTP, doc.id binding, and malformed-% DidService guards (SEC-H3)", async () => {
+    // Valid did:web URIs
+    expect(didWebToDocumentUrl("did:web:example.com")).toBe(
+      "https://example.com/.well-known/did.json",
+    );
+    expect(didWebToDocumentUrl("did:web:example.com:orgs:acme")).toBe(
+      "https://example.com/orgs/acme/did.json",
+    );
+    expect(didWebToDocumentUrl("did:web:localhost%3A4000:orgs:acme", true)).toBe(
+      "http://localhost:4000/orgs/acme/did.json",
+    );
+    expect(didWebToDocumentUrl("did:web:127.0.0.1%3A4000", true)).toBe(
+      "http://127.0.0.1:4000/.well-known/did.json",
+    );
+
+    // Loopback prefix spoofing MUST NOT downgrade to http:// even when allowHttp=true
+    expect(didWebToDocumentUrl("did:web:localhost.attacker.com", true)).toBe(
+      "https://localhost.attacker.com/.well-known/did.json",
+    );
+    expect(didWebToDocumentUrl("did:web:127.0.0.1.nip.io", true)).toBe(
+      "https://127.0.0.1.nip.io/.well-known/did.json",
+    );
+
+    // Authority injection, empty segments, path traversal, and malformed percent-encoding MUST throw
+    const badDids = [
+      "did:web:",
+      "did:web:victim.com%2Fevil.com",
+      "did:web:victim.com%40evil.com",
+      "did:web:victim.com%3Fx=1",
+      "did:web:victim.com%23frag",
+      "did:web:victim.com%5Cevil",
+      "did:web:example.com::orgs",
+      "did:web:example.com:",
+      "did:web:example.com:orgs:..:admin",
+      "did:web:example.com:.",
+      "did:web:example.com:a%2Fb",
+      "did:web:example.com:bad%ZZ",
+      "did:web:example.com/orgs",
+      "did:web:example.com?foo=bar",
+      "did:web:example.com#frag",
+      "did:web:example.com%3A99999",
+    ];
+    for (const bad of badDids) {
+      expect(() => didWebToDocumentUrl(bad, true), `expected reject for ${bad}`).toThrow();
+    }
+
+    // Mismatched or missing DID document id MUST fail closed during verification
+    const ed = makeDidKeyEd25519();
+    const claimedDid = "did:web:victim.example.org";
+    const vmId = `${claimedDid}#key-1`;
+    const { signedDocument } = await signDocumentEddsaRdfc2022({
+      document: createMinimalValidObv3V2({
+        issuer: { id: claimedDid, type: ["Profile"], name: "Victim" },
+      }),
+      verificationMethodId: vmId,
+      privateKeyPkcs8Pem: ed.privateKeyPkcs8Pem,
+    });
+
+    const { verifier: mismatchVerifier } = createVerifierHarness({
+      httpFetchJson: async () => ({
+        "@context": ["https://www.w3.org/ns/did/v1"],
+        id: "did:web:attacker.example.net", // mismatched doc.id!
+        verificationMethod: [
+          {
+            id: vmId,
+            type: "Multikey",
+            controller: claimedDid,
+            publicKeyMultibase: ed.publicKeyMultibase,
+          },
+        ],
+        assertionMethod: [vmId],
+      }),
+    });
+    const mismatchRes = await mismatchVerifier.verifyCredential(signedDocument);
+    expect(mismatchRes.valid).toBe(false);
+    expect(mismatchRes.status).toBe("UNTRUSTED_ISSUER");
+
+    const { verifier: missingIdVerifier } = createVerifierHarness({
+      httpFetchJson: async () => ({
+        "@context": ["https://www.w3.org/ns/did/v1"],
+        verificationMethod: [
+          {
+            id: vmId,
+            type: "Multikey",
+            controller: claimedDid,
+            publicKeyMultibase: ed.publicKeyMultibase,
+          },
+        ],
+        assertionMethod: [vmId],
+      }),
+    });
+    const missingIdRes = await missingIdVerifier.verifyCredential(signedDocument);
+    expect(missingIdRes.valid).toBe(false);
+    expect(missingIdRes.status).toBe("UNTRUSTED_ISSUER");
+
+    // DidService.resolveLocalDidDocumentByDidUri handles malformed % gracefully (null, never URIError)
+    const didService = new DidService({} as never, {} as never);
+    await expect(
+      didService.resolveLocalDidDocumentByDidUri("did:web:api.credify.test:orgs:%ZZ"),
+    ).resolves.toBeNull();
+    await expect(didService.resolveLocalDidDocumentByDidUri("did:web:%ZZ")).resolves.toBeNull();
   });
 });

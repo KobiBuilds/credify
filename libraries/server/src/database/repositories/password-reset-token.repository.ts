@@ -17,6 +17,12 @@ export interface PasswordResetTokenRecord {
   createdAt: Date;
 }
 
+class InactiveUserResetError extends Error {
+  constructor() {
+    super("User is inactive or deleted.");
+  }
+}
+
 @Injectable()
 export class PasswordResetTokenRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -47,25 +53,57 @@ export class PasswordResetTokenRepository {
     tokenId: string;
     userId: string;
     newPasswordHash: string;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const now = new Date();
-    await this.prisma.$transaction(async (tx) => {
-      await tx.passwordResetToken.update({
-        where: { id: input.tokenId },
-        data: { usedAt: now },
-        select: { id: true },
-      });
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const claimed = await tx.passwordResetToken.updateMany({
+          where: {
+            id: input.tokenId,
+            userId: input.userId,
+            usedAt: null,
+            expiresAt: { gt: now },
+          },
+          data: { usedAt: now },
+        });
 
-      await tx.user.update({
-        where: { id: input.userId },
-        data: { passwordHash: input.newPasswordHash },
-        select: { id: true },
-      });
+        if (claimed.count !== 1) {
+          return false;
+        }
 
-      await tx.refreshToken.updateMany({
-        where: { userId: input.userId, revokedAt: null },
-        data: { revokedAt: now },
+        // Invalidate all other outstanding unused reset tokens for this user
+        await tx.passwordResetToken.updateMany({
+          where: { userId: input.userId, usedAt: null },
+          data: { usedAt: now },
+        });
+
+        const updatedUser = await tx.user.updateMany({
+          where: { id: input.userId, deletedAt: null },
+          data: { passwordHash: input.newPasswordHash },
+        });
+
+        if (updatedUser.count !== 1) {
+          throw new InactiveUserResetError();
+        }
+
+        // Completing a reset via an emailed token proves inbox ownership (SEC-H1 recovery path)
+        await tx.user.updateMany({
+          where: { id: input.userId, deletedAt: null, emailVerifiedAt: null },
+          data: { emailVerifiedAt: now },
+        });
+
+        await tx.refreshToken.updateMany({
+          where: { userId: input.userId, revokedAt: null },
+          data: { revokedAt: now },
+        });
+
+        return true;
       });
-    });
+    } catch (err) {
+      if (err instanceof InactiveUserResetError) {
+        return false;
+      }
+      throw err;
+    }
   }
 }

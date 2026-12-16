@@ -220,6 +220,107 @@ describe("StorageService", () => {
         ct: "image/png",
         body: `\uFEFF<?xml version="1.0"?><!-- a --><!-- b --><svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`,
       },
+      {
+        // SEC-H2: Namespaced <svg:script> bypass
+        key: "public/ns-script.svg",
+        ct: "image/svg+xml",
+        body: `<svg xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg"><svg:script>alert(1)</svg:script></svg>`,
+      },
+      {
+        // SEC-H2: Namespaced <x:foreignObject> bypass
+        key: "public/ns-foreign.svg",
+        ct: "image/svg+xml",
+        body: `<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/2000/svg"><x:foreignObject><body xmlns="http://www.w3.org/1999/xhtml"><img src="x" onerror="alert(1)"/></body></x:foreignObject></svg>`,
+      },
+      {
+        // SEC-H2: XHTML namespace <iframe> injection
+        key: "public/xhtml-iframe.svg",
+        ct: "image/svg+xml",
+        body: `<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml"><h:iframe src="https://evil.example"/></svg>`,
+      },
+      {
+        // SEC-H2: xml-stylesheet processing instruction
+        key: "public/pi-stylesheet.svg",
+        ct: "image/svg+xml",
+        body: `<?xml version="1.0"?><?xml-stylesheet type="text/xsl" href="https://evil.example/xss.xsl"?><svg xmlns="http://www.w3.org/2000/svg"/>`,
+      },
+      {
+        // SEC-H2: Arbitrary namespace prefix on href attribute
+        key: "public/ns-href.svg",
+        ct: "image/svg+xml",
+        body: `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xl="http://www.w3.org/1999/xlink"><a xl:href="javascript:alert(1)">click</a></svg>`,
+      },
+      {
+        // SEC-H2: External <use> reference blocked
+        key: "public/external-use.svg",
+        ct: "image/svg+xml",
+        body: `<svg xmlns="http://www.w3.org/2000/svg"><use href="https://evil.example/payload.svg#x"/></svg>`,
+      },
+      {
+        // SEC-H2: CSS @import and CSS hex-escaped url(javascript:)
+        key: "public/css-import.svg",
+        ct: "image/svg+xml",
+        body: `<svg xmlns="http://www.w3.org/2000/svg"><style>@import url("https://evil.example/a.css");</style></svg>`,
+      },
+      {
+        key: "public/css-escape.svg",
+        ct: "image/svg+xml",
+        body: `<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:\\75rl(javascript:alert(1))"/></svg>`,
+      },
+      {
+        // SEC-H2: >4 KB comment-padded SVG masquerading as image/png
+        key: "public/padded-spoof.png",
+        ct: "image/png",
+        body: `<!-- ${"A".repeat(8192)} --><svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`,
+      },
+      {
+        // SEC-H2: Nested url( inside quoted base64 data:image/svg+xml payload
+        key: "public/css-nested-quoted-url.svg",
+        ct: "image/svg+xml",
+        body: `<svg xmlns="http://www.w3.org/2000/svg"><rect style='background:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjxzY3JpcHQ+YWxlcnQoMSk8L3NjcmlwdD48L3N2Zz4=#url(#ok)")'/></svg>`,
+      },
+      {
+        // SEC-H2: CSS string literal containing "/*" must not swallow subsequent url()
+        key: "public/css-comment-in-string.svg",
+        ct: "image/svg+xml",
+        body: `<svg xmlns="http://www.w3.org/2000/svg"><rect style='--a:"/*"; fill:url("data:text/html,<script>alert(1)</script>")'/></svg>`,
+      },
+      {
+        // SEC-H2: Escaped \2f* inside CSS must not act as comment opener
+        key: "public/css-escaped-comment.svg",
+        ct: "image/svg+xml",
+        body: `<svg xmlns="http://www.w3.org/2000/svg"><style>:root{--a:"\\2f*";} rect{fill:url("javascript:alert(1)");}</style></svg>`,
+      },
+      {
+        // SEC-H2: <style> token split across XML comment
+        key: "public/style-comment-split.svg",
+        ct: "image/svg+xml",
+        body: `<svg xmlns="http://www.w3.org/2000/svg"><style>@im<!-- split -->port "https://evil.example/a.css";</style></svg>`,
+      },
+      {
+        // SEC-H2: <style> token split across CDATA boundary
+        key: "public/style-cdata-split.svg",
+        ct: "image/svg+xml",
+        body: `<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:u<![CDATA[rl(]]>"data:text/html,<script>alert(1)</script>");}</style></svg>`,
+      },
+      {
+        // SEC-H2: Malformed %ZZ alongside %3Cscript%3E inside non-base64 data:image/svg+xml
+        key: "public/data-uri-malformed-pct.svg",
+        ct: "image/svg+xml",
+        body: `<svg xmlns="http://www.w3.org/2000/svg"><a href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><text>%ZZ</text>%3Cscript%3Ealert(1)%3C/script%3E</svg>">x</a></svg>`,
+      },
+      {
+        // SEC-H2: Arbitrary non-xml leading PI before spoofed SVG uploaded as image/png
+        key: "public/arbitrary-pi-spoof.png",
+        ct: "image/png",
+        body: `<?foo bar?><svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`,
+      },
+      {
+        // SEC-H2: CSS string broken by unescaped newline must not desync comment stripping
+        key: "public/css-newline-string-desync.svg",
+        ct: "image/svg+xml",
+        body: `<svg xmlns="http://www.w3.org/2000/svg"><style>:root { --a: "\n} rect { background: url(/*x*/"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjxzY3JpcHQ+YWxlcnQoMSk8L3NjcmlwdD48L3N2Zz4="); }</style></svg>`,
+      },
     ];
 
     for (const item of unsafePayloads) {
@@ -232,9 +333,9 @@ describe("StorageService", () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     }
 
-    // Safe raster data:image/png URIs and benign nested data:image/svg+xml remain allowed
+    // Safe raster data:image/png, internal <use>, safe <a href>, and baked OBv3 CDATA remain allowed
     const safeRasterDataSvg = Buffer.from(
-      `<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/png;base64,iVBORw0KGgo="/></svg>`,
+      `<svg xmlns="http://www.w3.org/2000/svg" xmlns:openbadges="https://purl.imsglobal.org/ob/v3p0"><defs><circle id="dot" r="5"/></defs><use href="#dot"/><a href="https://example.com"><image href="data:image/png;base64,iVBORw0KGgo="/></a><openbadges:credential><![CDATA[{"id":"https://example.com/c/1"}]]></openbadges:credential></svg>`,
       "utf8",
     );
     await expect(
@@ -245,7 +346,7 @@ describe("StorageService", () => {
       }),
     ).resolves.toMatchObject({ key: "public/orgs/org-1/safe-raster-data.svg" });
 
-    // Adversarial ReDoS inputs (repeated spaces in CSS url(), repeated unclosed url((, repeated <?xml headers) complete linearly
+    // Adversarial ReDoS inputs (repeated spaces in CSS url(), repeated unclosed url((, repeated <?xml headers) reject linearly (< 500ms)
     const startMs = performance.now();
     const redosSvg = Buffer.from(
       `${"<?xml ".repeat(600)}<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:url(${" ".repeat(20_000)});background:${"url((".repeat(10_000)}"/></svg>`,
@@ -257,7 +358,7 @@ describe("StorageService", () => {
         body: redosSvg,
         contentType: "image/svg+xml",
       }),
-    ).resolves.toMatchObject({ key: "public/orgs/org-1/redos-check.svg" });
+    ).rejects.toBeInstanceOf(BadRequestException);
     expect(performance.now() - startMs).toBeLessThan(500);
 
     // Out-of-range numeric entities in benign SVG URIs should not throw RangeError
@@ -323,7 +424,7 @@ describe("StorageService", () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it("supports S3StorageProvider (AWS S3 / R2 / MinIO) and disables direct local HTTP reads (AC-2, AC-3)", async () => {
+  it("supports S3StorageProvider (AWS S3 / R2 / MinIO), enforces attachment disposition on SVGs, and disables direct local HTTP reads (AC-2, AC-3)", async () => {
     process.env.STORAGE_PROVIDER = "s3";
     process.env.S3_BUCKET = "credify-assets";
     process.env.S3_REGION = "auto";
@@ -333,7 +434,11 @@ describe("StorageService", () => {
     process.env.S3_SECRET_ACCESS_KEY = "r2-secret";
     process.env.S3_PUBLIC_URL = "https://cdn.example.com";
 
-    const store = new Map<string, { body: Buffer; contentType: string; cacheControl?: string }>();
+    const store = new Map<
+      string,
+      { body: Buffer; contentType: string; cacheControl?: string; contentDisposition?: string }
+    >();
+    const signedCommands: GetObjectCommand[] = [];
     s3Provider.setTestingOverrides(
       {
         send: vi.fn(async (cmd) => {
@@ -342,6 +447,7 @@ describe("StorageService", () => {
               body: Buffer.from(cmd.input.Body as Uint8Array),
               contentType: cmd.input.ContentType!,
               cacheControl: cmd.input.CacheControl,
+              contentDisposition: cmd.input.ContentDisposition,
             });
             return { ETag: '"etag-123"' };
           }
@@ -369,8 +475,10 @@ describe("StorageService", () => {
           throw new Error("Unexpected S3 command");
         }),
       },
-      async (_client, cmd, opts) =>
-        `https://r2.example.com/credify-assets/${cmd.input.Key}?X-Amz-Expires=${opts.expiresIn}`,
+      async (_client, cmd, opts) => {
+        signedCommands.push(cmd);
+        return `https://r2.example.com/credify-assets/${cmd.input.Key}?X-Amz-Expires=${opts.expiresIn}`;
+      },
     );
 
     const meta = await service.upload({
@@ -379,6 +487,7 @@ describe("StorageService", () => {
       contentType: "image/png",
     });
     expect(meta.etag).toBe("etag-123");
+    expect(store.get("public/certs/c1.png")?.contentDisposition).toBeUndefined();
     expect(await service.exists("public/certs/c1.png")).toBe(true);
 
     const publicUrl = await service.getUrl("public/certs/c1.png");
@@ -389,6 +498,20 @@ describe("StorageService", () => {
       expiresInSeconds: 120,
     });
     expect(signedPublicUrl).toContain("X-Amz-Expires=120");
+    expect(signedCommands.at(-1)?.input.ResponseContentDisposition).toBeUndefined();
+
+    // SEC-H2: SVG uploads & signed URLs enforce Content-Disposition: attachment
+    await service.upload({
+      key: "public/certs/c1.svg",
+      body: Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>`,
+      ),
+      contentType: "image/svg+xml",
+    });
+    expect(store.get("public/certs/c1.svg")?.contentDisposition).toBe("attachment");
+
+    await service.getUrl("public/certs/c1.svg", { signed: true, expiresInSeconds: 120 });
+    expect(signedCommands.at(-1)?.input.ResponseContentDisposition).toBe("attachment");
 
     await expect(service.readForHttpDelivery("public/certs/c1.png", {})).rejects.toBeInstanceOf(
       NotFoundException,

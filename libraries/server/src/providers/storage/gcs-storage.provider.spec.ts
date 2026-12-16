@@ -12,7 +12,11 @@ import { StorageService } from "./storage.service.js";
 
 describe("GcsStorageProvider (F020 Keyless GCS Storage)", () => {
   const originalEnv = { ...process.env };
-  let store: Map<string, { body: Buffer; contentType: string; cacheControl?: string }>;
+  let store: Map<
+    string,
+    { body: Buffer; contentType: string; cacheControl?: string; contentDisposition?: string }
+  >;
+  let signedUrlConfigs: Array<{ name: string; responseDisposition?: string }>;
   let gcsProvider: GcsStorageProvider;
   let service: StorageService;
   let bucketExistsResult: boolean;
@@ -27,6 +31,9 @@ describe("GcsStorageProvider (F020 Keyless GCS Storage)", () => {
             contentType:
               opts?.metadata?.contentType || opts?.contentType || "application/octet-stream",
             ...(opts?.metadata?.cacheControl ? { cacheControl: opts.metadata.cacheControl } : {}),
+            ...(opts?.metadata?.contentDisposition
+              ? { contentDisposition: opts.metadata.contentDisposition }
+              : {}),
           });
         }),
         download: vi.fn(async () => {
@@ -58,6 +65,7 @@ describe("GcsStorageProvider (F020 Keyless GCS Storage)", () => {
           expect(config.version).toBe("v4");
           expect(config.action).toBe("read");
           expect(config.expires).toBeGreaterThan(Date.now());
+          signedUrlConfigs.push({ name, responseDisposition: config.responseDisposition });
           return [
             `https://storage.googleapis.com/credify-test-bucket/${name}?X-Goog-Signature=mockv4`,
           ];
@@ -74,6 +82,7 @@ describe("GcsStorageProvider (F020 Keyless GCS Storage)", () => {
     delete process.env.GCS_API_ENDPOINT;
 
     store = new Map();
+    signedUrlConfigs = [];
     bucketExistsResult = true;
     gcsProvider = new GcsStorageProvider();
     gcsProvider.setTestingOverrides(createMockBucket());
@@ -99,6 +108,7 @@ describe("GcsStorageProvider (F020 Keyless GCS Storage)", () => {
 
     expect(meta.key).toBe("public/orgs/org-1/cred-1.pdf");
     expect(meta.sizeBytes).toBe(pdfBytes.byteLength);
+    expect(store.get("public/orgs/org-1/cred-1.pdf")?.contentDisposition).toBeUndefined();
     expect(await service.exists("public/orgs/org-1/cred-1.pdf")).toBe(true);
 
     const downloaded = await service.get("public/orgs/org-1/cred-1.pdf");
@@ -121,6 +131,18 @@ describe("GcsStorageProvider (F020 Keyless GCS Storage)", () => {
 
     const signedPub = await service.getUrl("public/orgs/org-1/badge.png", { signed: true });
     expect(signedPub).toContain("X-Goog-Signature=mockv4");
+    expect(signedUrlConfigs.at(-1)?.responseDisposition).toBeUndefined();
+
+    // SEC-H2: SVG upload and signed URL enforce attachment disposition
+    await service.upload({
+      key: "public/orgs/org-1/badge.svg",
+      body: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>`),
+      contentType: "image/svg+xml",
+    });
+    expect(store.get("public/orgs/org-1/badge.svg")?.contentDisposition).toBe("attachment");
+
+    await service.getUrl("public/orgs/org-1/badge.svg", { signed: true });
+    expect(signedUrlConfigs.at(-1)?.responseDisposition).toBe("attachment");
 
     const privUrl = await service.getUrl("private/rosters/r1.csv", { expiresInSeconds: 300 });
     expect(privUrl).toContain("X-Goog-Signature=mockv4");

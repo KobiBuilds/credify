@@ -418,4 +418,92 @@ describe("F002 Tenancy, Auth & RBAC Live E2E (AppModule + PostgreSQL 18.7 + Redi
     expect(known.json).toEqual({ accepted: true });
     expect(unknown.json).toEqual({ accepted: true });
   });
+
+  it("enforces atomic single-use /auth/refresh and /auth/reset-password under concurrency and marks emailVerifiedAt on reset/invite (SEC-H1, SEC-M2)", async () => {
+    const reg = await api("POST", "/auth/register", {
+      body: {
+        email: "race-user@example.com",
+        password: "InitialPassword123!",
+        name: "Race User",
+      },
+    });
+    expect(reg.status).toBe(201);
+    const userId = (reg.json as { user: { id: string } }).user.id;
+    const initialRefresh = reg.cookies.get("refresh_token")?.value ?? "";
+    expect(initialRefresh.length).toBeGreaterThan(16);
+
+    // Self-registration starts with emailVerifiedAt === null
+    const beforeReset = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { emailVerifiedAt: true },
+    });
+    expect(beforeReset?.emailVerifiedAt).toBeNull();
+
+    // Concurrent /auth/refresh race: at most 1 succeeds and the loser revokes the family
+    const refreshResults = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        api("POST", "/auth/refresh", {
+          cookie: `refresh_token=${initialRefresh}`,
+          body: {},
+        }),
+      ),
+    );
+    const refreshStatuses = refreshResults.map((r) => r.status);
+    expect(refreshStatuses.filter((s) => s === 200)).toHaveLength(1);
+    expect(refreshStatuses.filter((s) => s === 401)).toHaveLength(3);
+
+    // Winner's rotated refresh token is now revoked because concurrent reuse revoked the family
+    const winner = refreshResults.find((r) => r.status === 200);
+    const winnerRefresh = winner?.cookies.get("refresh_token")?.value ?? "";
+    expect(winnerRefresh.length).toBeGreaterThan(16);
+    const afterRaceRefresh = await api("POST", "/auth/refresh", {
+      cookie: `refresh_token=${winnerRefresh}`,
+      body: {},
+    });
+    expect(afterRaceRefresh.status).toBe(401);
+
+    // Seed two unused password reset tokens for the user to verify atomic single-use + invalidation of siblings
+    const { createHash } = await import("node:crypto");
+    const rawReset1 = `reset-race-1-${randomBytes(16).toString("hex")}`;
+    const rawReset2 = `reset-race-2-${randomBytes(16).toString("hex")}`;
+    await prisma.passwordResetToken.createMany({
+      data: [
+        {
+          userId,
+          tokenHash: createHash("sha256").update(rawReset1, "utf8").digest("hex"),
+          expiresAt: new Date(Date.now() + 30 * 60_000),
+        },
+        {
+          userId,
+          tokenHash: createHash("sha256").update(rawReset2, "utf8").digest("hex"),
+          expiresAt: new Date(Date.now() + 30 * 60_000),
+        },
+      ],
+    });
+
+    // Concurrent /auth/reset-password race: exactly 1 succeeds (200) and all others fail (400)
+    const resetResults = await Promise.all(
+      Array.from({ length: 4 }, (_, idx) =>
+        api("POST", "/auth/reset-password", {
+          body: { token: rawReset1, newPassword: `NewPassword${idx}123!` },
+        }),
+      ),
+    );
+    const resetStatuses = resetResults.map((r) => r.status);
+    expect(resetStatuses.filter((s) => s === 200)).toHaveLength(1);
+    expect(resetStatuses.filter((s) => s === 400)).toHaveLength(3);
+
+    // Sibling reset token was also invalidated atomically
+    const siblingReset = await api("POST", "/auth/reset-password", {
+      body: { token: rawReset2, newPassword: "AnotherPassword123!" },
+    });
+    expect(siblingReset.status).toBe(400);
+
+    // Completing email password reset proves inbox ownership and sets emailVerifiedAt
+    const afterReset = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { emailVerifiedAt: true },
+    });
+    expect(afterReset?.emailVerifiedAt).toBeInstanceOf(Date);
+  });
 });
