@@ -1,4 +1,7 @@
 import { createHmac } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { BillingService } from "./billing.service.js";
@@ -6,6 +9,61 @@ import { PlanLimitExceededException } from "./plan-limit-exceeded.exception.js";
 import { UnlimitedSelfHostProvider } from "../../providers/billing/unlimited-selfhost.provider.js";
 import { StripeMeteredProvider } from "../../providers/billing/stripe-metered.provider.js";
 import { BillingProviderManager } from "../../providers/billing/billing-provider.manager.js";
+
+const TEST_BILLING_PLANS_CATALOG = {
+  FREE: {
+    label: "Free",
+    summary: "Synthetic free test tier.",
+    limits: {
+      credentials: 250,
+      annualCredentials: 1_000,
+      activeHostedCredentials: 1_000,
+      workspaces: 2,
+      members: 5,
+      templates: 5,
+    },
+  },
+  STARTER: {
+    label: "Starter",
+    summary: "Synthetic starter test tier.",
+    priceLabel: "Test Starter",
+    stripePriceId: "price_catalog_starter",
+    limits: {
+      credentials: 2_500,
+      annualCredentials: 25_000,
+      activeHostedCredentials: 25_000,
+      workspaces: null,
+      members: null,
+      templates: null,
+    },
+  },
+  GROWTH: {
+    label: "Growth",
+    summary: "Synthetic growth test tier.",
+    stripePriceId: "price_catalog_growth",
+    limits: {
+      credentials: 15_000,
+      annualCredentials: 150_000,
+      activeHostedCredentials: 150_000,
+      workspaces: null,
+      members: null,
+      templates: null,
+    },
+  },
+  SCALE: {
+    label: "Scale",
+    summary: "Synthetic scale test tier.",
+    stripePriceId: "price_catalog_scale",
+    limits: {
+      credentials: 100_000,
+      annualCredentials: 1_000_000,
+      activeHostedCredentials: 1_000_000,
+      workspaces: null,
+      members: null,
+      templates: null,
+    },
+  },
+};
 
 describe("BillingService", () => {
   const originalEnv = { ...process.env };
@@ -86,6 +144,8 @@ describe("BillingService", () => {
     process.env = {
       ...originalEnv,
       BILLING_ENABLED: "false",
+      BILLING_PLANS_JSON: JSON.stringify(TEST_BILLING_PLANS_CATALOG),
+      BILLING_PLANS_FILE: "",
       FRONTEND_URL: "https://app.credify.test",
       STRIPE_SECRET_KEY: "stripe-unit-secret-key",
       STRIPE_WEBHOOK_SECRET: "stripe-unit-webhook-secret",
@@ -650,6 +710,126 @@ describe("BillingService", () => {
     orgRepo.findBillingById.mockResolvedValueOnce(null);
     await expect(service.assertPlanLimit(orgId, "workspaces", 1)).rejects.toBeInstanceOf(
       NotFoundException,
+    );
+  });
+
+  it("loads billing catalog from BILLING_PLANS_FILE, hot-reloads on change, strips stripePriceId from availablePlans, and fails closed when misconfigured", async () => {
+    process.env.BILLING_ENABLED = "true";
+
+    // Self-host summary omits plan catalog; metered summary exposes ordered plans without stripePriceId
+    const meteredSummary = await service.getBillingSummary(orgId);
+    expect(meteredSummary.availablePlans.map((p) => p.tier)).toEqual([
+      "FREE",
+      "STARTER",
+      "GROWTH",
+      "SCALE",
+    ]);
+    for (const plan of meteredSummary.availablePlans) {
+      expect(plan).not.toHaveProperty("stripePriceId");
+    }
+    expect(meteredSummary.availablePlans[1]?.priceLabel).toBe("Test Starter");
+
+    // Env STRIPE_PRICE_* takes precedence over catalog stripePriceId
+    expect(stripeProvider.resolvePlanTierFromPriceId("price_starter_unit")).toBe("STARTER");
+    expect(stripeProvider.resolvePlanTierFromPriceId("price_catalog_starter")).toBeNull();
+
+    // When STRIPE_PRICE_* is unset, catalog stripePriceId is used as fallback
+    delete process.env.STRIPE_PRICE_STARTER;
+    expect(stripeProvider.resolvePlanTierFromPriceId("price_catalog_starter")).toBe("STARTER");
+
+    // Fail closed when neither BILLING_PLANS_JSON nor BILLING_PLANS_FILE is configured
+    delete process.env.BILLING_PLANS_JSON;
+    delete process.env.BILLING_PLANS_FILE;
+    expect(() => stripeProvider.getBaseLimits("FREE")).toThrow(
+      /BILLING_PLANS_JSON or BILLING_PLANS_FILE is required/,
+    );
+
+    // Load from BILLING_PLANS_FILE and pick up updates dynamically
+    const dir = mkdtempSync(join(tmpdir(), "credify-billing-catalog-"));
+    const catalogFile = join(dir, "plans.json");
+    try {
+      const initialCatalog = structuredClone(TEST_BILLING_PLANS_CATALOG);
+      initialCatalog.FREE.limits.credentials = 42;
+      writeFileSync(catalogFile, JSON.stringify(initialCatalog), "utf8");
+      process.env.BILLING_PLANS_FILE = catalogFile;
+
+      expect(stripeProvider.getBaseLimits("FREE").credentials).toBe(42);
+
+      // Fail closed when both BILLING_PLANS_JSON and BILLING_PLANS_FILE are set
+      process.env.BILLING_PLANS_JSON = JSON.stringify(initialCatalog);
+      expect(() => stripeProvider.getBaseLimits("FREE")).toThrow(/not both/);
+      delete process.env.BILLING_PLANS_JSON;
+
+      // Update file content (different size & mtime) and verify hot reload
+      const updatedCatalog = structuredClone(initialCatalog);
+      updatedCatalog.FREE.limits.credentials = 1234;
+      updatedCatalog.STARTER.label = "Custom Campus";
+      writeFileSync(catalogFile, JSON.stringify(updatedCatalog, null, 2), "utf8");
+
+      expect(stripeProvider.getBaseLimits("FREE").credentials).toBe(1234);
+      expect(stripeProvider.getPlanCatalog().find((p) => p.tier === "STARTER")?.label).toBe(
+        "Custom Campus",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed when effective Stripe price IDs collide across paid tiers (checkout, price resolution & webhook)", async () => {
+    process.env.BILLING_ENABLED = "true";
+
+    // Case 1: STRIPE_PRICE_STARTER overrides STARTER to collide with GROWTH.stripePriceId from catalog
+    process.env.STRIPE_PRICE_STARTER = "price_catalog_growth";
+    delete process.env.STRIPE_PRICE_GROWTH;
+    process.env.STRIPE_PRICE_SCALE = "price_scale_unique";
+
+    expect(() => stripeProvider.resolvePlanTierFromPriceId("price_catalog_growth")).toThrow(
+      /Duplicate effective Stripe price ID/,
+    );
+    await expect(service.createCheckoutSession(orgId, { planTier: "STARTER" })).rejects.toThrow(
+      /Duplicate effective Stripe price ID/,
+    );
+
+    // Webhook catches collision without throwing (Law #8), marks FAILED, and returns retryable 500
+    const ts = Math.floor(Date.now() / 1000);
+    const payload = JSON.stringify({
+      id: "evt_collision_1",
+      object: "event",
+      type: "customer.subscription.updated",
+      data: {
+        object: {
+          id: "sub_col_1",
+          customer: "cus_col_1",
+          metadata: { organizationId: orgId },
+          items: { data: [{ price: { id: "price_catalog_growth" } }] },
+        },
+      },
+    });
+    const sig = createHmac("sha256", process.env.STRIPE_WEBHOOK_SECRET!)
+      .update(`${ts}.${payload}`)
+      .digest("hex");
+
+    const webhookRes = await service.handleStripeWebhook(Buffer.from(payload), `t=${ts},v1=${sig}`);
+    expect(webhookRes).toEqual({
+      httpStatus: 500,
+      body: { received: true, status: "failed", retryable: true },
+    });
+    expect(webhookEventRepo.markFailed).toHaveBeenCalledWith(
+      "evt_collision_1",
+      "customer.subscription.updated",
+      expect.stringContaining("Duplicate effective Stripe price ID"),
+    );
+
+    // Case 2: Duplicate catalog stripePriceId values directly in BILLING_PLANS_JSON
+    delete process.env.STRIPE_PRICE_STARTER;
+    delete process.env.STRIPE_PRICE_GROWTH;
+    delete process.env.STRIPE_PRICE_SCALE;
+    const dupCatalog = structuredClone(TEST_BILLING_PLANS_CATALOG);
+    dupCatalog.SCALE.stripePriceId = dupCatalog.GROWTH.stripePriceId;
+    process.env.BILLING_PLANS_JSON = JSON.stringify(dupCatalog);
+
+    expect(() => stripeProvider.resolvePlanTierFromPriceId("price_catalog_growth")).toThrow(
+      /Duplicate effective Stripe price ID/,
     );
   });
 });

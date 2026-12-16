@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { readFileSync } from "node:fs";
 import { Logger } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { ConfigurationChecker } from "@credify/helpers";
@@ -14,7 +15,9 @@ import {
 } from "@credify/server";
 
 function logConfigurationDiagnostics(): void {
-  const checker = new ConfigurationChecker(process.env);
+  const checker = new ConfigurationChecker(process.env, {
+    readFileSync: (filePath) => readFileSync(filePath, "utf8"),
+  });
   const issues = checker.check();
 
   if (issues.length === 0) {

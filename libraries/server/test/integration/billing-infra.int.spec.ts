@@ -42,6 +42,57 @@ describe("F003 Billing & Infra Live Integration (PostgreSQL 18.7)", () => {
 
   beforeEach(async () => {
     process.env.BILLING_ENABLED = "true";
+    process.env.BILLING_PLANS_JSON = JSON.stringify({
+      FREE: {
+        label: "Free",
+        summary: "Free test tier.",
+        limits: {
+          credentials: 250,
+          annualCredentials: 1_000,
+          activeHostedCredentials: 1_000,
+          workspaces: 2,
+          members: 5,
+          templates: 5,
+        },
+      },
+      STARTER: {
+        label: "Starter",
+        summary: "Starter test tier.",
+        limits: {
+          credentials: 2_500,
+          annualCredentials: 25_000,
+          activeHostedCredentials: 25_000,
+          workspaces: null,
+          members: null,
+          templates: null,
+        },
+      },
+      GROWTH: {
+        label: "Growth",
+        summary: "Growth test tier.",
+        limits: {
+          credentials: 15_000,
+          annualCredentials: 150_000,
+          activeHostedCredentials: 150_000,
+          workspaces: null,
+          members: null,
+          templates: null,
+        },
+      },
+      SCALE: {
+        label: "Scale",
+        summary: "Scale test tier.",
+        limits: {
+          credentials: 100_000,
+          annualCredentials: 1_000_000,
+          activeHostedCredentials: 1_000_000,
+          workspaces: null,
+          members: null,
+          templates: null,
+        },
+      },
+    });
+    delete process.env.BILLING_PLANS_FILE;
     await resetTestDatabase(process.env.DATABASE_URL);
     await rolesService.ensureSystemRoles();
   });

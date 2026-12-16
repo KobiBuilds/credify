@@ -36,6 +36,59 @@ describe("F018 Live E2E: Dual-Axis Cloud Metering, Law #5 Revocation Free Slot &
   beforeAll(async () => {
     process.env.ALLOW_HTTP_DID_WEB = "true";
     process.env.BILLING_ENABLED = "true";
+    process.env.BILLING_PLANS_JSON = JSON.stringify({
+      FREE: {
+        label: "Free",
+        summary: "Free e2e tier.",
+        limits: {
+          credentials: 250,
+          annualCredentials: 1_000,
+          activeHostedCredentials: 1_000,
+          workspaces: 2,
+          members: 5,
+          templates: 5,
+        },
+      },
+      STARTER: {
+        label: "Starter",
+        summary: "Starter e2e tier.",
+        priceLabel: "E2E Starter",
+        stripePriceId: "price_catalog_ignored_by_env",
+        limits: {
+          credentials: 2_500,
+          annualCredentials: 25_000,
+          activeHostedCredentials: 25_000,
+          workspaces: null,
+          members: null,
+          templates: null,
+        },
+      },
+      GROWTH: {
+        label: "Growth",
+        summary: "Growth e2e tier.",
+        limits: {
+          credentials: 15_000,
+          annualCredentials: 150_000,
+          activeHostedCredentials: 150_000,
+          workspaces: null,
+          members: null,
+          templates: null,
+        },
+      },
+      SCALE: {
+        label: "Scale",
+        summary: "Scale e2e tier.",
+        limits: {
+          credentials: 100_000,
+          annualCredentials: 1_000_000,
+          activeHostedCredentials: 1_000_000,
+          workspaces: null,
+          members: null,
+          templates: null,
+        },
+      },
+    });
+    delete process.env.BILLING_PLANS_FILE;
     process.env.STRIPE_SECRET_KEY = "stripe-e2e-dummy-key";
     process.env.STRIPE_WEBHOOK_SECRET = "stripe-e2e-dummy-webhook";
     process.env.STRIPE_PRICE_STARTER = "price_e2e_starter";
@@ -145,11 +198,19 @@ describe("F018 Live E2E: Dual-Axis Cloud Metering, Law #5 Revocation Free Slot &
     ).json()) as {
       meteredOverageEnabled: boolean;
       usage: { credentials: number; annualCredentials: number; activeHostedCredentials: number };
+      availablePlans: Array<Record<string, unknown>>;
     };
     expect(summary1.meteredOverageEnabled).toBe(true);
     expect(summary1.usage.activeHostedCredentials).toBe(3);
     expect(summary1.usage.annualCredentials).toBe(3);
     expect(summary1.usage.credentials).toBe(3);
+    expect(summary1.availablePlans.map((p) => p.tier)).toEqual([
+      "FREE",
+      "STARTER",
+      "GROWTH",
+      "SCALE",
+    ]);
+    expect(summary1.availablePlans.every((p) => !("stripePriceId" in p))).toBe(true);
 
     // 2. Revoke 1 credential (deletedAt === null) + issue 1 isTest credential -> activeHostedCredentials === 2
     const revokeRes = await fetch(`${live.baseUrl}/api/v1/credentials/${issuedIds[0]}/revoke`, {

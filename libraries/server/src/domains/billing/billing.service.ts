@@ -23,6 +23,7 @@ import {
 } from "../../database/repositories/billing-webhook-event.repository.js";
 import { MetricsService } from "../../observability/metrics.service.js";
 import {
+  type BillingPlanCatalogItemDto,
   type BillingProvider,
   type PaidPlanTierKey,
   type PlanLimitKey,
@@ -60,6 +61,7 @@ export interface BillingSummaryResponse {
   annualPeriodEnd: Date | null;
   limits: PlanLimitsMap;
   usage: PlanUsageMap;
+  availablePlans: BillingPlanCatalogItemDto[];
 }
 
 export interface FlushBillingMeterEventsResult {
@@ -271,6 +273,7 @@ export class BillingService {
         members: activeMembersCount + pendingInvitesCount,
         templates: org.activeTemplatesCount,
       },
+      availablePlans: provider.getPlanCatalog(),
     };
   }
 

@@ -282,6 +282,7 @@ export interface BillingProvider {
   readonly id: BillingProviderId;
   isBillingEnabled(): boolean;
   getBaseLimits(planTier: PlanTierKey): PlanLimitsMap;
+  getPlanCatalog(): BillingPlanCatalogItemDto[];
   resolvePlanTierFromPriceId(priceId: string): PaidPlanTierKey | null;
   createCheckoutSession(input: BillingCheckoutInput): Promise<{ sessionId: string; checkoutUrl: string }>;
   createPortalSession(input: BillingPortalInput): Promise<{ portalUrl: string }>;
@@ -289,16 +290,9 @@ export interface BillingProvider {
 }
 ```
 
-- **Quota Matrix (`CONSTITUTION.md` Law #3):**
-  - When `BILLING_ENABLED !== "true"` (`UnlimitedSelfHostProvider`): `isBillingEnabled() === false`; every `PlanLimitKey` returns `null` (unlimited). Zero database reads occur inside `PlanGateGuard`.
-  - When `BILLING_ENABLED === "true"` (`StripeMeteredProvider`):
-
-| `PlanTier` | `credentials` (Base / Period) | `workspaces` | `members` (Active `OrgMember` + Pending Unexpired `OrgInvite`) | `templates` | Effective `credentials` Cap |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `FREE` | `250` | `2` | `5` | `5` | `250 + extraCredits` |
-| `STARTER` | `2_500` | `null` (unlimited) | `null` (unlimited) | `null` (unlimited) | `2_500 + extraCredits` |
-| `GROWTH` | `15_000` | `null` (unlimited) | `null` (unlimited) | `null` (unlimited) | `15_000 + extraCredits` |
-| `SCALE` | `100_000` | `null` (unlimited) | `null` (unlimited) | `null` (unlimited) | `100_000 + extraCredits` |
+- **Runtime Plan Catalog & Quota Matrix (`CONSTITUTION.md` Law #3):**
+  - When `BILLING_ENABLED !== "true"` (`UnlimitedSelfHostProvider`): `isBillingEnabled() === false`; every `PlanLimitKey` returns `null` (unlimited), `getPlanCatalog()` returns `[]`, and zero database reads occur inside `PlanGateGuard`.
+  - When `BILLING_ENABLED === "true"` (`StripeMeteredProvider`): plan labels, summaries, optional display `priceLabel`, and per-tier `limits` across all 4 `PlanTier` enum slots (`FREE`, `STARTER`, `GROWTH`, `SCALE`) are loaded strictly from operator-provided runtime configuration (`BILLING_PLANS_JSON` or `BILLING_PLANS_FILE`, mutually exclusive, validated by `parseBillingPlansJson()` in `@credify/helpers`). No commercial SaaS prices or hardcoded quotas are embedded in the open-source codebase. Effective credential caps add `extraCredits` to any non-`null` base credential limit.
 
 - **`@RequiresPlanLimit(key, countSelector?)` & `PlanGateGuard` (`apps/backend/src/common/guards/plan-gate.guard.ts`):**
   - Decorator signature: `RequiresPlanLimit(key: PlanLimitKey, countSelector?: (req: AuthenticatedRequest) => number)`.
@@ -314,19 +308,19 @@ export interface BillingProvider {
       "planTier": "FREE",
       "currentUsage": 0,
       "requestedDelta": 300,
-      "effectiveLimit": 250
+      "effectiveLimit": 100
     }
     ```
 - **Atomic Quota Reservation & Integration with `F002` Flows (Zero Raw SQL per Law #4):**
   - **`BillingService.reserveCredentialsQuota(tx, organizationId, count)`** (and `reserveTemplatesQuota`): When `BILLING_ENABLED === "true"`, reads `ORGANIZATION_BILLING_SELECT` and executes an atomic conditional Prisma `tx.organization.updateMany({ where: { id: organizationId, deletedAt: null, periodCredentialsIssued: { lte: effectiveLimit - count } }, data: { periodCredentialsIssued: { increment: count } } })`. If `count === 0` rows match, throws `PlanLimitExceededException` (`402`) before any credential rows are created, eliminating concurrent batch TOCTOU races without raw SQL.
   - **Wired onto `F002` Endpoints & Services:**
-    - `POST /api/workspaces`: Guarded by `@RequiresPlanLimit("workspaces")` + `PlanGateGuard`, and `WorkspacesService.createWorkspace()` locks the parent `Organization` row inside `$transaction` (via Prisma `tx.organization.update` touch) before counting active workspaces (`deletedAt: null`) so concurrent requests cannot exceed `2` workspaces on `FREE`.
+    - `POST /api/workspaces`: Guarded by `@RequiresPlanLimit("workspaces")` + `PlanGateGuard`, and `WorkspacesService.createWorkspace()` locks the parent `Organization` row inside `$transaction` (via Prisma `tx.organization.update` touch) before counting active workspaces (`deletedAt: null`) so concurrent requests cannot exceed the configured `workspaces` limit.
     - `POST /api/orgs/current/invites`: Guarded by `@RequiresPlanLimit("members")` + `PlanGateGuard`, and `OrgInvitesService.createInvite()` locks the parent `Organization` row inside `$transaction` and verifies `activeOrgMembers + pendingUnexpiredOrgInvites + 1 <= effectiveLimit`. Accepting an already-pending unexpired invite (`POST /api/orgs/invites/accept`, register/OAuth with `inviteToken`) converts 1 pending invite into 1 `OrgMember` (net delta `0`), while Generic OIDC JIT auto-join enforces the `members` cap when `BILLING_ENABLED === "true"`.
 - **Billing & Stripe Webhook Endpoints:**
 
 | Method | Path | Guards / Permissions | Headers | Behavior & Status |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/orgs/current/billing` | `JwtAuthGuard` + `OrgContextGuard` + `org:billing:read` (`OWNER\|ADMIN`) | `x-credify-org` | `200` `{ billingEnabled, mode: "self-hosted" \| "cloud", planTier, extraCredits, hasBillingCustomer, hasActiveSubscription, billingPeriodStart, billingPeriodEnd, limits, usage }`. Never exposes `stripeCustomerId` or `stripeSubscriptionId`. |
+| `GET` | `/api/orgs/current/billing` | `JwtAuthGuard` + `OrgContextGuard` + `org:billing:read` (`OWNER\|ADMIN`) | `x-credify-org` | `200` `{ billingEnabled, mode: "self-hosted" \| "cloud", planTier, extraCredits, hasBillingCustomer, hasActiveSubscription, billingPeriodStart, billingPeriodEnd, limits, usage, availablePlans }`. Never exposes `stripeCustomerId`, `stripeSubscriptionId`, or raw `stripePriceId`. |
 | `POST` | `/api/orgs/current/billing/checkout` | `JwtAuthGuard` + `OrgContextGuard` + `org:billing:manage` (`OWNER\|ADMIN`) | `x-credify-org` | Body: `{ planTier: "STARTER" \| "GROWTH" \| "SCALE", successPath?, cancelPath? }` (`/`-relative paths only; defaults to `/billing?checkout=success` and `/billing?checkout=cancel`). `201 { sessionId, checkoutUrl }` when `BILLING_ENABLED="true"`; `400` when `BILLING_ENABLED !== "true"`. Attaches `client_reference_id: organizationId` and `metadata: { organizationId, planTier }` on session & subscription. |
 | `POST` | `/api/orgs/current/billing/portal` | `JwtAuthGuard` + `OrgContextGuard` + `org:billing:manage` (`OWNER\|ADMIN`) | `x-credify-org` | Body: `{ returnPath? }` (`/`-relative path only; defaults to `/billing`). `201 { portalUrl }` when `BILLING_ENABLED="true"` and org has `stripeCustomerId`; `400` otherwise. |
 | `POST` | `/api/webhooks/stripe` | Public (rawBody HMAC verification) | `stripe-signature` | Strict no-throw handler (`CONSTITUTION.md` Law #8); see Section 5.4 for exact status and idempotency state machine. |
@@ -393,10 +387,10 @@ Add optional `ENCRYPTION_LOCAL_KEY_ID="default"` and `ENCRYPTION_LOCAL_KEYS=""` 
 - `AC-3`: In `local` storage mode, `GET /api/storage/public/*` serves public objects with `Content-Security-Policy: ... sandbox` and `X-Content-Type-Options: nosniff`, while non-`public/*` objects return `403 Forbidden` unless requested with a valid, unexpired HMAC-SHA256 query signature generated by `LocalStorageProvider.getUrl()`.
 - `AC-4`: `EmailService` dispatches through `ConsoleEmailProvider`, `NodemailerSmtpProvider`, `ResendEmailProvider` (native `fetch`), and `AwsSesV2DkimProvider` (`@aws-sdk/client-sesv2`) with zero provider `if` branches in domain services, replaces `ConsoleAuthMailer` on `AUTH_MAILER_PORT` for password-reset and org-invite flows, and prevents header/HTML injection.
 - `AC-5`: When `BILLING_ENABLED !== "true"`, `UnlimitedSelfHostProvider` and `PlanGateGuard` permit unlimited credentials, workspaces, members, and templates with zero plan gates, `GET /api/orgs/current/billing` reports `billingEnabled: false` and `null` limits, and Checkout/Portal endpoints return `400 Bad Request`.
-- `AC-6`: When `BILLING_ENABLED="true"`, `FREE` enforces `(250 credentials, 2 workspaces, 5 members, 5 templates)` — rejecting a batch of `300` credentials with `402 Payment Required` (`PLAN_LIMIT_EXCEEDED`) before creating rows and enforcing workspace/invite caps atomically on `POST /api/workspaces` and `POST /api/orgs/current/invites` — while `STARTER` (`2,500`), `GROWTH` (`15,000`), and `SCALE` (`100,000`) unlock unlimited workspaces, members, and templates and add `extraCredits` to the effective credential cap.
+- `AC-6`: When `BILLING_ENABLED="true"`, `StripeMeteredProvider` enforces the runtime-configured `BILLING_PLANS_JSON` / `BILLING_PLANS_FILE` limits per tier — rejecting over-limit batches with `402 Payment Required` (`PLAN_LIMIT_EXCEEDED`) before creating rows, enforcing workspace/invite caps atomically on `POST /api/workspaces` and `POST /api/orgs/current/invites`, supporting `null` (unlimited) limits on paid tiers, and adding `extraCredits` to non-`null` credential caps.
 - `AC-7`: `POST /api/webhooks/stripe` verifies `rawBody` signatures (`400` on invalid/missing signature without DB writes), processes `checkout.session.completed`, `customer.subscription.*`, and `invoice.paid` (rolling over unused `extraCredits` and resetting `periodCredentialsIssued`) idempotently via `BillingWebhookEvent`, downgrades canceled subscriptions to `FREE` without deleting/revoking data, and never throws unhandled exceptions.
-- `AC-8`: `GET /api/orgs/current/billing`, `POST /api/orgs/current/billing/checkout`, and `POST /api/orgs/current/billing/portal` enforce `x-credify-org` tenant isolation (`403` for non-members or `MEMBER`/`VIEWER` roles lacking `org:billing:*`), validate relative redirect paths, and omit raw `stripeCustomerId`/`stripeSubscriptionId` via explicit `select` projections.
-- `AC-9`: `ConfigurationChecker` validates required `ENCRYPTION_LOCAL_KEY` / keyring, S3, Email, and Stripe `STRIPE_PRICE_*` settings; Prisma migration (`f003_pluggable_infra_and_billing`), `pnpm run verify`, and live-stack `pnpm run test:e2e` (PostgreSQL 18.7 + Redis 8 per `ADR-007`) pass with zero errors.
+- `AC-8`: `GET /api/orgs/current/billing`, `POST /api/orgs/current/billing/checkout`, and `POST /api/orgs/current/billing/portal` enforce `x-credify-org` tenant isolation (`403` for non-members or `MEMBER`/`VIEWER` roles lacking `org:billing:*`), validate relative redirect paths, and omit raw `stripeCustomerId`/`stripeSubscriptionId`/`stripePriceId` via explicit `select` projections and DTO mapping.
+- `AC-9`: `ConfigurationChecker` validates required `ENCRYPTION_LOCAL_KEY` / keyring, S3, Email, `BILLING_PLANS_JSON` / `BILLING_PLANS_FILE`, and Stripe `STRIPE_PRICE_*` settings; Prisma migration (`f003_pluggable_infra_and_billing`), `pnpm run verify`, and live-stack `pnpm run test:e2e` (PostgreSQL 18.7 + Redis 8 per `ADR-007`) pass with zero errors.
 
 ---
 

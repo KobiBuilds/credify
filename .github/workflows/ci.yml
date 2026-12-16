@@ -134,7 +134,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18.7-alpine
+        image: mirror.gcr.io/library/postgres:18.7-alpine
         env:
           POSTGRES_USER: credify
           POSTGRES_PASSWORD: credify_ci_password
@@ -147,7 +147,7 @@ jobs:
           --health-timeout=5s
           --health-retries=5
       redis:
-        image: redis:8-alpine
+        image: mirror.gcr.io/library/redis:8-alpine
         ports:
           - 6379:6379
         options: >-
@@ -192,7 +192,7 @@ jobs:
             -e PGPASSWORD=credify_ci_password \
             -v "$PWD/var/docker/init-temporal-db.sh:/init-temporal-db.sh:ro" \
             --entrypoint /bin/sh \
-            temporalio/admin-tools:1.28.1-tctl-1.18.4-cli-1.4.1 \
+            mirror.gcr.io/temporalio/admin-tools:1.28.1-tctl-1.18.4-cli-1.4.1 \
             /init-temporal-db.sh
       - name: Start Temporal server backed by PostgreSQL 18.7
         run: |
@@ -205,7 +205,7 @@ jobs:
             -e SKIP_SCHEMA_SETUP=true \
             -e SKIP_DEFAULT_NAMESPACE_CREATION=false \
             -e BIND_ON_IP=127.0.0.1 \
-            temporalio/auto-setup:1.28.1
+            mirror.gcr.io/temporalio/auto-setup:1.28.1
           for _ in $(seq 1 60); do
             if docker exec credify_ci_temporal \
               temporal operator namespace describe --namespace default --address 127.0.0.1:7233 >/dev/null 2>&1; then
@@ -254,7 +254,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18.7-alpine
+        image: mirror.gcr.io/library/postgres:18.7-alpine
         env:
           POSTGRES_USER: credify
           POSTGRES_PASSWORD: credify_ci_password
@@ -267,7 +267,7 @@ jobs:
           --health-timeout=5s
           --health-retries=5
       redis:
-        image: redis:8-alpine
+        image: mirror.gcr.io/library/redis:8-alpine
         ports:
           - 6379:6379
         options: >-
@@ -313,7 +313,7 @@ jobs:
             -e PGPASSWORD=credify_ci_password \
             -v "$PWD/var/docker/init-temporal-db.sh:/init-temporal-db.sh:ro" \
             --entrypoint /bin/sh \
-            temporalio/admin-tools:1.28.1-tctl-1.18.4-cli-1.4.1 \
+            mirror.gcr.io/temporalio/admin-tools:1.28.1-tctl-1.18.4-cli-1.4.1 \
             /init-temporal-db.sh
       - name: Start Temporal server backed by PostgreSQL 18.7
         run: |
@@ -326,7 +326,7 @@ jobs:
             -e SKIP_SCHEMA_SETUP=true \
             -e SKIP_DEFAULT_NAMESPACE_CREATION=false \
             -e BIND_ON_IP=127.0.0.1 \
-            temporalio/auto-setup:1.28.1
+            mirror.gcr.io/temporalio/auto-setup:1.28.1
           for _ in $(seq 1 60); do
             if docker exec credify_ci_temporal_fe \
               temporal operator namespace describe --namespace default --address 127.0.0.1:7233 >/dev/null 2>&1; then

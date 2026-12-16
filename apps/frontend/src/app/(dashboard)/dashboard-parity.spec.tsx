@@ -147,6 +147,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
         members: 4,
         templates: 2,
       },
+      availablePlans: [],
     };
     globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse(summary));
 
@@ -162,7 +163,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     expect(container!.textContent).not.toContain("Manage Subscription");
   });
 
-  it("renders Cloud upgrade cards and Manage Subscription when billingEnabled=true", async () => {
+  it("renders dynamic plan upgrade cards from availablePlans and Manage Subscription when billingEnabled=true", async () => {
     mockTenant = makeTenant("OWNER");
     const summary: BillingSummaryDto = {
       billingEnabled: true,
@@ -192,6 +193,61 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
         members: 2,
         templates: 1,
       },
+      availablePlans: [
+        {
+          tier: "FREE",
+          label: "Sandbox",
+          summary: "Free evaluation plan.",
+          limits: {
+            credentials: 250,
+            annualCredentials: 1000,
+            activeHostedCredentials: 1000,
+            workspaces: 2,
+            members: 5,
+            templates: 5,
+          },
+        },
+        {
+          tier: "STARTER",
+          label: "Starter",
+          summary: "Configured starter summary.",
+          priceLabel: "Tier A",
+          limits: {
+            credentials: 2500,
+            annualCredentials: 25000,
+            activeHostedCredentials: 25000,
+            workspaces: null,
+            members: null,
+            templates: null,
+          },
+        },
+        {
+          tier: "GROWTH",
+          label: "Growth",
+          summary: "Configured growth summary.",
+          limits: {
+            credentials: 15000,
+            annualCredentials: 150000,
+            activeHostedCredentials: 150000,
+            workspaces: null,
+            members: null,
+            templates: null,
+          },
+        },
+        {
+          tier: "SCALE",
+          label: "Enterprise Scale",
+          summary: "Configured scale summary.",
+          limits: {
+            credentials: null,
+            annualCredentials: null,
+            activeHostedCredentials: null,
+            workspaces: null,
+            members: null,
+            templates: null,
+          },
+        },
+      ],
     };
     globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse(summary));
 
@@ -199,14 +255,17 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     await vi.waitFor(() => {
       expect(container!.textContent).toContain("Burst Overage Protection Enabled");
     });
+    expect(container!.textContent).toContain("Sandbox");
     expect(container!.textContent).toContain("Active Hosted Credentials");
     expect(container!.textContent).toContain("Annual Issuance");
     await vi.waitFor(() => {
       expect(container!.textContent).toContain("Upgrade to Starter");
     });
 
+    expect(container!.textContent).toContain("Tier A");
     expect(container!.textContent).toContain("Upgrade to Growth");
-    expect(container!.textContent).toContain("Upgrade to Scale");
+    expect(container!.textContent).toContain("Upgrade to Enterprise Scale");
+    expect(container!.textContent).toContain("Unlimited / period");
     expect(container!.textContent).toContain("Manage Subscription");
   });
 

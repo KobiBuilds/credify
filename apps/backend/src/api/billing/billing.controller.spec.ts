@@ -149,6 +149,7 @@ describe("BillingController (Tenant Isolation & RBAC)", () => {
       billingPeriodEnd: null,
       limits: { credentials: null, workspaces: null, members: null, templates: null },
       usage: { credentials: 0, workspaces: 1, members: 1, templates: 0 },
+      availablePlans: [],
     });
 
     const summaryRes = await request(app.getHttpServer())

@@ -3,6 +3,7 @@ import {
   UNLIMITED_PLAN_LIMITS,
   type BillingCheckoutInput,
   type BillingMeterEventInput,
+  type BillingPlanCatalogItemDto,
   type BillingPortalInput,
   type BillingProvider,
   type PaidPlanTierKey,
@@ -33,6 +34,10 @@ export class UnlimitedSelfHostProvider implements BillingProvider {
 
   getBaseLimits(_planTier: PlanTierKey): PlanLimitsMap {
     return { ...UNLIMITED_PLAN_LIMITS };
+  }
+
+  getPlanCatalog(): BillingPlanCatalogItemDto[] {
+    return [];
   }
 
   resolvePlanTierFromPriceId(_priceId: string): PaidPlanTierKey | null {

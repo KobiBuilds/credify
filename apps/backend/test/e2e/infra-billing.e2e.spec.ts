@@ -166,6 +166,58 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
 
   beforeEach(async () => {
     process.env.BILLING_ENABLED = "false";
+    process.env.BILLING_PLANS_JSON = JSON.stringify({
+      FREE: {
+        label: "Free",
+        summary: "Free e2e tier.",
+        limits: {
+          credentials: 250,
+          annualCredentials: 1_000,
+          activeHostedCredentials: 1_000,
+          workspaces: 2,
+          members: 5,
+          templates: 5,
+        },
+      },
+      STARTER: {
+        label: "Starter",
+        summary: "Starter e2e tier.",
+        priceLabel: "E2E Starter",
+        limits: {
+          credentials: 2_500,
+          annualCredentials: 25_000,
+          activeHostedCredentials: 25_000,
+          workspaces: null,
+          members: null,
+          templates: null,
+        },
+      },
+      GROWTH: {
+        label: "Growth",
+        summary: "Growth e2e tier.",
+        limits: {
+          credentials: 15_000,
+          annualCredentials: 150_000,
+          activeHostedCredentials: 150_000,
+          workspaces: null,
+          members: null,
+          templates: null,
+        },
+      },
+      SCALE: {
+        label: "Scale",
+        summary: "Scale e2e tier.",
+        limits: {
+          credentials: 100_000,
+          annualCredentials: 1_000_000,
+          activeHostedCredentials: 1_000_000,
+          workspaces: null,
+          members: null,
+          templates: null,
+        },
+      },
+    });
+    delete process.env.BILLING_PLANS_FILE;
     process.env.STORAGE_PROVIDER = "local";
     process.env.UPLOAD_DIRECTORY = uploadDir;
     process.env.API_BASE_URL = `${baseUrl}/api`;
