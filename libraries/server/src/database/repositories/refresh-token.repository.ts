@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma.service.js";
 
@@ -65,10 +66,33 @@ export class RefreshTokenRepository {
     expiresAt: Date;
     userAgent?: string | null;
     ipAddress?: string | null;
-  }): Promise<RefreshTokenRecord> {
+  }): Promise<RefreshTokenRecord | null> {
+    const now = new Date();
+    const nextTokenId = randomUUID();
+
     return this.prisma.$transaction(async (tx) => {
-      const nextToken = await tx.refreshToken.create({
+      const claimed = await tx.refreshToken.updateMany({
+        where: {
+          id: input.previousTokenId,
+          userId: input.userId,
+          familyId: input.familyId,
+          revokedAt: null,
+          replacedByTokenId: null,
+          expiresAt: { gt: now },
+        },
         data: {
+          revokedAt: now,
+          replacedByTokenId: nextTokenId,
+        },
+      });
+
+      if (claimed.count !== 1) {
+        return null;
+      }
+
+      return tx.refreshToken.create({
+        data: {
+          id: nextTokenId,
           userId: input.userId,
           familyId: input.familyId,
           tokenHash: input.newTokenHash,
@@ -78,17 +102,6 @@ export class RefreshTokenRepository {
         },
         select: REFRESH_TOKEN_SAFE_SELECT,
       });
-
-      await tx.refreshToken.update({
-        where: { id: input.previousTokenId },
-        data: {
-          revokedAt: new Date(),
-          replacedByTokenId: nextToken.id,
-        },
-        select: { id: true },
-      });
-
-      return nextToken;
     });
   }
 

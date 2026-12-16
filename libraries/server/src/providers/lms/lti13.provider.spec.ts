@@ -222,6 +222,48 @@ describe("F016 Lti13Provider unit suite", () => {
       }),
     ).toBeNull();
 
+    // SEC-M5: Mismatched userId MUST return null (never fall back to parsed[0])
+    requestText.mockResolvedValueOnce({
+      status: 200,
+      headers: {},
+      body: JSON.stringify([{ userId: "other-learner-99", resultScore: 10, resultMaximum: 10 }]),
+    });
+    expect(
+      await provider.fetchLearnerScorePct({
+        issuer: "https://canvas.instructure.com",
+        authLoginUrl: "https://sso.canvaslms.com/api/lti/authorize_redirect",
+        authTokenUrl: "https://sso.canvaslms.com/login/oauth2/token",
+        jwksUrl: "https://sso.canvaslms.com/api/lti/security/jwks",
+        platformInstanceOrigin: "https://stanford.instructure.com",
+        lineItemUrl: "https://stanford.instructure.com/api/lti/courses/1/line_items/7",
+        clientId: "client-123",
+        toolKeyKid: toolKeys.kid,
+        toolPrivateKeyPem: toolKeys.privateKeyPem,
+        lmsUserSub: "u-1",
+      }),
+    ).toBeNull();
+
+    // SEC-M5: Negative resultScore returns null safely
+    requestText.mockResolvedValueOnce({
+      status: 200,
+      headers: {},
+      body: JSON.stringify([{ userId: "u-1", resultScore: -5, resultMaximum: 10 }]),
+    });
+    expect(
+      await provider.fetchLearnerScorePct({
+        issuer: "https://canvas.instructure.com",
+        authLoginUrl: "https://sso.canvaslms.com/api/lti/authorize_redirect",
+        authTokenUrl: "https://sso.canvaslms.com/login/oauth2/token",
+        jwksUrl: "https://sso.canvaslms.com/api/lti/security/jwks",
+        platformInstanceOrigin: "https://stanford.instructure.com",
+        lineItemUrl: "https://stanford.instructure.com/api/lti/courses/1/line_items/7",
+        clientId: "client-123",
+        toolKeyKid: toolKeys.kid,
+        toolPrivateKeyPem: toolKeys.privateKeyPem,
+        lmsUserSub: "u-1",
+      }),
+    ).toBeNull();
+
     // Untrusted SSRF origin blocked before any network call
     await expect(
       provider.fetchLearnerScorePct({

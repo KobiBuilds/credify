@@ -543,4 +543,204 @@ describe("F028 OB 3.0 Host API & OAuth 2.0 Unit Suite", () => {
     };
     expect(createdArgs.refreshExpiresAt.getTime()).toBe(createdArgs.accessExpiresAt.getTime());
   });
+
+  it("rejects rotated access tokens, revokes families outside $transaction on concurrent replay, and revokes idempotently (SEC-M6)", async () => {
+    const clientId = `${OBV3_CLIENT_ID_PREFIX}sec_m6`;
+    const clientSecret = "cred_obv3_sec_m6_secret";
+    const basicHeader = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`;
+
+    const baseClient = {
+      id: "row-m6",
+      clientId,
+      clientSecretHash: sha256Hex(clientSecret),
+      clientName: "Wallet",
+      clientUri: "https://wallet.example.org",
+      redirectUris: ["https://wallet.example.org/cb"],
+      grantTypes: ["authorization_code", "refresh_token"],
+      responseTypes: ["code"],
+      tokenEndpointAuthMethod: "client_secret_basic",
+      scope: `${OBV3_OAUTH_SCOPES.CREDENTIAL_READONLY} ${OBV3_OAUTH_SCOPES.OFFLINE_ACCESS}`,
+      revokedAt: null,
+    };
+
+    const revokeTokenFamily = vi.fn().mockResolvedValue(2);
+    const findTokenByAccessHash = vi.fn();
+    const findTokenByRefreshHash = vi.fn();
+    const findAuthorizationCodeByHash = vi.fn();
+    const consumeAuthorizationCodeAtomically = vi.fn();
+    const markTokenReplacedAtomically = vi.fn();
+
+    let inTransaction = false;
+    const revokeCalledInsideTx: boolean[] = [];
+    revokeTokenFamily.mockImplementation(async () => {
+      revokeCalledInsideTx.push(inTransaction);
+      return 2;
+    });
+
+    const prismaMock = {
+      $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
+        inTransaction = true;
+        try {
+          return await fn({});
+        } finally {
+          inTransaction = false;
+        }
+      }),
+    };
+
+    const repoMock = {
+      findActiveClientForAuthByClientId: vi.fn().mockResolvedValue(baseClient),
+      findTokenByAccessHash,
+      findTokenByRefreshHash,
+      findAuthorizationCodeByHash,
+      consumeAuthorizationCodeAtomically,
+      markTokenReplacedAtomically,
+      revokeTokenFamily,
+      createToken: vi.fn(),
+    };
+
+    const learnerRepo = {
+      findActiveById: vi.fn().mockResolvedValue({ id: "learner-1", deletedAt: null }),
+    };
+
+    const oauthService = new Obv3OAuthService(
+      prismaMock as never,
+      repoMock as never,
+      learnerRepo as never,
+    );
+
+    // 1. SEC-M6: Rotated access token (replacedByTokenId !== null, revokedAt === null) MUST return 401
+    findTokenByAccessHash.mockResolvedValueOnce({
+      id: "tok-rotated",
+      familyId: "fam-rot",
+      clientId,
+      learnerProfileId: "learner-1",
+      scopes: [OBV3_OAUTH_SCOPES.CREDENTIAL_READONLY],
+      accessTokenPrefix: OBV3_ACCESS_TOKEN_PREFIX,
+      accessExpiresAt: new Date(Date.now() + 3600_000),
+      refreshExpiresAt: new Date(Date.now() + 3600_000),
+      lastUsedAt: null,
+      revokedAt: null,
+      replacedByTokenId: "tok-successor",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      client: { clientId, revokedAt: null },
+      learnerProfile: {
+        id: "learner-1",
+        email: "learner@example.org",
+        username: null,
+        displayName: "Ada",
+        headline: null,
+        bio: null,
+        avatarUrl: null,
+        linkedinUrl: null,
+        websiteUrl: null,
+        learnerDid: null,
+        isPublic: false,
+        deletedAt: null,
+      },
+    });
+    await expect(
+      oauthService.authenticateAccessToken(
+        `${OBV3_ACCESS_TOKEN_PREFIX}rotated_token`,
+        OBV3_OAUTH_SCOPES.CREDENTIAL_READONLY,
+      ),
+    ).rejects.toMatchObject({ status: 401 });
+
+    // 2. Concurrent auth-code replay: consumeAuthorizationCodeAtomically returns false inside tx;
+    //    revokeTokenFamily MUST run OUTSIDE $transaction so revocation is committed.
+    const preRaceCode = {
+      id: "code-race",
+      codeHash: sha256Hex("raced-code"),
+      clientId,
+      learnerProfileId: "learner-1",
+      scopes: [OBV3_OAUTH_SCOPES.CREDENTIAL_READONLY],
+      redirectUri: "https://wallet.example.org/cb",
+      codeChallenge: null,
+      codeChallengeMethod: null,
+      state: "st",
+      tokenFamilyId: null,
+      expiresAt: new Date(Date.now() + 60_000),
+      usedAt: null,
+      createdAt: new Date(),
+    };
+    findAuthorizationCodeByHash.mockResolvedValueOnce(preRaceCode).mockResolvedValueOnce({
+      ...preRaceCode,
+      tokenFamilyId: "fam-code-race",
+      usedAt: new Date(),
+    });
+    consumeAuthorizationCodeAtomically.mockResolvedValueOnce(false);
+
+    await expect(
+      oauthService.exchangeToken(
+        {
+          grant_type: "authorization_code",
+          code: "raced-code",
+          redirect_uri: "https://wallet.example.org/cb",
+        },
+        basicHeader,
+      ),
+    ).rejects.toMatchObject({ oauthError: "invalid_grant" });
+    expect(revokeTokenFamily).toHaveBeenCalledWith("fam-code-race", expect.any(Date));
+    expect(revokeCalledInsideTx).toEqual([false]);
+
+    // 3. Concurrent refresh replay: markTokenReplacedAtomically returns false inside tx;
+    //    revokeTokenFamily MUST run OUTSIDE $transaction so revocation is committed.
+    revokeTokenFamily.mockClear();
+    revokeCalledInsideTx.length = 0;
+    findTokenByRefreshHash.mockResolvedValueOnce({
+      id: "tok-rt-race",
+      familyId: "fam-rt-race",
+      clientId,
+      learnerProfileId: "learner-1",
+      scopes: [OBV3_OAUTH_SCOPES.CREDENTIAL_READONLY, OBV3_OAUTH_SCOPES.OFFLINE_ACCESS],
+      accessTokenPrefix: OBV3_ACCESS_TOKEN_PREFIX,
+      accessExpiresAt: new Date(Date.now() + 3600_000),
+      refreshExpiresAt: new Date(Date.now() + 3600_000),
+      lastUsedAt: null,
+      revokedAt: null,
+      replacedByTokenId: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      client: { clientId, revokedAt: null },
+      learnerProfile: {
+        id: "learner-1",
+        email: "learner@example.org",
+        username: null,
+        displayName: "Ada",
+        headline: null,
+        bio: null,
+        avatarUrl: null,
+        linkedinUrl: null,
+        websiteUrl: null,
+        learnerDid: null,
+        isPublic: false,
+        deletedAt: null,
+      },
+    });
+    markTokenReplacedAtomically.mockResolvedValueOnce(false);
+
+    await expect(
+      oauthService.exchangeToken(
+        { grant_type: "refresh_token", refresh_token: "raced-rt" },
+        basicHeader,
+      ),
+    ).rejects.toMatchObject({ oauthError: "invalid_grant" });
+    expect(revokeTokenFamily).toHaveBeenCalledWith("fam-rt-race", expect.any(Date));
+    expect(revokeCalledInsideTx).toEqual([false]);
+
+    // 4. revokeToken idempotently revokes the entire family even if the presented token already has revokedAt set
+    revokeTokenFamily.mockClear();
+    findTokenByAccessHash.mockResolvedValueOnce({
+      id: "tok-already-revoked",
+      familyId: "fam-idem",
+      clientId,
+      revokedAt: new Date(Date.now() - 10_000),
+    });
+    await oauthService.revokeToken(
+      { token: `${OBV3_ACCESS_TOKEN_PREFIX}old_revoked` },
+      basicHeader,
+    );
+    expect(revokeTokenFamily).toHaveBeenCalledWith("fam-idem", expect.any(Date));
+  });
 });

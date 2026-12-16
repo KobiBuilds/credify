@@ -128,7 +128,7 @@ describe("AuthService", () => {
     passwordResetRepo = {
       create: vi.fn(),
       findByTokenHash: vi.fn(),
-      consumeAndResetPassword: vi.fn(),
+      consumeAndResetPassword: vi.fn().mockResolvedValue(true),
     };
     orgRepo = {
       listActiveForUser: vi.fn().mockResolvedValue([]),
@@ -505,5 +505,152 @@ describe("AuthService", () => {
         newPasswordHash: expect.stringMatching(/^scrypt:v1:16384:8:1:/),
       }),
     );
+
+    // SEC-M2: Concurrent reset loser (consumeAndResetPassword returns false) throws 400
+    passwordResetRepo.findByTokenHash.mockResolvedValueOnce({
+      id: "pr-1",
+      userId: "user-1",
+      expiresAt: new Date(Date.now() + 60_000),
+      usedAt: null,
+      createdAt: now,
+    });
+    userRepo.findPublicById.mockResolvedValueOnce(baseUser);
+    passwordResetRepo.consumeAndResetPassword.mockResolvedValueOnce(false);
+    await expect(
+      service.resetPassword({ token: "raced-token", newPassword: "NewPassword123!" }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it("blocks OAuth pre-ATO on unverified local accounts, rejects unverified new OAuth users, and sets emailVerifiedAt on invite signup (SEC-H1)", async () => {
+    const makeTxCookie = (state: string) =>
+      encryptOAuthTx(
+        {
+          provider: "google",
+          state,
+          codeVerifier: "cv-h1",
+          nonce: "nc-h1",
+          returnTo: "/dashboard",
+        },
+        jwtSecret,
+      );
+
+    // 1. Existing local account with emailVerifiedAt === null -> 409 Conflict even when Google emailVerified === true
+    vi.mocked(googleProviderMock.exchangeCallback!).mockResolvedValueOnce({
+      provider: "google",
+      providerAccountId: "g-sub-1",
+      email: "victim@example.com",
+      emailVerified: true,
+      name: "Victim",
+    });
+    oauthIdentityRepo.findByProviderAccount.mockResolvedValueOnce(null);
+    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValueOnce({
+      ...baseUser,
+      email: "victim@example.com",
+      emailVerifiedAt: null,
+      deletedAt: null,
+    });
+
+    await expect(
+      service.completeOAuthCallback(
+        "google",
+        new URL("http://localhost:4000/api/auth/oauth/google/callback?code=c&state=st-unv"),
+        makeTxCookie("st-unv"),
+      ),
+    ).rejects.toThrow(ConflictException);
+    expect(oauthIdentityRepo.create).not.toHaveBeenCalled();
+
+    // 2. Existing local account with emailVerifiedAt !== null -> links cleanly
+    vi.mocked(googleProviderMock.exchangeCallback!).mockResolvedValueOnce({
+      provider: "google",
+      providerAccountId: "g-sub-2",
+      email: "verified@example.com",
+      emailVerified: true,
+      name: "Verified User",
+    });
+    oauthIdentityRepo.findByProviderAccount.mockResolvedValueOnce(null);
+    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValueOnce({
+      ...baseUser,
+      id: "user-verified",
+      email: "verified@example.com",
+      emailVerifiedAt: now,
+      deletedAt: null,
+    });
+    refreshTokenRepo.create.mockResolvedValueOnce({ id: "rt-linked" });
+
+    const linked = await service.completeOAuthCallback(
+      "google",
+      new URL("http://localhost:4000/api/auth/oauth/google/callback?code=c&state=st-ver"),
+      makeTxCookie("st-ver"),
+    );
+    expect(linked.redirectUrl).toBe("http://localhost:3000/dashboard");
+    expect(oauthIdentityRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "user-verified",
+        provider: "google",
+        providerAccountId: "g-sub-2",
+      }),
+    );
+
+    // 3. Brand-new OAuth user with emailVerified === false -> 409 Conflict (blocks unverified OAuth pre-squatting)
+    vi.mocked(googleProviderMock.exchangeCallback!).mockResolvedValueOnce({
+      provider: "google",
+      providerAccountId: "g-sub-unv-new",
+      email: "new-unverified@example.com",
+      emailVerified: false,
+      name: "Unverified New",
+    });
+    oauthIdentityRepo.findByProviderAccount.mockResolvedValueOnce(null);
+    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValueOnce(null);
+
+    await expect(
+      service.completeOAuthCallback(
+        "google",
+        new URL("http://localhost:4000/api/auth/oauth/google/callback?code=c&state=st-new-unv"),
+        makeTxCookie("st-new-unv"),
+      ),
+    ).rejects.toThrow(ConflictException);
+    expect(userRepo.createUser).not.toHaveBeenCalled();
+
+    // 4. Invite-based password register MUST NOT set emailVerifiedAt because createInvite returns inviteUrl
+    //    directly to org admins (preventing self-issued org-invite pre-ATO before OAuth linking).
+    orgInvitesService.validatePendingInviteForEmail.mockResolvedValueOnce({ id: "inv-sec-h1" });
+    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValueOnce(null);
+    userRepo.createUser.mockResolvedValueOnce({
+      ...baseUser,
+      id: "user-invited-unverified",
+      email: "invited@example.com",
+      emailVerifiedAt: null,
+    });
+    orgInvitesService.acceptInvite.mockResolvedValueOnce({
+      organizationId: "org-1",
+      roleKey: "MEMBER",
+    });
+    refreshTokenRepo.create.mockResolvedValueOnce({ id: "rt-inv" });
+
+    await service.register({
+      email: "invited@example.com",
+      password: "Password1234!",
+      name: "Invited",
+      inviteToken: "invite-tok-1",
+    });
+    const invitedCreateArg = userRepo.createUser.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect(invitedCreateArg.email).toBe("invited@example.com");
+    expect(invitedCreateArg.emailVerifiedAt).toBeUndefined();
+  });
+
+  it("revokes refresh family and throws 401 when atomic rotateToken loses a concurrency race (SEC-M2)", async () => {
+    refreshTokenRepo.findByTokenHash.mockResolvedValueOnce({
+      id: "rt-race",
+      userId: "user-1",
+      familyId: "fam-race",
+      expiresAt: new Date(Date.now() + 3600_000),
+      revokedAt: null,
+      replacedByTokenId: null,
+    });
+    userRepo.findPublicById.mockResolvedValueOnce(baseUser);
+    refreshTokenRepo.rotateToken.mockResolvedValueOnce(null);
+
+    await expect(service.refresh("concurrent-raw-token")).rejects.toThrow(UnauthorizedException);
+    expect(refreshTokenRepo.revokeFamily).toHaveBeenCalledWith("fam-race");
   });
 });

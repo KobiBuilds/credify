@@ -17,7 +17,11 @@ import type {
   StorageProvider,
   StorageUploadInput,
 } from "./storage-provider.interface.js";
-import { canonicalizeStorageKey, encodeStoragePathSegments } from "./storage-validation.util.js";
+import {
+  canonicalizeStorageKey,
+  encodeStoragePathSegments,
+  isSvgAsset,
+} from "./storage-validation.util.js";
 
 const DEFAULT_SIGNED_URL_TTL_SECONDS = 900;
 
@@ -55,6 +59,9 @@ export class S3StorageProvider implements StorageProvider {
         Key: normalizedKey,
         Body: bodyBuf,
         ContentType: input.contentType,
+        ...(isSvgAsset(normalizedKey, input.contentType)
+          ? { ContentDisposition: "attachment" }
+          : {}),
         ...(input.cacheControl ? { CacheControl: input.cacheControl } : {}),
       }),
     )) as { ETag?: string };
@@ -155,6 +162,7 @@ export class S3StorageProvider implements StorageProvider {
     const command = new GetObjectCommand({
       Bucket: bucket,
       Key: normalizedKey,
+      ...(isSvgAsset(normalizedKey) ? { ResponseContentDisposition: "attachment" } : {}),
     });
     const presigner = this.customPresigner ?? getSignedUrl;
     return presigner(client as S3Client, command, { expiresIn });

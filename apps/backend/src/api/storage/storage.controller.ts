@@ -33,6 +33,9 @@ export class StorageController {
     res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
     res.setHeader("Cache-Control", cacheControl);
     res.setHeader("Content-Type", data.contentType);
+    if (data.contentType.toLowerCase().includes("svg") || rawKey.toLowerCase().endsWith(".svg")) {
+      res.setHeader("Content-Disposition", "attachment");
+    }
     res.status(HttpStatus.OK).send(data.body);
   }
 

@@ -381,6 +381,12 @@ describe("F028 OB 3.0 Host/Wallet OAuth 2.0 API & W3C ecdsa-sd-2023 E2E", () => 
     expect(tok2.access_token).not.toBe(tok1.access_token);
     expect(tok2.refresh_token).not.toBe(tok1.refresh_token);
 
+    // SEC-M6: Rotated predecessor access token MUST immediately return 401
+    const rotatedAccessRes = await fetch(`${live.baseUrl}/ims/ob/v3p0/profile`, {
+      headers: { Authorization: `Bearer ${tok1.access_token}` },
+    });
+    expect(rotatedAccessRes.status).toBe(401);
+
     // 7. GET & PUT /ims/ob/v3p0/profile (tolerates extra OB 3.0 fields, updates DID, blocks email change)
     const getProf = await fetch(`${live.baseUrl}/ims/ob/v3p0/profile`, {
       headers: { Authorization: `Bearer ${tok2.access_token}` },

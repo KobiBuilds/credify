@@ -853,7 +853,7 @@ export class Obv3OAuthService {
         ? new Date(now.getTime() + REFRESH_TOKEN_TTL_MS)
         : accessExpiresAt;
 
-      await this.prisma.$transaction(async (tx) => {
+      const codeRedeemOutcome = await this.prisma.$transaction(async (tx) => {
         const consumed = await this.obv3OAuthRepository.consumeAuthorizationCodeAtomically(
           codeRow.id,
           now,
@@ -865,13 +865,10 @@ export class Obv3OAuthService {
             codeHash,
             tx,
           );
-          if (refreshedRow?.tokenFamilyId) {
-            await this.obv3OAuthRepository.revokeTokenFamily(refreshedRow.tokenFamilyId, now, tx);
-          }
-          throw new Obv3OAuthProtocolException(
-            "invalid_grant",
-            "Authorization code has already been redeemed.",
-          );
+          return {
+            consumed: false as const,
+            replayFamilyId: refreshedRow?.tokenFamilyId ?? null,
+          };
         }
 
         await this.obv3OAuthRepository.createToken(
@@ -888,7 +885,19 @@ export class Obv3OAuthService {
           },
           tx,
         );
+        return { consumed: true as const };
       });
+
+      if (!codeRedeemOutcome.consumed) {
+        // Revoke family OUTSIDE the transaction so concurrent code replay revocation commits cleanly
+        if (codeRedeemOutcome.replayFamilyId) {
+          await this.obv3OAuthRepository.revokeTokenFamily(codeRedeemOutcome.replayFamilyId, now);
+        }
+        throw new Obv3OAuthProtocolException(
+          "invalid_grant",
+          "Authorization code has already been redeemed.",
+        );
+      }
 
       return {
         access_token: rawAccessToken,
@@ -972,19 +981,15 @@ export class Obv3OAuthService {
         ? new Date(now.getTime() + REFRESH_TOKEN_TTL_MS)
         : accessExpiresAt;
 
-      await this.prisma.$transaction(async (tx) => {
-        const rotated = await this.obv3OAuthRepository.markTokenReplacedAtomically(
+      const rotated = await this.prisma.$transaction(async (tx) => {
+        const claimed = await this.obv3OAuthRepository.markTokenReplacedAtomically(
           tokenRow.id,
           nextTokenId,
           now,
           tx,
         );
-        if (!rotated) {
-          await this.obv3OAuthRepository.revokeTokenFamily(tokenRow.familyId, now, tx);
-          throw new Obv3OAuthProtocolException(
-            "invalid_grant",
-            "Refresh token reuse detected; token family revoked.",
-          );
+        if (!claimed) {
+          return false;
         }
 
         await this.obv3OAuthRepository.createToken(
@@ -1002,7 +1007,17 @@ export class Obv3OAuthService {
           },
           tx,
         );
+        return true;
       });
+
+      if (!rotated) {
+        // Revoke family OUTSIDE the transaction so concurrent refresh replay revocation commits cleanly
+        await this.obv3OAuthRepository.revokeTokenFamily(tokenRow.familyId, now);
+        throw new Obv3OAuthProtocolException(
+          "invalid_grant",
+          "Refresh token reuse detected; token family revoked.",
+        );
+      }
 
       return {
         access_token: rawAccessToken,
@@ -1047,7 +1062,7 @@ export class Obv3OAuthService {
         : ((await this.obv3OAuthRepository.findTokenByAccessHash(tokenHash)) ??
           (await this.obv3OAuthRepository.findTokenByRefreshHash(tokenHash)));
 
-    if (matched && matched.clientId === client.clientId && matched.revokedAt === null) {
+    if (matched && matched.clientId === client.clientId) {
       await this.obv3OAuthRepository.revokeTokenFamily(matched.familyId, new Date());
     }
 
@@ -1056,7 +1071,7 @@ export class Obv3OAuthService {
 
   /**
    * Bearer token verification for `Obv3OAuthGuard` on `/ims/ob/v3p0/*` protected endpoints.
-   * Enforces strict `cred_obv3_at_` prefix isolation, expiry, revocation, scope, and `learnerProfile.deletedAt === null`.
+   * Enforces strict `cred_obv3_at_` prefix isolation, expiry, revocation, rotation, scope, and `learnerProfile.deletedAt === null`.
    */
   async authenticateAccessToken(
     rawToken: string,
@@ -1075,6 +1090,7 @@ export class Obv3OAuthService {
     if (
       !tokenRow ||
       tokenRow.revokedAt !== null ||
+      tokenRow.replacedByTokenId !== null ||
       tokenRow.accessExpiresAt.getTime() <= now.getTime() ||
       tokenRow.client.revokedAt !== null ||
       tokenRow.learnerProfile.deletedAt !== null

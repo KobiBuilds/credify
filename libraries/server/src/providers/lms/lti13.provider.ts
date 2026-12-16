@@ -432,16 +432,20 @@ export class Lti13Provider implements LmsProvider {
       return null;
     }
 
-    const matching =
-      parsed.find(
-        (entry) =>
-          typeof entry === "object" &&
-          entry !== null &&
-          (entry as { userId?: unknown }).userId === input.lmsUserSub,
-      ) ?? parsed[0];
+    const matching = parsed.find(
+      (entry) =>
+        typeof entry === "object" &&
+        entry !== null &&
+        (entry as { userId?: unknown }).userId === input.lmsUserSub,
+    );
 
     const record = asRecord(matching);
-    if (!record || typeof record.resultScore !== "number" || !Number.isFinite(record.resultScore)) {
+    if (
+      !record ||
+      typeof record.resultScore !== "number" ||
+      !Number.isFinite(record.resultScore) ||
+      record.resultScore < 0
+    ) {
       return null;
     }
 

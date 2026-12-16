@@ -10,7 +10,11 @@ import type {
   StorageProvider,
   StorageUploadInput,
 } from "./storage-provider.interface.js";
-import { canonicalizeStorageKey, encodeStoragePathSegments } from "./storage-validation.util.js";
+import {
+  canonicalizeStorageKey,
+  encodeStoragePathSegments,
+  isSvgAsset,
+} from "./storage-validation.util.js";
 
 const DEFAULT_SIGNED_URL_TTL_SECONDS = 900;
 const MAX_SIGNED_URL_TTL_SECONDS = 3_600;
@@ -23,14 +27,19 @@ export interface GcsFileLike {
     options?: {
       resumable?: boolean;
       contentType?: string;
-      metadata?: { contentType?: string; cacheControl?: string };
+      metadata?: { contentType?: string; cacheControl?: string; contentDisposition?: string };
     },
   ): Promise<void>;
   download(): Promise<[Buffer]>;
   getMetadata(): Promise<[{ contentType?: string; cacheControl?: string; etag?: string }]>;
   exists(): Promise<[boolean]>;
   delete(options?: { ignoreNotFound?: boolean }): Promise<unknown>;
-  getSignedUrl(config: { version: "v4"; action: "read"; expires: number }): Promise<[string]>;
+  getSignedUrl(config: {
+    version: "v4";
+    action: "read";
+    expires: number;
+    responseDisposition?: string;
+  }): Promise<[string]>;
 }
 
 export interface GcsBucketLike {
@@ -74,6 +83,9 @@ export class GcsStorageProvider implements StorageProvider {
       contentType: input.contentType,
       metadata: {
         contentType: input.contentType,
+        ...(isSvgAsset(normalizedKey, input.contentType)
+          ? { contentDisposition: "attachment" }
+          : {}),
         ...(input.cacheControl ? { cacheControl: input.cacheControl } : {}),
       },
     });
@@ -144,6 +156,7 @@ export class GcsStorageProvider implements StorageProvider {
       version: "v4",
       action: "read",
       expires: Date.now() + ttlSeconds * 1000,
+      ...(isSvgAsset(normalizedKey) ? { responseDisposition: "attachment" } : {}),
     });
     return signedUrl;
   }

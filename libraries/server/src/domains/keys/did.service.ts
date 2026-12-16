@@ -248,7 +248,14 @@ export class DidService {
       return null;
     }
 
-    const authority = normalizeAuthority(decodeURIComponent(segments[0]));
+    let decodedAuthority: string;
+    try {
+      decodedAuthority = decodeURIComponent(segments[0]);
+    } catch {
+      return null;
+    }
+
+    const authority = normalizeAuthority(decodedAuthority);
     try {
       await this.validateRequestHost(authority);
     } catch {
@@ -264,7 +271,12 @@ export class DidService {
     }
 
     if (segments.length === 3 && segments[1] === "orgs" && segments[2]) {
-      const slug = decodeURIComponent(segments[2]);
+      let slug: string;
+      try {
+        slug = decodeURIComponent(segments[2]);
+      } catch {
+        return null;
+      }
       try {
         return await this.resolveOrgPathDidDocument(slug, authority);
       } catch {

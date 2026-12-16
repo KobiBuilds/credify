@@ -85,6 +85,7 @@ describe("StorageController (Local Delivery, HMAC ACL & CSP Sandbox)", () => {
     expect(pubRes.headers["x-content-type-options"]).toBe("nosniff");
     expect(pubRes.headers["cross-origin-resource-policy"]).toBe("cross-origin");
     expect(pubRes.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+    expect(pubRes.headers["content-disposition"]).toBe("attachment");
     expect(Buffer.from(pubRes.body).equals(svgBytes)).toBe(true);
 
     // Private object requires valid HMAC
@@ -103,6 +104,7 @@ describe("StorageController (Local Delivery, HMAC ACL & CSP Sandbox)", () => {
       .get(`${parsed.pathname}${parsed.search}`)
       .expect(200);
     expect(privRes.headers["cache-control"]).toBe("private, no-store");
+    expect(privRes.headers["content-disposition"]).toBeUndefined();
     expect(privRes.text).toContain("alice@example.com");
   });
 
