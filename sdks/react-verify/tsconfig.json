@@ -5,6 +5,8 @@
     "jsx": "react-jsx",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "experimentalDecorators": false,
+    "emitDecoratorMetadata": false,
     "noEmit": true
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"]

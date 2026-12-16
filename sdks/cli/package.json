@@ -4,6 +4,32 @@
   "type": "module",
   "license": "MIT",
   "description": "CLI for Credify template preview, push, and Badgr/Certifier/Credly migrations",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/KobiBuilds/credify.git",
+    "directory": "sdks/cli"
+  },
+  "homepage": "https://github.com/KobiBuilds/credify/tree/main/sdks/cli#readme",
+  "bugs": {
+    "url": "https://github.com/KobiBuilds/credify/issues"
+  },
+  "keywords": [
+    "credify",
+    "cli",
+    "open-badges",
+    "verifiable-credentials",
+    "badgr",
+    "certifier",
+    "credly",
+    "migration"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "bin": {
     "credify": "./dist/index.js"
   },
@@ -11,8 +37,10 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
     }
   },
   "files": [

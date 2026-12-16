@@ -4,14 +4,45 @@
   "type": "module",
   "license": "MIT",
   "description": "Embeddable React credential verifier widget for Credify (did:web + Open Badges 3.0)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/KobiBuilds/credify.git",
+    "directory": "sdks/react-verify"
+  },
+  "homepage": "https://github.com/KobiBuilds/credify/tree/main/sdks/react-verify#readme",
+  "bugs": {
+    "url": "https://github.com/KobiBuilds/credify/issues"
+  },
+  "keywords": [
+    "credify",
+    "react",
+    "open-badges",
+    "verifiable-credentials",
+    "did-web",
+    "verifier",
+    "widget"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "sideEffects": false,
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     }
   },
   "files": [

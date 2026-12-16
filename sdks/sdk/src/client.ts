@@ -3,7 +3,6 @@ import { CredifyApiError, CredifyError, CredifyTimeoutError } from "./errors.js"
 
 export const SDK_VERSION = "0.1.0";
 export const DEFAULT_API_VERSION = "2026-11-01";
-export const DEFAULT_BASE_URL = "https://api.credify.dev/api/v1";
 
 type Schemas = components["schemas"];
 
@@ -117,7 +116,7 @@ export interface VerifyJsonOptions {
 
 export interface CredifyClientOptions {
   apiKey: string;
-  baseUrl?: string;
+  baseUrl: string;
   apiVersion?: string;
   timeoutMs?: number;
   maxRetries?: number;
@@ -346,11 +345,25 @@ export class CredifyClient {
   };
 
   constructor(options: CredifyClientOptions) {
-    if (!options.apiKey) {
+    if (!options.apiKey?.trim()) {
       throw new Error("CredifyClient requires an apiKey.");
     }
+    const rawBaseUrl = options.baseUrl?.trim();
+    if (!rawBaseUrl) {
+      throw new Error(
+        'CredifyClient requires a baseUrl (for example, "https://your-credify.example.com/api/v1").',
+      );
+    }
+    let parsedBase: URL;
+    try {
+      parsedBase = new URL(rawBaseUrl);
+    } catch {
+      throw new Error(`CredifyClient baseUrl must be a valid http(s) URL: "${rawBaseUrl}".`);
+    }
+    if (parsedBase.protocol !== "https:" && parsedBase.protocol !== "http:") {
+      throw new Error(`CredifyClient baseUrl must use http:// or https://: "${rawBaseUrl}".`);
+    }
     this.apiKey = options.apiKey;
-    const rawBaseUrl = options.baseUrl ?? DEFAULT_BASE_URL;
     let baseEnd = rawBaseUrl.length;
     while (baseEnd > 0 && rawBaseUrl.charCodeAt(baseEnd - 1) === 47) {
       baseEnd -= 1;

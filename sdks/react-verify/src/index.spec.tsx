@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
-import { act } from "react";
+import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CredentialVerifier,
@@ -54,6 +56,12 @@ describe("@credify/react-verify", () => {
         "https://certs.acme.edu/api",
       ),
     ).toBe("https://certs.acme.edu/api/storage/public/orgs/org-1/logo.png");
+    expect(sanitizeHrefOrAssetUrl("/api/storage/public/orgs/org-1/logo.png")).toBe(
+      "/api/storage/public/orgs/org-1/logo.png",
+    );
+    expect(sanitizeHrefOrAssetUrl("//evil.example/logo.png")).toBeNull();
+    expect(sanitizeHrefOrAssetUrl("/\\evil.example/logo.png")).toBeNull();
+    expect(sanitizeHrefOrAssetUrl("/c/123\r\n")).toBeNull();
     expect(sanitizeHrefOrAssetUrl("javascript:alert(1)", "https://certs.acme.edu/api")).toBeNull();
     expect(sanitizeHrefOrAssetUrl("data:text/html,<script>1</script>")).toBeNull();
     expect(sanitizeHrefOrAssetUrl("http://127.0.0.1:3000/c/123")).toBe(
@@ -396,7 +404,7 @@ describe("@credify/react-verify", () => {
     ).toBe(false);
   });
 
-  it("stays under 15 KB gzipped with zero runtime dependencies", () => {
+  it("stays under 15 KB gzipped with zero runtime dependencies and renders built ESM/CJS bundles", async () => {
     const pkg = JSON.parse(readFileSync(path.join(pkgRoot, "package.json"), "utf8")) as {
       dependencies?: Record<string, string>;
       peerDependencies?: Record<string, string>;
@@ -405,10 +413,29 @@ describe("@credify/react-verify", () => {
     expect(pkg.peerDependencies).toEqual({ react: "^18.0.0 || ^19.0.0" });
 
     const distPath = path.join(pkgRoot, "dist/index.js");
+    const distCjsPath = path.join(pkgRoot, "dist/index.cjs");
+    if (process.env.CI === "true") {
+      expect(existsSync(distPath)).toBe(true);
+      expect(existsSync(distCjsPath)).toBe(true);
+    }
     if (existsSync(distPath)) {
       const distBuf = readFileSync(distPath);
       expect(distBuf.byteLength).toBeLessThan(40 * 1024);
       expect(gzipSync(distBuf).byteLength).toBeLessThan(15 * 1024);
+
+      const esmMod = (await import(pathToFileURL(distPath).href)) as {
+        CredentialVerifier: typeof CredentialVerifier;
+      };
+      const esmHtml = renderToStaticMarkup(createElement(esmMod.CredentialVerifier, {}));
+      expect(esmHtml).toContain("Provide a credentialId or credentialJson to verify");
+    }
+    if (existsSync(distCjsPath)) {
+      const requireCjs = createRequire(import.meta.url);
+      const cjsMod = requireCjs(distCjsPath) as {
+        CredentialVerifier: typeof CredentialVerifier;
+      };
+      const cjsHtml = renderToStaticMarkup(createElement(cjsMod.CredentialVerifier, {}));
+      expect(cjsHtml).toContain("Provide a credentialId or credentialJson to verify");
     }
   });
 });

@@ -187,12 +187,18 @@ export async function runMigrateCommand(
   const batchSize = Math.min(500, Math.max(1, options.batchSize ?? 200));
   const sendRecipientEmail = options.sendEmails === true; // default FALSE (F015 §5)
   const apiKey = options.apiKey ?? process.env.CREDIFY_API_KEY;
+  const baseUrl = (options.baseUrl ?? process.env.CREDIFY_BASE_URL)?.trim();
 
   if (options.dryRun || options.offlineOnly) {
     if (!options.offlineOnly && apiKey && parsed.assertions.length > 0) {
+      if (!baseUrl) {
+        throw new Error(
+          "--base-url (or CREDIFY_BASE_URL) is required when running online dry-run migrations.",
+        );
+      }
       const client = new CredifyClient({
         apiKey,
-        baseUrl: options.baseUrl,
+        baseUrl,
         fetch: options.fetchFn,
       });
       const seenClasses = new Set<string>();
@@ -239,10 +245,15 @@ export async function runMigrateCommand(
   if (!apiKey) {
     throw new Error("--api-key (or CREDIFY_API_KEY) is required for live migrations.");
   }
+  if (!baseUrl) {
+    throw new Error(
+      "--base-url (or CREDIFY_BASE_URL) is required for live migrations (for example, https://your-credify.example.com/api/v1).",
+    );
+  }
 
   const client = new CredifyClient({
     apiKey,
-    baseUrl: options.baseUrl,
+    baseUrl,
     fetch: options.fetchFn,
   });
 

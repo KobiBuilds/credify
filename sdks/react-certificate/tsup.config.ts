@@ -6,5 +6,8 @@ export default defineConfig({
   dts: true,
   clean: true,
   sourcemap: true,
-  external: ["react"],
+  external: ["react", "react/jsx-runtime"],
+  esbuildOptions(options) {
+    options.jsx = "automatic";
+  },
 });

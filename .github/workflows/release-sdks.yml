@@ -9,15 +9,17 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
-  id-token: write
+  contents: read
 
 jobs:
   release-sdks:
     name: Changesets Publish (MIT SDKs)
     environment: release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -31,17 +33,39 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run repo:check
       - run: pnpm run lint
-      - run: pnpm exec turbo run typecheck test build --filter="./sdks/*"
-      - name: Check npm publish credentials
+      # Build before test so dist ESM/CJS bundle smoke tests execute against fresh artifacts
+      - run: pnpm exec turbo run typecheck build --filter="./sdks/*"
+      - run: pnpm exec turbo run test --filter="./sdks/*"
+      - name: Check npm publish configuration
         id: npm-auth
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: echo "configured=$([ -n "$NPM_TOKEN" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          NPM_OIDC: ${{ vars.NPM_OIDC_TRUSTED_PUBLISHING }}
+        run: |
+          if [ -n "$NPM_TOKEN" ] || [ "$NPM_OIDC" = "true" ]; then
+            echo "publish_script=pnpm run release:sdks" >> "$GITHUB_OUTPUT"
+            echo "publish_enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish_script=" >> "$GITHUB_OUTPUT"
+            echo "publish_enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
+        if: steps.npm-auth.outputs.publish_enabled == 'true'
+        run: |
+          CURRENT_NPM="$(npm --version)"
+          echo "Detected npm v${CURRENT_NPM}"
+          if ! node -e '
+            const [maj, min, pat] = process.argv[1].split(".").map(Number);
+            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
+            process.exit(ok ? 0 : 1);
+          ' "$CURRENT_NPM"; then
+            npm install -g npm@11
+          fi
       - name: Create Release Pull Request or Publish to npm
-        if: steps.npm-auth.outputs.configured == 'true'
         uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2
         with:
-          publish: pnpm --filter "./sdks/*" publish --access public
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          publish-script: ${{ steps.npm-auth.outputs.publish_script }}
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: "true"
