@@ -29,6 +29,10 @@ FROM node:24-bookworm-slim AS runner
 ENV NODE_ENV=production
 WORKDIR /app
 
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+ && rm -rf /var/lib/apt/lists/* \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+
 COPY --from=builder --chown=node:node /app/package.json /app/pnpm-workspace.yaml ./
 COPY --from=builder --chown=node:node /app/node_modules ./node_modules
 COPY --from=builder --chown=node:node /app/libraries/helpers/package.json ./libraries/helpers/

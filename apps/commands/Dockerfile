@@ -24,16 +24,20 @@ RUN pnpm run db:generate
 RUN pnpm --filter @credify/helpers run build \
  && pnpm --filter @credify/server run build \
  && pnpm --filter @credify/commands run build
+RUN pnpm prune --prod --ignore-scripts
 
 FROM node:24-bookworm-slim AS runner
 
 ENV NODE_ENV=production
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
+ && apt-get install -y --no-install-recommends openssl ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
-# Preserve workspace node_modules (including Prisma CLI in libraries/server/node_modules/.bin/prisma)
+# Preserve production node_modules (including Prisma CLI from @credify/commands linked into libraries/server)
 # plus compiled seed.js, prisma.config.ts, and SQL migrations for pre-deploy ops & DR drills (F019 §4.5)
 COPY --from=builder --chown=node:node /app/package.json /app/pnpm-workspace.yaml ./
 COPY --from=builder --chown=node:node /app/node_modules ./node_modules
@@ -46,6 +50,11 @@ COPY --from=builder --chown=node:node /app/libraries/server/src/database/prisma 
 COPY --from=builder --chown=node:node /app/apps/commands/package.json ./apps/commands/
 COPY --from=builder --chown=node:node /app/apps/commands/node_modules ./apps/commands/node_modules
 COPY --from=builder --chown=node:node /app/apps/commands/dist ./apps/commands/dist
+
+RUN mkdir -p /app/libraries/server/node_modules/.bin \
+ && ln -sfn /app/apps/commands/node_modules/prisma /app/libraries/server/node_modules/prisma \
+ && ln -sfn /app/apps/commands/node_modules/.bin/prisma /app/libraries/server/node_modules/.bin/prisma \
+ && chown -h node:node /app/libraries/server/node_modules/prisma /app/libraries/server/node_modules/.bin/prisma
 
 ARG CREDIFY_VERSION=0.0.0-dev
 ENV CREDIFY_VERSION=${CREDIFY_VERSION}

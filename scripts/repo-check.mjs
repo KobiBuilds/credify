@@ -376,6 +376,7 @@ function checkAppDockerfilesNonRoot() {
     path.join(REPO_ROOT, "apps", "orchestrator", "Dockerfile"),
     path.join(REPO_ROOT, "apps", "frontend", "Dockerfile"),
     path.join(REPO_ROOT, "apps", "commands", "Dockerfile"),
+    path.join(REPO_ROOT, "var", "docker", "Dockerfile.allinone"),
   ];
 
   for (const dfPath of appDockerfiles) {

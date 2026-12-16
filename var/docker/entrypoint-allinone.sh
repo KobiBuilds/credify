@@ -8,7 +8,7 @@ node /app/apps/commands/dist/cli.js config:check
 
 if [ "${SKIP_DB_MIGRATE:-false}" != "true" ]; then
   echo "[credify-allinone] Applying Prisma 7 database migrations..."
-  pnpm --filter @credify/server exec prisma migrate deploy
+  (cd /app/libraries/server && ./node_modules/.bin/prisma migrate deploy)
   echo "[credify-allinone] Ensuring idempotent system roles via compiled seed.js..."
   node /app/libraries/server/dist/database/prisma/seed.js
 else
