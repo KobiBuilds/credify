@@ -118,11 +118,66 @@ export async function flushE2eRedis(
   });
 }
 
+export const DEFAULT_E2E_BILLING_PLANS_JSON = JSON.stringify({
+  FREE: {
+    label: "Free",
+    summary: "Synthetic E2E free tier.",
+    limits: {
+      credentials: 250,
+      annualCredentials: 1_000,
+      activeHostedCredentials: 1_000,
+      workspaces: 2,
+      members: 5,
+      templates: 5,
+    },
+  },
+  STARTER: {
+    label: "Starter",
+    summary: "Synthetic E2E starter tier.",
+    limits: {
+      credentials: 2_500,
+      annualCredentials: 25_000,
+      activeHostedCredentials: 25_000,
+      workspaces: null,
+      members: null,
+      templates: null,
+    },
+  },
+  GROWTH: {
+    label: "Growth",
+    summary: "Synthetic E2E growth tier.",
+    limits: {
+      credentials: 15_000,
+      annualCredentials: 150_000,
+      activeHostedCredentials: 150_000,
+      workspaces: null,
+      members: null,
+      templates: null,
+    },
+  },
+  SCALE: {
+    label: "Scale",
+    summary: "Synthetic E2E scale tier.",
+    limits: {
+      credentials: 100_000,
+      annualCredentials: 1_000_000,
+      activeHostedCredentials: 1_000_000,
+      workspaces: null,
+      members: null,
+      templates: null,
+    },
+  },
+});
+
 export async function createLiveBackendApp(): Promise<LiveBackendApp> {
   assertSafeE2eDatabaseUrl();
 
   if (!process.env.ENCRYPTION_LOCAL_KEY || process.env.ENCRYPTION_LOCAL_KEY.trim().length !== 64) {
     process.env.ENCRYPTION_LOCAL_KEY = randomBytes(32).toString("hex");
+  }
+
+  if (!process.env.BILLING_PLANS_JSON?.trim() && !process.env.BILLING_PLANS_FILE?.trim()) {
+    process.env.BILLING_PLANS_JSON = DEFAULT_E2E_BILLING_PLANS_JSON;
   }
 
   const moduleRef = await Test.createTestingModule({

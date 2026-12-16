@@ -242,7 +242,7 @@ jobs:
       - name: Install Semgrep CLI (1.119.0)
         run: |
           python -m venv /tmp/semgrep-venv
-          /tmp/semgrep-venv/bin/pip install --no-cache-dir --quiet semgrep==1.119.0
+          /tmp/semgrep-venv/bin/pip install --no-cache-dir --quiet "setuptools<81" semgrep==1.119.0
       - name: Run Semgrep SAST
         run: |
           /tmp/semgrep-venv/bin/semgrep scan \
