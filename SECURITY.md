@@ -26,7 +26,7 @@ Self-hosted operator misconfigurations (weak user-chosen `JWT_SECRET`, unencrypt
 
 **Please do NOT open a public GitHub issue for security vulnerabilities.**
 
-While the repository is private or during initial setup, report vulnerabilities privately via GitHub Security Advisories (Private Vulnerability Reporting) or contact the maintainers directly at `security@kobibuilds.dev`.
+Report vulnerabilities privately via [GitHub Security Advisories (Private Vulnerability Reporting)](https://github.com/KobiBuilds/credify/security/advisories/new) or contact the maintainers directly at `security@kobibuilds.dev`.
 
 Include:
 1. A clear description of the vulnerability and affected files/endpoints.

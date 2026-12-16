@@ -18,12 +18,12 @@ concurrency:
 
 jobs:
   changes:
-    name: Detect Changed Scope
+    name: Security Changed Scope
     runs-on: ubuntu-latest
     outputs:
       docs_only: ${{ steps.detect.outputs.docs_only }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Classify changed files
@@ -57,6 +57,10 @@ jobs:
           while IFS= read -r file; do
             [ -z "$file" ] && continue
             case "$file" in
+              specs/openapi/*)
+                DOCS_ONLY="false"
+                break
+                ;;
               specs/*|*.md) ;;
               *)
                 DOCS_ONLY="false"
@@ -77,10 +81,10 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Trivy filesystem SCA scan (CRITICAL & HIGH fixable)
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -91,15 +95,25 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
 
-      - name: Trivy Dockerfile & Compose IaC config scan (CRITICAL)
-        uses: aquasecurity/trivy-action@v0.36.0
+      - name: Trivy Dockerfile & Compose IaC config SARIF report (CRITICAL & HIGH)
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: config
           scan-ref: .
           format: sarif
           output: trivy-config.sarif
-          severity: CRITICAL
+          severity: CRITICAL,HIGH
           limit-severities-for-sarif: true
+          exit-code: "0"
+
+      - name: Trivy Dockerfile & Compose IaC config gate (CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          format: table
+          severity: CRITICAL
           exit-code: "1"
 
       - name: Upload Trivy FS SARIF to GitHub Code Scanning (public same-repo)
@@ -109,7 +123,7 @@ jobs:
           github.event.repository.private == false &&
           (github.event_name != 'pull_request' ||
             github.event.pull_request.head.repo.full_name == github.repository)
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: trivy-fs.sarif
           category: trivy-fs
@@ -121,14 +135,14 @@ jobs:
           github.event.repository.private == false &&
           (github.event_name != 'pull_request' ||
             github.event.pull_request.head.repo.full_name == github.repository)
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: trivy-config.sarif
           category: trivy-config
 
       - name: Upload Trivy SARIF artifacts (fallback for private repos / forks)
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: trivy-fs-config-sarif
           path: |
@@ -142,10 +156,15 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
     strategy:
       fail-fast: false
       matrix:
         include:
+          - name: credify
+            dockerfile: var/docker/Dockerfile.allinone
           - name: credify-backend
             dockerfile: apps/backend/Dockerfile
           - name: credify-orchestrator
@@ -155,10 +174,10 @@ jobs:
           - name: credify-commands
             dockerfile: apps/commands/Dockerfile
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - name: Build local ${{ matrix.name }} image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: ${{ matrix.dockerfile }}
@@ -167,8 +186,37 @@ jobs:
           tags: credify-scan/${{ matrix.name }}:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Scan ${{ matrix.name }} image with Trivy (CRITICAL fixable)
-        uses: aquasecurity/trivy-action@v0.36.0
+      - name: Scan ${{ matrix.name }} image SARIF report (CRITICAL & HIGH fixable)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: credify-scan/${{ matrix.name }}:ci
+          format: sarif
+          output: trivy-image-${{ matrix.name }}.sarif
+          severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
+          ignore-unfixed: true
+          exit-code: "0"
+      - name: Upload ${{ matrix.name }} Trivy SARIF to GitHub Code Scanning (public same-repo)
+        if: >-
+          always() &&
+          hashFiles(format('trivy-image-{0}.sarif', matrix.name)) != '' &&
+          github.event.repository.private == false &&
+          (github.event_name != 'pull_request' ||
+            github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          sarif_file: trivy-image-${{ matrix.name }}.sarif
+          category: trivy-image-${{ matrix.name }}
+      - name: Upload ${{ matrix.name }} Trivy SARIF artifact (fallback for private repos / forks)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: trivy-image-sarif-${{ matrix.name }}
+          path: trivy-image-${{ matrix.name }}.sarif
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Gate ${{ matrix.name }} image on CRITICAL fixable CVEs
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: credify-scan/${{ matrix.name }}:ci
           format: table
@@ -184,7 +232,7 @@ jobs:
     container:
       image: semgrep/semgrep:1.119.0
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Run Semgrep SAST
         run: |
           semgrep scan \
@@ -224,17 +272,17 @@ jobs:
 
       - name: Checkout full history for SonarCloud blame
         if: steps.check.outputs.enabled == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Setup pnpm
         if: steps.check.outputs.enabled == 'true'
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
 
       - name: Setup Node.js 24
         if: steps.check.outputs.enabled == 'true'
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
           cache: "pnpm"
@@ -251,59 +299,35 @@ jobs:
 
       - name: Run SonarCloud Scan
         if: steps.check.outputs.enabled == 'true'
-        uses: SonarSource/sonarqube-scan-action@v8
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
-  owasp-zap-dast:
-    name: OWASP ZAP OpenAPI DAST (dev only)
-    if: >-
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-      vars.DEV_API_BASE_URL != ''
+  security-gate:
+    name: Security & DevSecOps Gate
+    needs: [changes, trivy-fs-and-config, trivy-images, semgrep]
+    if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-
-      - name: Verify DEV_API_BASE_URL is non-production and derive origin
-        id: validate
+      - name: Enforce required security job outcomes
         env:
-          DEV_API_BASE_URL: ${{ vars.DEV_API_BASE_URL }}
-          LIVE_PROD_HOST_DENYLIST: ${{ vars.LIVE_PROD_HOST_DENYLIST }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          RES_CHANGES: ${{ needs.changes.result }}
+          RES_TRIVY_FS: ${{ needs.trivy-fs-and-config.result }}
+          RES_TRIVY_IMG: ${{ needs.trivy-images.result }}
+          RES_SEMGREP: ${{ needs.semgrep.result }}
         run: |
           set -euo pipefail
-          HOST="$(node -e 'console.log(new URL(process.env.DEV_API_BASE_URL).hostname.toLowerCase())')"
-          ORIGIN="$(node -e 'console.log(new URL(process.env.DEV_API_BASE_URL).origin)')"
-          if [[ "$HOST" == "api."* ]] && [[ "$HOST" != *dev* ]] && [[ "$HOST" != *stage* ]]; then
-            echo "ERROR: Refusing to run OWASP ZAP against production-looking host: ${HOST}" >&2
+          if [ "$RES_CHANGES" != "success" ]; then
+            echo "Security scope detection failed (changes=$RES_CHANGES)" >&2
             exit 1
           fi
-          IFS=',' read -ra DENY <<< "${LIVE_PROD_HOST_DENYLIST:-}"
-          for entry in "${DENY[@]}"; do
-            trimmed="$(echo "$entry" | xargs | tr '[:upper:]' '[:lower:]')"
-            if [ -n "$trimmed" ] && [ "$HOST" = "$trimmed" ]; then
-              echo "ERROR: Refusing to run OWASP ZAP against denylisted host: ${HOST}" >&2
-              exit 1
-            fi
-          done
-          echo "api_origin=${ORIGIN}" >> "$GITHUB_OUTPUT"
-
-      - name: Run OWASP ZAP OpenAPI baseline scan against dev
-        uses: zaproxy/action-api-scan@v0.10.0
-        with:
-          target: specs/openapi/v1.openapi.json
-          format: openapi
-          cmd_options: "-O ${{ steps.validate.outputs.api_origin }}"
-          fail_action: false
-          allow_issue_writing: false
-
-      - name: Upload OWASP ZAP DAST report artifact
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: owasp-zap-dev-report-${{ github.run_id }}
-          path: |
-            report_html.html
-            report_md.md
-            report_json.json
-          if-no-files-found: ignore
-          retention-days: 14
+          if [ "$DOCS_ONLY" != "true" ]; then
+            for r in "$RES_TRIVY_FS" "$RES_TRIVY_IMG" "$RES_SEMGREP"; do
+              if [ "$r" != "success" ]; then
+                echo "Required security job failed (trivy-fs=$RES_TRIVY_FS trivy-images=$RES_TRIVY_IMG semgrep=$RES_SEMGREP)" >&2
+                exit 1
+              fi
+            done
+          fi
+          echo "Security & DevSecOps Gate passed (docs_only=$DOCS_ONLY)."
