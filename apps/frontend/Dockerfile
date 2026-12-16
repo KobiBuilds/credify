@@ -38,6 +38,10 @@ ENV HOSTNAME="0.0.0.0"
 ENV PORT="3000"
 WORKDIR /app
 
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+ && rm -rf /var/lib/apt/lists/* \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+
 COPY --from=builder --chown=node:node /app/apps/frontend/.next/standalone ./
 
 ARG CREDIFY_VERSION=0.0.0-dev
