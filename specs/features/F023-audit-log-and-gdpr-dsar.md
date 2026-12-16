@@ -14,7 +14,7 @@ depends_on: [F002, F006, F022]
 
 ## 1. Objective & Market Link
 
-Unlock enterprise compliance readiness (SOC 2 Type II, ISO 27001, GDPR Articles 15 & 17) across both Credify Cloud and Self-Hosted deployments (`W2 / Cloud`, `CONSTITUTION.md` Law #3, `ADR-009`):
+Unlock enterprise compliance readiness (SOC 2 Type II, ISO 27001, GDPR Articles 15 & 17) across all deployments (`W2 / Ops`, `CONSTITUTION.md` Law #3):
 
 - **Immutable Append-Only Tenant `AuditLog`:** Record every security- and governance-relevant action (`credential.issued`, `credential.patched`, `credential.revoked`, `batch.dispatched`, `batch.cancelled`, `org_key.generated`, `org_key.rotated`, `org_key.imported_byok`, `org_key.revoked`, `api_key.created`, `api_key.revoked`, `member.invited`, `member.role_updated`, `member.removed`, `org.updated`, `domain.created`, `domain.verified`, `domain.deleted`, `email_config.updated`, `webhook.created`, `webhook.deleted`, `lms.registration_created`, `lms.registration_deleted`, `billing.plan_changed`, `privacy.dsar.exported`, `privacy.dsar.erased`) with actor identity, keyed `ipHash`, trace/request ID, and secret-redacted metadata. Expose admin dashboard UI (`/audit-logs`), CSV/NDJSON export, scoped `/api/v1/audit-logs` API, and MIT `@credify/sdk` `client.auditLogs.list(...)`.
 - **GDPR Data Subject Access & Erasure (`DSAR` — Articles 15 & 17) Compatible with OBv3 & Law #5:**

@@ -38,7 +38,7 @@ Complete Credify's end-to-end **Open Badges 3.0 (`v1.4.5`)** lifecycle and verif
 - Modifying Prisma schema or adding database migrations (`None` required for `F026`).
 - Issuing `VC-JWT` credentials from Credify (Credify continues issuing `eddsa-rdfc-2022` `DataIntegrityProof` credentials; `F026` adds **verification** of external `VC-JWT` OB 3.0 credentials).
 - Modifying `specs/openapi/v1.openapi.json` (confirmed: `/api/verify*` is outside `/api/v1/*`, and `IssuedCredentialDto.signedPayloadJson` / `DryRunCredentialResponseDto.previewPayloadJson` are already `{ type: "object", additionalProperties: true }`).
-- Modifying private `credify-cloud-infra` Terraform or Compose files.
+- Modifying external deployment Terraform or Compose overlays.
 
 ---
 
@@ -352,7 +352,7 @@ Update [`apps/backend/src/app.bootstrap.ts`](../../apps/backend/src/app.bootstra
 1. **`libraries/react-shared` (`AGPL-3.0`, native UI only):**
    - Update `verifyCredentialJson(credential: Record<string, unknown> | string, baseUrl?: string, options?: { skipRefresh?: boolean; recipientIdentifier?: string; recipientIdentifierType?: string })` and `verifyCredentialFile(file: File, baseUrl?: string, options?: { skipRefresh?: boolean; recipientIdentifier?: string; recipientIdentifierType?: string })` in [`mutations.ts`](../../libraries/react-shared/src/api/mutations.ts) (preserving existing 2-argument call signatures; appending multipart fields `recipientIdentifier`, `recipientIdentifierType`, `skipRefresh` when present).
 2. **`apps/frontend` (`AGPL-3.0`, owned native primitives only):**
-   - [`apps/frontend/src/app/(public)/verify/page.tsx`](../../apps/frontend/src/app/(public)/verify/page.tsx):
+   - [`apps/frontend/src/app/(public)/verify/page.tsx`](<../../apps/frontend/src/app/(public)/verify/page.tsx>):
      - Allow pasting **either** an OB 3.0 JSON-LD document **or** a Compact JWS (`VC-JWT`) string into the textarea (auto-detecting 3-segment Compact JWS vs JSON instead of rejecting non-JSON strings).
      - Add an optional **"Verify Recipient (Optional)"** `<Input>` (`recipientIdentifier`, e.g., email address or `did:...`) applied to both paste and baked file uploads; clear `recipientIdentifier` when clicking **Clear** (`lines 196–201`), and reset `event.target.value = ""` inside `handleFileChange` (`lines 113–118`) so users can re-upload the same file after entering a recipient email.
      - Render clear `<Badge>` variants and copy for all new statuses (`NOT_YET_VALID` → `warning`, `SUSPENDED` → `warning`, `RECIPIENT_MISMATCH` → `danger`), display a `"Refreshed to latest issuer revision"` notice when `result.refreshed === true` (including `originalValidFrom` when present), and display `proofFormat` (`DataIntegrityProof` vs `VC-JWT`), `awardedAt`, and `statusMessage` when present.
@@ -424,5 +424,5 @@ pnpm run test:e2e:browser
 node scripts/check-obv3-upstream-drift.mjs
 
 # 5. Live external 1EdTech vc.1ed.tech validation against deployed dev credential (post-deploy)
-python3 .agents/skills/obv3-conformance/scripts/verify-obv3.py --bundle "https://dev-api.opencredify.com/api/public/credentials/<credential-id>"
+python3 .agents/skills/obv3-conformance/scripts/verify-obv3.py --bundle "https://api.example.com/api/public/credentials/<credential-id>"
 ```

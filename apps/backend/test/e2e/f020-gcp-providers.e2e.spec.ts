@@ -19,7 +19,7 @@ import {
 } from "./helpers/e2e-app.js";
 
 const MOCK_KMS_KEY_NAME =
-  "projects/credify-e2e-test/locations/europe-west1/keyRings/credify-ring/cryptoKeys/envelope-key";
+  "projects/example-e2e-project/locations/us-central1/keyRings/example-ring/cryptoKeys/envelope-key";
 
 describe("F020 GCP-Native Cloud KMS & Keyless GCS Providers (Live E2E)", () => {
   const originalEnv = { ...process.env };

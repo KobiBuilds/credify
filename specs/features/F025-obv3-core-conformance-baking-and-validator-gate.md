@@ -14,9 +14,9 @@ depends_on: [F005, F006, F007, F011, F024]
 
 Bring Credify's Open Badges 3.0 issuance, PNG/SVG cryptographic baking, Web Resource serving, JSON-LD canonicalization, and continuous QA/CI validation into strict conformance with the official **1EdTech Open Badges Specification v3.0 (`Document Version 1.4.5`, issued June 29, 2026)** ([OB-30](https://www.imsglobal.org/spec/ob/v3p0/)), [OB-CERT-30](https://www.imsglobal.org/spec/ob/v3p0/cert/), and [OB-IMPL-30](https://www.imsglobal.org/spec/ob/v3p0/impl/), verified continuously against the official **`https://vc.1ed.tech/`** (`OB30Inspector`) validator (replacing the obsolete `verifybadge.org` endpoint).
 
-Live verification of credentials issued on `dev` against `https://vc.1ed.tech/` uncovered four concrete conformance defects that undermine Credify's core open-standards wedge (`Wedge #1` & `Core`):
+Live verification of issued credentials against `https://vc.1ed.tech/` uncovered four concrete conformance defects that undermine Credify's core open-standards wedge (`Wedge #1` & `Core`):
 
-1. **`issuer.url` Warning (`OB-30 §B.1.14`, `IssuerProbe`):** All credential signing/preview sites currently set `issuer.url` to `DidService.getConfiguredBaseOrigin()` (the API origin, e.g., `https://dev-api.opencredify.com`), ignoring `Organization.issuerWebsiteUrl` and `PortalUrlService.resolvePortalOrigin()`. Because `GET/HEAD /` on the API origin returns `404 Cannot GET /`, `vc.1ed.tech` flags `url "https://dev-api.opencredify.com" in issuer is not accessible` (`outcome: "WARNING"`, `valid: 0`).
+1. **`issuer.url` Warning (`OB-30 §B.1.14`, `IssuerProbe`):** All credential signing/preview sites currently set `issuer.url` to `DidService.getConfiguredBaseOrigin()` (the API origin, e.g., `https://api.example.com`), ignoring `Organization.issuerWebsiteUrl` and `PortalUrlService.resolvePortalOrigin()`. Because `GET/HEAD /` on the API origin returns `404 Cannot GET /`, `vc.1ed.tech` flags `url "https://api.example.com" in issuer is not accessible` (`outcome: "WARNING"`, `valid: 0`).
 2. **Baked PNG Keyword Mismatch (`OB-30 §5.3.1.1`):** `CredentialBakingService` writes an `iTXt` chunk with the Open Badges 2.0 keyword `"openbadges"` instead of the normative Open Badges 3.0 keyword `"openbadgecredential"`, causing `vc.1ed.tech` to fail with `FATAL: No credential inside PNG`.
 3. **Baked SVG Namespace & Structure Mismatch (`OB-30 §5.3.2.1`):** `CredentialBakingService` emits `<metadata><openbadges:credential xmlns:openbadges="https://purl.imsglobal.org/spec/ob/v3p0">...</openbadges:credential></metadata>` (extra `/spec` path segment, nested inside `<metadata>`, XML-escaped instead of `<![CDATA[...]]>`), causing `vc.1ed.tech` to fail with `FATAL: No credential inside SVG`.
 4. **Web Resource Dereferencing & Safe-Mode Canonicalization (`OB-30 §5.2`, `OB-CERT-30 §3.1`):** `GET /api/public/credentials/:id` returns Credify's internal `{ credential }` DTO wrapper instead of the raw `OpenBadgeCredential` JSON-LD when requested with `Accept: */*` or `Accept: application/json`, and `canonizeRdfc10` omits JSON-LD `safe: true` mode required by `OB-CERT-30 §3.1`.
@@ -32,7 +32,7 @@ Live verification of credentials issued on `dev` against `https://vc.1ed.tech/` 
 - Modifying Prisma schema or adding database migrations (`None` required for `F025`).
 - Modifying MIT-licensed packages under `sdks/*` (`CONSTITUTION.md` Law #2 — zero SDK changes required).
 - Changing PDF baking format (`openbadges-credential.json` remains a Credify-specific value-add verified by `/api/verify/file`; `OB-30 §5.3` standardizes PNG and SVG baking only).
-- Modifying private `credify-cloud-infra` Terraform stacks or Caddy overlays (the backend root `GET`/`HEAD /` handler works seamlessly behind existing `Caddyfile.internal`, self-hosted `var/docker/Caddyfile`, and `var/docker/nginx.conf` with zero infrastructure edits).
+- Modifying external operator Terraform stacks or reverse-proxy overlays (the backend root `GET`/`HEAD /` handler works seamlessly behind `var/docker/Caddyfile` and `var/docker/nginx.conf` with zero infrastructure edits).
 
 ---
 
@@ -91,7 +91,7 @@ Live verification of credentials issued on `dev` against `https://vc.1ed.tech/` 
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` / `HEAD` | `/` | Class-level `AuthRateLimitGuard` (`bucket: "public:api-root"`, `300 req/min/IP`) | Standard F019 security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, HSTS on HTTPS, no `X-Powered-By`) | `200 OK` `application/json`: `{ service: "credify-backend", status: "ok", version: SERVER_VERSION, ...(docsUrl ? { docsUrl } : {}) }` where `docsUrl = sanitizeIssuerProfileUrl(process.env.FRONTEND_URL ?? process.env.MAIN_URL)` (omitted if unset/invalid). Automatically exempt from `MaintenanceModeGuard` (`SAFE_READ_METHODS`). |
 
-   - **Operational impact:** Retroactively ensures **already-issued** credentials whose signed `issuer.url` points to `https://<api-host>` (e.g., `https://dev-api.opencredify.com`) pass `vc.1ed.tech`'s `IssuerProbe` with `0` warnings, while keeping frontend `/` routing untouched across `Caddyfile.internal`, `var/docker/Caddyfile`, and `var/docker/nginx.conf`.
+   - **Operational impact:** Retroactively ensures **already-issued** credentials whose signed `issuer.url` points to `https://<api-host>` (e.g., `https://api.example.com`) pass `vc.1ed.tech`'s `IssuerProbe` with `0` warnings, while keeping frontend `/` routing untouched across `var/docker/Caddyfile` and `var/docker/nginx.conf`.
 
 ### 4.2 Spec-Compliant OB 3.0 PNG & SVG Baking (`OB-30 §5.3.1` & `§5.3.2`)
 
@@ -208,7 +208,7 @@ Update [`libraries/server/src/providers/credentials/data-integrity-eddsa.util.ts
      - `1`: one or more targets reported `WARNING`, `ERROR`, `FATAL`, or `EXCEPTION`.
      - `2`: upstream validator network/HTTP 5xx outage (distinguishable from conformance failure).
 
-2. **Live `vc.1ed.tech` External Conformance Gate in Deployed QA (`live-qa.yml`, `playwright.live.config.ts` & `deployed-smoke.live.spec.ts`):**
+2. **Live `vc.1ed.tech` External Conformance Gate in Deployed QA (`playwright.live.config.ts` & `deployed-smoke.live.spec.ts`):**
    - Add helper `apps/frontend/test/e2e/live/obv3-external-validator.util.ts` invoking `https://vc.1ed.tech/` (`OB30Inspector`) for a live credential bundle (**JSON-LD file**, **API URI**, **Baked PNG**, **Baked SVG**) with explicit `15_000ms` per-request timeout and bounded retries (up to 2 retries on transient 5xx/network errors).
    - Update `deployed-smoke.live.spec.ts` Journey 5:
      - Switch active non-test credential issuance from `POST ${target.apiBaseUrl}/credentials` (which does not dispatch Temporal rendering) to `POST ${target.apiBaseUrl}/v1/credentials` using existing JWT `tenantHeaders` (`CombinedAuthGuard`) with `{ templateId: tpl.id, isTest: false, sendRecipientEmail: false, ... }`, triggering `issueCredentialWorkflowV1` to render and bake PNG/SVG/PDF/OG artifacts while avoiding outbound emails to synthetic `@credify.test` addresses.
@@ -216,7 +216,7 @@ Update [`libraries/server/src/providers/credentials/data-integrity-eddsa.util.ts
      - Strictly before Journey 6 revocation, when `OBV3_EXTERNAL_VALIDATOR_ENABLED !== "false"`, poll `/download?format=png` and `/download?format=svg` until both return `200 OK` (bounded `30s`), then validate **JSON-LD file**, **API URI**, **Baked PNG**, and **Baked SVG** against `https://vc.1ed.tech/` (`OB30Inspector`):
        - Hard-fail the test on any `FATAL`, `ERROR`, `WARNING`, or `EXCEPTION` outcome (`outcome !== "VALID"`).
        - On upstream `vc.1ed.tech` 5xx/unreachable after bounded retries, record a Playwright warning annotation unless `OBV3_EXTERNAL_VALIDATOR_STRICT === "true"` (hard-fails when strict).
-   - Pass `OBV3_EXTERNAL_VALIDATOR_ENABLED: "true"` in `.github/workflows/live-qa.yml`.
+   - Controlled via `OBV3_EXTERNAL_VALIDATOR_ENABLED` (`"true"` by default in `deployed-smoke.live.spec.ts`).
 
 3. **Weekly Upstream OB 3.0 Spec/Context/Schema Drift Canary:**
    - Update [`eslint.config.mjs`](../../eslint.config.mjs) (`**/*.mjs` globals block) to declare `fetch: "readonly"` and `AbortSignal: "readonly"` so `.mjs` operational scripts using native Node 24 `fetch` pass `pnpm run lint` cleanly.
@@ -232,11 +232,11 @@ Update [`libraries/server/src/providers/credentials/data-integrity-eddsa.util.ts
 
 - **SVG XSS & CDATA Breakout Containment (`CONSTITUTION.md` Law #10):** `serializeJsonForSafeSvgCdata` Unicode-escapes `<`, `>`, `&`, `=`, `(`, and `]]>` inside JSON strings before wrapping in `<![CDATA[...]]>`, and `bakeSvg` unconditionally runs `assertSafeSvgPayload` on the final SVG bytes. Adversarial recipient/achievement inputs containing `]]><script>alert(1)</script>`, `onload=alert(1)`, or `url(javascript:alert(1))` remain inert, pass `assertSafeSvgPayload`, and decode cleanly via `JSON.parse` in both Credify and `vc.1ed.tech`.
 - **Anti-Malleability via JSON-LD Safe Mode:** Enforcing `safe: true` in `canonizeRdfc10` prevents unmapped/injected JSON properties from being silently discarded during RDFC-1.0 signing or verification.
-- **Self-Hosted Parity (`CONSTITUTION.md` Law #3):** `resolveAbsoluteCredentialAssetUrl` converts self-hosted relative `/api/storage/public/...` organization logos and achievement images into absolute HTTP(S) IRIs prior to signing so JSON-LD `safe: true` works identically in Self-Hosted LocalStorage and Credify Cloud S3/GCS deployments.
+- **Self-Hosted Parity (`CONSTITUTION.md` Law #3):** `resolveAbsoluteCredentialAssetUrl` converts self-hosted relative `/api/storage/public/...` organization logos and achievement images into absolute HTTP(S) IRIs prior to signing so JSON-LD `safe: true` works identically across LocalStorage, S3, and GCS deployments.
 - **Issuer URL Sanitization:** `sanitizeIssuerProfileUrl` rejects embedded credentials (`user:pass@`), `javascript:`, `data:`, `file:`, and malformed values, permitting only `https:` (or `http:` strictly for loopback / verified custom hosts when `ALLOW_HTTP_DID_WEB === "true"`).
 - **Custom-Domain Isolation & Decoupled Revocation (`Law #5`):** `GET /api/public/credentials/:id` enforces verified custom-domain tenant isolation (`404` on foreign org credentials) and returns `200 OK` (never `404`) for `REVOKED` credentials in both default raw JSON-LD mode and `?format=envelope` mode, never exposing `recipientEmail`.
 - **API Root Endpoint Hardening:** `GET`/`HEAD /` enforces class-level `AuthRateLimitGuard` (`300 req/min/IP`), returns non-sensitive public metadata only, and inherits all `F019` security headers.
-- **External Validator Data Hygiene:** `deployed-smoke.live.spec.ts` only submits synthetic `qa-synthetic-*` credentials from `dev`/`stage` (enforced by existing `live-safety.util.ts` production denylist); never targets `prod` or real earner PII.
+- **External Validator Data Hygiene:** `deployed-smoke.live.spec.ts` only submits synthetic `qa-synthetic-*` credentials from non-production test environments (enforced by existing `live-safety.util.ts` production denylist); never targets production or real earner PII.
 - **Backward Compatibility:**
   - `extractFromPng` scans all chunks preferring OB 3.0 `"openbadgecredential"` and falls back to legacy `"openbadges"`.
   - `extractFromSvg` supports both OB 3.0 `<![CDATA[...]]>` and legacy XML-escaped `<openbadges:credential>` (direct or inside `<metadata>`).
@@ -279,6 +279,6 @@ pnpm run test:e2e:browser
 node scripts/check-obv3-upstream-drift.mjs
 ! rg --hidden 'verifybadge\.org' .agents apps libraries sdks scripts tests .github
 
-# 5. Live external 1EdTech vc.1ed.tech validation against deployed dev environment (post-deploy)
-python3 .agents/skills/obv3-conformance/scripts/verify-obv3.py --bundle "https://dev-api.opencredify.com/api/public/credentials/<credential-id>"
+# 5. Live external 1EdTech vc.1ed.tech validation against a deployed staging instance
+python3 .agents/skills/obv3-conformance/scripts/verify-obv3.py --bundle "https://api.example.com/api/public/credentials/<credential-id>"
 ```

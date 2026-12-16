@@ -337,7 +337,7 @@ describe("F025 Open Badges 3.0 Core Conformance (Ajv2019, OB-IMPL-30 §9 & safe:
 
   it("enforces sanitizeIssuerProfileUrl, resolveAbsoluteCredentialAssetUrl, and PortalUrlService.resolveIssuerProfileUrl precedence", async () => {
     delete process.env.ALLOW_HTTP_DID_WEB;
-    process.env.FRONTEND_URL = "https://app.opencredify.com/";
+    process.env.FRONTEND_URL = "https://app.example.com/";
 
     expect(sanitizeIssuerProfileUrl("https://acme.edu/")).toBe("https://acme.edu");
     expect(sanitizeIssuerProfileUrl("https://acme.edu/badges?x=1")).toBe(
@@ -385,7 +385,7 @@ describe("F025 Open Badges 3.0 Core Conformance (Ajv2019, OB-IMPL-30 §9 & safe:
       resolvePrimaryDomainByOrganizationId: async () => null,
     });
     expect(await withoutCustomDomain.resolveIssuerProfileUrl("org-1", null)).toBe(
-      "https://app.opencredify.com",
+      "https://app.example.com",
     );
 
     // When FRONTEND_URL is http:// in prod (ALLOW_HTTP_DID_WEB unset), omit url cleanly (never API_BASE_URL)

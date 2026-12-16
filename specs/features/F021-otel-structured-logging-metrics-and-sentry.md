@@ -12,7 +12,7 @@ depends_on: [F019]
 
 ## 1. Objective & Market Link
 
-Give Credify Cloud operators (`ADR-009` GCP Cloud Logging, Cloud Trace, Cloud Monitoring / Ops Agent, and Sentry) and self-hosters (`CONSTITUTION.md` Law #3 — compatible with any OTLP collector, Prometheus, Jaeger, or Grafana stack) full end-to-end production visibility across HTTP requests, Next.js SSR, PostgreSQL queries, and Temporal durable workflows:
+Give production operators (GCP Cloud Logging/Trace/Monitoring, Sentry, or any OTLP collector, Prometheus, Jaeger, or Grafana stack — `CONSTITUTION.md` Law #3) full end-to-end production visibility across HTTP requests, Next.js SSR, PostgreSQL queries, and Temporal durable workflows:
 
 - **Structured JSON Logging with Trace Correlation & Secret Redaction:** Emit GCP Cloud Logging-compatible structured JSON logs (`severity`, `trace`, `spanId`, `requestId`, `orgId`, `workspaceId`) with recursive secret/token redaction (covering JWTs, API keys, MCP/webhook tokens, `enc:v1:*` envelopes, Stripe keys, and PEM private keys) so sensitive data never reaches stdout or Cloud Logging (`Law #10`).
 - **Pure-ESM-Safe OpenTelemetry Tracing & Temporal Context Propagation:** Initialize OTel SDK (`@opentelemetry/*`) via Pure-ESM-safe preload/dynamic bootstrap across `apps/backend`, `apps/orchestrator`, and `apps/frontend` (`src/instrumentation.ts` guarded by `NEXT_RUNTIME === "nodejs"`), plus pre-bundled Temporal workflow & activity OTel interceptors (`@temporalio/interceptors-opentelemetry`) with a deterministic no-op sink when disabled so a single HTTP issuance request traces seamlessly into Temporal workflows and activities without violating workflow determinism (`Law #7`).
@@ -24,8 +24,8 @@ Give Credify Cloud operators (`ADR-009` GCP Cloud Logging, Cloud Trace, Cloud Mo
 ## 2. Explicit Non-Goals
 
 - Building the user-facing `/jobs` Async Jobs UI or `AsyncJob` database ledger (owned by `F022`).
-- Provisioning GCP Cloud Monitoring dashboards, uptime checks, or SLO Terraform alert policies inside the public `credify` repo (those live in `credify-cloud-infra` per `ADR-009`).
-- Sending telemetry, analytics, or "phone-home" metrics to Credify Cloud from self-hosted instances (all telemetry exporters are 100% opt-in via user-controlled env vars and disabled by default in local/test runs).
+- Provisioning cloud-provider monitoring dashboards, uptime checks, or Terraform alert policies inside this application repository (managed externally by deployment operators).
+- Sending telemetry, analytics, or "phone-home" metrics to any external service from self-hosted instances (all telemetry exporters are 100% opt-in via user-controlled env vars and disabled by default in local/test runs).
 - Logging PII (recipient emails/names) or credential private keys/tokens in spans, metric labels, or log payloads.
 
 ---

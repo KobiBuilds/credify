@@ -1,3 +1,5 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { ServerModule } from "@credify/server";
@@ -8,8 +10,13 @@ import { RenderQueueActivities } from "./activities/render-queue.activities.js";
 import { EmailQueueActivities } from "./activities/email-queue.activities.js";
 import { WebhookQueueActivities } from "./activities/webhook-queue.activities.js";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ENV_FILE_PATHS = [
+  ...new Set([path.resolve(process.cwd(), ".env"), path.resolve(__dirname, "../../../.env")]),
+];
+
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true }), ServerModule],
+  imports: [ConfigModule.forRoot({ isGlobal: true, envFilePath: ENV_FILE_PATHS }), ServerModule],
   controllers: [HealthController],
   providers: [
     MainQueueActivities,

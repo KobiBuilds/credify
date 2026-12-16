@@ -125,6 +125,8 @@
     },
     "dev": {
       "cache": false,
+      "dependsOn": ["db:generate", "^db:generate", "^build"],
+      "passThroughEnv": ["*"],
       "persistent": true
     }
   }

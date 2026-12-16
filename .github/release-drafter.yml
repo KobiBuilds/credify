@@ -1,0 +1,52 @@
+name-template: "v$RESOLVED_VERSION"
+tag-template: "v$RESOLVED_VERSION"
+categories:
+  - title: "🔒 Security"
+    when:
+      labels:
+        - "area:security"
+        - "security"
+  - title: "🚀 Features"
+    when:
+      labels:
+        - "enhancement"
+        - "feature"
+  - title: "🐛 Bug Fixes"
+    when:
+      labels:
+        - "bug"
+  - title: "📦 MIT SDKs & CLI"
+    when:
+      labels:
+        - "area:sdks"
+  - title: "📚 Documentation"
+    when:
+      labels:
+        - "documentation"
+        - "area:docs"
+  - title: "🧰 Maintenance"
+    when:
+      labels:
+        - "dependencies"
+        - "chore"
+        - "area:infra"
+  - type: "version-resolver"
+    semver-increment: "major"
+    when:
+      label: "breaking-change"
+  - type: "version-resolver"
+    semver-increment: "minor"
+    when:
+      labels:
+        - "enhancement"
+        - "feature"
+  - type: "version-resolver"
+    semver-increment: "patch"
+change-template: "- $CHANGE_TITLE ($CHANGE_REFERENCE) $CHANGE_AUTHORS"
+change-title-escapes: '\<*_&'
+template: |
+  ## What's Changed
+
+  $CHANGES
+
+  **Full Changelog**: https://github.com/$OWNER/$REPOSITORY/compare/$PREVIOUS_TAG...$RESOLVED_TAG

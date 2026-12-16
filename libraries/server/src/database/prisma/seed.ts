@@ -1,7 +1,20 @@
-import "dotenv/config";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../generated/prisma/client.js";
 import { SYSTEM_ROLE_KEYS, SYSTEM_ROLES } from "../../domains/rbac/rbac.constants.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+for (const envPath of new Set([
+  path.resolve(process.cwd(), ".env"),
+  path.resolve(__dirname, "../../../../../.env"),
+])) {
+  if (fs.existsSync(envPath)) {
+    dotenv.config({ path: envPath, quiet: true });
+  }
+}
 
 async function seed(): Promise<void> {
   const connectionString = process.env.DATABASE_URL;

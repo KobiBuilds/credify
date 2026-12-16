@@ -29,7 +29,7 @@
 | [F011](./features/F011-login-free-white-label-recipient-portal.md) | Login-Free White-Label Recipient Portal (`/c/[id]`, Host-Aware SSR OpenGraph, 1-Click LinkedIn, Multi-Format Downloads, Proof Drawer) | W1 / W2 | `AGPL-3.0` | `F006`, `F007`, `F009` | `verified` |
 | [F012](./features/F012-privacy-analytics-and-learner-backpack.md) | Privacy-Respecting Engagement Analytics (Views, Claims, Downloads, Shares) & Optional Learner Backpack (`/p/[username]`) | W2 | `AGPL-3.0` | `F011` | `verified` |
 
-## Milestone 3 — Agentic Surface, Badgr Rescue & Cloud Moats
+## Milestone 3 — Agentic Surface, Migrations, Wallets & Self-Host Distribution
 
 | Spec | Title | Wedge | License Zone | Depends On | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -37,19 +37,19 @@
 | [F014](./features/F014-mit-sdks-react-verify-and-certificate.md) | MIT Public Ecosystem: `@credify/sdk` (+ `CertifierCompatClient` shim), `@credify/react-verify`, `@credify/react-certificate` | W3 | `AGPL-3.0` + `MIT` | `F007`, `F008`, `F011` | `verified` |
 | [F015](./features/F015-migration-cli-and-redirect-maps.md) | 1-Click Migration CLI (`@credify/cli migrate` for Badgr/Canvas JSON, Certifier API/CSV, Credly CSV + Redirect Map Generator) | W1 | `AGPL-3.0` + `MIT` | `F008`, `F014` | `verified` |
 | [F016](./features/F016-lti-13-lms-connector.md) | Native LTI 1.3 LMS Connector (Canvas, Moodle, Open edX Auto-Issuance) | W1 | `AGPL-3.0` | `F008`, `F011` | `verified` |
-| [F017](./features/F017-apple-and-google-wallet-passes.md) | Digital Wallet Passes (Apple `.pkpass` & Google Wallet JWT — Cloud Convenience Moat) | W1 / Cloud | `AGPL-3.0` | `F007`, `F011`, `F012` | `verified` |
-| [F018](./features/F018-allinone-container-and-cloud-metering.md) | All-in-One Multi-Arch Self-Host Container (Coolify/Railway/Portainer) & Cloud Metering (Active Hosted Credentials + Annual Issuance) | Cloud / OSS | `AGPL-3.0` | `F003`, `F009`, `F011`, `F013` | `verified` |
+| [F017](./features/F017-apple-and-google-wallet-passes.md) | Digital Wallet Passes (Apple `.pkpass` & Google Wallet JWT) | W1 / Core | `AGPL-3.0` | `F007`, `F011`, `F012` | `verified` |
+| [F018](./features/F018-allinone-container-and-cloud-metering.md) | All-in-One Multi-Arch Self-Host Container (Coolify/Railway/Portainer) & Optional Stripe Metering | Core / OSS | `AGPL-3.0` | `F003`, `F009`, `F011`, `F013` | `verified` |
 
-## Milestone 4 — Production Hardening, GCP Cloud Readiness, Async Jobs, Governance & 4-Pillar QA
+## Milestone 4 — Production Readiness, KMS/Object Storage, Observability, Governance & 4-Pillar QA
 
 | Spec | Title | Wedge | License Zone | Depends On | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [F019](./features/F019-production-runtime-hardening-probes-and-flags.md) | Production Runtime Hardening (Multi-Stage Non-Root Dockerfiles, `/health/live` & `/health/ready`, Graceful `SIGTERM`, Security Headers, Public Rate Limits & Runtime Feature Flags) | Core / Cloud | `AGPL-3.0` | `F018` | `verified` |
-| [F020](./features/F020-gcp-native-kms-and-gcs-storage-providers.md) | GCP-Native Pluggable Infrastructure (`GcpKmsProvider` Cloud KMS Envelope Encryption & `GcsStorageProvider` Keyless GCS Storage) | Cloud / OSS | `AGPL-3.0` | `F003`, `F019` | `verified` |
-| [F021](./features/F021-otel-structured-logging-metrics-and-sentry.md) | Observability Spine: OpenTelemetry Tracing & Temporal Interceptors, Structured JSON Logging, Internal Prometheus `/metrics` & Optional Sentry SDK | Core / Cloud | `AGPL-3.0` | `F019` | `verified` |
+| [F019](./features/F019-production-runtime-hardening-probes-and-flags.md) | Production Runtime Hardening (Multi-Stage Non-Root Dockerfiles, `/health/live` & `/health/ready`, Graceful `SIGTERM`, Security Headers, Public Rate Limits & Runtime Feature Flags) | Core / Ops | `AGPL-3.0` | `F018` | `verified` |
+| [F020](./features/F020-gcp-native-kms-and-gcs-storage-providers.md) | GCP-Native Pluggable Infrastructure (`GcpKmsProvider` Cloud KMS Envelope Encryption & `GcsStorageProvider` Keyless GCS Storage) | Core / OSS | `AGPL-3.0` | `F003`, `F019` | `verified` |
+| [F021](./features/F021-otel-structured-logging-metrics-and-sentry.md) | Observability Spine: OpenTelemetry Tracing & Temporal Interceptors, Structured JSON Logging, Internal Prometheus `/metrics` & Optional Sentry SDK | Core / Ops | `AGPL-3.0` | `F019` | `verified` |
 | [F022](./features/F022-async-jobs-center-and-data-hygiene-cron.md) | Unified User Async Jobs Center (`/jobs`, Workspace `AsyncJob` Ledger, SSE/SWR Live Progress, Retry/Cancel/Replay, `/v1/jobs` + MCP) & Scheduled Data-Hygiene Cleanup Cron | W2 / W3 | `AGPL-3.0` + `MIT` | `F004`, `F010`, `F016`, `F021` | `verified` |
-| [F023](./features/F023-audit-log-and-gdpr-dsar.md) | Enterprise Governance: Immutable Tenant `AuditLog` (`/audit-logs` + `/v1/audit-logs`) & GDPR DSAR Export / OBv3-Safe Erasure Workflows | W2 / Cloud | `AGPL-3.0` + `MIT` | `F002`, `F006`, `F022` | `verified` |
-| [F024](./features/F024-4-pillar-qa-and-devsecops-platform.md) | 4-Pillar QA & DevSecOps Platform (`test:e2e:live`, `qa:seed`, Agentic QA Runner, Human UAT Playbook, `k6` Load/Soak, Visual/Golden Diffs, Trivy/Semgrep/Cosign/SonarCloud/ZAP) | Core / Cloud | `AGPL-3.0` + `MIT` | `F019`, `F020`, `F021`, `F022`, `F023` | `verified` |
+| [F023](./features/F023-audit-log-and-gdpr-dsar.md) | Enterprise Governance: Immutable Tenant `AuditLog` (`/audit-logs` + `/v1/audit-logs`) & GDPR DSAR Export / OBv3-Safe Erasure Workflows | W2 / Ops | `AGPL-3.0` + `MIT` | `F002`, `F006`, `F022` | `verified` |
+| [F024](./features/F024-4-pillar-qa-and-devsecops-platform.md) | 4-Pillar QA & DevSecOps Platform (`test:e2e:live`, `qa:seed`, Agentic QA Runner, Human UAT Playbook, `k6` Load/Soak, Visual/Golden Diffs, Trivy/Semgrep/Cosign/SonarCloud/ZAP) | Core / Ops | `AGPL-3.0` + `MIT` | `F019`, `F020`, `F021`, `F022`, `F023` | `verified` |
 
 ## Milestone 5 — Open Badges 3.0 Full Standard Conformance & Certification Readiness
 

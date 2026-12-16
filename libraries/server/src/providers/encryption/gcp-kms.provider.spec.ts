@@ -9,7 +9,7 @@ import { GcpKmsProvider, type GcpKmsClientLike } from "./gcp-kms.provider.js";
 import { LocalAesGcmProvider } from "./local-aes-gcm.provider.js";
 
 const VALID_KEY_NAME =
-  "projects/credify-dev-123/locations/europe-west1/keyRings/credify-ring/cryptoKeys/envelope-key";
+  "projects/example-project-123/locations/us-central1/keyRings/example-ring/cryptoKeys/envelope-key";
 
 describe("GcpKmsProvider (F020 Cloud KMS Envelope Encryption)", () => {
   const originalEnv = { ...process.env };

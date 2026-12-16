@@ -25,8 +25,7 @@ body:
       label: Deployment Mode
       options:
         - Self-Hosted (All-in-One Docker)
-        - Self-Hosted (Split Containers)
-        - Credify Cloud
+        - Self-Hosted (Split Containers / Kubernetes)
         - Local Development
     validations:
       required: true
