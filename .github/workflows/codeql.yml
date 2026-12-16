@@ -8,22 +8,49 @@ on:
   schedule:
     - cron: "30 2 * * 1"
 
+permissions:
+  contents: read
+
 jobs:
   analyze:
-    name: Analyze (JavaScript / TypeScript)
+    name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: read
       security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ["javascript-typescript", "actions"]
     steps:
-      - uses: actions/checkout@v7
-      - uses: github/codeql-action/init@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
-          languages: javascript-typescript
-      - uses: github/codeql-action/analyze@v4
+          languages: ${{ matrix.language }}
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
-          category: "/language:javascript-typescript"
-          # Code Scanning SARIF upload requires GitHub Advanced Security on private repos.
-          # Automatically switches to 'always' once the repository is made public.
-          upload: ${{ github.event.repository.private == false && 'always' || 'never' }}
+          category: "/language:${{ matrix.language }}"
+          # Code Scanning SARIF upload requires write access (same-repo public events only).
+          upload: >-
+            ${{ (github.event.repository.private == false &&
+              (github.event_name != 'pull_request' ||
+                github.event.pull_request.head.repo.full_name == github.repository)) &&
+              'always' || 'never' }}
+
+  codeql-gate:
+    name: CodeQL Gate
+    needs: [analyze]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce CodeQL analysis outcomes
+        env:
+          RES_ANALYZE: ${{ needs.analyze.result }}
+        run: |
+          set -euo pipefail
+          if [ "$RES_ANALYZE" != "success" ]; then
+            echo "CodeQL analysis failed (analyze=$RES_ANALYZE)" >&2
+            exit 1
+          fi
+          echo "CodeQL Gate passed."
