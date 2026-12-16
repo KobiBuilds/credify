@@ -20,7 +20,7 @@ export function RuntimeStatusCard() {
         </div>
         <Badge variant={vars.selfHosted ? "success" : "brand"}>
           <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-          {vars.selfHosted ? "Self-Hosted · Unlimited" : "Credify Cloud"}
+          {vars.selfHosted ? "Self-Hosted · Unlimited" : "Metered Billing"}
         </Badge>
       </div>
 

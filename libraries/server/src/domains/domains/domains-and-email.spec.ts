@@ -71,10 +71,10 @@ describe("F009 Domains & Per-Org Email Unit Suite", () => {
     expect(verified.errorMessage).toBeNull();
   });
 
-  it("CloudflareSaasProvider provisions, maps PENDING_TLS/ACTIVE/FAILED, and deprovisions", async () => {
+  it("CloudflareSaasProvider provisions, maps PENDING_TLS/ACTIVE/FAILED, fails closed when fallback origin is unset, and deprovisions", async () => {
     process.env.CLOUDFLARE_ZONE_ID = "zone-1";
     process.env.CLOUDFLARE_API_TOKEN = "cf-token-test";
-    process.env.CLOUDFLARE_SAAS_FALLBACK_ORIGIN = "fallback.credify.dev";
+    delete process.env.CLOUDFLARE_SAAS_FALLBACK_ORIGIN;
 
     const cfClient: CloudflareApiClientPort = {
       createCustomHostname: vi.fn().mockResolvedValue({
@@ -105,6 +105,14 @@ describe("F009 Domains & Per-Org Email Unit Suite", () => {
     };
 
     const provider = new CloudflareSaasProvider(cfClient);
+    expect(() => provider.getCnameTarget()).toThrow(/CLOUDFLARE_SAAS_FALLBACK_ORIGIN is required/);
+
+    process.env.CLOUDFLARE_SAAS_FALLBACK_ORIGIN = "...";
+    expect(() => provider.getCnameTarget()).toThrow(/CLOUDFLARE_SAAS_FALLBACK_ORIGIN is required/);
+
+    process.env.CLOUDFLARE_SAAS_FALLBACK_ORIGIN = "fallback.example.com.";
+    expect(provider.getCnameTarget()).toBe("fallback.example.com");
+
     const provisioned = await provider.provision({
       hostname: "certs.acme.edu",
       verificationToken: "unused",
@@ -115,7 +123,7 @@ describe("F009 Domains & Per-Org Email Unit Suite", () => {
     const tlsPending = await provider.verify({
       hostname: "certs.acme.edu",
       verificationToken: "unused",
-      cnameTarget: "fallback.credify.dev",
+      cnameTarget: "fallback.example.com",
       providerExternalId: "cf-host-1",
     });
     expect(tlsPending.status).toBe("PENDING_TLS");
@@ -123,7 +131,7 @@ describe("F009 Domains & Per-Org Email Unit Suite", () => {
     const active = await provider.verify({
       hostname: "certs.acme.edu",
       verificationToken: "unused",
-      cnameTarget: "fallback.credify.dev",
+      cnameTarget: "fallback.example.com",
       providerExternalId: "cf-host-1",
     });
     expect(active.status).toBe("ACTIVE");

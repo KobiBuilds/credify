@@ -1,3 +1,10 @@
+import type {
+  BillingPlanCatalogItemDto,
+  PlanLimitsMap,
+  PlanTierKey,
+  PlanUsageMap,
+} from "@credify/helpers";
+
 export {
   ALL_API_KEY_SCOPES,
   ALL_WEBHOOK_EVENTS,
@@ -182,23 +189,17 @@ export {
   type P256PublicJwk,
   type SelectiveDisclosureVerificationSummary,
   type SigningKeyAlgorithm,
+  type BillingPlanCatalogItemDto,
+  type PaidPlanTierKey,
+  type PlanLimitKey,
+  type PlanLimitsMap,
+  type PlanTierKey,
+  type PlanUsageMap,
 } from "@credify/helpers";
 
 export type SystemRoleKey = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
 
 export type AuthProviderId = "local" | "google" | "github" | "generic-oidc";
-
-export type PlanTierKey = "FREE" | "STARTER" | "GROWTH" | "SCALE";
-export type PaidPlanTierKey = Exclude<PlanTierKey, "FREE">;
-export type PlanLimitKey =
-  | "credentials"
-  | "annualCredentials"
-  | "activeHostedCredentials"
-  | "workspaces"
-  | "members"
-  | "templates";
-export type PlanLimitsMap = Record<PlanLimitKey, number | null>;
-export type PlanUsageMap = Record<PlanLimitKey, number>;
 
 export interface RoleDto {
   id: string;
@@ -376,6 +377,7 @@ export interface BillingSummaryDto {
   annualPeriodEnd?: string | null;
   limits: PlanLimitsMap;
   usage: PlanUsageMap;
+  availablePlans: BillingPlanCatalogItemDto[];
 }
 
 export interface BillingCheckoutResponseDto {

@@ -13,8 +13,10 @@ import {
   useOrgBilling,
   useToast,
   useVariables,
+  type BillingPlanCatalogItemDto,
   type PaidPlanTierKey,
   type PlanLimitKey,
+  type PlanLimitsMap,
 } from "@credify/react-shared";
 import { useTenant } from "../../../context/tenant-context";
 
@@ -35,33 +37,23 @@ const METRIC_LABELS: ReadonlyArray<{
   { key: "templates", label: "Active Templates" },
 ];
 
-const CLOUD_TIERS: ReadonlyArray<{
-  tier: PaidPlanTierKey;
-  title: string;
-  quota: string;
-  summary: string;
-}> = [
-  {
-    tier: "STARTER",
-    title: "Starter",
-    quota: "2,500 / period · 25,000 / year · 25,000 active hosted",
-    summary:
-      "All features unlocked (CNAME white-labeling, custom SMTP/DKIM, OIDC SSO, LTI 1.3, Apple/Google Wallet, unlimited workspaces).",
-  },
-  {
-    tier: "GROWTH",
-    title: "Growth",
-    quota: "15,000 / period · 150,000 / year · 150,000 active hosted",
-    summary: "All features unlocked with higher graduation volume and priority managed delivery.",
-  },
-  {
-    tier: "SCALE",
-    title: "Scale",
-    quota: "100,000 / period · 1,000,000 / year · 1,000,000 active hosted",
-    summary:
-      "All features unlocked for large institutions, cohorts, and enterprise API throughput.",
-  },
-];
+function formatLimitQuotaPart(value: number | null, suffix: string): string {
+  return value === null ? `Unlimited ${suffix}` : `${value.toLocaleString()} ${suffix}`;
+}
+
+function formatPlanQuotaSummary(limits: PlanLimitsMap): string {
+  return [
+    formatLimitQuotaPart(limits.credentials, "/ period"),
+    formatLimitQuotaPart(limits.annualCredentials, "/ year"),
+    formatLimitQuotaPart(limits.activeHostedCredentials, "active hosted"),
+  ].join(" · ");
+}
+
+function isPaidPlanItem(
+  plan: BillingPlanCatalogItemDto,
+): plan is BillingPlanCatalogItemDto & { tier: PaidPlanTierKey } {
+  return plan.tier !== "FREE";
+}
 
 function BillingPageContent() {
   const searchParams = useSearchParams();
@@ -94,9 +86,12 @@ function BillingPageContent() {
   }
 
   const checkoutBanner = searchParams.get("checkout");
-  const isCloudBilling = Boolean(
+  const isMeteredBilling = Boolean(
     runtimeBillingEnabled && summary?.billingEnabled && summary.mode === "cloud",
   );
+  const availablePlans = summary?.availablePlans ?? [];
+  const currentPlanEntry = availablePlans.find((plan) => plan.tier === summary?.planTier);
+  const paidPlans = availablePlans.filter(isPaidPlanItem);
 
   async function handleCheckout(planTier: PaidPlanTierKey) {
     setBusyTier(planTier);
@@ -148,7 +143,7 @@ function BillingPageContent() {
           </p>
         </div>
 
-        {isCloudBilling && summary?.hasBillingCustomer && (
+        {isMeteredBilling && summary?.hasBillingCustomer && (
           <Button variant="secondary" loading={openingPortal} onClick={handleOpenPortal}>
             <CreditCard className="h-4 w-4" aria-hidden="true" />
             <span>Manage Subscription</span>
@@ -197,7 +192,7 @@ function BillingPageContent() {
       ) : (
         <>
           {/* Mode / Plan Banner */}
-          {!isCloudBilling ? (
+          {!isMeteredBilling ? (
             <div className="rounded-2xl border border-success/35 bg-success/10 p-6 flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-start gap-3">
                 <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-success/15 text-success">
@@ -218,7 +213,7 @@ function BillingPageContent() {
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-lg font-semibold text-fg">Current Plan</h2>
-                  <Badge variant="brand">{summary.planTier}</Badge>
+                  <Badge variant="brand">{currentPlanEntry?.label ?? summary.planTier}</Badge>
                   {summary.meteredOverageEnabled ? (
                     <Badge variant="success">Burst Overage Protection Enabled</Badge>
                   ) : null}
@@ -226,7 +221,7 @@ function BillingPageContent() {
                 <p className="text-sm text-muted">
                   {summary.extraCredits > 0
                     ? `Includes ${summary.extraCredits.toLocaleString()} extra credential credits.`
-                    : "All product features are included on every Cloud tier."}
+                    : "All product features are included on every tier."}
                 </p>
               </div>
               <div className="text-right text-xs text-muted space-y-0.5">
@@ -246,7 +241,7 @@ function BillingPageContent() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {METRIC_LABELS.map(({ key, label, helper }) => {
               const used = summary.usage[key] ?? 0;
-              const limit = isCloudBilling ? (summary.limits[key] ?? null) : null;
+              const limit = isMeteredBilling ? (summary.limits[key] ?? null) : null;
               const pct =
                 limit !== null && limit > 0
                   ? Math.min(100, Math.round((used / limit) * 100))
@@ -287,18 +282,17 @@ function BillingPageContent() {
             })}
           </div>
 
-          {/* Cloud Tier Upgrade Cards (Strictly hidden when !isCloudBilling) */}
-          {isCloudBilling && (
+          {/* Plan Upgrade Cards (Strictly hidden when !isMeteredBilling) */}
+          {isMeteredBilling && paidPlans.length > 0 && (
             <section className="space-y-4">
               <div>
-                <h2 className="text-lg font-semibold text-fg">Cloud Volume Tiers</h2>
+                <h2 className="text-lg font-semibold text-fg">Available Plans</h2>
                 <p className="text-sm text-muted">
-                  Upgrade to scale credential issuance volume and unlock unlimited workspaces,
-                  members, and templates.
+                  Upgrade to scale credential issuance volume and workspace capacity.
                 </p>
               </div>
               <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                {CLOUD_TIERS.map((plan) => {
+                {paidPlans.map((plan) => {
                   const isCurrent = summary.planTier === plan.tier;
                   return (
                     <div
@@ -306,11 +300,18 @@ function BillingPageContent() {
                       className="flex flex-col justify-between rounded-2xl border border-border bg-surface p-6 space-y-4"
                     >
                       <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <h3 className="text-base font-semibold text-fg">{plan.title}</h3>
-                          {isCurrent && <Badge variant="success">Current</Badge>}
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-base font-semibold text-fg">{plan.label}</h3>
+                          <div className="flex items-center gap-1.5">
+                            {plan.priceLabel ? (
+                              <Badge variant="neutral">{plan.priceLabel}</Badge>
+                            ) : null}
+                            {isCurrent && <Badge variant="success">Current</Badge>}
+                          </div>
                         </div>
-                        <p className="text-sm font-medium text-brand">{plan.quota}</p>
+                        <p className="text-sm font-medium text-brand">
+                          {formatPlanQuotaSummary(plan.limits)}
+                        </p>
                         <p className="text-xs text-muted">{plan.summary}</p>
                       </div>
                       <Button
@@ -320,7 +321,7 @@ function BillingPageContent() {
                         onClick={() => handleCheckout(plan.tier)}
                         className="w-full"
                       >
-                        {isCurrent ? "Current Plan" : `Upgrade to ${plan.title}`}
+                        {isCurrent ? "Current Plan" : `Upgrade to ${plan.label}`}
                       </Button>
                     </div>
                   );

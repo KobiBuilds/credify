@@ -42,6 +42,7 @@ export {
   type AuthSessionResponse,
   type BatchStatusValue,
   type BillingCheckoutResponseDto,
+  type BillingPlanCatalogItemDto,
   type BillingPortalResponseDto,
   type BillingSummaryDto,
   type CreateApiKeyResponseDto,

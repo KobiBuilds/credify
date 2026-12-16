@@ -1,5 +1,6 @@
 import "reflect-metadata";
 import "dotenv/config";
+import { readFileSync } from "node:fs";
 import { NestFactory } from "@nestjs/core";
 import {
   ConfigurationChecker,
@@ -18,7 +19,9 @@ import {
 } from "@credify/server";
 
 export function runConfigCheck(env: Record<string, string | undefined> = process.env): number {
-  const checker = new ConfigurationChecker(env);
+  const checker = new ConfigurationChecker(env, {
+    readFileSync: (filePath) => readFileSync(filePath, "utf8"),
+  });
   const issues = checker.check();
 
   if (issues.length === 0) {

@@ -76,16 +76,10 @@ Schema location: `libraries/server/src/database/prisma/schema.prisma` (Prisma 7,
 ### 4.1 Dual-Axis Cloud Metering & Provider-Encapsulated `BillingProvider` (`libraries/server` & `libraries/helpers`)
 
 1. **Extended Plan Limits & `BillingProvider` Interface (`libraries/server/src/providers/billing/billing-provider.interface.ts`, Law #9):**
-   - Widen `PlanLimitKey` to:
+   - Widen `PlanLimitKey` (shared via `@credify/helpers` `billing.contracts.ts`) to:
      `"credentials" | "annualCredentials" | "activeHostedCredentials" | "workspaces" | "members" | "templates"`
-   - Update `CLOUD_PLAN_LIMITS`:
-     | Tier | `credentials` (Billing Period) | `annualCredentials` (Annual) | `activeHostedCredentials` (Live Active Non-Expired) | `workspaces` | `members` | `templates` |
-     | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-     | `FREE` | `250` | `1,000` | `1,000` | `2` | `5` | `5` |
-     | `STARTER` | `2,500` | `25,000` | `25,000` | `null` | `null` | `null` |
-     | `GROWTH` | `15,000` | `150,000` | `150,000` | `null` | `null` | `null` |
-     | `SCALE` | `100,000` | `1,000,000` | `1,000,000` | `null` | `null` | `null` |
-   - Update `UNLIMITED_PLAN_LIMITS` (`UnlimitedSelfHostProvider`, `BILLING_ENABLED !== "true"`): every key in `PlanLimitKey` is `null`.
+   - Runtime-configurable plan catalog (`StripeMeteredProvider`, `BILLING_ENABLED === "true"`): loads tier metadata (`label`, `summary`, optional `priceLabel`, and all 6 `limits` values per `FREE | STARTER | GROWTH | SCALE` slot) strictly from `BILLING_PLANS_JSON` or `BILLING_PLANS_FILE` (mutually exclusive), failing closed if absent or invalid. Exposes `getPlanCatalog(): BillingPlanCatalogItemDto[]` without leaking raw `stripePriceId`s.
+   - Update `UNLIMITED_PLAN_LIMITS` (`UnlimitedSelfHostProvider`, `BILLING_ENABLED !== "true"`): every key in `PlanLimitKey` is `null` and `getPlanCatalog()` returns `[]`.
    - Encapsulate all Stripe meter configuration inside `BillingProvider` (so `BillingService` in `libraries/server/src/domains/billing/` reads **zero** `process.env.STRIPE_*` variables directly per `CONSTITUTION.md` Law #9):
      - `isMeteredOverageEnabled(): boolean` — `false` on `UnlimitedSelfHostProvider`; `process.env.STRIPE_METER_OVERAGE_ENABLED?.trim() === "true"` on `StripeMeteredProvider`.
      - `getIssuedMeterEventName(): string | null` — `null` on `UnlimitedSelfHostProvider`; `process.env.STRIPE_METER_EVENT_ISSUED?.trim() || null` on `StripeMeteredProvider`.
@@ -115,7 +109,7 @@ Schema location: `libraries/server/src/database/prisma/schema.prisma` (Prisma 7,
        2. `B2bCredentialsService.issueBatchV1` (`b2b-credentials.service.ts`) → `"batch:${batchId}"`
        3. `B2bCredentialsService.enqueuePreparedBatchV2` (`b2b-credentials.service.ts`) → `"batch:${batchId}"`
    - **`GET /api/orgs/current/billing` (`BillingController` → `BillingService.getBillingSummary(organizationId)`):**
-     - Extends `BillingSummaryResponse` (and `@credify/helpers` DTOs consumed by `useOrgBilling`) with `meteredOverageEnabled: boolean`, `annualPeriodStart: Date | null`, `annualPeriodEnd: Date | null`, and populates `annualCredentials` and `activeHostedCredentials` (live `countActiveHostedCredentials`) in `limits` and `usage`.
+     - Extends `BillingSummaryResponse` (and `@credify/helpers` DTOs consumed by `useOrgBilling`) with `meteredOverageEnabled: boolean`, `annualPeriodStart: Date | null`, `annualPeriodEnd: Date | null`, `availablePlans: BillingPlanCatalogItemDto[]`, and populates `annualCredentials` and `activeHostedCredentials` (live `countActiveHostedCredentials`) in `limits` and `usage`.
 
 3. **Durable Temporal Meter Flushing (`apps/orchestrator` & `apps/commands`, Law #7):**
    - Define typed contracts in `libraries/server/src/temporal/temporal.contracts.ts`:
@@ -136,14 +130,15 @@ Schema location: `libraries/server/src/database/prisma/schema.prisma` (Prisma 7,
    - Add CLI command `billing:sync-meters` in `apps/commands/src/cli.ts` (`pnpm --filter @credify/commands run billing:sync-meters`) triggering `executeFlushBillingMeters({ includeActiveHostedSnapshot: true })` (or exiting `0` immediately with `"Billing is disabled (self-hosted mode); 0 meter events reported."` when `BILLING_ENABLED !== "true"`).
 
 4. **`ConfigurationChecker` Extensions (`libraries/helpers/src/configuration/configuration.checker.ts`):**
+   - Require either `BILLING_PLANS_JSON` or `BILLING_PLANS_FILE` (mutually exclusive) when `BILLING_ENABLED === "true"`, validating all 4 `PlanTierKey` entries, all 6 `PlanLimitKey` axes, and distinct effective Stripe price IDs (`STRIPE_PRICE_*` or per-tier `stripePriceId`).
    - Validate optional `STRIPE_METER_OVERAGE_ENABLED` (`"true" | "false"`), `STRIPE_METER_EVENT_ISSUED`, and `STRIPE_METER_EVENT_ACTIVE_HOSTED` (requiring `STRIPE_METER_EVENT_ISSUED` when `BILLING_ENABLED === "true"` and `STRIPE_METER_OVERAGE_ENABLED === "true"`).
    - Enforce URL-safe character validation (`/^[A-Za-z0-9._~-]{16,256}$/`) on `CADDY_ASK_SECRET` when configured so query-string forwarding in Caddy's `on_demand_tls { ask ... }` never breaks URL parsing.
 
 ### 4.2 Billing UI Enhancements (`libraries/react-shared` & `apps/frontend/src/app/(dashboard)/billing/page.tsx`)
 
-- Update `useOrgBilling` (`GET /api/orgs/current/billing`) types and enhance `/billing` (`apps/frontend/src/app/(dashboard)/billing/page.tsx`) + `CLOUD_TIERS` plan cards using strictly owned `libraries/react-shared` primitives:
-  - When `billingEnabled === false`: renders the **Self-Hosted Unlimited Mode** banner alongside live informational counters (`Active Hosted Credentials`, `Annual Issued`, `Templates`, `Workspaces`).
-  - When `billingEnabled === true`: updates `CLOUD_TIERS` cards and usage progress bars to display **Active Hosted Credentials** (*"Revoked, expired, and test credentials never count toward your active quota"*), **Annual Issuance**, and **Current Billing Period Issuance**, plus a `"Burst Overage Protection Enabled"` badge when `meteredOverageEnabled === true`.
+- Update `useOrgBilling` (`GET /api/orgs/current/billing`) types and enhance `/billing` (`apps/frontend/src/app/(dashboard)/billing/page.tsx`) using strictly owned `libraries/react-shared` primitives:
+  - When `billingEnabled === false`: renders the **Self-Hosted Unlimited Mode** banner alongside live informational counters (`Active Hosted Credentials`, `Annual Issuance`, `Templates`, `Workspaces`).
+  - When `billingEnabled === true`: renders dynamic plan upgrade cards from `summary.availablePlans` (zero hardcoded tier quotas or prices in frontend source) alongside usage progress bars for **Active Hosted Credentials** (*"Revoked, expired, and test credentials never count toward your active quota"*), **Annual Issuance**, and **Current Billing Period Issuance**, plus a `"Burst Overage Protection Enabled"` badge when `meteredOverageEnabled === true`.
 
 ### 4.3 Multi-Arch All-in-One Container, `.dockerignore` & 1-Click Deployment Templates (`var/docker/`, `docker-compose.cloud.yml` & `deploy/`)
 
@@ -187,7 +182,7 @@ Schema location: `libraries/server/src/database/prisma/schema.prisma` (Prisma 7,
 - `AC-1`: When `BILLING_ENABLED !== "true"` (`UnlimitedSelfHostProvider`), `BillingService` returns `null` for all 6 `PlanLimitKey` limits (`credentials`, `annualCredentials`, `activeHostedCredentials`, `workspaces`, `members`, `templates`), bypasses `PlanGateGuard` / `assertPlanLimit` / `reserveCredentialsQuota`, and creates `0` `BillingMeterDelivery` rows (Law #3).
 - `AC-2`: When `BILLING_ENABLED === "true"`, `countActiveHostedCredentials` counts strictly `isTest: false, deletedAt: null, status: "ACTIVE"` non-expired credentials (plus in-flight live batch reservations during quota checks); revoking an active credential (`status = "REVOKED"`, `deletedAt = null`) or letting `expiresAt` pass immediately decrements `usage.activeHostedCredentials` on `GET /api/orgs/current/billing` by `1` (Law #5), and an expired `annualPeriodEnd` reports `usage.annualCredentials === 0` before and on the first Year-2 issuance.
 - `AC-3`: `FREE` tier organizations hard-stop with `PlanLimitExceededException` (`402`) in `PlanGateGuard` / `reserveCredentialsQuota` when exceeding `credentials`, `annualCredentials`, or `activeHostedCredentials`; paid tiers (`STARTER | GROWTH | SCALE` with active Stripe subscription) when `STRIPE_METER_OVERAGE_ENABLED="true"` pass `PlanGateGuard` (`assertPlanLimit`) and `reserveCredentialsQuota` cleanly during graduation bursts while inserting **one** `BillingMeterDelivery` row per issuance/batch that flushes idempotently via `flushBillingMetersWorkflowV1` and `billing:sync-meters` (including `value: 0` gauge snapshots when active count drops to `0`).
-- `AC-4`: `/billing` renders `Active Hosted Credentials` and `Annual Issuance` usage meters + updated `CLOUD_TIERS` allowances in Cloud mode and the `Self-Hosted Unlimited Mode` view in self-host mode using strictly owned `libraries/react-shared` primitives (`ADR-006`, Law #10).
+- `AC-4`: `/billing` renders `Active Hosted Credentials` and `Annual Issuance` usage meters + dynamic `availablePlans` cards in metered billing mode and the `Self-Hosted Unlimited Mode` view in self-host mode using strictly owned `libraries/react-shared` primitives (`ADR-006`, Law #10).
 - `AC-5`: Root `.dockerignore` excludes `.env` and `node_modules`; `var/docker/Dockerfile.allinone` uses multi-stage `node:24-bookworm-slim` with `www` user, `prisma.config.ts`, compiled `seed.js`, and bundled fonts/contexts (passing `pnpm run repo:check`); `var/docker/nginx.conf` proxies `/orgs/` and `/api/mcp` (`proxy_buffering off` + explicit `Host $host` forwarding); and `var/docker/Caddyfile` + `docker-compose.cloud.yml` wire `CADDY_ASK_SECRET`, `/orgs/*`, `/api/mcp*`, and `orchestrator` Stripe meter env vars.
 - `AC-6`: `deploy/coolify/docker-compose.yml`, `deploy/railway/railway.json`, and `deploy/portainer/stack.yml` use self-contained Temporal DB init commands (zero host file bind-mounts), 64-hex `ENCRYPTION_LOCAL_KEY` prompts, pass YAML/JSON validation, and contain zero hardcoded secrets (`CONSTITUTION.md` Law #10).
 

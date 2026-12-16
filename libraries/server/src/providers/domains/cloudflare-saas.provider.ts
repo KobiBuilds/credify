@@ -255,9 +255,15 @@ export class CloudflareSaasProvider implements DomainProvider {
   ) {}
 
   getCnameTarget(): string {
-    return (process.env.CLOUDFLARE_SAAS_FALLBACK_ORIGIN?.trim() || "fallback.credify.dev")
-      .toLowerCase()
-      .replace(/\.+$/, "");
+    const normalized = trimTrailingDots(
+      (process.env.CLOUDFLARE_SAAS_FALLBACK_ORIGIN ?? "").trim().toLowerCase(),
+    );
+    if (!normalized) {
+      throw new Error(
+        "CLOUDFLARE_SAAS_FALLBACK_ORIGIN is required for DOMAIN_PROVIDER=cloudflare.",
+      );
+    }
+    return normalized;
   }
 
   private getCredentials(): { zoneId: string; apiToken: string } {

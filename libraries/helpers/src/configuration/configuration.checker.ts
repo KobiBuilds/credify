@@ -1,3 +1,9 @@
+import {
+  findDuplicateEffectiveStripePriceIds,
+  parseBillingPlansJson,
+  resolveEffectiveStripePriceIds,
+  type BillingPlanCatalogMap,
+} from "../contracts/billing.contracts.js";
 import { SLUG_REGEX } from "../contracts/credentials.contracts.js";
 import { DOMAIN_HOSTNAME_REGEX } from "../contracts/domains.contracts.js";
 import { RUNTIME_FLAG_KEYS, SAFE_APP_VERSION_REGEX } from "../contracts/runtime.contracts.js";
@@ -8,6 +14,10 @@ export interface ConfigIssue {
   key: string;
   severity: ConfigSeverity;
   message: string;
+}
+
+export interface ConfigurationCheckerOptions {
+  readFileSync?: (filePath: string) => string;
 }
 
 const KNOWN_PLACEHOLDER_SECRETS = new Set([
@@ -37,10 +47,15 @@ const TEMPORAL_NAMESPACE_REGEX = /^[a-zA-Z0-9._-]{1,128}$/;
 
 export class ConfigurationChecker {
   private readonly env: Record<string, string | undefined>;
+  private readonly readFileSyncFn?: (filePath: string) => string;
   private readonly issues: ConfigIssue[] = [];
 
-  constructor(env: Record<string, string | undefined> = process.env) {
+  constructor(
+    env: Record<string, string | undefined> = process.env,
+    options?: ConfigurationCheckerOptions,
+  ) {
     this.env = env;
+    this.readFileSyncFn = options?.readFileSync;
   }
 
   check(): ConfigIssue[] {
@@ -702,37 +717,98 @@ export class ConfigurationChecker {
       );
     }
 
-    const starter = this.get("STRIPE_PRICE_STARTER");
-    const growth = this.get("STRIPE_PRICE_GROWTH");
-    const scale = this.get("STRIPE_PRICE_SCALE");
+    const plansJson = this.get("BILLING_PLANS_JSON");
+    const plansFile = this.get("BILLING_PLANS_FILE");
+    let parsedCatalog: BillingPlanCatalogMap | null = null;
+
+    if (plansJson && plansFile) {
+      this.addIssue(
+        "BILLING_PLANS_JSON",
+        "error",
+        "Configure either BILLING_PLANS_JSON or BILLING_PLANS_FILE, not both.",
+      );
+    } else if (!plansJson && !plansFile) {
+      this.addIssue(
+        "BILLING_PLANS_JSON",
+        "error",
+        "BILLING_PLANS_JSON or BILLING_PLANS_FILE is required when BILLING_ENABLED=true.",
+      );
+    } else if (plansFile) {
+      if (plansFile.includes("\0")) {
+        this.addIssue(
+          "BILLING_PLANS_FILE",
+          "error",
+          "BILLING_PLANS_FILE must not contain null bytes.",
+        );
+      } else if (!this.readFileSyncFn) {
+        this.addIssue(
+          "BILLING_PLANS_FILE",
+          "error",
+          "Unable to read BILLING_PLANS_FILE because no filesystem reader was supplied to ConfigurationChecker.",
+        );
+      } else {
+        try {
+          const fileContents = this.readFileSyncFn(plansFile);
+          const result = parseBillingPlansJson(fileContents, "BILLING_PLANS_FILE");
+          if (result.ok) {
+            parsedCatalog = result.catalog;
+          } else {
+            for (const err of result.errors) {
+              this.addIssue(err.key, "error", err.message);
+            }
+          }
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : String(err);
+          this.addIssue(
+            "BILLING_PLANS_FILE",
+            "error",
+            `Failed to read BILLING_PLANS_FILE "${plansFile}": ${reason}`,
+          );
+        }
+      }
+    } else if (plansJson) {
+      const result = parseBillingPlansJson(plansJson, "BILLING_PLANS_JSON");
+      if (result.ok) {
+        parsedCatalog = result.catalog;
+      } else {
+        for (const err of result.errors) {
+          this.addIssue(err.key, "error", err.message);
+        }
+      }
+    }
+
+    const effectivePrices = resolveEffectiveStripePriceIds(parsedCatalog, this.env);
+    const starter = effectivePrices.STARTER;
+    const growth = effectivePrices.GROWTH;
+    const scale = effectivePrices.SCALE;
 
     if (!starter) {
       this.addIssue(
         "STRIPE_PRICE_STARTER",
         "error",
-        "STRIPE_PRICE_STARTER is required when BILLING_ENABLED=true.",
+        "STRIPE_PRICE_STARTER (or STARTER.stripePriceId in billing plans catalog) is required when BILLING_ENABLED=true.",
       );
     }
     if (!growth) {
       this.addIssue(
         "STRIPE_PRICE_GROWTH",
         "error",
-        "STRIPE_PRICE_GROWTH is required when BILLING_ENABLED=true.",
+        "STRIPE_PRICE_GROWTH (or GROWTH.stripePriceId in billing plans catalog) is required when BILLING_ENABLED=true.",
       );
     }
     if (!scale) {
       this.addIssue(
         "STRIPE_PRICE_SCALE",
         "error",
-        "STRIPE_PRICE_SCALE is required when BILLING_ENABLED=true.",
+        "STRIPE_PRICE_SCALE (or SCALE.stripePriceId in billing plans catalog) is required when BILLING_ENABLED=true.",
       );
     }
 
-    if (starter && growth && scale && new Set([starter, growth, scale]).size < 3) {
+    if (findDuplicateEffectiveStripePriceIds(effectivePrices).length > 0) {
       this.addIssue(
         "STRIPE_PRICE_STARTER",
         "error",
-        "STRIPE_PRICE_STARTER, STRIPE_PRICE_GROWTH, and STRIPE_PRICE_SCALE must be distinct.",
+        "Stripe price IDs for STARTER, GROWTH, and SCALE must be distinct.",
       );
     }
 

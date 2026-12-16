@@ -151,10 +151,10 @@ export { StorageProviderManager } from "./providers/storage/storage-provider.man
 export { StorageService } from "./providers/storage/storage.service.js";
 
 export {
-  CLOUD_PLAN_LIMITS,
   UNLIMITED_PLAN_LIMITS,
   type BillingCheckoutInput,
   type BillingMeterEventInput,
+  type BillingPlanCatalogItemDto,
   type BillingPortalInput,
   type BillingProvider,
   type BillingProviderId,

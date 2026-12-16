@@ -2,6 +2,7 @@ export {
   ConfigurationChecker,
   type ConfigIssue,
   type ConfigSeverity,
+  type ConfigurationCheckerOptions,
 } from "./configuration/configuration.checker.js";
 
 export {
@@ -260,3 +261,23 @@ export {
   type Obv3OAuthScope,
   type SelectiveDisclosureVerificationSummary,
 } from "./contracts/obv3-host.contracts.js";
+
+export {
+  PAID_PLAN_TIER_KEYS,
+  PLAN_LIMIT_KEYS,
+  PLAN_TIER_KEYS,
+  findDuplicateEffectiveStripePriceIds,
+  parseBillingPlansJson,
+  resolveEffectiveStripePriceIds,
+  toBillingPlanCatalogItems,
+  type BillingPlanCatalogEntry,
+  type BillingPlanCatalogItemDto,
+  type BillingPlanCatalogMap,
+  type BillingPlanConfigError,
+  type PaidPlanTierKey,
+  type ParseBillingPlansResult,
+  type PlanLimitKey,
+  type PlanLimitsMap,
+  type PlanTierKey,
+  type PlanUsageMap,
+} from "./contracts/billing.contracts.js";

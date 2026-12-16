@@ -1,9 +1,18 @@
+import { readFileSync, statSync } from "node:fs";
 import { BadRequestException, Injectable } from "@nestjs/common";
+import {
+  PAID_PLAN_TIER_KEYS,
+  findDuplicateEffectiveStripePriceIds,
+  parseBillingPlansJson,
+  resolveEffectiveStripePriceIds,
+  toBillingPlanCatalogItems,
+  type BillingPlanCatalogMap,
+} from "@credify/helpers";
 import Stripe from "stripe";
 import {
-  CLOUD_PLAN_LIMITS,
   type BillingCheckoutInput,
   type BillingMeterEventInput,
+  type BillingPlanCatalogItemDto,
   type BillingPortalInput,
   type BillingProvider,
   type PaidPlanTierKey,
@@ -12,12 +21,18 @@ import {
   type VerifiedBillingWebhookEvent,
 } from "./billing-provider.interface.js";
 
+interface CachedCatalogState {
+  cacheKey: string;
+  catalog: BillingPlanCatalogMap;
+}
+
 @Injectable()
 export class StripeMeteredProvider implements BillingProvider {
   readonly id = "stripe" as const;
   private customClient: Stripe | null = null;
   private cachedSecretKey: string | null = null;
   private cachedClient: Stripe | null = null;
+  private cachedCatalogState: CachedCatalogState | null = null;
 
   setClientForTesting(client: Stripe | null): void {
     this.customClient = client;
@@ -42,7 +57,13 @@ export class StripeMeteredProvider implements BillingProvider {
   }
 
   getBaseLimits(planTier: PlanTierKey): PlanLimitsMap {
-    return { ...CLOUD_PLAN_LIMITS[planTier] };
+    const catalog = this.loadPlanCatalog();
+    return { ...catalog[planTier].limits };
+  }
+
+  getPlanCatalog(): BillingPlanCatalogItemDto[] {
+    const catalog = this.loadPlanCatalog();
+    return toBillingPlanCatalogItems(catalog);
   }
 
   resolvePlanTierFromPriceId(priceId: string): PaidPlanTierKey | null {
@@ -51,14 +72,13 @@ export class StripeMeteredProvider implements BillingProvider {
       return null;
     }
 
-    if (trimmed === process.env.STRIPE_PRICE_STARTER?.trim()) {
-      return "STARTER";
-    }
-    if (trimmed === process.env.STRIPE_PRICE_GROWTH?.trim()) {
-      return "GROWTH";
-    }
-    if (trimmed === process.env.STRIPE_PRICE_SCALE?.trim()) {
-      return "SCALE";
+    const catalog = this.loadPlanCatalog();
+    const effectivePriceIds = this.resolveValidatedEffectivePriceIds(catalog);
+
+    for (const tier of PAID_PLAN_TIER_KEYS) {
+      if (effectivePriceIds[tier] && trimmed === effectivePriceIds[tier]) {
+        return tier;
+      }
     }
     return null;
   }
@@ -142,17 +162,96 @@ export class StripeMeteredProvider implements BillingProvider {
     });
   }
 
-  private getRequiredPriceId(planTier: PaidPlanTierKey): string {
-    const envVarName =
-      planTier === "STARTER"
-        ? "STRIPE_PRICE_STARTER"
-        : planTier === "GROWTH"
-          ? "STRIPE_PRICE_GROWTH"
-          : "STRIPE_PRICE_SCALE";
+  private loadPlanCatalog(): BillingPlanCatalogMap {
+    const plansJson = process.env.BILLING_PLANS_JSON?.trim() ?? "";
+    const plansFile = process.env.BILLING_PLANS_FILE?.trim() ?? "";
 
-    const priceId = process.env[envVarName]?.trim();
+    if (plansJson && plansFile) {
+      throw new Error(
+        "Configure either BILLING_PLANS_JSON or BILLING_PLANS_FILE, not both, when BILLING_ENABLED=true.",
+      );
+    }
+
+    if (!plansJson && !plansFile) {
+      throw new Error(
+        "BILLING_PLANS_JSON or BILLING_PLANS_FILE is required when BILLING_ENABLED=true.",
+      );
+    }
+
+    let cacheKey: string;
+    let rawJson: string;
+    let sourceKey: "BILLING_PLANS_JSON" | "BILLING_PLANS_FILE";
+
+    if (plansFile) {
+      if (plansFile.includes("\0")) {
+        throw new Error("BILLING_PLANS_FILE must not contain null bytes.");
+      }
+      sourceKey = "BILLING_PLANS_FILE";
+      let fileStat: { mtimeMs: number; size: number };
+      try {
+        fileStat = statSync(plansFile);
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        throw new Error(`Failed to read BILLING_PLANS_FILE "${plansFile}": ${reason}`, {
+          cause: err,
+        });
+      }
+      cacheKey = `file:${plansFile}:${fileStat.mtimeMs}:${fileStat.size}`;
+      if (this.cachedCatalogState?.cacheKey === cacheKey) {
+        return this.cachedCatalogState.catalog;
+      }
+      try {
+        rawJson = readFileSync(plansFile, "utf8");
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        throw new Error(`Failed to read BILLING_PLANS_FILE "${plansFile}": ${reason}`, {
+          cause: err,
+        });
+      }
+    } else {
+      sourceKey = "BILLING_PLANS_JSON";
+      cacheKey = `json:${plansJson}`;
+      if (this.cachedCatalogState?.cacheKey === cacheKey) {
+        return this.cachedCatalogState.catalog;
+      }
+      rawJson = plansJson;
+    }
+
+    const parsed = parseBillingPlansJson(rawJson, sourceKey);
+    if (!parsed.ok) {
+      const details = parsed.errors.map((e) => e.message).join("; ");
+      throw new Error(`Invalid billing plan catalog configuration: ${details}`);
+    }
+
+    this.cachedCatalogState = {
+      cacheKey,
+      catalog: parsed.catalog,
+    };
+    return parsed.catalog;
+  }
+
+  private resolveValidatedEffectivePriceIds(
+    catalog: BillingPlanCatalogMap,
+  ): Record<PaidPlanTierKey, string | undefined> {
+    const effectivePriceIds = resolveEffectiveStripePriceIds(catalog, process.env);
+    const duplicates = findDuplicateEffectiveStripePriceIds(effectivePriceIds);
+    if (duplicates.length > 0) {
+      throw new Error(
+        `Duplicate effective Stripe price ID(s) configured across multiple paid tiers: ${duplicates.join(", ")}.`,
+      );
+    }
+    return effectivePriceIds;
+  }
+
+  private getRequiredPriceId(planTier: PaidPlanTierKey): string {
+    const catalog = this.loadPlanCatalog();
+    const effectivePriceIds = this.resolveValidatedEffectivePriceIds(catalog);
+    const priceId = effectivePriceIds[planTier];
     if (!priceId) {
-      throw new BadRequestException(`${envVarName} is not configured.`);
+      const envVarName = `STRIPE_PRICE_${planTier}`;
+      throw new BadRequestException(
+        `${envVarName} (or ${planTier}.stripePriceId in billing plans catalog) is not configured.`,
+      );
     }
     return priceId;
   }

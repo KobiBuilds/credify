@@ -1,16 +1,22 @@
-export type BillingProviderId = "self-host" | "stripe";
-export type PlanTierKey = "FREE" | "STARTER" | "GROWTH" | "SCALE";
-export type PaidPlanTierKey = Exclude<PlanTierKey, "FREE">;
-export type PlanLimitKey =
-  | "credentials"
-  | "annualCredentials"
-  | "activeHostedCredentials"
-  | "workspaces"
-  | "members"
-  | "templates";
+import type {
+  BillingPlanCatalogItemDto,
+  PaidPlanTierKey,
+  PlanLimitKey,
+  PlanLimitsMap,
+  PlanTierKey,
+  PlanUsageMap,
+} from "@credify/helpers";
 
-export type PlanLimitsMap = Record<PlanLimitKey, number | null>;
-export type PlanUsageMap = Record<PlanLimitKey, number>;
+export type {
+  BillingPlanCatalogItemDto,
+  PaidPlanTierKey,
+  PlanLimitKey,
+  PlanLimitsMap,
+  PlanTierKey,
+  PlanUsageMap,
+};
+
+export type BillingProviderId = "self-host" | "stripe";
 
 export interface BillingCheckoutInput {
   organizationId: string;
@@ -47,6 +53,7 @@ export interface BillingProvider {
   getIssuedMeterEventName(): string | null;
   getActiveHostedMeterEventName(): string | null;
   getBaseLimits(planTier: PlanTierKey): PlanLimitsMap;
+  getPlanCatalog(): BillingPlanCatalogItemDto[];
   resolvePlanTierFromPriceId(priceId: string): PaidPlanTierKey | null;
   createCheckoutSession(
     input: BillingCheckoutInput,
@@ -55,41 +62,6 @@ export interface BillingProvider {
   constructWebhookEvent(rawBody: Buffer, signature: string): VerifiedBillingWebhookEvent;
   reportMeterEvent(input: BillingMeterEventInput): Promise<void>;
 }
-
-export const CLOUD_PLAN_LIMITS: Record<PlanTierKey, PlanLimitsMap> = {
-  FREE: {
-    credentials: 250,
-    annualCredentials: 1_000,
-    activeHostedCredentials: 1_000,
-    workspaces: 2,
-    members: 5,
-    templates: 5,
-  },
-  STARTER: {
-    credentials: 2_500,
-    annualCredentials: 25_000,
-    activeHostedCredentials: 25_000,
-    workspaces: null,
-    members: null,
-    templates: null,
-  },
-  GROWTH: {
-    credentials: 15_000,
-    annualCredentials: 150_000,
-    activeHostedCredentials: 150_000,
-    workspaces: null,
-    members: null,
-    templates: null,
-  },
-  SCALE: {
-    credentials: 100_000,
-    annualCredentials: 1_000_000,
-    activeHostedCredentials: 1_000_000,
-    workspaces: null,
-    members: null,
-    templates: null,
-  },
-};
 
 export const UNLIMITED_PLAN_LIMITS: PlanLimitsMap = {
   credentials: null,
