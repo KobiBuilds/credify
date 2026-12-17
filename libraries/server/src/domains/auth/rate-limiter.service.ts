@@ -23,9 +23,10 @@ const REDIS_HEALTH_TIMEOUT_MS = 1_500;
 const DEFAULT_MAX_MEMORY_BUCKETS = 10_000;
 
 const CONSUME_RATE_LIMIT_LUA = `
-local current = redis.call('INCR', KEYS[1])
+local cost = tonumber(ARGV[2])
+local current = redis.call('INCRBY', KEYS[1], cost)
 local ttl = redis.call('TTL', KEYS[1])
-if current == 1 or ttl < 0 then
+if current == cost or ttl < 0 then
   redis.call('EXPIRE', KEYS[1], ARGV[1])
   ttl = tonumber(ARGV[1])
 end
@@ -137,7 +138,16 @@ export class RateLimiterService implements OnModuleDestroy {
     return null;
   }
 
-  async consume(key: string, limit: number, windowSeconds: number): Promise<RateLimitResult> {
+  async consume(
+    key: string,
+    limit: number,
+    windowSeconds: number,
+    cost = 1,
+  ): Promise<RateLimitResult> {
+    if (!Number.isInteger(cost) || cost < 1) {
+      throw new RangeError("Rate limit cost must be a positive integer.");
+    }
+
     if (this.redis && this.redisReady) {
       try {
         const redisKey = `credify:rl:${key}`;
@@ -146,11 +156,12 @@ export class RateLimiterService implements OnModuleDestroy {
           1,
           redisKey,
           String(windowSeconds),
+          String(cost),
         );
         if (Array.isArray(rawResult) && rawResult.length >= 2) {
           const count = this.parseLuaInt(rawResult[0]);
           const ttl = this.parseLuaInt(rawResult[1]);
-          if (count !== null && count >= 1 && ttl !== null && ttl >= 0) {
+          if (count !== null && count >= cost && ttl !== null && ttl >= 0) {
             return {
               allowed: count <= limit,
               remaining: Math.max(0, limit - count),
@@ -163,7 +174,7 @@ export class RateLimiterService implements OnModuleDestroy {
       }
     }
 
-    return this.consumeMemory(key, limit, windowSeconds);
+    return this.consumeMemory(key, limit, windowSeconds, cost);
   }
 
   private evictMemoryBucketsIfNeeded(now: number): void {
@@ -184,7 +195,12 @@ export class RateLimiterService implements OnModuleDestroy {
     }
   }
 
-  private consumeMemory(key: string, limit: number, windowSeconds: number): RateLimitResult {
+  private consumeMemory(
+    key: string,
+    limit: number,
+    windowSeconds: number,
+    cost: number,
+  ): RateLimitResult {
     const now = Date.now();
     const windowMs = windowSeconds * 1000;
     const existing = this.memoryBuckets.get(key);
@@ -195,15 +211,15 @@ export class RateLimiterService implements OnModuleDestroy {
       }
       this.evictMemoryBucketsIfNeeded(now);
       const resetAtMs = now + windowMs;
-      this.memoryBuckets.set(key, { count: 1, resetAtMs });
+      this.memoryBuckets.set(key, { count: cost, resetAtMs });
       return {
-        allowed: 1 <= limit,
-        remaining: Math.max(0, limit - 1),
+        allowed: cost <= limit,
+        remaining: Math.max(0, limit - cost),
         retryAfterSeconds: windowSeconds,
       };
     }
 
-    existing.count += 1;
+    existing.count += cost;
     const retryAfterSeconds = Math.max(1, Math.ceil((existing.resetAtMs - now) / 1000));
     return {
       allowed: existing.count <= limit,

@@ -3,7 +3,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { Test } from "@nestjs/testing";
 import { INestApplication } from "@nestjs/common";
 import request from "supertest";
-import { BillingService } from "@credify/server";
+import { BillingService, RateLimiterService } from "@credify/server";
+import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
 import { StripeWebhookController } from "./stripe-webhook.controller.js";
 
 describe("StripeWebhookController (No-Throw RawBody Handler)", () => {
@@ -19,7 +20,11 @@ describe("StripeWebhookController (No-Throw RawBody Handler)", () => {
 
     const moduleRef = await Test.createTestingModule({
       controllers: [StripeWebhookController],
-      providers: [{ provide: BillingService, useValue: billingServiceMock }],
+      providers: [
+        { provide: BillingService, useValue: billingServiceMock },
+        RateLimiterService,
+        AuthRateLimitGuard,
+      ],
     }).compile();
 
     app = moduleRef.createNestApplication({ rawBody: true });

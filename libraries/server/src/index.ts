@@ -689,6 +689,7 @@ export {
 } from "./domains/mcp/mcp-oauth.service.js";
 export {
   DEFAULT_MCP_PROTOCOL_VERSION,
+  MAX_MCP_JSONRPC_BATCH_SIZE,
   McpServerService,
   SUPPORTED_MCP_PROTOCOL_VERSIONS,
   type JsonRpcRequest,

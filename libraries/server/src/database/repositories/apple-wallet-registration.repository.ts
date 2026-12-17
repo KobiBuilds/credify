@@ -92,6 +92,7 @@ export class AppleWalletRegistrationRepository {
         passTypeIdentifier: input.passTypeIdentifier,
         credential: {
           deletedAt: null,
+          erasedAt: null,
           ...(input.updatedAfter ? { updatedAt: { gt: input.updatedAfter } } : {}),
         },
       },

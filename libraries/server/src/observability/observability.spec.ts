@@ -64,6 +64,13 @@ describe("F021 Observability Spine Unit Suite", () => {
     expect(redacted.nested.pem).toBe("[REDACTED_PRIVATE_KEY]");
     expect((redacted.err as unknown as { message: string }).message).not.toContain(sampleJwt);
     expect(redactString(`Bearer ${sampleJwt}`)).toBe("Bearer [REDACTED]");
+    expect(
+      redactString(
+        "Reset: https://app.example.com/reset-password?token=secret_rst_123&next=/login and https://app.example.com/c/123?claim=secret_clm_456",
+      ),
+    ).toBe(
+      "Reset: https://app.example.com/reset-password?token=[REDACTED]&next=/login and https://app.example.com/c/123?claim=[REDACTED]",
+    );
   });
 
   it("emits GCP Cloud Logging compatible single-line JSON with trace correlation and redaction (AC-1)", () => {

@@ -886,4 +886,61 @@ describe("ConfigurationChecker", () => {
         .some((i) => i.key === "CADDY_ASK_SECRET" && i.severity === "error"),
     ).toBe(true);
   });
+
+  it("supports serviceRole='orchestrator' without HTTP-only secrets and validates SMTP_SECURE / SMTP_REQUIRE_TLS (SEC-L1, SEC-L2)", () => {
+    const { JWT_SECRET: _omitJwt, ...orchestratorEnv } = VALID_SELFHOST_ENV;
+    const orchChecker = new ConfigurationChecker(
+      {
+        ...orchestratorEnv,
+        NODE_ENV: "production",
+        DOMAIN_PROVIDER: "caddy",
+        CADDY_CNAME_TARGET: "proxy.credify.example",
+      },
+      { serviceRole: "orchestrator" },
+    );
+    expect(orchChecker.check()).toEqual([]);
+    expect(() => orchChecker.assertValid()).not.toThrow();
+
+    // Orchestrator with BILLING_ENABLED=true does not require HTTP-only STRIPE_WEBHOOK_SECRET
+    const orchBillingChecker = new ConfigurationChecker(
+      {
+        ...orchestratorEnv,
+        NODE_ENV: "production",
+        BILLING_ENABLED: "true",
+        BILLING_PLANS_JSON: TEST_BILLING_PLANS_JSON,
+        STRIPE_SECRET_KEY: "stripe-unit-secret-key",
+        STRIPE_PRICE_STARTER: "price_1",
+        STRIPE_PRICE_GROWTH: "price_2",
+        STRIPE_PRICE_SCALE: "price_3",
+      },
+      { serviceRole: "orchestrator" },
+    );
+    expect(orchBillingChecker.check()).toEqual([]);
+
+    // Orchestrator default app port (4100) collision is detected even without OTEL_SERVICE_NAME
+    const orchMetricsCollision = new ConfigurationChecker(
+      {
+        ...orchestratorEnv,
+        METRICS_ENABLED: "true",
+        METRICS_PORT: "4100",
+      },
+      { serviceRole: "orchestrator" },
+    );
+    orchMetricsCollision.check();
+    expect(orchMetricsCollision.hasErrors()).toBe(true);
+    expect(orchMetricsCollision.getIssues().map((i) => i.key)).toContain("METRICS_PORT");
+
+    const badSmtpFlags = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      EMAIL_PROVIDER: "nodemailer",
+      SMTP_HOST: "smtp.example.com",
+      SMTP_SECURE: "yes",
+      SMTP_REQUIRE_TLS: "always",
+    });
+    badSmtpFlags.check();
+    expect(badSmtpFlags.hasErrors()).toBe(true);
+    const keys = badSmtpFlags.getIssues().map((i) => i.key);
+    expect(keys).toContain("SMTP_SECURE");
+    expect(keys).toContain("SMTP_REQUIRE_TLS");
+  });
 });

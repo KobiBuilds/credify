@@ -262,12 +262,36 @@ export class SsrfSafeHttpClient {
     rawUrl: string,
     options: SsrfSafeFetchOptions = {},
   ): Promise<SsrfSafeHttpResponse> {
-    const { parsedUrl, pinnedAddress, pinnedFamily } = await this.validateTargetUrl(rawUrl, {
-      allowHttp: options.allowHttp,
-      allowPrivateIp: options.allowPrivateIp,
-    });
-
     const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const deadlineAt = Date.now() + timeoutMs;
+
+    let dnsTimer: ReturnType<typeof setTimeout> | undefined;
+    const { parsedUrl, pinnedAddress, pinnedFamily } = await (async () => {
+      try {
+        return await Promise.race([
+          this.validateTargetUrl(rawUrl, {
+            allowHttp: options.allowHttp,
+            allowPrivateIp: options.allowPrivateIp,
+          }),
+          new Promise<never>((_resolve, reject) => {
+            dnsTimer = setTimeout(
+              () => reject(new Error(`Request timed out after ${timeoutMs}ms.`)),
+              timeoutMs,
+            );
+          }),
+        ]);
+      } finally {
+        if (dnsTimer) {
+          clearTimeout(dnsTimer);
+        }
+      }
+    })();
+
+    const remainingMs = deadlineAt - Date.now();
+    if (remainingMs <= 0) {
+      throw new Error(`Request timed out after ${timeoutMs}ms.`);
+    }
+
     const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
     const method = options.method ?? "GET";
     const clientModule = parsedUrl.protocol === "https:" ? https : http;
@@ -275,9 +299,15 @@ export class SsrfSafeHttpClient {
 
     return new Promise<SsrfSafeHttpResponse>((resolve, reject) => {
       let settled = false;
+      let wallClockTimer: ReturnType<typeof setTimeout> | undefined;
+      let activeRes: http.IncomingMessage | null = null;
       const finish = (err?: Error, res?: SsrfSafeHttpResponse) => {
         if (settled) return;
         settled = true;
+        if (wallClockTimer) {
+          clearTimeout(wallClockTimer);
+          wallClockTimer = undefined;
+        }
         if (err) {
           reject(err);
         } else if (res) {
@@ -297,7 +327,7 @@ export class SsrfSafeHttpClient {
               "application/did+json, application/vc+ld+json, application/ld+json, application/json",
             ...options.headers,
           },
-          timeout: timeoutMs,
+          timeout: remainingMs,
           // Pin the validated DNS IP to eliminate DNS rebinding attacks
           lookup: (
             _hostname: string,
@@ -329,6 +359,7 @@ export class SsrfSafeHttpClient {
           },
         },
         (res) => {
+          activeRes = res;
           const status = res.statusCode ?? 0;
           if (status >= 300 && status < 400) {
             res.destroy();
@@ -363,6 +394,14 @@ export class SsrfSafeHttpClient {
         },
       );
 
+      wallClockTimer = setTimeout(() => {
+        const timeoutErr = new Error(`Request timed out after ${timeoutMs}ms.`);
+        activeRes?.destroy(timeoutErr);
+        req.destroy(timeoutErr);
+        finish(timeoutErr);
+      }, remainingMs);
+      wallClockTimer.unref?.();
+
       req.on("timeout", () => {
         req.destroy(new Error(`Request timed out after ${timeoutMs}ms.`));
       });
@@ -371,11 +410,14 @@ export class SsrfSafeHttpClient {
         finish(err);
       });
 
-      if (options.body !== undefined) {
-        req.write(options.body);
+      try {
+        if (options.body !== undefined) {
+          req.write(options.body);
+        }
+        req.end();
+      } catch (err) {
+        finish(err instanceof Error ? err : new Error(String(err)));
       }
-
-      req.end();
     });
   }
 

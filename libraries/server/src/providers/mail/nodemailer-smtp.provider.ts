@@ -31,9 +31,21 @@ const SMTP_CONNECTION_TIMEOUT_MS = 10_000;
 const SMTP_GREETING_TIMEOUT_MS = 10_000;
 const SMTP_SOCKET_TIMEOUT_MS = 15_000;
 
-function formatFromHeader(fromName: string, fromAddress: string): string {
-  const escapedName = fromName.replace(/["\\]/g, "\\$&");
-  return `"${escapedName}" <${fromAddress}>`;
+export function formatFromHeader(fromName: string, fromAddress: string): string {
+  const cleanName = fromName.replace(/[\r\n\0]+/g, " ").trim();
+  const cleanAddress = fromAddress.replace(/[\r\n\0<>]+/g, "").trim();
+  const escapedName = cleanName.replace(/["\\]/g, "\\$&");
+  return `"${escapedName}" <${cleanAddress}>`;
+}
+
+function isLoopbackSmtpHost(host: string): boolean {
+  const bare = host
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  return (
+    bare === "localhost" || bare.endsWith(".localhost") || bare === "127.0.0.1" || bare === "::1"
+  );
 }
 
 @Injectable()
@@ -108,6 +120,12 @@ export class NodemailerSmtpProvider implements EmailProvider {
     }
 
     const secure = process.env.SMTP_SECURE?.trim() === "true";
+    const explicitRequireTls = process.env.SMTP_REQUIRE_TLS?.trim();
+    const requireTLS =
+      !secure &&
+      (explicitRequireTls === "true" ||
+        (explicitRequireTls !== "false" &&
+          !(process.env.NODE_ENV !== "production" && isLoopbackSmtpHost(host))));
     const user = process.env.SMTP_USER?.trim();
     const pass = process.env.SMTP_PASS?.trim();
 
@@ -118,13 +136,20 @@ export class NodemailerSmtpProvider implements EmailProvider {
       host,
       port,
       secure,
+      requireTLS,
+      disableFileAccess: true,
+      disableUrlAccess: true,
       connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
       greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
       socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
       ...(user && pass ? { auth: { user, pass } } : {}),
     });
 
-    return this.deliverWithTransporter(transporter, message);
+    try {
+      return await this.deliverWithTransporter(transporter, message);
+    } finally {
+      transporter.close?.();
+    }
   }
 
   async sendWithConfig(
@@ -163,10 +188,14 @@ export class NodemailerSmtpProvider implements EmailProvider {
       this.customFactory ?? ((opts: SMTPTransport.Options) => nodemailer.createTransport(opts));
 
     const hasAuth = Boolean(config.username && config.password);
+    const requireTLS = !config.secure && !isPrivateOrReservedIp(pinnedAddress);
     const transportOpts: SMTPTransport.Options = {
       host: pinnedAddress,
       port: config.port,
       secure: config.secure,
+      requireTLS,
+      disableFileAccess: true,
+      disableUrlAccess: true,
       connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
       greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
       socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
@@ -200,6 +229,8 @@ export class NodemailerSmtpProvider implements EmailProvider {
       subject: message.subject,
       html: message.html,
       text: message.text,
+      disableFileAccess: true,
+      disableUrlAccess: true,
       ...(message.replyTo ? { replyTo: message.replyTo } : {}),
       ...(message.headers ? { headers: message.headers } : {}),
       ...(message.attachments && message.attachments.length > 0

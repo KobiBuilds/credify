@@ -832,4 +832,160 @@ describe("BillingService", () => {
       /Duplicate effective Stripe price ID/,
     );
   });
+
+  it("defers plan/credit grants on unpaid checkout.session.completed and activates on async_payment_succeeded (SEC-L6)", async () => {
+    process.env.BILLING_ENABLED = "true";
+    process.env.BILLING_PLANS_JSON = JSON.stringify(TEST_BILLING_PLANS_CATALOG);
+
+    const signPayload = (payload: string): string => {
+      const ts = Math.floor(Date.now() / 1000);
+      const v1 = createHmac("sha256", process.env.STRIPE_WEBHOOK_SECRET!)
+        .update(`${ts}.${payload}`)
+        .digest("hex");
+      return `t=${ts},v1=${v1}`;
+    };
+
+    // 1. Unpaid checkout.session.completed persists stripeCustomerId only (no planTier / extraCredits grant)
+    txMock.organization.findFirst.mockResolvedValueOnce({ ...baseOrg, planTier: "FREE" });
+    const unpaidBody = JSON.stringify({
+      id: "evt_unpaid_1",
+      object: "event",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          mode: "payment",
+          payment_status: "unpaid",
+          client_reference_id: orgId,
+          customer: "cus_sepa_1",
+          metadata: { organizationId: orgId, planTier: "STARTER", extraCredits: "500" },
+        },
+      },
+    });
+    const unpaidRes = await service.handleStripeWebhook(
+      Buffer.from(unpaidBody),
+      signPayload(unpaidBody),
+    );
+    expect(unpaidRes).toEqual({ httpStatus: 200, body: { received: true } });
+    expect(txMock.organization.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: orgId },
+        data: { stripeCustomerId: "cus_sepa_1" },
+      }),
+    );
+
+    txMock.organization.update.mockClear();
+
+    // 2. checkout.session.async_payment_succeeded with payment_status="paid" activates plan & credits
+    txMock.organization.findFirst.mockResolvedValueOnce({
+      ...baseOrg,
+      planTier: "FREE",
+      stripeCustomerId: "cus_sepa_1",
+    });
+    const asyncPaidBody = JSON.stringify({
+      id: "evt_async_paid_1",
+      object: "event",
+      type: "checkout.session.async_payment_succeeded",
+      data: {
+        object: {
+          mode: "payment",
+          payment_status: "paid",
+          client_reference_id: orgId,
+          customer: "cus_sepa_1",
+          metadata: { organizationId: orgId, planTier: "STARTER", extraCredits: "500" },
+        },
+      },
+    });
+    const asyncPaidRes = await service.handleStripeWebhook(
+      Buffer.from(asyncPaidBody),
+      signPayload(asyncPaidBody),
+    );
+    expect(asyncPaidRes).toEqual({ httpStatus: 200, body: { received: true } });
+    expect(txMock.organization.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: orgId },
+        data: expect.objectContaining({
+          stripeCustomerId: "cus_sepa_1",
+          planTier: "STARTER",
+          extraCredits: { increment: 500 },
+        }),
+      }),
+    );
+
+    txMock.organization.update.mockClear();
+
+    // 3. checkout.session.async_payment_failed logs warning without mutating organization
+    txMock.organization.findFirst.mockResolvedValueOnce({ id: orgId });
+    const asyncFailedBody = JSON.stringify({
+      id: "evt_async_failed_1",
+      object: "event",
+      type: "checkout.session.async_payment_failed",
+      data: {
+        object: {
+          client_reference_id: orgId,
+          customer: "cus_sepa_1",
+        },
+      },
+    });
+    const asyncFailedRes = await service.handleStripeWebhook(
+      Buffer.from(asyncFailedBody),
+      signPayload(asyncFailedBody),
+    );
+    expect(asyncFailedRes).toEqual({ httpStatus: 200, body: { received: true } });
+    expect(txMock.organization.update).not.toHaveBeenCalled();
+
+    // 4. payment_status="no_payment_required" (e.g. 100% coupon / trial) activates plan
+    txMock.organization.findFirst.mockResolvedValueOnce({ ...baseOrg, planTier: "FREE" });
+    const couponBody = JSON.stringify({
+      id: "evt_coupon_1",
+      object: "event",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          mode: "subscription",
+          payment_status: "no_payment_required",
+          client_reference_id: orgId,
+          customer: "cus_coupon_1",
+          metadata: { organizationId: orgId, planTier: "GROWTH" },
+        },
+      },
+    });
+    const couponRes = await service.handleStripeWebhook(
+      Buffer.from(couponBody),
+      signPayload(couponBody),
+    );
+    expect(couponRes).toEqual({ httpStatus: 200, body: { received: true } });
+    expect(txMock.organization.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: orgId },
+        data: expect.objectContaining({
+          stripeCustomerId: "cus_coupon_1",
+          planTier: "GROWTH",
+        }),
+      }),
+    );
+
+    txMock.organization.update.mockClear();
+
+    // 5. Missing/unrecognized payment_status does NOT mutate planTier or extraCredits
+    txMock.organization.findFirst.mockResolvedValueOnce({ ...baseOrg, planTier: "FREE" });
+    const unknownStatusBody = JSON.stringify({
+      id: "evt_unknown_status_1",
+      object: "event",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          mode: "payment",
+          client_reference_id: orgId,
+          customer: "cus_unknown_1",
+          metadata: { organizationId: orgId, planTier: "SCALE", extraCredits: "999" },
+        },
+      },
+    });
+    const unknownRes = await service.handleStripeWebhook(
+      Buffer.from(unknownStatusBody),
+      signPayload(unknownStatusBody),
+    );
+    expect(unknownRes).toEqual({ httpStatus: 200, body: { received: true } });
+    expect(txMock.organization.update).not.toHaveBeenCalled();
+  });
 });

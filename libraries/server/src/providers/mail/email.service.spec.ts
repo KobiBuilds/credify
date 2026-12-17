@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SendEmailCommand } from "@aws-sdk/client-sesv2";
+import { ConsoleAuthMailer } from "./console-auth.mailer.js";
 import { ConsoleEmailProvider } from "./console-email.provider.js";
 import { NodemailerSmtpProvider } from "./nodemailer-smtp.provider.js";
 import { ResendEmailProvider } from "./resend-email.provider.js";
@@ -89,7 +90,8 @@ describe("EmailService", () => {
     process.env.SMTP_PASS = "smtp-pass";
 
     const sendMail = vi.fn().mockResolvedValue({ messageId: "<smtp-msg-1@example.com>" });
-    const factory = vi.fn().mockReturnValue({ sendMail });
+    const close = vi.fn();
+    const factory = vi.fn().mockReturnValue({ sendMail, close });
     nodemailerProvider.setTransportFactoryForTesting(factory);
 
     const res = await service.send({
@@ -97,6 +99,7 @@ describe("EmailService", () => {
       subject: "SMTP Test",
       html: "<b>Hi</b>",
       text: "Hi",
+      fromName: "Acme\r\nBcc: evil@attacker.test",
     });
 
     expect(res).toEqual({ provider: "nodemailer", messageId: "<smtp-msg-1@example.com>" });
@@ -105,10 +108,21 @@ describe("EmailService", () => {
         host: "smtp.example.com",
         port: 587,
         secure: false,
+        requireTLS: true,
+        disableFileAccess: true,
+        disableUrlAccess: true,
         auth: { user: "smtp-user", pass: "smtp-pass" },
       }),
     );
-    expect(sendMail).toHaveBeenCalledTimes(1);
+    expect(sendMail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        disableFileAccess: true,
+        disableUrlAccess: true,
+      }),
+    );
+    const sentFrom = String(sendMail.mock.calls[0]?.[0]?.from ?? "");
+    expect(sentFrom).not.toMatch(/[\r\n\0]/);
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("dispatches through ResendEmailProvider using native fetch without leaking API key (AC-4)", async () => {
@@ -230,6 +244,104 @@ describe("EmailService", () => {
       expect.objectContaining({
         to: "bob@example.com",
         html: expect.stringContaining("Acme &lt;Corp&gt;"),
+      }),
+    );
+  });
+
+  it("omits raw URLs and textPreview in console mailers when NODE_ENV=production (SEC-L1)", async () => {
+    process.env.NODE_ENV = "production";
+    const emailLogSpy = vi
+      .spyOn((consoleProvider as unknown as { logger: { log: (m: string) => void } }).logger, "log")
+      .mockImplementation(() => undefined);
+
+    await service.send({
+      to: "alice@example.com",
+      subject: "Magic Link",
+      html: "<p>Click</p>",
+      text: "Verify at https://app.example.com/backpack/verify?token=secret_magic_123",
+    });
+
+    const emailLogged = emailLogSpy.mock.calls[0]?.[0] ?? "";
+    expect(emailLogged).toContain('"textPreviewRedacted":true');
+    expect(emailLogged).not.toContain("secret_magic_123");
+
+    const authMailer = new ConsoleAuthMailer();
+    const authLogSpy = vi
+      .spyOn((authMailer as unknown as { logger: { log: (m: string) => void } }).logger, "log")
+      .mockImplementation(() => undefined);
+
+    await authMailer.sendPasswordResetEmail({
+      to: "alice@example.com",
+      recipientName: "Alice",
+      resetUrl: "https://app.example.com/reset-password?token=secret_reset_999",
+      expiresAt: new Date("2026-12-01T00:00:00.000Z"),
+    });
+    await authMailer.sendOrgInviteEmail({
+      to: "bob@example.com",
+      organizationName: "Acme",
+      invitedByName: "Alice",
+      roleName: "MEMBER",
+      inviteUrl: "https://app.example.com/invites/accept?token=secret_invite_888",
+      expiresAt: new Date("2026-12-01T00:00:00.000Z"),
+    });
+
+    expect(authLogSpy.mock.calls[0]?.[0]).toContain('"resetUrlRedacted":true');
+    expect(authLogSpy.mock.calls[0]?.[0]).not.toContain("secret_reset_999");
+    expect(authLogSpy.mock.calls[1]?.[0]).toContain('"inviteUrlRedacted":true');
+    expect(authLogSpy.mock.calls[1]?.[0]).not.toContain("secret_invite_888");
+  });
+
+  it("enforces requireTLS on public tenant SMTP hosts while allowing plaintext loopback when enabled (SEC-L2)", async () => {
+    const sendMail = vi.fn().mockResolvedValue({ messageId: "<tenant-1@example.com>" });
+    const close = vi.fn();
+    const factory = vi.fn().mockReturnValue({ sendMail, close });
+    const pinnedProvider = new NodemailerSmtpProvider({
+      lookupAll: vi.fn().mockResolvedValue([{ address: "93.184.216.34", family: 4 }]),
+      resolveCname: vi.fn().mockResolvedValue([]),
+      resolveTxt: vi.fn().mockResolvedValue([]),
+    });
+    pinnedProvider.setTransportFactoryForTesting(factory);
+
+    await pinnedProvider.sendWithConfig(
+      {
+        to: ["learner@example.com"],
+        fromName: "Acme",
+        fromAddress: "certs@acme.edu",
+        subject: "Cert",
+        html: "<p>Hi</p>",
+        text: "Hi",
+      },
+      { host: "smtp.acme.edu", port: 587, secure: false },
+    );
+
+    expect(factory).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        host: "93.184.216.34",
+        secure: false,
+        requireTLS: true,
+        disableFileAccess: true,
+        disableUrlAccess: true,
+      }),
+    );
+
+    process.env.ALLOW_PRIVATE_SMTP_TARGETS = "true";
+    await pinnedProvider.sendWithConfig(
+      {
+        to: ["learner@example.com"],
+        fromName: "Acme",
+        fromAddress: "certs@acme.edu",
+        subject: "Cert",
+        html: "<p>Hi</p>",
+        text: "Hi",
+      },
+      { host: "127.0.0.1", port: 1025, secure: false },
+    );
+
+    expect(factory).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        host: "127.0.0.1",
+        secure: false,
+        requireTLS: false,
       }),
     );
   });

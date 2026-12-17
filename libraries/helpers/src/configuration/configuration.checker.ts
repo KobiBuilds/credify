@@ -16,8 +16,11 @@ export interface ConfigIssue {
   message: string;
 }
 
+export type ConfigurationServiceRole = "all" | "backend" | "orchestrator";
+
 export interface ConfigurationCheckerOptions {
   readFileSync?: (filePath: string) => string;
+  serviceRole?: ConfigurationServiceRole;
 }
 
 const KNOWN_PLACEHOLDER_SECRETS = new Set([
@@ -48,6 +51,7 @@ const TEMPORAL_NAMESPACE_REGEX = /^[a-zA-Z0-9._-]{1,128}$/;
 export class ConfigurationChecker {
   private readonly env: Record<string, string | undefined>;
   private readonly readFileSyncFn?: (filePath: string) => string;
+  private readonly serviceRole: ConfigurationServiceRole;
   private readonly issues: ConfigIssue[] = [];
 
   constructor(
@@ -56,6 +60,7 @@ export class ConfigurationChecker {
   ) {
     this.env = env;
     this.readFileSyncFn = options?.readFileSync;
+    this.serviceRole = options?.serviceRole ?? "all";
   }
 
   check(): ConfigIssue[] {
@@ -63,7 +68,9 @@ export class ConfigurationChecker {
 
     this.checkDatabaseUrl();
     this.checkRedisUrl();
-    this.checkJwtSecret();
+    if (this.serviceRole !== "orchestrator") {
+      this.checkJwtSecret();
+    }
 
     this.checkUrl("MAIN_URL", false);
     this.checkUrl("FRONTEND_URL", true);
@@ -532,6 +539,8 @@ export class ConfigurationChecker {
         );
       }
       this.checkCredentialPair("SMTP_USER", "SMTP_PASS");
+      this.checkEnum("SMTP_SECURE", VALID_BOOLEAN_STRINGS, false);
+      this.checkEnum("SMTP_REQUIRE_TLS", VALID_BOOLEAN_STRINGS, false);
     } else if (email === "ses") {
       if (!this.get("AWS_SES_REGION") && !this.get("AWS_REGION")) {
         this.addIssue(
@@ -546,6 +555,10 @@ export class ConfigurationChecker {
   }
 
   private checkDomainProvider(): void {
+    if (this.serviceRole === "orchestrator") {
+      return;
+    }
+
     const provider = this.get("DOMAIN_PROVIDER") ?? "caddy";
 
     if (provider === "cloudflare") {
@@ -709,7 +722,7 @@ export class ConfigurationChecker {
         "STRIPE_SECRET_KEY is required when BILLING_ENABLED=true.",
       );
     }
-    if (!this.get("STRIPE_WEBHOOK_SECRET")) {
+    if (this.serviceRole !== "orchestrator" && !this.get("STRIPE_WEBHOOK_SECRET")) {
       this.addIssue(
         "STRIPE_WEBHOOK_SECRET",
         "error",
@@ -1358,7 +1371,8 @@ export class ConfigurationChecker {
     }
 
     if (metricsEnabled) {
-      const isOrchestrator = otelServiceName === "credify-orchestrator";
+      const isOrchestrator =
+        this.serviceRole === "orchestrator" || otelServiceName === "credify-orchestrator";
       const portRaw = this.get("PORT");
       const appPort = portRaw ? Number(portRaw) : isOrchestrator ? 4100 : 4000;
       const effectiveMetricsPort = parsedMetricsPort ?? (isOrchestrator ? 9091 : 9090);

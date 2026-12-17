@@ -435,6 +435,7 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
       data: {
         object: {
           mode: "subscription",
+          payment_status: "paid",
           client_reference_id: orgId,
           customer: "cus_e2e_1",
           subscription: "sub_e2e_1",

@@ -14,6 +14,7 @@ export class ConsoleEmailProvider implements EmailProvider {
   async send(message: ResolvedEmailMessage): Promise<EmailDeliveryResult> {
     const messageId = `console-${randomUUID()}`;
     const from = `${message.fromName} <${message.fromAddress}>`;
+    const isProd = process.env.NODE_ENV === "production";
     const textPreview = message.text.slice(0, 240);
 
     this.logger.log(
@@ -24,7 +25,7 @@ export class ConsoleEmailProvider implements EmailProvider {
         to: message.to,
         from,
         subject: message.subject,
-        textPreview,
+        ...(isProd ? { textPreviewRedacted: true } : { textPreview }),
         attachmentCount: message.attachments?.length ?? 0,
       }),
     );

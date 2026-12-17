@@ -1,3 +1,5 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { SsrfSafeHttpClient, isPrivateOrReservedIp } from "./ssrf-safe-http.client.js";
 
@@ -46,5 +48,66 @@ describe("SsrfSafeHttpClient (F006)", () => {
         allowPrivateIp: false,
       }),
     ).rejects.toThrow(/SSRF/i);
+  });
+
+  it("aborts slow-drip trickle responses at the absolute wall-clock deadline and enforces maxBytes (SEC-M8)", async () => {
+    const timers: Array<ReturnType<typeof setInterval>> = [];
+    const server = http.createServer((req, res) => {
+      if (req.url === "/trickle") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.write("a");
+        const interval = setInterval(() => {
+          if (!res.writableEnded && !res.destroyed) {
+            res.write("a");
+          } else {
+            clearInterval(interval);
+          }
+        }, 40);
+        timers.push(interval);
+        req.on("close", () => clearInterval(interval));
+        return;
+      }
+      if (req.url === "/huge") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("x".repeat(4096));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end('{"ok":true}');
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      const started = Date.now();
+      await expect(
+        client.requestText(`http://127.0.0.1:${port}/trickle`, {
+          allowHttp: true,
+          allowPrivateIp: true,
+          timeoutMs: 180,
+        }),
+      ).rejects.toThrow(/timed out/i);
+      expect(Date.now() - started).toBeLessThan(1500);
+
+      await expect(
+        client.requestText(`http://127.0.0.1:${port}/huge`, {
+          allowHttp: true,
+          allowPrivateIp: true,
+          maxBytes: 1024,
+        }),
+      ).rejects.toThrow(/maximum allowed size/i);
+
+      const ok = await client.fetchJson(`http://127.0.0.1:${port}/ok`, {
+        allowHttp: true,
+        allowPrivateIp: true,
+      });
+      expect(ok).toEqual({ ok: true });
+    } finally {
+      for (const timer of timers) {
+        clearInterval(timer);
+      }
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
