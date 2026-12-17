@@ -438,4 +438,95 @@ describe("@credify/react-verify", () => {
       expect(cjsHtml).toContain("Provide a credentialId or credentialJson to verify");
     }
   });
+
+  it("renders unknown future verification statuses safely without throwing and cleans up matchMedia listener on theme=auto (SEC-L8)", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const addEventListener = vi.fn();
+    const removeEventListener = vi.fn();
+    const matchMediaMock = vi.fn().mockReturnValue({
+      matches: true,
+      addEventListener,
+      removeEventListener,
+    });
+    const prevMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: matchMediaMock,
+    });
+
+    try {
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            valid: false,
+            status: "FUTURE_POLICY_HOLD",
+            issuerDid: "did:web:acme.edu",
+            subjectName: "Ada Lovelace",
+            achievementName: "Future Status Test",
+            checks: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(
+          <CredentialVerifier
+            credentialJson={{ id: "urn:uuid:future-status" }}
+            apiBaseUrl="https://api.acme.edu/api"
+            theme="auto"
+          />,
+        );
+      });
+      await flushEffects();
+
+      const badge = container.querySelector("[data-credify-status='FUTURE_POLICY_HOLD']");
+      expect(badge).not.toBeNull();
+      expect(badge?.textContent).toBe("FUTURE POLICY HOLD");
+      expect(matchMediaMock).toHaveBeenCalledWith("(prefers-color-scheme: light)");
+      expect(addEventListener).toHaveBeenCalledWith("change", expect.any(Function));
+
+      await act(async () => root.unmount());
+      expect(removeEventListener).toHaveBeenCalledWith("change", expect.any(Function));
+
+      // Prototype property names (e.g. "constructor" / "toString") must not resolve to Object.prototype functions
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            valid: false,
+            status: "constructor",
+            issuerDid: "did:web:acme.edu",
+            subjectName: "Ada",
+            achievementName: "Proto Key Test",
+            checks: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      const container2 = document.createElement("div");
+      document.body.appendChild(container2);
+      const root2 = createRoot(container2);
+      await act(async () => {
+        root2.render(
+          <CredentialVerifier
+            credentialJson={{ id: "urn:uuid:proto-key" }}
+            apiBaseUrl="https://api.acme.edu/api"
+          />,
+        );
+      });
+      await flushEffects();
+      const protoBadge = container2.querySelector("[data-credify-status='constructor']");
+      expect(protoBadge).not.toBeNull();
+      expect(protoBadge?.textContent).toBe("constructor");
+      await act(async () => root2.unmount());
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        value: prevMatchMedia,
+      });
+    }
+  });
 });

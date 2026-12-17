@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { CredifyClient, type IssuedCredential } from "@credify/sdk";
 import { parseBadgrExport } from "./importers/badgr.js";
@@ -77,10 +77,24 @@ function loadStateFile(stateFilePath: string, source: MigrationSource): Migratio
 }
 
 function saveStateFile(stateFilePath: string, state: MigrationStateFile): void {
+  const isNewFile = !existsSync(stateFilePath);
   state.updatedAt = new Date().toISOString();
   mkdirSync(path.dirname(path.resolve(stateFilePath)), { recursive: true });
-  // Strictly never writes API keys to disk (F015 §5 / Law #10)
-  writeFileSync(stateFilePath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
+  // Strictly never writes API keys to disk (F015 §5 / Law #10); restrict permissions to owner-only (0600)
+  writeFileSync(stateFilePath, `${JSON.stringify(state, null, 2)}\n`, {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+  try {
+    chmodSync(stateFilePath, 0o600);
+  } catch {
+    // Best-effort permission tightening on non-POSIX filesystems
+  }
+  if (isNewFile) {
+    console.error(
+      `Created migration state file "${stateFilePath}" (mode 0600). Add it to .gitignore so credential/URL mappings are not committed to version control.`,
+    );
+  }
 }
 
 async function hydrateExistingExternalIds(

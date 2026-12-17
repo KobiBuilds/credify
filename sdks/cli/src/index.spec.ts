@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { zipSync } from "fflate";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { extractZipSafely } from "./importers/badgr.js";
 import {
   buildRedirectFiles,
   CLI_VERSION,
@@ -553,5 +554,197 @@ describe("@credify/cli F015 unit suite", () => {
     const credlyParsed = parseCredlyCsv({ inputPath: credlyCsv });
     expect(credlyParsed.assertions).toHaveLength(0);
     expect(credlyParsed.invalidRows).toHaveLength(2);
+  });
+
+  it("supports --api-key-stdin, warns on argv secrets and executable templates, and writes 0600 state files (SEC-M11, SEC-L8)", async () => {
+    const dir = makeTempDir();
+    tempDirs.push(dir);
+
+    const jsonTemplatePath = path.join(dir, "safe.json");
+    writeFileSync(
+      jsonTemplatePath,
+      JSON.stringify({
+        name: "Safe JSON Template",
+        widthPx: 1200,
+        heightPx: 900,
+        elements: [],
+      }),
+      "utf8",
+    );
+
+    const tsxTemplatePath = path.join(dir, "exec.tsx");
+    writeFileSync(
+      tsxTemplatePath,
+      [
+        `import React from "react";`,
+        `import { Certificate, TextField } from "@credify/react-certificate";`,
+        `export default function ExecCert() {`,
+        `  return (`,
+        `    <Certificate name="Exec Cert" format="BADGE_SQUARE" defaultAchievementName="A" defaultAchievementDescription="B">`,
+        `      <TextField id="t" text="Hi" x={10} y={10} width={100} height={40} />`,
+        `    </Certificate>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "utf8",
+    );
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const prevKey = process.env.CREDIFY_API_KEY;
+    const prevBase = process.env.CREDIFY_BASE_URL;
+    delete process.env.CREDIFY_API_KEY;
+    delete process.env.CREDIFY_BASE_URL;
+
+    try {
+      // 1. Mutually exclusive stdin flags rejected
+      const bothStdinCode = await runCli([
+        "migrate",
+        "--source",
+        "certifier",
+        "--api-key-stdin",
+        "--certifier-api-key-stdin",
+      ]);
+      expect(bothStdinCode).toBe(1);
+      expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("Cannot use --api-key-stdin"));
+
+      // 2. --api-key-stdin reads secret cleanly on .json template without argv or code-exec warnings
+      errSpy.mockClear();
+      const jsonCode = await runCli(["template", "preview", jsonTemplatePath, "--api-key-stdin"], {
+        readStdin: async () => "  cred_test_from_stdin\n",
+      });
+      expect(jsonCode).toBe(0);
+      expect(errSpy).not.toHaveBeenCalled();
+
+      // 3. --api-key argv flag AND .tsx template both emit clear stderr security notices
+      errSpy.mockClear();
+      const tsxCode = await runCli([
+        "template",
+        "preview",
+        tsxTemplatePath,
+        "--api-key",
+        "cred_test_argv",
+      ]);
+      expect(tsxCode).toBe(0);
+      const stderrJoined = errSpy.mock.calls.map((c) => String(c[0])).join("\n");
+      expect(stderrJoined).toContain("Warning: Passing --api-key on the command line");
+      expect(stderrJoined).toContain("executes JavaScript/TypeScript locally");
+
+      // 4. Migration state file is created with mode 0600 and emits .gitignore reminder
+      errSpy.mockClear();
+      const inputPath = path.join(dir, "badgr-one.json");
+      const stateFile = path.join(dir, ".credify-migration-state.json");
+      writeFileSync(
+        inputPath,
+        JSON.stringify({
+          assertions: [
+            {
+              id: "a-mode-1",
+              recipient: { identity: "ada@acme.edu", hashed: false },
+              badge: { id: "b-1", name: "Course", description: "Desc" },
+              issuedOn: "2025-01-01T00:00:00Z",
+            },
+          ],
+        }),
+        "utf8",
+      );
+      const fetchMock: typeof globalThis.fetch = vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: "cred-mode-1",
+                  externalId: "badgr:a-mode-1",
+                  portalUrl: "https://creds.acme.edu/c/cred-mode-1",
+                  status: "ACTIVE",
+                },
+              ],
+              total: 1,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+      );
+      await runMigrateCommand({
+        source: "badgr",
+        inputPath,
+        apiKey: "cred_test_123",
+        baseUrl: "https://api.example.test/api/v1",
+        stateFile,
+        fetchFn: fetchMock,
+      });
+      const mode = statSync(stateFile).mode & 0o777;
+      expect(mode).toBe(0o600);
+      expect(errSpy).toHaveBeenCalledWith(expect.stringContaining(".gitignore"));
+    } finally {
+      logSpy.mockRestore();
+      errSpy.mockRestore();
+      if (prevKey !== undefined) process.env.CREDIFY_API_KEY = prevKey;
+      if (prevBase !== undefined) process.env.CREDIFY_BASE_URL = prevBase;
+    }
+  });
+
+  it("aborts forged-header streaming ZIP bombs, excessive entry counts, oversized archives, and $, #, \\, ~, #fragment redirects (SEC-L8)", () => {
+    // 1. Streaming ZIP bomb: highly compressible 128 KB payload with forged small header size rejected at 32 KB limit
+    const bigJson = JSON.stringify({ pad: "A".repeat(128 * 1024) });
+    const rawZip = Buffer.from(
+      zipSync({ "assertions.json": Buffer.from(bigJson, "utf8") }, { level: 9 }),
+    );
+    // Forge local file header uncompressed size (offset 22, 4 bytes LE) to 10 bytes to simulate header spoofing
+    const forgedZip = Buffer.from(rawZip);
+    forgedZip.writeUInt32LE(10, 22);
+    expect(() =>
+      extractZipSafely(forgedZip, {
+        maxCompressedBytes: 1024 * 1024,
+        maxUncompressedBytes: 32 * 1024,
+        maxEntries: 100,
+      }),
+    ).toThrow(/maximum uncompressed size/i);
+
+    // 2. Entry count cap enforced
+    const manyEntriesZip = Buffer.from(
+      zipSync({
+        "a.json": Buffer.from("{}"),
+        "b.json": Buffer.from("{}"),
+        "c.json": Buffer.from("{}"),
+      }),
+    );
+    expect(() => extractZipSafely(manyEntriesZip, { maxEntries: 2 })).toThrow(
+      /maximum entry count/i,
+    );
+
+    // 3. Compressed archive byte cap enforced
+    expect(() => extractZipSafely(rawZip, { maxCompressedBytes: 16 })).toThrow(
+      /maximum compressed size/i,
+    );
+
+    // 4. Redirect directive hardening: reject $, #, \, URL fragments, and leading/bare ~ regex prefix
+    for (const badSource of [
+      "/badges/$host",
+      "/badges/foo#comment",
+      "/badges/foo\\bar",
+      "~.*evil",
+      "~",
+      "https://legacy.acme.edu/badge#frag",
+    ]) {
+      expect(() => normalizeLegacyRedirectPath(badSource)).toThrow();
+    }
+    for (const badTarget of [
+      "https://creds.acme.edu/c/$id",
+      "https://creds.acme.edu/c/123#frag",
+      "https://creds.acme.edu/c/123\\evil",
+    ]) {
+      expect(() =>
+        buildRedirectFiles([
+          {
+            externalId: "bad-target",
+            legacyUrlOrPath: "/legacy/1",
+            portalUrl: badTarget,
+            credentialId: "cred-1",
+            status: "ACTIVE",
+          },
+        ]),
+      ).toThrow();
+    }
   });
 });

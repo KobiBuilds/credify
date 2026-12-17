@@ -12,11 +12,19 @@ npx @credify/cli --help
 
 ## Configuration
 
-Set your deployment URL and scoped API key via environment variables (recommended over passing secrets in command arguments):
+Set your deployment URL and scoped API key via environment variables (recommended over passing secrets in command arguments, which can leak via process listings and shell history):
 
 ```bash
 export CREDIFY_BASE_URL="https://your-credify.example.com/api/v1"
 export CREDIFY_API_KEY="cred_live_..."
+# Optional for `migrate --source certifier --from-api`:
+export CERTIFIER_API_KEY="certifier_..."
+```
+
+You can also pipe secrets over standard input using `--api-key-stdin` or `--certifier-api-key-stdin`:
+
+```bash
+printf '%s' "$CREDIFY_API_KEY" | credify template push ./templates/diploma.tsx --api-key-stdin
 ```
 
 ## Commands
@@ -24,6 +32,8 @@ export CREDIFY_API_KEY="cred_live_..."
 ### 1. Preview & Push JSX Certificate Templates
 
 Author templates using [`@credify/react-certificate`](https://github.com/KobiBuilds/credify/tree/main/sdks/react-certificate#readme), then compile, preview, or push directly to Credify:
+
+> **Security Note:** Loading `.ts`, `.tsx`, `.jsx`, `.js`, or `.mjs` templates executes local code via Node.js. Only run `template preview` or `template push` on template files from trusted sources, or pass pre-compiled `.json` template payloads.
 
 ```bash
 # Local compile check (offline)
@@ -51,6 +61,8 @@ credify migrate \
 ```
 
 Supported `--source` values: `badgr`, `certifier` (CSV or `--from-api`), `credly`.
+
+Resumable live migrations write a checkpoint file (default `.credify-migration-state.json`) with owner-only `0600` permissions (never storing API keys). Add `.credify-migration-state.json` to `.gitignore` so migrated credential IDs and legacy URLs are not committed to version control.
 
 ## License
 

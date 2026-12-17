@@ -500,4 +500,32 @@ describe("@credify/sdk", () => {
     const detached = await client.templates.detachEndorsement("tpl-1", "att-1");
     expect(detached.deleted).toBe(true);
   });
+
+  it("warns via console.warn when baseUrl uses non-localhost plaintext http:// (SEC-L8)", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      new CredifyClient({
+        apiKey: "cred_live_example",
+        baseUrl: "https://certs.example.com/api/v1",
+      });
+      new CredifyClient({
+        apiKey: "cred_test_example",
+        baseUrl: "http://localhost:4000/api/v1",
+      });
+      new CredifyClient({
+        apiKey: "cred_test_example",
+        baseUrl: "http://127.0.0.1:4000/api/v1",
+      });
+      expect(warnSpy).not.toHaveBeenCalled();
+
+      new CredifyClient({
+        apiKey: "cred_live_example",
+        baseUrl: "http://certs.example.com/api/v1",
+      });
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0]?.[0]).toContain("plaintext http://");
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });

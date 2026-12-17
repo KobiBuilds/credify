@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
 import { BRAND_HEX_COLOR_REGEX } from "@credify/helpers";
+import { sanitizeExternalUrl } from "../../lib/navigation";
 import {
   computeBrandHoverHex,
   fetchPortalHostContext,
@@ -36,6 +37,9 @@ export default async function PublicLayout({ children }: { children: ReactNode }
 
   const hostContext = hostResult.data;
   const issuer = hostContext.isCustomDomain ? hostContext.issuer : null;
+  const safeIssuerLogoUrl = sanitizeExternalUrl(issuer?.logoUrl, {
+    allowRelativePaths: ["/api/storage/public/"],
+  });
 
   const brandColor =
     issuer?.brandPrimaryColor && BRAND_HEX_COLOR_REGEX.test(issuer.brandPrimaryColor)
@@ -56,9 +60,9 @@ export default async function PublicLayout({ children }: { children: ReactNode }
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4 sm:px-6">
           {issuer ? (
             <Link href="/" className="flex items-center gap-2.5 font-semibold text-fg">
-              {issuer.logoUrl ? (
+              {safeIssuerLogoUrl ? (
                 <img
-                  src={issuer.logoUrl}
+                  src={safeIssuerLogoUrl}
                   alt={issuer.name}
                   className="h-8 max-w-[160px] object-contain"
                 />

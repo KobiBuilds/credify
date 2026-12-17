@@ -2,10 +2,13 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parse as parseCsv } from "csv-parse/sync";
-import { unzipSync } from "fflate";
+import { Unzip, UnzipInflate, UnzipPassThrough } from "fflate";
 import type { MigrationParseResult, NormalizedMigrationAssertion } from "../types.js";
 
-const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100 MB ZIP-bomb guard (F015 §5)
+const MAX_ZIP_COMPRESSED_BYTES = 50 * 1024 * 1024; // 50 MB compressed ZIP cap (SEC-L8)
+const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100 MB streaming ZIP-bomb guard (F015 §5 / SEC-L8)
+const MAX_ZIP_ENTRIES = 10_000;
+const ZIP_STREAM_CHUNK_BYTES = 16 * 1024;
 const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 interface RosterEntry {
@@ -187,46 +190,108 @@ function collectJsonRecords(
   }
 }
 
-function extractZipSafely(zipBuffer: Buffer): Array<{ name: string; content: string }> {
-  let declaredBytes = 0;
-  const extracted = unzipSync(new Uint8Array(zipBuffer), {
-    filter(file) {
-      const normalized = file.name.replace(/\\/g, "/");
-      if (normalized.startsWith("/") || normalized.split("/").some((segment) => segment === "..")) {
-        throw new Error(`Unsafe ZIP entry path traversal rejected: "${file.name}"`);
-      }
-      if (file.originalSize > MAX_ZIP_UNCOMPRESSED_BYTES) {
-        throw new Error(
-          `ZIP archive exceeds maximum uncompressed size of ${MAX_ZIP_UNCOMPRESSED_BYTES} bytes.`,
-        );
-      }
-      declaredBytes += file.originalSize;
-      if (declaredBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
-        throw new Error(
-          `ZIP archive exceeds maximum uncompressed size of ${MAX_ZIP_UNCOMPRESSED_BYTES} bytes.`,
-        );
-      }
-      return normalized.endsWith(".json") || normalized.endsWith(".csv");
-    },
-  });
+export interface ZipExtractLimits {
+  maxCompressedBytes?: number;
+  maxUncompressedBytes?: number;
+  maxEntries?: number;
+}
+
+export function extractZipSafely(
+  zipBuffer: Buffer,
+  limits: ZipExtractLimits = {},
+): Array<{ name: string; content: string }> {
+  const maxCompressedBytes = limits.maxCompressedBytes ?? MAX_ZIP_COMPRESSED_BYTES;
+  const maxUncompressedBytes = limits.maxUncompressedBytes ?? MAX_ZIP_UNCOMPRESSED_BYTES;
+  const maxEntries = limits.maxEntries ?? MAX_ZIP_ENTRIES;
+
+  if (zipBuffer.byteLength > maxCompressedBytes) {
+    throw new Error(`ZIP archive exceeds maximum compressed size of ${maxCompressedBytes} bytes.`);
+  }
+
+  let entryCount = 0;
   let totalBytes = 0;
+  let fatalError: Error | null = null;
   const files: Array<{ name: string; content: string }> = [];
 
-  for (const [entryName, data] of Object.entries(extracted)) {
-    const normalized = entryName.replace(/\\/g, "/");
+  const unzipper = new Unzip((file) => {
+    if (fatalError) {
+      file.terminate();
+      return;
+    }
+
+    entryCount += 1;
+    if (entryCount > maxEntries) {
+      fatalError = new Error(`ZIP archive exceeds maximum entry count of ${maxEntries}.`);
+      file.terminate();
+      return;
+    }
+
+    const normalized = file.name.replace(/\\/g, "/");
     if (normalized.startsWith("/") || normalized.split("/").some((segment) => segment === "..")) {
-      throw new Error(`Unsafe ZIP entry path traversal rejected: "${entryName}"`);
+      fatalError = new Error(`Unsafe ZIP entry path traversal rejected: "${file.name}"`);
+      file.terminate();
+      return;
     }
-    totalBytes += data.byteLength;
-    if (totalBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
-      throw new Error(
-        `ZIP archive exceeds maximum uncompressed size of ${MAX_ZIP_UNCOMPRESSED_BYTES} bytes.`,
+
+    if (typeof file.originalSize === "number" && file.originalSize > maxUncompressedBytes) {
+      fatalError = new Error(
+        `ZIP archive exceeds maximum uncompressed size of ${maxUncompressedBytes} bytes.`,
       );
+      file.terminate();
+      return;
     }
-    if (normalized.endsWith(".json") || normalized.endsWith(".csv")) {
-      files.push({ name: normalized, content: Buffer.from(data).toString("utf8") });
+
+    const wantsEntry = normalized.endsWith(".json") || normalized.endsWith(".csv");
+    if (!wantsEntry) {
+      return;
+    }
+
+    const chunks: Buffer[] = [];
+    file.ondata = (err, chunk, final) => {
+      if (fatalError) {
+        file.terminate();
+        return;
+      }
+      if (err) {
+        fatalError = err instanceof Error ? err : new Error(String(err));
+        file.terminate();
+        return;
+      }
+      totalBytes += chunk.byteLength;
+      if (totalBytes > maxUncompressedBytes) {
+        fatalError = new Error(
+          `ZIP archive exceeds maximum uncompressed size of ${maxUncompressedBytes} bytes.`,
+        );
+        file.terminate();
+        return;
+      }
+      chunks.push(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+      if (final) {
+        files.push({ name: normalized, content: Buffer.concat(chunks).toString("utf8") });
+      }
+    };
+    file.start();
+  });
+
+  unzipper.register(UnzipInflate);
+  unzipper.register(UnzipPassThrough);
+
+  const bytes = new Uint8Array(zipBuffer.buffer, zipBuffer.byteOffset, zipBuffer.byteLength);
+  for (let offset = 0; offset < bytes.byteLength; offset += ZIP_STREAM_CHUNK_BYTES) {
+    const end = Math.min(offset + ZIP_STREAM_CHUNK_BYTES, bytes.byteLength);
+    const isFinal = end >= bytes.byteLength;
+    unzipper.push(bytes.subarray(offset, end), isFinal);
+    if (fatalError) {
+      throw fatalError;
     }
   }
+  if (bytes.byteLength === 0) {
+    unzipper.push(bytes, true);
+  }
+  if (fatalError) {
+    throw fatalError;
+  }
+
   return files;
 }
 
@@ -290,6 +355,11 @@ export function parseBadgrExport(options: {
     };
     walk(options.inputPath);
   } else if (options.inputPath.toLowerCase().endsWith(".zip")) {
+    if (stat.size > MAX_ZIP_COMPRESSED_BYTES) {
+      throw new Error(
+        `ZIP archive exceeds maximum compressed size of ${MAX_ZIP_COMPRESSED_BYTES} bytes.`,
+      );
+    }
     const files = extractZipSafely(readFileSync(options.inputPath));
     for (const file of files) {
       if (file.name.endsWith(".json")) {

@@ -1,19 +1,12 @@
 import { headers } from "next/headers";
 import Link from "next/link";
-import { notFound, redirect } from "next/navigation";
-import { ExternalLink, Search, ShieldCheck } from "lucide-react";
+import { notFound } from "next/navigation";
+import { ExternalLink, ShieldCheck } from "lucide-react";
+import { PortalCredentialLookupForm } from "../../../components/portal-credential-lookup-form";
+import { sanitizeExternalUrl } from "../../../lib/navigation";
 import { fetchPortalHostContext, resolveTrustedRequestHost } from "../../../lib/portal-ssr";
 
 export const dynamic = "force-dynamic";
-
-async function lookupCredentialAction(formData: FormData) {
-  "use server";
-  const rawId = String(formData.get("credentialId") ?? "").trim();
-  if (!rawId) {
-    return;
-  }
-  redirect(`/c/${encodeURIComponent(rawId)}`);
-}
 
 export default async function PortalHomePage() {
   const hdrs = await headers();
@@ -25,14 +18,18 @@ export default async function PortalHomePage() {
   }
 
   const issuer = hostResult.data.issuer;
+  const safeLogoUrl = sanitizeExternalUrl(issuer.logoUrl, {
+    allowRelativePaths: ["/api/storage/public/"],
+  });
+  const safeWebsiteUrl = sanitizeExternalUrl(issuer.issuerWebsiteUrl);
 
   return (
     <div className="mx-auto max-w-2xl py-8">
       <section className="rounded-2xl border border-border bg-surface p-8 shadow-sm text-center">
         <div className="mx-auto flex justify-center">
-          {issuer.logoUrl ? (
+          {safeLogoUrl ? (
             <img
-              src={issuer.logoUrl}
+              src={safeLogoUrl}
               alt={issuer.name}
               className="h-14 max-w-[240px] object-contain"
             />
@@ -56,26 +53,7 @@ export default async function PortalHomePage() {
           <span className="text-fg">{issuer.activeDidUri}</span>
         </div>
 
-        <form action={lookupCredentialAction} className="mt-8 flex flex-col gap-3 sm:flex-row">
-          <label htmlFor="credentialId" className="sr-only">
-            Credential ID
-          </label>
-          <input
-            id="credentialId"
-            name="credentialId"
-            type="text"
-            required
-            placeholder="Enter a Credential ID (UUID)..."
-            className="h-11 flex-1 rounded-lg border border-border bg-bg px-3.5 text-sm text-fg placeholder:text-muted focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
-          />
-          <button
-            type="submit"
-            className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-brand px-5 text-sm font-medium text-white transition-colors hover:bg-brand-hover"
-          >
-            <Search className="h-4 w-4" aria-hidden="true" />
-            View Credential
-          </button>
-        </form>
+        <PortalCredentialLookupForm />
 
         <div className="mt-6 flex flex-wrap items-center justify-center gap-4 text-sm">
           <Link
@@ -86,9 +64,9 @@ export default async function PortalHomePage() {
             Upload a Credential File to Verify
           </Link>
 
-          {issuer.issuerWebsiteUrl ? (
+          {safeWebsiteUrl ? (
             <a
-              href={issuer.issuerWebsiteUrl}
+              href={safeWebsiteUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 text-muted hover:text-fg transition-colors"
