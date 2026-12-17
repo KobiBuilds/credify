@@ -326,4 +326,61 @@ describe("F011/F012 RecipientPortalClient", () => {
     expect(vi.mocked(globalThis.fetch).mock.calls.length).toBe(fetchCountBefore);
     openSpy.mockRestore();
   });
+
+  it("blocks javascript:/data: URLs across portal links, downloads, and wallet buttons (SEC-L7)", async () => {
+    const malicious = makePortalFixture({
+      canonicalPortalUrl: "javascript:alert('canonical')",
+      previewImageUrl: "javascript:alert('preview')",
+      downloads: {
+        enabled: true,
+        pdfUrl: "javascript:alert('pdf')",
+        pngUrl: "data:text/html,<script>1</script>",
+        svgUrl: "javascript:alert('svg')",
+        jsonLdUrl: "javascript:alert('json')",
+      },
+      shareActions: [
+        {
+          provider: "linkedin",
+          label: "Add to LinkedIn Profile",
+          kind: "redirect_url",
+          url: "javascript:alert('linkedin')",
+        },
+        {
+          provider: "google_wallet",
+          label: "Add to Google Wallet",
+          kind: "redirect_url",
+          url: "javascript:alert('gwallet')",
+        },
+      ],
+    });
+
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    const el = await mountPortal(<RecipientPortalClient portal={malicious} embed={true} />);
+
+    // No anchor or image anywhere should have javascript: or data: href/src
+    const anchors = Array.from(el.querySelectorAll("a"));
+    for (const a of anchors) {
+      const href = a.getAttribute("href") ?? "";
+      expect(href).not.toMatch(/^(javascript|data):/i);
+    }
+    const imgs = Array.from(el.querySelectorAll("img"));
+    for (const img of imgs) {
+      const src = img.getAttribute("src") ?? "";
+      expect(src).not.toMatch(/^(javascript|data):/i);
+    }
+
+    // Embedded toolbar should not render unsafe canonicalPortalUrl link
+    expect(el.textContent).not.toContain("Open Full Credential in New Tab");
+
+    // Clicking Google Wallet button with javascript: URL must NOT call window.open
+    const googleBtn = el.querySelector(
+      '[data-testid="wallet-google-button"]',
+    ) as HTMLButtonElement | null;
+    expect(googleBtn).not.toBeNull();
+    await act(async () => {
+      googleBtn?.click();
+    });
+    expect(openSpy).not.toHaveBeenCalled();
+    openSpy.mockRestore();
+  });
 });

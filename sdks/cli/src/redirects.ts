@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { RedirectEntry } from "./types.js";
 
-const FORBIDDEN_DIRECTIVE_CHARS = /[\r\n\0;{}'"`\s]/;
+const FORBIDDEN_DIRECTIVE_CHARS = /[\r\n\0;{}'"`\\$#\s]/;
 const FORMULA_PREFIX = /^[=+\-@\t\r]/;
 
 export interface GeneratedRedirectFiles {
@@ -22,7 +22,14 @@ function assertSafeTargetUrl(rawUrl: string): string {
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new Error(`Redirect destination must use http:// or https://: "${rawUrl}"`);
   }
-  return parsed.toString();
+  if (parsed.hash) {
+    throw new Error(`Redirect destination must not contain URL fragments: "${rawUrl}"`);
+  }
+  const normalized = parsed.toString();
+  if (FORBIDDEN_DIRECTIVE_CHARS.test(normalized)) {
+    throw new Error(`Unsafe redirect destination URL rejected: "${rawUrl}"`);
+  }
+  return normalized;
 }
 
 function trimTrailingSlashes(value: string): string {
@@ -41,7 +48,7 @@ export function normalizeLegacyRedirectPath(
   if (!trimmed) {
     throw new Error("Legacy redirect source cannot be empty.");
   }
-  if (FORBIDDEN_DIRECTIVE_CHARS.test(trimmed)) {
+  if (FORBIDDEN_DIRECTIVE_CHARS.test(trimmed) || trimmed.startsWith("~")) {
     throw new Error(
       `Legacy redirect source contains forbidden directive-injection characters: "${rawLegacy}"`,
     );
@@ -59,8 +66,12 @@ export function normalizeLegacyRedirectPath(
     parsed = new URL(`${base}${relPath}`);
   }
 
+  if (parsed.hash) {
+    throw new Error(`Legacy redirect source must not contain URL fragments: "${rawLegacy}"`);
+  }
+
   const normalizedPath = `${parsed.pathname}${parsed.search}`;
-  if (FORBIDDEN_DIRECTIVE_CHARS.test(normalizedPath)) {
+  if (FORBIDDEN_DIRECTIVE_CHARS.test(normalizedPath) || normalizedPath.startsWith("~")) {
     throw new Error(`Normalized legacy path contains forbidden characters: "${normalizedPath}"`);
   }
 

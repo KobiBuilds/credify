@@ -17,6 +17,7 @@ import {
   type Obv3AuthorizeContextDto,
   type Obv3OAuthScope,
 } from "@credify/react-shared";
+import { safeNavigateExternal, sanitizeExternalUrl } from "../../../../../lib/navigation";
 
 const SCOPE_LABELS: Record<Obv3OAuthScope, { title: string; detail: string }> = {
   [OBV3_OAUTH_SCOPES.CREDENTIAL_READONLY]: {
@@ -46,23 +47,6 @@ function extractOrigin(rawUrl: string): string {
     return new URL(rawUrl).origin;
   } catch {
     return rawUrl;
-  }
-}
-
-function isSafeHttpsOrLoopback(rawUrl: string | null | undefined): string | null {
-  if (!rawUrl) return null;
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol === "https:") return parsed.toString();
-    if (
-      parsed.protocol === "http:" &&
-      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
-    ) {
-      return parsed.toString();
-    }
-    return null;
-  } catch {
-    return null;
   }
 }
 
@@ -193,7 +177,14 @@ function Obv3OAuthAuthorizeInner() {
         },
         apiBaseUrl,
       );
-      window.location.assign(res.redirectUrl);
+      if (!safeNavigateExternal(res.redirectUrl)) {
+        toast({
+          title: approved ? "Authorization failed" : "Denial failed",
+          description: "OAuth callback redirect URL failed safety validation.",
+          variant: "error",
+        });
+        setSubmitting(null);
+      }
     } catch (err) {
       toast({
         title: approved ? "Authorization failed" : "Denial failed",
@@ -289,9 +280,9 @@ function Obv3OAuthAuthorizeInner() {
     );
   }
 
-  const safeLogoUrl = isSafeHttpsOrLoopback(context.client.logoUri);
-  const safeTosUrl = isSafeHttpsOrLoopback(context.client.tosUri);
-  const safePolicyUrl = isSafeHttpsOrLoopback(context.client.policyUri);
+  const safeLogoUrl = sanitizeExternalUrl(context.client.logoUri);
+  const safeTosUrl = sanitizeExternalUrl(context.client.tosUri);
+  const safePolicyUrl = sanitizeExternalUrl(context.client.policyUri);
 
   return (
     <div className="mx-auto max-w-lg py-10">

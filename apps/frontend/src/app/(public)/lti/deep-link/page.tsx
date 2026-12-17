@@ -11,24 +11,7 @@ import {
   useLtiDeepLinkSession,
   useVariables,
 } from "@credify/react-shared";
-
-function isSafeDeepLinkReturnUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol === "https:") {
-      return true;
-    }
-    if (
-      parsed.protocol === "http:" &&
-      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
-    ) {
-      return true;
-    }
-    return false;
-  } catch {
-    return false;
-  }
-}
+import { sanitizeExternalUrl } from "../../../../lib/navigation";
 
 export default function LtiDeepLinkPickerPage() {
   const { apiBaseUrl } = useVariables();
@@ -97,12 +80,13 @@ export default function LtiDeepLinkPickerPage() {
         apiBaseUrl,
       );
 
-      if (!isSafeDeepLinkReturnUrl(res.deepLinkReturnUrl)) {
+      const safeReturnUrl = sanitizeExternalUrl(res.deepLinkReturnUrl);
+      if (!safeReturnUrl) {
         setSubmitError("LMS deep_link_return_url failed client-side protocol safety validation.");
         return;
       }
 
-      setSubmission({ returnUrl: res.deepLinkReturnUrl, jwt: res.jwt });
+      setSubmission({ returnUrl: safeReturnUrl, jwt: res.jwt });
     } catch (err) {
       setSubmitError(
         err instanceof ApiError ? err.message : "Unable to complete LTI Deep Linking.",

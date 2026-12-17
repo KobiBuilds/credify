@@ -528,6 +528,23 @@ const STATUS_BADGE_STYLES: Record<VerificationStatus, { bg: string; fg: string; 
   MALFORMED: { bg: "#3f3f46", fg: "#e4e4e7", label: "MALFORMED" },
 };
 
+const FALLBACK_STATUS_BADGE_STYLE = { bg: "#3f3f46", fg: "#e4e4e7", label: "UNKNOWN" };
+
+function resolveStatusBadgeStyle(status: string): { bg: string; fg: string; label: string } {
+  if (Object.prototype.hasOwnProperty.call(STATUS_BADGE_STYLES, status)) {
+    return STATUS_BADGE_STYLES[status as VerificationStatus];
+  }
+  const safeLabel =
+    typeof status === "string" && status.trim().length > 0
+      ? status.trim().replace(/_/g, " ")
+      : FALLBACK_STATUS_BADGE_STYLE.label;
+  return {
+    bg: FALLBACK_STATUS_BADGE_STYLE.bg,
+    fg: FALLBACK_STATUS_BADGE_STYLE.fg,
+    label: safeLabel,
+  };
+}
+
 function formatIsoDate(value: string | null): string | null {
   if (!value) return null;
   const parsed = new Date(value);
@@ -558,6 +575,30 @@ export function CredentialVerifier({
     didWebDomain,
   });
   const [proofOpen, setProofOpen] = useState(false);
+  const [prefersLight, setPrefersLight] = useState(false);
+
+  useEffect(() => {
+    if (
+      theme !== "auto" ||
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      setPrefersLight(false);
+      return;
+    }
+    const mql = window.matchMedia("(prefers-color-scheme: light)");
+    setPrefersLight(mql.matches);
+    const onChange = (event: MediaQueryListEvent) => setPrefersLight(event.matches);
+    if (typeof mql.addEventListener === "function") {
+      mql.addEventListener("change", onChange);
+      return () => mql.removeEventListener("change", onChange);
+    }
+    if (typeof mql.addListener === "function") {
+      mql.addListener(onChange);
+      return () => mql.removeListener(onChange);
+    }
+    return undefined;
+  }, [theme]);
 
   useEffect(() => {
     if (onVerified && (result.state === "verified" || result.state === "error")) {
@@ -565,16 +606,13 @@ export function CredentialVerifier({
     }
   }, [result, onVerified]);
 
-  const prefersLight =
-    theme === "auto" &&
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-color-scheme: light)").matches;
-  const isLight = theme === "light" || prefersLight;
+  const isLight = theme === "light" || (theme === "auto" && prefersLight);
   const surfaceBg = isLight ? "#ffffff" : "#0f172a";
   const textColor = isLight ? "#0f172a" : "#f8fafc";
   const mutedColor = isLight ? "#475569" : "#94a3b8";
   const borderColor = isLight ? "#e2e8f0" : "#1e293b";
+  const statusBadge =
+    result.state === "verified" ? resolveStatusBadgeStyle(result.data.status) : null;
 
   return (
     <section
@@ -613,7 +651,7 @@ export function CredentialVerifier({
         </div>
       ) : null}
 
-      {result.state === "verified" ? (
+      {result.state === "verified" && statusBadge ? (
         <div>
           <div
             style={{
@@ -634,11 +672,11 @@ export function CredentialVerifier({
                   fontSize: "11px",
                   fontWeight: 700,
                   letterSpacing: "0.04em",
-                  backgroundColor: STATUS_BADGE_STYLES[result.data.status].bg,
-                  color: STATUS_BADGE_STYLES[result.data.status].fg,
+                  backgroundColor: statusBadge.bg,
+                  color: statusBadge.fg,
                 }}
               >
-                {STATUS_BADGE_STYLES[result.data.status].label}
+                {statusBadge.label}
               </span>
               {result.data.selectiveDisclosure?.isDerivedProof ? (
                 <span

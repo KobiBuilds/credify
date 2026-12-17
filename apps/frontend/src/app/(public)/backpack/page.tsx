@@ -42,6 +42,7 @@ import {
   type LearnerBackpackCredentialDto,
   type LearnerExternalCredentialDto,
 } from "@credify/react-shared";
+import { sanitizeExternalUrl } from "../../../lib/navigation";
 
 function formatUtcDate(iso: string | null): string {
   if (!iso) return "No expiration";
@@ -787,15 +788,22 @@ function BackpackInner() {
                               </>
                             )}
                           </Button>
-                          <a
-                            href={cred.portalUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-fg hover:border-brand hover:text-brand"
-                          >
-                            Open
-                            <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                          </a>
+                          {(() => {
+                            const safePortalUrl =
+                              sanitizeExternalUrl(cred.portalUrl) ??
+                              `/c/${encodeURIComponent(cred.id)}`;
+                            return (
+                              <a
+                                href={safePortalUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-fg hover:border-brand hover:text-brand"
+                              >
+                                Open
+                                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                              </a>
+                            );
+                          })()}
                         </div>
                       </div>
                     </li>

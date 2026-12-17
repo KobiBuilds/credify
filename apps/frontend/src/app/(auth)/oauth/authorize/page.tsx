@@ -16,6 +16,7 @@ import {
   type ApiKeyModeValue,
   type ApiKeyScope,
 } from "@credify/react-shared";
+import { safeNavigateExternal } from "../../../../lib/navigation";
 
 function extractCallbackBadgeLabel(redirectUri: string): string {
   try {
@@ -123,7 +124,14 @@ function OAuthAuthorizeContent() {
         },
         apiBaseUrl,
       );
-      window.location.assign(res.redirectTo);
+      if (
+        !safeNavigateExternal(res.redirectTo, {
+          allowNativeSchemes: ["cursor:", "claude:"],
+        })
+      ) {
+        setSubmitError("OAuth callback redirect URL failed safety validation.");
+        setSubmitting(null);
+      }
     } catch (err) {
       setSubmitError(
         err instanceof ApiError ? err.message : "Failed to complete authorization decision.",

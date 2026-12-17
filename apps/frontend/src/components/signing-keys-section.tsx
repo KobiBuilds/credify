@@ -21,6 +21,7 @@ import {
   type PublicOrganizationKeyDto,
   type SigningKeyAlgorithm,
 } from "@credify/react-shared";
+import { sanitizeExternalUrl } from "../lib/navigation";
 
 interface SigningKeysSectionProps {
   orgId: string;
@@ -345,14 +346,21 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
             <div className="font-medium text-muted">DID Document URLs</div>
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <a
-                  href={data.pathDidDocumentUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="break-all font-mono text-brand hover:underline"
-                >
-                  {data.pathDidDocumentUrl}
-                </a>
+                {(() => {
+                  const safePathDidUrl = sanitizeExternalUrl(data.pathDidDocumentUrl);
+                  return safePathDidUrl ? (
+                    <a
+                      href={safePathDidUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="break-all font-mono text-brand hover:underline"
+                    >
+                      {data.pathDidDocumentUrl}
+                    </a>
+                  ) : (
+                    <span className="break-all font-mono text-fg">{data.pathDidDocumentUrl}</span>
+                  );
+                })()}
                 <button
                   type="button"
                   aria-label="Copy path DID document URL"
@@ -364,14 +372,21 @@ export function SigningKeysSection({ orgId, orgRole }: SigningKeysSectionProps) 
               </div>
               {data.rootDidDocumentUrl && (
                 <div className="flex items-center gap-2">
-                  <a
-                    href={data.rootDidDocumentUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="break-all font-mono text-brand hover:underline"
-                  >
-                    {data.rootDidDocumentUrl}
-                  </a>
+                  {(() => {
+                    const safeRootDidUrl = sanitizeExternalUrl(data.rootDidDocumentUrl);
+                    return safeRootDidUrl ? (
+                      <a
+                        href={safeRootDidUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="break-all font-mono text-brand hover:underline"
+                      >
+                        {data.rootDidDocumentUrl}
+                      </a>
+                    ) : (
+                      <span className="break-all font-mono text-fg">{data.rootDidDocumentUrl}</span>
+                    );
+                  })()}
                   <button
                     type="button"
                     aria-label="Copy root DID document URL"

@@ -33,6 +33,12 @@ import {
   type PublicPortalCredentialDto,
   type VerificationResultDto,
 } from "@credify/react-shared";
+import {
+  isLoopbackOriginUrl,
+  safeNavigateExternal,
+  safeOpenExternal,
+  sanitizeExternalUrl,
+} from "../lib/navigation";
 
 export interface RecipientPortalClientProps {
   portal: PublicPortalCredentialDto;
@@ -41,46 +47,6 @@ export interface RecipientPortalClientProps {
   onShare?: (provider: string) => void;
   onVerify?: () => void;
   extraActions?: ReactNode;
-}
-
-function isSafeClientHref(raw: string | null | undefined, mainUrl: string): string | null {
-  if (!raw || !raw.trim()) {
-    return null;
-  }
-  const trimmed = raw.trim();
-  if (trimmed.startsWith("/api/storage/public/")) {
-    return trimmed;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === "https:") {
-      return parsed.toString();
-    }
-    const isLocalMain =
-      mainUrl.startsWith("http://localhost") || mainUrl.startsWith("http://127.0.0.1");
-    if (
-      isLocalMain &&
-      parsed.protocol === "http:" &&
-      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
-    ) {
-      return parsed.toString();
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function isStrictHttpsHref(raw: string | null | undefined): string | null {
-  if (!raw || !raw.trim()) {
-    return null;
-  }
-  try {
-    const parsed = new URL(raw.trim());
-    return parsed.protocol === "https:" ? parsed.toString() : null;
-  } catch {
-    return null;
-  }
 }
 
 function formatUtcDate(iso: string | null): string {
@@ -117,9 +83,26 @@ export function RecipientPortalClient({
     !isRevoked && (credential.effectiveStatus === "EXPIRED" || verification.status === "EXPIRED");
   const isTest = Boolean(credential.isTest);
 
-  const safeWebsiteUrl = isSafeClientHref(issuer.issuerWebsiteUrl, mainUrl);
-  const safeLogoUrl = isSafeClientHref(issuer.logoUrl, mainUrl);
+  const allowLoopbackHttp = isLoopbackOriginUrl(mainUrl) || isLoopbackOriginUrl(apiBaseUrl);
+  const portalUrlOptions = {
+    allowRelativePaths: ["/api/storage/public/", "/api/public/"],
+    allowLoopbackHttp,
+  } as const;
+
+  const safeWebsiteUrl = sanitizeExternalUrl(issuer.issuerWebsiteUrl, portalUrlOptions);
+  const safeLogoUrl = sanitizeExternalUrl(issuer.logoUrl, portalUrlOptions);
+  const safePreviewImageUrl = sanitizeExternalUrl(portal.previewImageUrl, portalUrlOptions);
+  const safeCanonicalPortalUrl = sanitizeExternalUrl(canonicalPortalUrl, { allowLoopbackHttp });
+  const safeCriteriaUrl = sanitizeExternalUrl(credential.achievementMetadata?.criteriaUrl, {
+    allowLoopbackHttp: false,
+  });
+  const safePdfUrl = sanitizeExternalUrl(downloads.pdfUrl, portalUrlOptions);
+  const safePngUrl = sanitizeExternalUrl(downloads.pngUrl, portalUrlOptions);
+  const safeSvgUrl = sanitizeExternalUrl(downloads.svgUrl, portalUrlOptions);
+  const safeJsonLdUrl = sanitizeExternalUrl(downloads.jsonLdUrl, portalUrlOptions);
+
   const linkedInAction = shareActions.find((a) => a.provider === "linkedin") ?? null;
+  const safeLinkedInUrl = sanitizeExternalUrl(linkedInAction?.url, { allowLoopbackHttp });
   const appleWalletAction =
     !isRevoked && !isExpired && !isTest
       ? (shareActions.find((a) => a.provider === "apple_wallet") ?? null)
@@ -130,7 +113,10 @@ export function RecipientPortalClient({
       : null;
   const showBackpackButton =
     !isTest && !isRevoked && (!portal.isCustomDomain || !issuer.hideCredifyBranding);
-  const backpackHref = `${trimTrailingSlashes(frontendUrl || mainUrl)}/backpack?credentialId=${encodeURIComponent(credential.id)}`;
+  const safeBackpackHref = sanitizeExternalUrl(
+    `${trimTrailingSlashes(frontendUrl || mainUrl)}/backpack?credentialId=${encodeURIComponent(credential.id)}`,
+    { allowLoopbackHttp },
+  );
 
   useEffect(() => {
     if (didFireMountBeacons.current) {
@@ -252,7 +238,7 @@ export function RecipientPortalClient({
 
   return (
     <div className="space-y-6">
-      {embed ? (
+      {embed && safeCanonicalPortalUrl ? (
         <div
           role="region"
           aria-label="Embedded LMS credential toolbar"
@@ -262,7 +248,7 @@ export function RecipientPortalClient({
             Viewing embedded credential inside your learning platform.
           </span>
           <a
-            href={canonicalPortalUrl}
+            href={safeCanonicalPortalUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-medium text-white transition-colors hover:bg-brand-hover"
@@ -353,9 +339,9 @@ export function RecipientPortalClient({
                   {issuer.name}.
                 </p>
               </div>
-            ) : portal.previewImageUrl ? (
+            ) : safePreviewImageUrl ? (
               <img
-                src={portal.previewImageUrl}
+                src={safePreviewImageUrl}
                 alt={`${credential.achievementName} awarded to ${credential.recipientName}`}
                 className="w-full bg-white object-contain"
               />
@@ -374,9 +360,9 @@ export function RecipientPortalClient({
           {/* Action Bar */}
           <div className="rounded-2xl border border-border bg-surface p-5 shadow-sm space-y-4">
             <div className="flex flex-wrap items-center gap-2.5">
-              {linkedInAction ? (
+              {linkedInAction && safeLinkedInUrl ? (
                 <a
-                  href={linkedInAction.url}
+                  href={safeLinkedInUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={() => trackShare("linkedin")}
@@ -406,9 +392,9 @@ export function RecipientPortalClient({
                 Inspect Cryptographic Proof
               </Button>
 
-              {showBackpackButton ? (
+              {showBackpackButton && safeBackpackHref ? (
                 <a
-                  href={backpackHref}
+                  href={safeBackpackHref}
                   className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border bg-surface-elevated px-3.5 text-sm font-medium text-fg transition-colors hover:border-brand hover:text-brand"
                 >
                   <Bookmark className="h-4 w-4" aria-hidden="true" />
@@ -423,7 +409,7 @@ export function RecipientPortalClient({
                   data-testid="wallet-apple-button"
                   onClick={() => {
                     // Authoritative server-side analytics recorded by PublicWalletController (F017 §4.4)
-                    window.location.assign(appleWalletAction.url);
+                    safeNavigateExternal(appleWalletAction.url, portalUrlOptions);
                   }}
                 >
                   <svg
@@ -451,7 +437,7 @@ export function RecipientPortalClient({
                   data-testid="wallet-google-button"
                   onClick={() => {
                     // Authoritative server-side analytics recorded by PublicWalletController (F017 §4.4)
-                    window.open(googleWalletAction.url, "_blank", "noopener,noreferrer");
+                    safeOpenExternal(googleWalletAction.url, portalUrlOptions);
                   }}
                 >
                   <svg
@@ -480,9 +466,9 @@ export function RecipientPortalClient({
                 Downloads
               </p>
               <div className="flex flex-wrap gap-2">
-                {downloads.enabled && downloads.pdfUrl ? (
+                {downloads.enabled && safePdfUrl ? (
                   <a
-                    href={downloads.pdfUrl}
+                    href={safePdfUrl}
                     download
                     onClick={() => onDownload?.("pdf")}
                     className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
@@ -497,9 +483,9 @@ export function RecipientPortalClient({
                   </Button>
                 )}
 
-                {downloads.enabled && downloads.pngUrl ? (
+                {downloads.enabled && safePngUrl ? (
                   <a
-                    href={downloads.pngUrl}
+                    href={safePngUrl}
                     download
                     onClick={() => onDownload?.("png")}
                     className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
@@ -514,9 +500,9 @@ export function RecipientPortalClient({
                   </Button>
                 )}
 
-                {downloads.enabled && downloads.svgUrl ? (
+                {downloads.enabled && safeSvgUrl ? (
                   <a
-                    href={downloads.svgUrl}
+                    href={safeSvgUrl}
                     download
                     onClick={() => onDownload?.("svg")}
                     className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
@@ -531,15 +517,17 @@ export function RecipientPortalClient({
                   </Button>
                 )}
 
-                <a
-                  href={downloads.jsonLdUrl}
-                  download={`credential-${credential.id}.json`}
-                  onClick={trackJsonLdDownload}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
-                >
-                  <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  Raw OBv3 JSON-LD
-                </a>
+                {safeJsonLdUrl ? (
+                  <a
+                    href={safeJsonLdUrl}
+                    download={`credential-${credential.id}.json`}
+                    onClick={trackJsonLdDownload}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                  >
+                    <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Raw OBv3 JSON-LD
+                  </a>
+                ) : null}
               </div>
             </div>
           </div>
@@ -627,8 +615,7 @@ export function RecipientPortalClient({
               )}
             </div>
 
-            {credential.achievementCriteriaNarrative ||
-            isStrictHttpsHref(credential.achievementMetadata?.criteriaUrl) ? (
+            {credential.achievementCriteriaNarrative || safeCriteriaUrl ? (
               <div className="rounded-xl border border-border bg-surface-elevated/60 p-4 space-y-2">
                 <p className="text-xs font-semibold uppercase tracking-wider text-muted">
                   Earning Criteria
@@ -638,9 +625,9 @@ export function RecipientPortalClient({
                     {credential.achievementCriteriaNarrative}
                   </p>
                 ) : null}
-                {isStrictHttpsHref(credential.achievementMetadata?.criteriaUrl) ? (
+                {safeCriteriaUrl ? (
                   <a
-                    href={isStrictHttpsHref(credential.achievementMetadata?.criteriaUrl)!}
+                    href={safeCriteriaUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline"
@@ -726,7 +713,9 @@ export function RecipientPortalClient({
                 </p>
                 <ul className="mt-2 space-y-2">
                   {credential.achievementMetadata.alignment.map((item, idx) => {
-                    const safeAlignmentHref = isStrictHttpsHref(item.targetUrl);
+                    const safeAlignmentHref = sanitizeExternalUrl(item.targetUrl, {
+                      allowLoopbackHttp: false,
+                    });
                     return (
                       <li
                         key={`${item.targetCode ?? item.targetName}-${idx}`}
@@ -842,7 +831,7 @@ export function RecipientPortalClient({
                 </p>
                 <ul className="mt-2 space-y-2">
                   {credential.evidence.map((item, idx) => {
-                    const safeHref = isSafeClientHref(item.id, mainUrl);
+                    const safeHref = sanitizeExternalUrl(item.id, portalUrlOptions);
                     return (
                       <li
                         key={`${item.name ?? "evidence"}-${idx}`}
@@ -969,15 +958,17 @@ export function RecipientPortalClient({
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                   Copy JSON-LD
                 </Button>
-                <a
-                  href={downloads.jsonLdUrl}
-                  download={`credential-${credential.id}.json`}
-                  onClick={trackJsonLdDownload}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-fg hover:border-brand hover:text-brand"
-                >
-                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  Download .json
-                </a>
+                {safeJsonLdUrl ? (
+                  <a
+                    href={safeJsonLdUrl}
+                    download={`credential-${credential.id}.json`}
+                    onClick={trackJsonLdDownload}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-fg hover:border-brand hover:text-brand"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    Download .json
+                  </a>
+                ) : null}
               </div>
             </div>
             <pre className="max-h-72 overflow-auto rounded-xl border border-border bg-bg p-3.5 font-mono text-xs text-fg">

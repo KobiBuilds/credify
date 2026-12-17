@@ -2,28 +2,10 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { Award, ExternalLink, Globe, ShieldCheck } from "lucide-react";
+import { sanitizeExternalUrl } from "../../../../lib/navigation";
 import { fetchPublicLearnerProfile, resolveTrustedRequestHost } from "../../../../lib/portal-ssr";
 
 export const dynamic = "force-dynamic";
-
-function safeExternalUrl(raw: string | null | undefined): string | null {
-  if (!raw || !raw.trim()) return null;
-  try {
-    const parsed = new URL(raw.trim());
-    if (parsed.protocol === "https:") {
-      return parsed.toString();
-    }
-    if (
-      parsed.protocol === "http:" &&
-      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
-    ) {
-      return parsed.toString();
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
 
 function formatUtcDate(iso: string): string {
   const dt = new Date(iso);
@@ -95,9 +77,11 @@ export default async function PublicLearnerPortfolioPage({
   }
 
   const profile = result.data;
-  const safeAvatar = safeExternalUrl(profile.avatarUrl);
-  const safeLinkedIn = safeExternalUrl(profile.linkedinUrl);
-  const safeWebsite = safeExternalUrl(profile.websiteUrl);
+  const safeAvatar = sanitizeExternalUrl(profile.avatarUrl, {
+    allowRelativePaths: ["/api/storage/public/"],
+  });
+  const safeLinkedIn = sanitizeExternalUrl(profile.linkedinUrl);
+  const safeWebsite = sanitizeExternalUrl(profile.websiteUrl);
 
   return (
     <div className="space-y-8">
@@ -186,60 +170,67 @@ export default async function PublicLearnerPortfolioPage({
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-            {profile.credentials.map((cred) => (
-              <a
-                key={cred.id}
-                href={cred.portalUrl}
-                className="group flex flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-sm transition-colors hover:border-brand"
-              >
-                <div className="aspect-[16/10] w-full overflow-hidden border-b border-border bg-surface-elevated">
-                  {cred.previewImageUrl ? (
-                    <img
-                      src={cred.previewImageUrl}
-                      alt={cred.achievementName}
-                      className="h-full w-full bg-white object-contain transition-transform duration-200 group-hover:scale-[1.02]"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center">
-                      <Award className="h-10 w-10 text-brand/60" aria-hidden="true" />
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex flex-1 flex-col justify-between p-5 space-y-3">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-medium text-muted">
-                        {cred.issuerName}
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-                          cred.effectiveStatus === "EXPIRED"
-                            ? "bg-warning/15 text-warning"
-                            : "bg-success/15 text-success"
-                        }`}
-                      >
-                        {cred.effectiveStatus === "EXPIRED" ? "EXPIRED" : "VERIFIED"}
-                      </span>
-                    </div>
-                    <h3 className="text-base font-semibold text-fg group-hover:text-brand">
-                      {cred.achievementName}
-                    </h3>
-                    <p className="line-clamp-2 text-xs leading-relaxed text-muted">
-                      {cred.achievementDescription}
-                    </p>
+            {profile.credentials.map((cred) => {
+              const safePortalHref =
+                sanitizeExternalUrl(cred.portalUrl) ?? `/c/${encodeURIComponent(cred.id)}`;
+              const safePreviewImageUrl = sanitizeExternalUrl(cred.previewImageUrl, {
+                allowRelativePaths: ["/api/public/", "/api/storage/public/"],
+              });
+              return (
+                <a
+                  key={cred.id}
+                  href={safePortalHref}
+                  className="group flex flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-sm transition-colors hover:border-brand"
+                >
+                  <div className="aspect-[16/10] w-full overflow-hidden border-b border-border bg-surface-elevated">
+                    {safePreviewImageUrl ? (
+                      <img
+                        src={safePreviewImageUrl}
+                        alt={cred.achievementName}
+                        className="h-full w-full bg-white object-contain transition-transform duration-200 group-hover:scale-[1.02]"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center">
+                        <Award className="h-10 w-10 text-brand/60" aria-hidden="true" />
+                      </div>
+                    )}
                   </div>
 
-                  <div className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted">
-                    <span>Issued {formatUtcDate(cred.issuedAt)}</span>
-                    <span className="inline-flex items-center gap-1 font-medium text-brand">
-                      Verify
-                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                    </span>
+                  <div className="flex flex-1 flex-col justify-between p-5 space-y-3">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-medium text-muted">
+                          {cred.issuerName}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                            cred.effectiveStatus === "EXPIRED"
+                              ? "bg-warning/15 text-warning"
+                              : "bg-success/15 text-success"
+                          }`}
+                        >
+                          {cred.effectiveStatus === "EXPIRED" ? "EXPIRED" : "VERIFIED"}
+                        </span>
+                      </div>
+                      <h3 className="text-base font-semibold text-fg group-hover:text-brand">
+                        {cred.achievementName}
+                      </h3>
+                      <p className="line-clamp-2 text-xs leading-relaxed text-muted">
+                        {cred.achievementDescription}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted">
+                      <span>Issued {formatUtcDate(cred.issuedAt)}</span>
+                      <span className="inline-flex items-center gap-1 font-medium text-brand">
+                        Verify
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </span>
+                    </div>
                   </div>
-                </div>
-              </a>
-            ))}
+                </a>
+              );
+            })}
           </div>
         )}
       </section>

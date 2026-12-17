@@ -61,7 +61,24 @@ const BOOLEAN_FLAGS = new Set([
   "offline-only",
   "send-emails",
   "from-api",
+  "api-key-stdin",
+  "certifier-api-key-stdin",
 ]);
+
+export interface RunCliOptions {
+  readStdin?: () => Promise<string>;
+}
+
+async function readSecretFromStdin(readStdin?: () => Promise<string>): Promise<string> {
+  if (readStdin) {
+    return (await readStdin()).trim();
+  }
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : (chunk as Buffer));
+  }
+  return Buffer.concat(chunks).toString("utf8").trim();
+}
 
 function parseArgs(argv: string[]): ParsedFlags {
   const positional: string[] = [];
@@ -101,19 +118,36 @@ function printUsage(): void {
     [
       `Credify CLI v${CLI_VERSION} — Template DX & Badgr/Certifier/Credly migrations`,
       "",
-      "Commands:",
-      "  credify template preview <file> [--base-url <url>] [--api-key <key>] [--template-id <id>] [--push-temp] [--format svg|png] [--out <path>]",
-      "  credify template push <file> --base-url <url> --api-key <key> [--template-id <id>] [--json]",
-      "  credify migrate --source <badgr|certifier|credly> [--base-url <url>] [--input <path>] [--from-api] [--dry-run] [--send-emails] [--redirects-out <dir>]",
+      "Environment Variables (recommended over argv flags):",
+      "  CREDIFY_BASE_URL   API v1 base URL (for example, https://your-credify.example.com/api/v1)",
+      "  CREDIFY_API_KEY    Scoped Credify API key (cred_live_* or cred_test_*)",
+      "  CERTIFIER_API_KEY  Certifier API key when running `migrate --source certifier --from-api`",
       "",
-      "Environment Variables:",
-      "  CREDIFY_BASE_URL  API v1 base URL (for example, https://your-credify.example.com/api/v1)",
-      "  CREDIFY_API_KEY   Scoped Credify API key (cred_live_* or cred_test_*)",
+      "Commands:",
+      "  credify template preview <file> [--base-url <url>] [--api-key-stdin] [--template-id <id>] [--push-temp] [--format svg|png] [--out <path>]",
+      "  credify template push <file> [--base-url <url>] [--api-key-stdin] [--template-id <id>] [--json]",
+      "  credify migrate --source <badgr|certifier|credly> [--base-url <url>] [--input <path>] [--from-api] [--certifier-api-key-stdin] [--dry-run] [--send-emails] [--redirects-out <dir>]",
+      "",
+      "Security Notes:",
+      "  - Prefer CREDIFY_API_KEY / CERTIFIER_API_KEY env vars or --api-key-stdin / --certifier-api-key-stdin over --api-key (which is visible in process listings).",
+      "  - `template preview` and `template push` execute .ts/.tsx/.jsx/.js/.mjs template modules locally; only run trusted template files (or use .json templates).",
     ].join("\n"),
   );
 }
 
-export async function runCli(argv: string[] = process.argv.slice(2)): Promise<number> {
+function warnIfExecutableTemplate(inputPath: string): void {
+  const ext = path.extname(inputPath).toLowerCase();
+  if (ext !== ".json") {
+    console.error(
+      `Notice: Loading local code template "${inputPath}" (${ext || "module"}) executes JavaScript/TypeScript locally. Only run template files from trusted sources.`,
+    );
+  }
+}
+
+export async function runCli(
+  argv: string[] = process.argv.slice(2),
+  options?: RunCliOptions,
+): Promise<number> {
   const parsed = parseArgs(argv);
 
   if (parsed.booleans.has("version") || parsed.booleans.has("v")) {
@@ -127,7 +161,46 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
   }
 
   const [cmd, subcmd, ...rest] = parsed.positional;
-  const apiKey = parsed.values["api-key"] ?? process.env.CREDIFY_API_KEY;
+  const readApiKeyFromStdin = parsed.booleans.has("api-key-stdin");
+  const readCertifierKeyFromStdin = parsed.booleans.has("certifier-api-key-stdin");
+  if (readApiKeyFromStdin && readCertifierKeyFromStdin) {
+    console.error(
+      "Cannot use --api-key-stdin and --certifier-api-key-stdin together; pass one via environment variable (CREDIFY_API_KEY or CERTIFIER_API_KEY).",
+    );
+    return 1;
+  }
+
+  if (parsed.values["api-key"]) {
+    console.error(
+      "Warning: Passing --api-key on the command line may expose your key in process lists and shell history. Prefer CREDIFY_API_KEY or --api-key-stdin.",
+    );
+  }
+  if (parsed.values["certifier-api-key"]) {
+    console.error(
+      "Warning: Passing --certifier-api-key on the command line may expose your key in process lists and shell history. Prefer CERTIFIER_API_KEY or --certifier-api-key-stdin.",
+    );
+  }
+
+  let apiKey = parsed.values["api-key"] ?? process.env.CREDIFY_API_KEY;
+  if (readApiKeyFromStdin) {
+    const stdinSecret = await readSecretFromStdin(options?.readStdin);
+    if (!stdinSecret) {
+      console.error("--api-key-stdin was set, but stdin was empty.");
+      return 1;
+    }
+    apiKey = stdinSecret;
+  }
+
+  let certifierApiKey = parsed.values["certifier-api-key"] ?? process.env.CERTIFIER_API_KEY;
+  if (readCertifierKeyFromStdin) {
+    const stdinSecret = await readSecretFromStdin(options?.readStdin);
+    if (!stdinSecret) {
+      console.error("--certifier-api-key-stdin was set, but stdin was empty.");
+      return 1;
+    }
+    certifierApiKey = stdinSecret;
+  }
+
   const baseUrl = parsed.values["base-url"] ?? process.env.CREDIFY_BASE_URL;
 
   try {
@@ -137,6 +210,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
         console.error("Missing template file path. Usage: credify template preview <file>");
         return 1;
       }
+      warnIfExecutableTemplate(inputPath);
       const res = await runTemplatePreview({
         inputPath,
         apiKey,
@@ -170,7 +244,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
         return 1;
       }
       if (!apiKey) {
-        console.error("Missing --api-key (or CREDIFY_API_KEY).");
+        console.error("Missing CREDIFY_API_KEY (or --api-key-stdin / --api-key).");
         return 1;
       }
       if (!baseUrl) {
@@ -179,6 +253,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
         );
         return 1;
       }
+      warnIfExecutableTemplate(inputPath);
       const res = await runTemplatePush({
         inputPath,
         apiKey,
@@ -206,7 +281,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
         rosterPath: parsed.values["roster"],
         templatesPath: parsed.values["templates"],
         fromApi: parsed.booleans.has("from-api"),
-        certifierApiKey: parsed.values["certifier-api-key"],
+        certifierApiKey,
         certifierBaseUrl: parsed.values["certifier-base-url"],
         apiKey,
         baseUrl,

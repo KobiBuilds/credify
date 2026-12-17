@@ -19,6 +19,7 @@ import {
   type PlanLimitsMap,
 } from "@credify/react-shared";
 import { useTenant } from "../../../context/tenant-context";
+import { safeNavigateExternal } from "../../../lib/navigation";
 
 const METRIC_LABELS: ReadonlyArray<{
   key: PlanLimitKey;
@@ -105,7 +106,13 @@ function BillingPageContent() {
         },
         apiBaseUrl,
       );
-      window.location.assign(res.checkoutUrl);
+      if (!safeNavigateExternal(res.checkoutUrl)) {
+        toast({
+          title: "Checkout unavailable",
+          description: "Received an invalid checkout redirect URL.",
+          variant: "error",
+        });
+      }
     } catch (err) {
       toast({
         title: "Checkout unavailable",
@@ -121,7 +128,13 @@ function BillingPageContent() {
     setOpeningPortal(true);
     try {
       const res = await createBillingPortal(activeOrg.id, { returnPath: "/billing" }, apiBaseUrl);
-      window.location.assign(res.portalUrl);
+      if (!safeNavigateExternal(res.portalUrl)) {
+        toast({
+          title: "Billing portal unavailable",
+          description: "Received an invalid billing portal redirect URL.",
+          variant: "error",
+        });
+      }
     } catch (err) {
       toast({
         title: "Billing portal unavailable",

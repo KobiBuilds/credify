@@ -363,6 +363,14 @@ export class CredifyClient {
     if (parsedBase.protocol !== "https:" && parsedBase.protocol !== "http:") {
       throw new Error(`CredifyClient baseUrl must use http:// or https://: "${rawBaseUrl}".`);
     }
+    const host = parsedBase.hostname.toLowerCase();
+    const isLoopback =
+      host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1";
+    if (parsedBase.protocol === "http:" && !isLoopback) {
+      console.warn(
+        `[@credify/sdk] Warning: baseUrl "${parsedBase.origin}" uses plaintext http://. Send API keys over https:// outside localhost.`,
+      );
+    }
     this.apiKey = options.apiKey;
     let baseEnd = rawBaseUrl.length;
     while (baseEnd > 0 && rawBaseUrl.charCodeAt(baseEnd - 1) === 47) {
