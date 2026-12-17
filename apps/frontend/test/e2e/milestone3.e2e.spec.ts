@@ -1,4 +1,4 @@
-import { createHash, createHmac, hkdfSync, randomBytes } from "node:crypto";
+import { createHash, createHmac, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { resetFrontendE2eState } from "./helpers/db-reset";
 
@@ -23,6 +23,7 @@ function signLtiDeepLinkSessionJwtForTest(payload: Record<string, unknown>): str
       sub: payload.registrationId,
       iss: "credify",
       aud: "credify-lti",
+      jti: randomUUID(),
       iat: nowSec,
       exp: nowSec + 600,
     }),
