@@ -13,9 +13,10 @@ import {
   type MetricsServerHandle,
 } from "@credify/server";
 
-function logConfigurationDiagnostics(): void {
+function validateConfigurationDiagnostics(): void {
   const checker = new ConfigurationChecker(process.env, {
     readFileSync: (filePath) => readFileSync(filePath, "utf8"),
+    serviceRole: "orchestrator",
   });
   const issues = checker.check();
 
@@ -25,11 +26,17 @@ function logConfigurationDiagnostics(): void {
   }
 
   for (const issue of issues) {
-    Logger.warn(
-      `[${issue.severity.toUpperCase()}] ${issue.key}: ${issue.message}`,
-      "ConfigurationChecker",
-    );
+    if (issue.severity === "error") {
+      Logger.error(`[ERROR] ${issue.key}: ${issue.message}`, undefined, "ConfigurationChecker");
+    } else {
+      Logger.warn(`[WARNING] ${issue.key}: ${issue.message}`, "ConfigurationChecker");
+    }
   }
+
+  if (process.env.NODE_ENV === "production" && checker.hasErrors()) {
+    checker.assertValid();
+  }
+
   Logger.warn(
     `Configuration diagnostics reported ${issues.length} item(s).`,
     "ConfigurationChecker",
@@ -48,6 +55,9 @@ async function bootstrap(): Promise<void> {
   const logger = createCredifyLogger("credify-orchestrator");
   const app = await NestFactory.create(AppModule, { logger });
   app.enableShutdownHooks();
+
+  // Fail fast in production before binding health ports when configuration has errors (SEC-L1)
+  validateConfigurationDiagnostics();
 
   const port = Number(process.env.ORCHESTRATOR_PORT?.trim() || process.env.PORT?.trim() || 4100);
   await app.listen(port);
@@ -80,7 +90,6 @@ async function bootstrap(): Promise<void> {
     `Credify Orchestrator worker health endpoint listening on http://localhost:${port}/health`,
     "OrchestratorBootstrap",
   );
-  logConfigurationDiagnostics();
 }
 
 void bootstrap();

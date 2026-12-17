@@ -5,6 +5,8 @@ import {
   ForbiddenException,
   Get,
   Headers,
+  HttpException,
+  HttpStatus,
   NotFoundException,
   Optional,
   Post,
@@ -14,19 +16,26 @@ import {
 } from "@nestjs/common";
 import type { Response } from "express";
 import {
+  MAX_MCP_JSONRPC_BATCH_SIZE,
   McpServerService,
   McpSessionService,
+  RateLimiterService,
   RuntimeFlagsService,
   type AuthenticatedMcpPrincipal,
   type McpSessionMetadata,
 } from "@credify/server";
 import { AuthRateLimit } from "../../common/decorators/auth.decorators.js";
-import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
+import {
+  AuthRateLimitGuard,
+  resolveRateLimitMultiplier,
+} from "../../common/guards/auth-rate-limit.guard.js";
 import { McpAuthGuard } from "../../common/guards/mcp-auth.guard.js";
 import { McpOriginGuard } from "../../common/guards/mcp-origin.guard.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 
 const SSE_KEEPALIVE_INTERVAL_MS = 15_000;
+const MCP_RPC_RATE_LIMIT = 180;
+const MCP_RPC_WINDOW_SECONDS = 60;
 
 @Controller("mcp")
 @UseGuards(McpOriginGuard, McpAuthGuard, AuthRateLimitGuard)
@@ -34,8 +43,62 @@ export class McpTransportController {
   constructor(
     private readonly mcpServerService: McpServerService,
     private readonly mcpSessionService: McpSessionService,
+    private readonly rateLimiter: RateLimiterService,
     @Optional() private readonly runtimeFlagsService?: RuntimeFlagsService,
   ) {}
+
+  private buildBatchTooLargeError() {
+    return {
+      jsonrpc: "2.0" as const,
+      id: null,
+      error: {
+        code: -32600,
+        message: `Invalid Request: JSON-RPC batch size exceeds maximum of ${MAX_MCP_JSONRPC_BATCH_SIZE} requests.`,
+      },
+    };
+  }
+
+  private async chargeAdditionalBatchTokens(
+    req: AuthenticatedRequest,
+    res: Response,
+    payload: unknown,
+  ): Promise<void> {
+    if (
+      !Array.isArray(payload) ||
+      payload.length <= 1 ||
+      payload.length > MAX_MCP_JSONRPC_BATCH_SIZE
+    ) {
+      return;
+    }
+
+    const extraCost = payload.length - 1;
+    const effectiveLimit = Math.max(
+      1,
+      Math.floor(MCP_RPC_RATE_LIMIT * resolveRateLimitMultiplier()),
+    );
+    const ip = req.ip || req.socket.remoteAddress || "unknown";
+    const result = await this.rateLimiter.consume(
+      `mcp:rpc:${ip}`,
+      effectiveLimit,
+      MCP_RPC_WINDOW_SECONDS,
+      extraCost,
+    );
+
+    res.setHeader("X-RateLimit-Limit", String(effectiveLimit));
+    res.setHeader("X-RateLimit-Remaining", String(result.remaining));
+
+    if (!result.allowed) {
+      res.setHeader("Retry-After", String(result.retryAfterSeconds));
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.TOO_MANY_REQUESTS,
+          message: "Too many requests. Please try again later.",
+          retryAfterSeconds: result.retryAfterSeconds,
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+  }
 
   private assertSessionOwnership(
     session: McpSessionMetadata | null,
@@ -66,13 +129,22 @@ export class McpTransportController {
   }
 
   @Post()
-  @AuthRateLimit({ bucket: "mcp:rpc", limit: 180, windowSeconds: 60 })
+  @AuthRateLimit({
+    bucket: "mcp:rpc",
+    limit: MCP_RPC_RATE_LIMIT,
+    windowSeconds: MCP_RPC_WINDOW_SECONDS,
+  })
   async handleStreamableHttpPost(
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
     @Headers("mcp-session-id") sessionIdHeader?: string,
   ): Promise<void> {
     await this.runtimeFlagsService?.assertFeatureEnabled("mcp_transport_enabled");
+    if (Array.isArray(req.body) && req.body.length > MAX_MCP_JSONRPC_BATCH_SIZE) {
+      res.status(200).json(this.buildBatchTooLargeError());
+      return;
+    }
+    await this.chargeAdditionalBatchTokens(req, res, req.body);
     const principal = req.mcpPrincipal!;
     const explicitSessionId = sessionIdHeader?.trim();
     if (explicitSessionId) {
@@ -145,7 +217,11 @@ export class McpTransportController {
   }
 
   @Delete()
-  @AuthRateLimit({ bucket: "mcp:rpc", limit: 180, windowSeconds: 60 })
+  @AuthRateLimit({
+    bucket: "mcp:rpc",
+    limit: MCP_RPC_RATE_LIMIT,
+    windowSeconds: MCP_RPC_WINDOW_SECONDS,
+  })
   async handleStreamableHttpDelete(
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
@@ -210,12 +286,21 @@ export class McpTransportController {
   }
 
   @Post("messages")
-  @AuthRateLimit({ bucket: "mcp:rpc", limit: 180, windowSeconds: 60 })
+  @AuthRateLimit({
+    bucket: "mcp:rpc",
+    limit: MCP_RPC_RATE_LIMIT,
+    windowSeconds: MCP_RPC_WINDOW_SECONDS,
+  })
   async handleLegacySseMessage(
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
   ): Promise<void> {
     await this.runtimeFlagsService?.assertFeatureEnabled("mcp_transport_enabled");
+    if (Array.isArray(req.body) && req.body.length > MAX_MCP_JSONRPC_BATCH_SIZE) {
+      res.status(400).json(this.buildBatchTooLargeError());
+      return;
+    }
+    await this.chargeAdditionalBatchTokens(req, res, req.body);
     const principal = req.mcpPrincipal!;
     const rawSessionId = req.query?.["sessionId"];
     const sessionId = typeof rawSessionId === "string" ? rawSessionId.trim() : "";

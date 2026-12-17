@@ -3,6 +3,7 @@ export {
   type ConfigIssue,
   type ConfigSeverity,
   type ConfigurationCheckerOptions,
+  type ConfigurationServiceRole,
 } from "./configuration/configuration.checker.js";
 
 export {

@@ -6,10 +6,13 @@ import {
   Post,
   Req,
   Res,
+  UseGuards,
   type RawBodyRequest,
 } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { BillingService } from "@credify/server";
+import { AuthRateLimit } from "../../common/decorators/auth.decorators.js";
+import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
 
 @Controller("webhooks")
 export class StripeWebhookController {
@@ -18,6 +21,8 @@ export class StripeWebhookController {
   constructor(private readonly billingService: BillingService) {}
 
   @Post("stripe")
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "billing:stripe-webhook", limit: 300, windowSeconds: 60 })
   async handleStripeWebhook(
     @Req() req: RawBodyRequest<Request>,
     @Headers("stripe-signature") signatureHeader: string | string[] | undefined,

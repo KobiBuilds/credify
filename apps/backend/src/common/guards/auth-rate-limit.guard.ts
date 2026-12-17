@@ -17,7 +17,7 @@ const DEFAULT_RATE_LIMIT: AuthRateLimitOptions = {
   windowSeconds: 60,
 };
 
-function resolveRateLimitMultiplier(): number {
+export function resolveRateLimitMultiplier(): number {
   const raw = process.env.RATE_LIMIT_MULTIPLIER?.trim();
   if (!raw) {
     return 1;

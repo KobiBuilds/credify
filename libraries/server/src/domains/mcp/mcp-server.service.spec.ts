@@ -226,4 +226,107 @@ describe("McpServerService (F013)", () => {
     expect(issueCredentialV1).toHaveBeenCalledTimes(1);
     expect(commitResponse).toHaveBeenCalledTimes(1);
   });
+
+  it("caps JSON-RPC batches at 20, validates tool DTOs, and sanitizes internal 5xx errors (SEC-M4)", async () => {
+    const issueCredentialV1 = vi.fn().mockRejectedValue(new Error("Prisma P2025 internal schema"));
+    const getTemplate = vi.fn().mockRejectedValue(new Error("SELECT * FROM secrets failed"));
+
+    const svc = new McpServerService(
+      {} as never,
+      { getTemplate } as never,
+      { issueCredentialV1 } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+    // 1. JSON-RPC batch > 20 rejected with -32600
+    const oversizedBatch = Array.from({ length: 21 }, (_, idx) => ({
+      jsonrpc: "2.0",
+      id: idx + 1,
+      method: "ping",
+    }));
+    const oversizedRes = await svc.handleJsonRpcPayload(makePrincipal(), oversizedBatch);
+    expect(oversizedRes.response).toMatchObject({
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32600, message: expect.stringContaining("maximum of 20") },
+    });
+
+    // 2. Invalid DTO arguments rejected before invoking B2bCredentialsService
+    const badEmailRes = await svc.handleJsonRpcPayload(makePrincipal(), {
+      jsonrpc: "2.0",
+      id: 10,
+      method: "tools/call",
+      params: {
+        name: "issue_credential",
+        arguments: {
+          recipientName: "Ada",
+          recipientEmail: "not-an-email",
+          achievementImageUrl: "javascript:alert(1)",
+        },
+      },
+    });
+    const badEmailTool = (
+      badEmailRes.response as { result: { isError: boolean; content: Array<{ text: string }> } }
+    ).result;
+    expect(badEmailTool.isError).toBe(true);
+    expect(badEmailTool.content[0]?.text).toContain("INVALID_ARGUMENTS");
+    expect(issueCredentialV1).not.toHaveBeenCalled();
+
+    // 3. Non-HttpException tool failure is sanitized to "Internal server error."
+    const crashRes = await svc.handleJsonRpcPayload(makePrincipal(), {
+      jsonrpc: "2.0",
+      id: 11,
+      method: "tools/call",
+      params: {
+        name: "issue_credential",
+        arguments: {
+          recipientName: "Ada Lovelace",
+          recipientEmail: "ada@example.edu",
+          achievementName: "CS101",
+          achievementDescription: "Completed CS101",
+        },
+      },
+    });
+    const crashTool = (
+      crashRes.response as { result: { isError: boolean; content: Array<{ text: string }> } }
+    ).result;
+    expect(crashTool.isError).toBe(true);
+    expect(crashTool.content[0]?.text).toContain("Internal server error.");
+    expect(crashTool.content[0]?.text).not.toContain("Prisma");
+
+    // 4. Non-HttpException resource read error is sanitized in JSON-RPC error
+    const resCrash = await svc.handleJsonRpcPayload(makePrincipal(), {
+      jsonrpc: "2.0",
+      id: 12,
+      method: "resources/read",
+      params: { uri: "credify://templates/11111111-1111-4111-8111-111111111111" },
+    });
+    expect(resCrash.response).toMatchObject({
+      jsonrpc: "2.0",
+      id: 12,
+      error: { code: -32603, message: "Internal server error." },
+    });
+    expect(JSON.stringify(resCrash.response)).not.toContain("SELECT * FROM");
+
+    // 5. Missing scope on resource read still returns explicit 403 ForbiddenException message
+    const forbiddenRes = await svc.handleJsonRpcPayload(makePrincipal({ scopes: [] }), {
+      jsonrpc: "2.0",
+      id: 13,
+      method: "resources/read",
+      params: { uri: "credify://templates" },
+    });
+    expect(forbiddenRes.response).toMatchObject({
+      jsonrpc: "2.0",
+      id: 13,
+      error: {
+        code: -32003,
+        message: "Missing required scope: templates:read.",
+        data: { statusCode: 403 },
+      },
+    });
+  });
 });

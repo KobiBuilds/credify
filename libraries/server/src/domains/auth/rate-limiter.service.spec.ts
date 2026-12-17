@@ -91,4 +91,31 @@ describe("RateLimiterService (in-memory fallback & Redis Lua)", () => {
     limiter.setRedisClientForTesting(null);
     await limiter.onModuleDestroy();
   });
+
+  it("charges weighted batch cost atomically across in-memory and Redis Lua paths (SEC-M4)", async () => {
+    const limiter = new RateLimiterService();
+    limiter.resetMemoryBuckets();
+
+    const batch1 = await limiter.consume("mcp:rpc:127.0.0.1", 10, 60, 6);
+    expect(batch1.allowed).toBe(true);
+    expect(batch1.remaining).toBe(4);
+
+    const batch2 = await limiter.consume("mcp:rpc:127.0.0.1", 10, 60, 5);
+    expect(batch2.allowed).toBe(false);
+    expect(batch2.remaining).toBe(0);
+
+    await expect(limiter.consume("mcp:rpc:127.0.0.1", 10, 60, 0)).rejects.toThrow(RangeError);
+
+    const evalMock = vi.fn().mockResolvedValueOnce([15, 58]);
+    limiter.setRedisClientForTesting({ status: "ready", eval: evalMock } as never);
+    const redisBatch = await limiter.consume("mcp:rpc:10.0.0.1", 20, 60, 15);
+    expect(redisBatch).toEqual({ allowed: true, remaining: 5, retryAfterSeconds: 58 });
+    const [luaScript, , , windowArg, costArg] = evalMock.mock.calls[0]!;
+    expect(String(luaScript)).toContain("INCRBY");
+    expect(windowArg).toBe("60");
+    expect(costArg).toBe("15");
+
+    limiter.setRedisClientForTesting(null);
+    await limiter.onModuleDestroy();
+  });
 });

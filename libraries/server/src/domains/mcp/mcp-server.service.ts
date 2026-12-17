@@ -1,19 +1,27 @@
-import { Injectable, Optional } from "@nestjs/common";
-import type {
-  ApiKeyScope,
-  AsyncJobStatusValue,
-  AsyncJobTypeValue,
-  WebhookDeliveryStatusValue,
-  WebhookEventType,
-} from "@credify/helpers";
-import type { BatchCredentialItemDto } from "../../dtos/b2b/batch-issue-credentials.dto.js";
-import type { IssueV1CredentialDto } from "../../dtos/b2b/issue-v1-credential.dto.js";
-import type { ListCredentialsQueryDto } from "../../dtos/credentials/list-credentials-query.dto.js";
-import type { PatchCredentialDto } from "../../dtos/credentials/patch-credential.dto.js";
-import type {
+import {
+  ForbiddenException,
+  HttpException,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from "@nestjs/common";
+import { plainToInstance } from "class-transformer";
+import { validateSync, type ValidationError } from "class-validator";
+import type { ApiKeyScope, WebhookDeliveryStatusValue, WebhookEventType } from "@credify/helpers";
+import { AnalyticsDateRangeQueryDto } from "../../dtos/analytics/analytics.dto.js";
+import { BatchIssueCredentialsDto } from "../../dtos/b2b/batch-issue-credentials.dto.js";
+import { IssueV1CredentialDto } from "../../dtos/b2b/issue-v1-credential.dto.js";
+import { ListCredentialsQueryDto } from "../../dtos/credentials/list-credentials-query.dto.js";
+import { PatchCredentialDto } from "../../dtos/credentials/patch-credential.dto.js";
+import {
   CreateEndorsementDto,
   ListEndorsementsQueryDto,
 } from "../../dtos/endorsements/endorsement.dto.js";
+import { ListJobsQueryDto } from "../../dtos/jobs/list-jobs-query.dto.js";
+import {
+  CreateRosterPreflightDto,
+  DispatchRosterDto,
+} from "../../dtos/rosters/roster-preflight.dto.js";
 import { AnalyticsService } from "../analytics/analytics.service.js";
 import { B2bCredentialsService } from "../b2b/b2b-credentials.service.js";
 import { IdempotencyService, hashCanonicalRequestBody } from "../b2b/idempotency.service.js";
@@ -29,6 +37,8 @@ import type { AuthenticatedMcpPrincipal } from "./mcp-oauth.service.js";
 export const SUPPORTED_MCP_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
 
 export const DEFAULT_MCP_PROTOCOL_VERSION = "2025-06-18";
+
+export const MAX_MCP_JSONRPC_BATCH_SIZE = 20;
 
 const IDEMPOTENCY_KEY_REGEX = /^[A-Za-z0-9._:-]{1,128}$/;
 const MAX_MCP_DIRECT_BATCH_ITEMS = 100;
@@ -550,6 +560,41 @@ function formatToolError(
   };
 }
 
+function collectValidationMessages(errors: ValidationError[], prefix = ""): string[] {
+  const messages: string[] = [];
+  for (const err of errors) {
+    const propPath = prefix ? `${prefix}.${err.property}` : err.property;
+    if (err.constraints) {
+      for (const msg of Object.values(err.constraints)) {
+        messages.push(`${propPath}: ${msg}`);
+      }
+    }
+    if (err.children && err.children.length > 0) {
+      messages.push(...collectValidationMessages(err.children, propPath));
+    }
+  }
+  return messages;
+}
+
+function validateMcpDto<T extends object>(
+  dtoClass: new () => T,
+  raw: Record<string, unknown>,
+): { ok: true; value: T } | { ok: false; message: string } {
+  const instance = plainToInstance(dtoClass, raw);
+  const errors = validateSync(instance, {
+    whitelist: true,
+    forbidNonWhitelisted: false,
+  });
+  if (errors.length > 0) {
+    const messages = collectValidationMessages(errors);
+    return {
+      ok: false,
+      message: messages.slice(0, 5).join("; ") || "Invalid tool arguments.",
+    };
+  }
+  return { ok: true, value: instance };
+}
+
 @Injectable()
 export class McpServerService {
   constructor(
@@ -582,6 +627,21 @@ export class McpServerService {
             jsonrpc: "2.0",
             id: null,
             error: { code: -32600, message: "Invalid JSON-RPC batch request." },
+          },
+        };
+      }
+
+      if (payload.length > MAX_MCP_JSONRPC_BATCH_SIZE) {
+        return {
+          isNotificationOnly: false,
+          isInitialize: false,
+          response: {
+            jsonrpc: "2.0",
+            id: null,
+            error: {
+              code: -32600,
+              message: `JSON-RPC batch size exceeds maximum of ${MAX_MCP_JSONRPC_BATCH_SIZE} requests.`,
+            },
           },
         };
       }
@@ -789,7 +849,7 @@ export class McpServerService {
       }
     } catch (err) {
       const status = this.extractHttpStatus(err);
-      const message = err instanceof Error ? err.message : String(err);
+      const message = this.extractSafeErrorMessage(err, status);
       const rpcCode = status === 403 ? -32003 : status === 404 ? -32004 : -32603;
       return {
         isInitialize: false,
@@ -799,7 +859,9 @@ export class McpServerService {
           error: {
             code: rpcCode,
             message,
-            ...(status !== undefined ? { data: { statusCode: status } } : {}),
+            ...(status !== undefined && status >= 400 && status < 500
+              ? { data: { statusCode: status } }
+              : {}),
           },
         },
       };
@@ -961,18 +1023,20 @@ export class McpServerService {
           const rawLimit = asNumber(args.limit);
           const limit =
             rawLimit !== undefined ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 20;
-          const query: ListCredentialsQueryDto = {
+          const queryRaw: Record<string, unknown> = {
             page: page !== undefined ? Math.max(1, Math.floor(page)) : 1,
             limit,
-            ...(asString(args.status)
-              ? { status: asString(args.status) as ListCredentialsQueryDto["status"] }
-              : {}),
+            ...(asString(args.status) ? { status: asString(args.status) } : {}),
             ...(asString(args.search) ? { q: asString(args.search) } : {}),
           };
+          const validatedQuery = validateMcpDto(ListCredentialsQueryDto, queryRaw);
+          if (!validatedQuery.ok) {
+            return formatToolError("INVALID_ARGUMENTS", validatedQuery.message, 400);
+          }
           const data = await this.b2bCredentialsService.listCredentialsV1(
             orgId,
             workspaceId,
-            query,
+            validatedQuery.value,
             undefined,
             mode,
           );
@@ -1005,7 +1069,7 @@ export class McpServerService {
             );
           }
 
-          const dto: IssueV1CredentialDto = {
+          const rawDto: Record<string, unknown> = {
             templateId: asString(args.templateId),
             recipientName,
             recipientEmail,
@@ -1015,20 +1079,18 @@ export class McpServerService {
             achievementImageUrl: asString(args.achievementImageUrl),
             achievementType: asString(args.achievementType),
             achievementMetadata:
-              args.achievementMetadata !== undefined
-                ? (args.achievementMetadata as IssueV1CredentialDto["achievementMetadata"])
-                : undefined,
-            subjectMetadata:
-              args.subjectMetadata !== undefined
-                ? (args.subjectMetadata as IssueV1CredentialDto["subjectMetadata"])
-                : undefined,
+              args.achievementMetadata !== undefined ? args.achievementMetadata : undefined,
+            subjectMetadata: args.subjectMetadata !== undefined ? args.subjectMetadata : undefined,
             expiresAt: asString(args.expiresAt),
-            customFields: args.customFields
-              ? (args.customFields as Record<string, string | number | boolean>)
-              : undefined,
+            customFields: args.customFields !== undefined ? args.customFields : undefined,
             isTest: mode === "TEST",
             sendRecipientEmail: asBoolean(args.sendRecipientEmail),
           };
+          const validatedDto = validateMcpDto(IssueV1CredentialDto, rawDto);
+          if (!validatedDto.ok) {
+            return formatToolError("INVALID_ARGUMENTS", validatedDto.message, 400);
+          }
+          const dto = validatedDto.value;
 
           if (dryRun) {
             const preview = await this.b2bCredentialsService.dryRunCredential(
@@ -1040,7 +1102,7 @@ export class McpServerService {
             return formatToolSuccess(preview);
           }
 
-          return this.runWithOptionalIdempotency(principal, toolName, args, async () => {
+          return await this.runWithOptionalIdempotency(principal, toolName, args, async () => {
             const issued = await this.b2bCredentialsService.issueCredentialV1(
               orgId,
               workspaceId,
@@ -1056,7 +1118,7 @@ export class McpServerService {
           if (!credentialId) {
             return formatToolError("INVALID_ARGUMENTS", "credentialId is required.", 400);
           }
-          const patch: PatchCredentialDto = {
+          const rawPatch: Record<string, unknown> = {
             ...(asString(args.recipientName)
               ? { recipientName: asString(args.recipientName) }
               : {}),
@@ -1070,42 +1132,32 @@ export class McpServerService {
               ? { achievementDescription: asString(args.achievementDescription) }
               : {}),
             ...(args.achievementCriteriaNarrative !== undefined
-              ? {
-                  achievementCriteriaNarrative: args.achievementCriteriaNarrative as string | null,
-                }
+              ? { achievementCriteriaNarrative: args.achievementCriteriaNarrative }
               : {}),
             ...(args.achievementImageUrl !== undefined
-              ? { achievementImageUrl: args.achievementImageUrl as string | null }
+              ? { achievementImageUrl: args.achievementImageUrl }
               : {}),
             ...(args.achievementType !== undefined
-              ? { achievementType: args.achievementType as string | null }
+              ? { achievementType: args.achievementType }
               : {}),
             ...(args.achievementMetadata !== undefined
-              ? {
-                  achievementMetadata:
-                    args.achievementMetadata as PatchCredentialDto["achievementMetadata"],
-                }
+              ? { achievementMetadata: args.achievementMetadata }
               : {}),
             ...(args.subjectMetadata !== undefined
-              ? {
-                  subjectMetadata: args.subjectMetadata as PatchCredentialDto["subjectMetadata"],
-                }
+              ? { subjectMetadata: args.subjectMetadata }
               : {}),
-            ...(args.expiresAt !== undefined ? { expiresAt: args.expiresAt as string | null } : {}),
-            ...(args.customFields !== undefined
-              ? {
-                  customFields: args.customFields as Record<
-                    string,
-                    string | number | boolean
-                  > | null,
-                }
-              : {}),
+            ...(args.expiresAt !== undefined ? { expiresAt: args.expiresAt } : {}),
+            ...(args.customFields !== undefined ? { customFields: args.customFields } : {}),
           };
+          const validatedPatch = validateMcpDto(PatchCredentialDto, rawPatch);
+          if (!validatedPatch.ok) {
+            return formatToolError("INVALID_ARGUMENTS", validatedPatch.message, 400);
+          }
           const updated = await this.b2bCredentialsService.patchCredentialV1(
             orgId,
             workspaceId,
             credentialId,
-            patch,
+            validatedPatch.value,
             mode,
           );
           return formatToolSuccess(updated);
@@ -1121,7 +1173,7 @@ export class McpServerService {
               400,
             );
           }
-          return this.runWithOptionalIdempotency(principal, toolName, args, async () => {
+          return await this.runWithOptionalIdempotency(principal, toolName, args, async () => {
             const revoked = await this.b2bCredentialsService.revokeCredentialV1(
               orgId,
               workspaceId,
@@ -1141,18 +1193,20 @@ export class McpServerService {
           const rawLimit = asNumber(args.limit);
           const limit =
             rawLimit !== undefined ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 20;
-          const query: ListEndorsementsQueryDto = {
+          const queryRaw: Record<string, unknown> = {
             page: page !== undefined ? Math.max(1, Math.floor(page)) : 1,
             limit,
-            ...(asString(args.status)
-              ? { status: asString(args.status) as ListEndorsementsQueryDto["status"] }
-              : {}),
+            ...(asString(args.status) ? { status: asString(args.status) } : {}),
             ...(asString(args.search) ? { q: asString(args.search) } : {}),
           };
+          const validatedQuery = validateMcpDto(ListEndorsementsQueryDto, queryRaw);
+          if (!validatedQuery.ok) {
+            return formatToolError("INVALID_ARGUMENTS", validatedQuery.message, 400);
+          }
           const data = await this.endorsementsService.listEndorsements(
             orgId,
             workspaceId,
-            query,
+            validatedQuery.value,
             mode,
           );
           return formatToolSuccess(data);
@@ -1172,11 +1226,11 @@ export class McpServerService {
               400,
             );
           }
-          const dto: CreateEndorsementDto = {
+          const rawDto: Record<string, unknown> = {
             name,
             ...(asString(args.description) ? { description: asString(args.description) } : {}),
             endorsedTargetId,
-            endorsedTargetType: endorsedTargetType as CreateEndorsementDto["endorsedTargetType"],
+            endorsedTargetType,
             ...(asString(args.endorsementComment)
               ? { endorsementComment: asString(args.endorsementComment) }
               : {}),
@@ -1184,11 +1238,15 @@ export class McpServerService {
             ...(asString(args.externalId) ? { externalId: asString(args.externalId) } : {}),
             isTest: mode === "TEST",
           };
-          return this.runWithOptionalIdempotency(principal, toolName, args, async () => {
+          const validatedDto = validateMcpDto(CreateEndorsementDto, rawDto);
+          if (!validatedDto.ok) {
+            return formatToolError("INVALID_ARGUMENTS", validatedDto.message, 400);
+          }
+          return await this.runWithOptionalIdempotency(principal, toolName, args, async () => {
             const issued = await this.endorsementsService!.issueEndorsement(
               orgId,
               workspaceId,
-              dto,
+              validatedDto.value,
               { apiKeyMode: mode },
             );
             return formatToolSuccess(issued);
@@ -1208,7 +1266,7 @@ export class McpServerService {
               400,
             );
           }
-          return this.runWithOptionalIdempotency(principal, toolName, args, async () => {
+          return await this.runWithOptionalIdempotency(principal, toolName, args, async () => {
             const revoked = await this.endorsementsService!.revokeEndorsement(
               orgId,
               workspaceId,
@@ -1221,7 +1279,7 @@ export class McpServerService {
         }
 
         case "issue_credentials_batch": {
-          const items = Array.isArray(args.items) ? (args.items as BatchCredentialItemDto[]) : [];
+          const items = Array.isArray(args.items) ? args.items : [];
           if (items.length < 1) {
             return formatToolError(
               "INVALID_ARGUMENTS",
@@ -1237,17 +1295,21 @@ export class McpServerService {
               { maxItems: MAX_MCP_DIRECT_BATCH_ITEMS, receivedItems: items.length },
             );
           }
-          return this.runWithOptionalIdempotency(principal, toolName, args, async () => {
+          const validatedBatch = validateMcpDto(BatchIssueCredentialsDto, {
+            templateId: asString(args.templateId),
+            isTest: mode === "TEST",
+            sendRecipientEmail: asBoolean(args.sendRecipientEmail),
+            items,
+          });
+          if (!validatedBatch.ok) {
+            return formatToolError("INVALID_ARGUMENTS", validatedBatch.message, 400);
+          }
+          return await this.runWithOptionalIdempotency(principal, toolName, args, async () => {
             const enqueued = await this.b2bCredentialsService.issueBatchV1(
               orgId,
               workspaceId,
               principal.userId,
-              {
-                templateId: asString(args.templateId),
-                isTest: mode === "TEST",
-                sendRecipientEmail: asBoolean(args.sendRecipientEmail),
-                items,
-              },
+              validatedBatch.value,
               mode,
             );
             return formatToolSuccess(enqueued);
@@ -1273,16 +1335,20 @@ export class McpServerService {
           if (!csvText.trim()) {
             return formatToolError("INVALID_ARGUMENTS", "csvText is required.", 400);
           }
+          const validated = validateMcpDto(CreateRosterPreflightDto, {
+            csvText,
+            fileName: asString(args.fileName) ?? "roster.csv",
+            templateId: asString(args.templateId),
+            isTest: mode === "TEST",
+          });
+          if (!validated.ok) {
+            return formatToolError("INVALID_ARGUMENTS", validated.message, 400);
+          }
           const preflight = await this.rosterPreflightService.createPreflight({
             organizationId: orgId,
             workspaceId,
             createdByUserId: principal.userId,
-            dto: {
-              csvText,
-              fileName: asString(args.fileName) ?? "roster.csv",
-              templateId: asString(args.templateId),
-              isTest: mode === "TEST",
-            },
+            dto: validated.value,
             apiKeyMode: mode,
           });
           return formatToolSuccess(preflight);
@@ -1293,17 +1359,21 @@ export class McpServerService {
           if (!preflightId) {
             return formatToolError("INVALID_ARGUMENTS", "preflightId is required.", 400);
           }
-          return this.runWithOptionalIdempotency(principal, toolName, args, async () => {
+          const validated = validateMcpDto(DispatchRosterDto, {
+            skipInvalidRows: asBoolean(args.skipInvalidRows),
+            deduplicateEmails: asBoolean(args.deduplicateEmails),
+            sendRecipientEmail: asBoolean(args.sendRecipientEmail),
+          });
+          if (!validated.ok) {
+            return formatToolError("INVALID_ARGUMENTS", validated.message, 400);
+          }
+          return await this.runWithOptionalIdempotency(principal, toolName, args, async () => {
             const dispatched = await this.rosterPreflightService.dispatchPreflight({
               organizationId: orgId,
               workspaceId,
               createdByUserId: principal.userId,
               preflightId,
-              dto: {
-                skipInvalidRows: asBoolean(args.skipInvalidRows),
-                deduplicateEmails: asBoolean(args.deduplicateEmails),
-                sendRecipientEmail: asBoolean(args.sendRecipientEmail),
-              },
+              dto: validated.value,
               apiKeyMode: mode,
             });
             return formatToolSuccess(dispatched);
@@ -1340,11 +1410,19 @@ export class McpServerService {
         }
 
         case "get_analytics_overview": {
-          const overview = await this.analyticsService.getWorkspaceOverview(orgId, workspaceId, {
+          const validated = validateMcpDto(AnalyticsDateRangeQueryDto, {
             from: asString(args.from),
             to: asString(args.to),
             templateId: asString(args.templateId),
           });
+          if (!validated.ok) {
+            return formatToolError("INVALID_ARGUMENTS", validated.message, 400);
+          }
+          const overview = await this.analyticsService.getWorkspaceOverview(
+            orgId,
+            workspaceId,
+            validated.value,
+          );
           return formatToolSuccess(overview);
         }
 
@@ -1386,8 +1464,16 @@ export class McpServerService {
           }
           const page = asNumber(args.page);
           const rawLimit = asNumber(args.limit);
-          const limit =
-            rawLimit !== undefined ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 20;
+          const validated = validateMcpDto(ListJobsQueryDto, {
+            page: page !== undefined ? Math.max(1, Math.floor(page)) : 1,
+            limit: rawLimit !== undefined ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 20,
+            type: asString(args.type),
+            status: asString(args.status),
+            search: asString(args.search),
+          });
+          if (!validated.ok) {
+            return formatToolError("INVALID_ARGUMENTS", validated.message, 400);
+          }
           const jobs = await this.asyncJobsService.listJobs(
             {
               organizationId: orgId,
@@ -1396,11 +1482,11 @@ export class McpServerService {
               apiKeyMode: mode,
             },
             {
-              page: page !== undefined ? Math.max(1, Math.floor(page)) : 1,
-              limit,
-              type: asString(args.type) as AsyncJobTypeValue | undefined,
-              status: asString(args.status) as AsyncJobStatusValue | undefined,
-              search: asString(args.search),
+              page: validated.value.page ?? 1,
+              limit: validated.value.limit ?? 20,
+              type: validated.value.type,
+              status: validated.value.status,
+              search: validated.value.search,
             },
           );
           return formatToolSuccess(jobs);
@@ -1434,7 +1520,7 @@ export class McpServerService {
           if (!jobId) {
             return formatToolError("INVALID_ARGUMENTS", "jobId is required.", 400);
           }
-          return this.runWithOptionalIdempotency(principal, toolName, args, async () => {
+          return await this.runWithOptionalIdempotency(principal, toolName, args, async () => {
             const retried = await this.asyncJobsService!.retryJob(
               {
                 organizationId: orgId,
@@ -1473,20 +1559,21 @@ export class McpServerService {
       }
     } catch (err) {
       const status = this.extractHttpStatus(err);
-      const message = err instanceof Error ? err.message : String(err);
+      const message = this.extractSafeErrorMessage(err, status);
+      const safeStatus = status !== undefined && status >= 400 && status < 500 ? status : undefined;
       const code =
-        status === 402
+        safeStatus === 402
           ? "PLAN_LIMIT_EXCEEDED"
-          : status === 403
+          : safeStatus === 403
             ? "FORBIDDEN"
-            : status === 404
+            : safeStatus === 404
               ? "NOT_FOUND"
-              : status === 409
+              : safeStatus === 409
                 ? "CONFLICT"
-                : status === 400
+                : safeStatus === 400
                   ? "BAD_REQUEST"
                   : "TOOL_EXECUTION_ERROR";
-      return formatToolError(code, message, status);
+      return formatToolError(code, message, safeStatus);
     }
   }
 
@@ -1515,9 +1602,7 @@ export class McpServerService {
 
     if (uri === "credify://templates") {
       if (!this.hasAnyRequiredScope(principal, ["templates:read"])) {
-        throw Object.assign(new Error("Missing required scope: templates:read."), {
-          status: 403,
-        });
+        throw new ForbiddenException("Missing required scope: templates:read.");
       }
       return this.templatesService.listTemplates(orgId, workspaceId);
     }
@@ -1525,9 +1610,7 @@ export class McpServerService {
     const templateMatch = uri.match(/^credify:\/\/templates\/([0-9a-f-]{36})$/i);
     if (templateMatch) {
       if (!this.hasAnyRequiredScope(principal, ["templates:read"])) {
-        throw Object.assign(new Error("Missing required scope: templates:read."), {
-          status: 403,
-        });
+        throw new ForbiddenException("Missing required scope: templates:read.");
       }
       return this.templatesService.getTemplate(orgId, workspaceId, templateMatch[1]);
     }
@@ -1535,9 +1618,7 @@ export class McpServerService {
     const credentialMatch = uri.match(/^credify:\/\/credentials\/([0-9a-f-]{36})$/i);
     if (credentialMatch) {
       if (!this.hasAnyRequiredScope(principal, ["credentials:read"])) {
-        throw Object.assign(new Error("Missing required scope: credentials:read."), {
-          status: 403,
-        });
+        throw new ForbiddenException("Missing required scope: credentials:read.");
       }
       return this.b2bCredentialsService.getCredentialV1(
         orgId,
@@ -1547,7 +1628,7 @@ export class McpServerService {
       );
     }
 
-    throw Object.assign(new Error(`Resource URI "${uri}" not found.`), { status: 404 });
+    throw new NotFoundException(`Resource URI "${uri}" not found.`);
   }
 
   private getPrompt(
@@ -1593,6 +1674,9 @@ export class McpServerService {
   }
 
   private extractHttpStatus(err: unknown): number | undefined {
+    if (err instanceof HttpException) {
+      return err.getStatus();
+    }
     if (err && typeof err === "object") {
       if ("getStatus" in err && typeof (err as { getStatus: unknown }).getStatus === "function") {
         return (err as { getStatus: () => number }).getStatus();
@@ -1602,5 +1686,27 @@ export class McpServerService {
       }
     }
     return undefined;
+  }
+
+  private extractSafeErrorMessage(err: unknown, status: number | undefined): string {
+    if (err instanceof HttpException && status !== undefined && status >= 400 && status < 500) {
+      const response = err.getResponse();
+      if (typeof response === "string" && response.trim().length > 0) {
+        return response;
+      }
+      if (response && typeof response === "object" && "message" in response) {
+        const msg = (response as { message?: unknown }).message;
+        if (typeof msg === "string" && msg.trim().length > 0) {
+          return msg;
+        }
+        if (Array.isArray(msg) && msg.length > 0) {
+          return msg.map(String).join("; ");
+        }
+      }
+      if (err.message.trim().length > 0) {
+        return err.message;
+      }
+    }
+    return "Internal server error.";
   }
 }

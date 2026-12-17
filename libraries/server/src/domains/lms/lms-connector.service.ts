@@ -65,6 +65,7 @@ interface StoredLtiOidcState {
 
 export interface LtiDeepLinkTokenPayload {
   type: "lti-deep-link";
+  jti: string;
   registrationId: string;
   organizationId: string;
   workspaceId: string;
@@ -264,7 +265,9 @@ export class LmsConnectorService implements OnModuleDestroy {
     return new Uint8Array(derived);
   }
 
-  async signDeepLinkSessionToken(payload: Omit<LtiDeepLinkTokenPayload, "type">): Promise<string> {
+  async signDeepLinkSessionToken(
+    payload: Omit<LtiDeepLinkTokenPayload, "type" | "jti">,
+  ): Promise<string> {
     return new SignJWT({
       ...payload,
       type: "lti-deep-link",
@@ -273,6 +276,7 @@ export class LmsConnectorService implements OnModuleDestroy {
       .setSubject(payload.registrationId)
       .setIssuer(LTI_DEEP_LINK_ISSUER)
       .setAudience(LTI_DEEP_LINK_AUDIENCE)
+      .setJti(randomUUID())
       .setIssuedAt()
       .setExpirationTime(`${LTI_DEEP_LINK_JWT_TTL_SECONDS}s`)
       .sign(this.getDeepLinkJwtKey());
@@ -288,6 +292,8 @@ export class LmsConnectorService implements OnModuleDestroy {
 
       if (
         payload.type !== "lti-deep-link" ||
+        typeof payload.jti !== "string" ||
+        payload.jti.trim().length === 0 ||
         typeof payload.registrationId !== "string" ||
         typeof payload.organizationId !== "string" ||
         typeof payload.workspaceId !== "string" ||
@@ -300,6 +306,7 @@ export class LmsConnectorService implements OnModuleDestroy {
 
       return {
         type: "lti-deep-link",
+        jti: payload.jti,
         registrationId: payload.registrationId,
         organizationId: payload.organizationId,
         workspaceId: payload.workspaceId,
@@ -313,6 +320,51 @@ export class LmsConnectorService implements OnModuleDestroy {
       };
     } catch {
       throw new UnauthorizedException("Invalid or expired LTI deep linking session token.");
+    }
+  }
+
+  assertTrustedDeepLinkReturnUrl(
+    returnUrl: string,
+    registration: {
+      issuer: string;
+      authLoginUrl: string;
+      authTokenUrl: string;
+      jwksUrl: string;
+      platformInstanceOrigin?: string | null;
+    },
+  ): void {
+    let parsed: URL;
+    try {
+      parsed = new URL(returnUrl.trim());
+    } catch {
+      throw new BadRequestException("Invalid deep_link_return_url.");
+    }
+
+    const allowPrivate = allowPrivateLmsUrls();
+    if (parsed.protocol !== "https:" && !(allowPrivate && parsed.protocol === "http:")) {
+      throw new BadRequestException("deep_link_return_url must use https://.");
+    }
+
+    const allowedOrigins = new Set<string>();
+    for (const candidate of [
+      registration.issuer,
+      registration.authLoginUrl,
+      registration.authTokenUrl,
+      registration.jwksUrl,
+      registration.platformInstanceOrigin,
+    ]) {
+      if (!candidate || !candidate.trim()) continue;
+      try {
+        allowedOrigins.add(new URL(candidate.trim()).origin.toLowerCase());
+      } catch {
+        // Ignore malformed optional origin values
+      }
+    }
+
+    if (!allowedOrigins.has(parsed.origin.toLowerCase())) {
+      throw new BadRequestException(
+        `Deep linking return URL origin "${parsed.origin}" is not in the registration's trusted origin allowlist.`,
+      );
     }
   }
 
@@ -372,11 +424,15 @@ export class LmsConnectorService implements OnModuleDestroy {
     return entry.data;
   }
 
-  private async claimSingleUseNonce(registrationId: string, tokenKey: string): Promise<boolean> {
+  private async claimSingleUseNonce(
+    registrationId: string,
+    tokenKey: string,
+    ttlSeconds = LTI_NONCE_TTL_SECONDS,
+  ): Promise<boolean> {
     const redisKey = `credify:lti:used-nonce:${registrationId}:${tokenKey}`;
     if (this.redis && this.redisReady) {
       try {
-        const ok = await this.redis.set(redisKey, "1", "EX", LTI_NONCE_TTL_SECONDS, "NX");
+        const ok = await this.redis.set(redisKey, "1", "EX", ttlSeconds, "NX");
         return ok === "OK";
       } catch (err) {
         this.logger.warn(
@@ -390,8 +446,28 @@ export class LmsConnectorService implements OnModuleDestroy {
     if (existing && existing > now) {
       return false;
     }
-    this.memoryUsedNonces.set(redisKey, now + LTI_NONCE_TTL_SECONDS * 1000);
+    this.memoryUsedNonces.set(redisKey, now + ttlSeconds * 1000);
     return true;
+  }
+
+  private async isDeepLinkJtiConsumed(registrationId: string, jti: string): Promise<boolean> {
+    const redisKey = `credify:lti:used-nonce:${registrationId}:dl-jti:${jti}`;
+    if (this.redis && this.redisReady) {
+      try {
+        const exists = await this.redis.exists(redisKey);
+        return exists === 1;
+      } catch (err) {
+        this.logger.warn(
+          `Redis EXISTS failed for LTI deep-link jti, falling back to memory: ${sanitizeErrorMessage(err)}`,
+        );
+      }
+    }
+    const existing = this.memoryUsedNonces.get(redisKey);
+    return Boolean(existing && existing > Date.now());
+  }
+
+  private async consumeDeepLinkJti(registrationId: string, jti: string): Promise<boolean> {
+    return this.claimSingleUseNonce(registrationId, `dl-jti:${jti}`, LTI_DEEP_LINK_JWT_TTL_SECONDS);
   }
 
   // --- DTO Mappers ---
@@ -1068,6 +1144,22 @@ export class LmsConnectorService implements OnModuleDestroy {
           };
         }
 
+        try {
+          this.assertTrustedDeepLinkReturnUrl(
+            claims.deepLinkingSettings.deepLinkReturnUrl,
+            registration,
+          );
+        } catch {
+          return {
+            kind: "html",
+            status: HttpStatus.BAD_REQUEST,
+            title: "Untrusted Deep Linking Return URL",
+            heading: "Untrusted Deep Linking Return URL",
+            message:
+              "The LMS deep_link_return_url origin does not match this registration's trusted origin allowlist.",
+          };
+        }
+
         const sessionJwt = await this.signDeepLinkSessionToken({
           registrationId: registration.id,
           organizationId: registration.organizationId,
@@ -1348,7 +1440,6 @@ export class LmsConnectorService implements OnModuleDestroy {
         title: "LTI Launch Failed",
         heading: "Could Not Verify LMS Launch",
         message: "We could not authenticate your LTI 1.3 launch request.",
-        detail: msg,
       };
     }
   }
@@ -1358,6 +1449,9 @@ export class LmsConnectorService implements OnModuleDestroy {
   async getDeepLinkSession(bearerToken: string): Promise<LtiDeepLinkSessionDto> {
     await this.runtimeFlagsService?.assertFeatureEnabled("lms_auto_issuance_enabled");
     const claims = await this.verifyDeepLinkSessionToken(bearerToken);
+    if (await this.isDeepLinkJtiConsumed(claims.registrationId, claims.jti)) {
+      throw new UnauthorizedException("LTI deep linking session has already been completed.");
+    }
     const registration = await this.lmsRepository.findRegistrationByIdInWorkspace(
       claims.organizationId,
       claims.workspaceId,
@@ -1366,6 +1460,7 @@ export class LmsConnectorService implements OnModuleDestroy {
     if (!registration || !registration.isActive) {
       throw new NotFoundException("LTI 1.3 registration is no longer active.");
     }
+    this.assertTrustedDeepLinkReturnUrl(claims.deepLinkReturnUrl, registration);
 
     const [templates, existingRules] = await Promise.all([
       this.templateRepository.listInWorkspace(claims.organizationId, claims.workspaceId),
@@ -1409,6 +1504,8 @@ export class LmsConnectorService implements OnModuleDestroy {
       throw new NotFoundException("LTI 1.3 registration is no longer active.");
     }
 
+    this.assertTrustedDeepLinkReturnUrl(claims.deepLinkReturnUrl, registration);
+
     const template = await this.templateRepository.findActiveByIdInWorkspace(
       claims.organizationId,
       claims.workspaceId,
@@ -1416,6 +1513,11 @@ export class LmsConnectorService implements OnModuleDestroy {
     );
     if (!template) {
       throw new NotFoundException("Credential template not found in this workspace.");
+    }
+
+    const jtiClaimed = await this.consumeDeepLinkJti(registration.id, claims.jti);
+    if (!jtiClaimed) {
+      throw new UnauthorizedException("LTI deep linking session has already been completed.");
     }
 
     const createdRuleRes = await this.createCourseRule(claims.organizationId, claims.workspaceId, {
@@ -1692,7 +1794,7 @@ export class LmsConnectorService implements OnModuleDestroy {
           body: {
             received: true,
             status: "FAILED",
-            error: msg,
+            error: "Credential issuance failed.",
           },
         };
       }
@@ -1704,7 +1806,7 @@ export class LmsConnectorService implements OnModuleDestroy {
         body: {
           received: true,
           status: "FAILED",
-          error: msg,
+          error: "Webhook processing failed.",
         },
       };
     }

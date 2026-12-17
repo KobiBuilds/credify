@@ -272,7 +272,7 @@ export class WalletPassService {
     }
 
     const row = await this.issuedCredentialRepository.findPublicById(input.serialNumber);
-    if (!row || row.isTest) {
+    if (!row || row.isTest || row.erasedAt !== null) {
       throw new NotFoundException("Credential pass not found.");
     }
 
@@ -352,7 +352,7 @@ export class WalletPassService {
     this.assertApplePassAuthorization(input.serialNumber, input.authorizationHeader);
 
     const row = await this.issuedCredentialRepository.findPublicById(input.serialNumber);
-    if (!row || row.isTest) {
+    if (!row || row.isTest || row.erasedAt !== null) {
       throw new NotFoundException("Credential pass not found.");
     }
 

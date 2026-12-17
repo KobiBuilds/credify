@@ -196,6 +196,7 @@ describe("F003 Billing & Infra Live Integration (PostgreSQL 18.7)", () => {
       data: {
         object: {
           mode: "payment",
+          payment_status: "paid",
           client_reference_id: org.id,
           customer: "cus_concurrent_1",
           metadata: { organizationId: org.id, extraCredits: "100" },

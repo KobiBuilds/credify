@@ -56,6 +56,8 @@ export class Obv3OAuthController {
   }
 
   @Get("authorize")
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "obv3:oauth:authorize", limit: 60, windowSeconds: 60 })
   async authorize(@Req() req: Request, @Res() res: Response): Promise<void> {
     const result = await this.obv3OAuthService.prepareAuthorizeRedirect({
       client_id: pickQueryString(req.query, "client_id"),

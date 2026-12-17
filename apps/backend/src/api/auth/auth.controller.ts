@@ -134,6 +134,8 @@ export class AuthController {
   }
 
   @Get("oauth/:provider")
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "auth:oauth:start", limit: 30, windowSeconds: 60 })
   async startOAuth(
     @Param("provider") provider: string,
     @Query() query: OAuthStartQueryDto,
@@ -145,6 +147,8 @@ export class AuthController {
   }
 
   @Get("oauth/:provider/callback")
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "auth:oauth:callback", limit: 30, windowSeconds: 60 })
   async oauthCallback(
     @Param("provider") provider: string,
     @Req() req: AuthenticatedRequest,

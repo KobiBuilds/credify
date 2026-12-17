@@ -942,8 +942,36 @@ export class BillingService {
     let status: "PROCESSED" | "IGNORED" = "PROCESSED";
 
     switch (eventType) {
-      case "checkout.session.completed": {
-        resolvedOrgId = await this.handleCheckoutCompletedTx(tx, dataObject);
+      case "checkout.session.completed":
+      case "checkout.session.async_payment_succeeded": {
+        resolvedOrgId = await this.handleCheckoutCompletedTx(tx, dataObject, eventType);
+        break;
+      }
+      case "checkout.session.async_payment_failed": {
+        const metadata = asRecord(dataObject.metadata);
+        const orgIdFromPayload =
+          asString(dataObject.client_reference_id) ?? asString(metadata?.organizationId);
+        const customerId = asString(dataObject.customer);
+        const org = orgIdFromPayload
+          ? await tx.organization.findFirst({
+              where: { id: orgIdFromPayload, deletedAt: null },
+              select: { id: true },
+            })
+          : customerId
+            ? await tx.organization.findFirst({
+                where: { stripeCustomerId: customerId, deletedAt: null },
+                select: { id: true },
+              })
+            : null;
+        resolvedOrgId = org?.id ?? null;
+        this.logger.warn(
+          JSON.stringify({
+            event: "billing.checkout_async_payment_failed",
+            stripeEventId,
+            organizationId: resolvedOrgId,
+            customerId,
+          }),
+        );
         break;
       }
       case "customer.subscription.created":
@@ -1000,6 +1028,9 @@ export class BillingService {
   private async handleCheckoutCompletedTx(
     tx: Prisma.TransactionClient,
     dataObject: Record<string, unknown>,
+    sourceEvent:
+      | "checkout.session.completed"
+      | "checkout.session.async_payment_succeeded" = "checkout.session.completed",
   ): Promise<string> {
     const metadata = asRecord(dataObject.metadata);
     const orgIdFromPayload =
@@ -1007,6 +1038,7 @@ export class BillingService {
     const customerId = asString(dataObject.customer);
     const subscriptionId = asString(dataObject.subscription);
     const mode = asString(dataObject.mode);
+    const paymentStatus = asString(dataObject.payment_status);
 
     const org = await this.resolveActiveOrganizationTx(
       tx,
@@ -1014,6 +1046,27 @@ export class BillingService {
       customerId,
       subscriptionId,
     );
+
+    const isPaymentSettled = paymentStatus === "paid" || paymentStatus === "no_payment_required";
+    if (!isPaymentSettled) {
+      if (paymentStatus === "unpaid" && customerId) {
+        await tx.organization.update({
+          where: { id: org.id },
+          data: { stripeCustomerId: customerId },
+          select: { id: true },
+        });
+      }
+      this.logger.warn(
+        JSON.stringify({
+          event: "billing.checkout_payment_deferred",
+          sourceEvent,
+          organizationId: org.id,
+          paymentStatus: paymentStatus ?? "missing",
+        }),
+      );
+      return org.id;
+    }
+
     const rawTier = asString(metadata?.planTier);
     const planTier = isPaidPlanTier(rawTier) ? rawTier : null;
 
@@ -1054,7 +1107,7 @@ export class BillingService {
           metadata: {
             previousPlanTier: org.planTier,
             newPlanTier: planTier,
-            source: "checkout.session.completed",
+            source: sourceEvent,
           },
         },
         tx,

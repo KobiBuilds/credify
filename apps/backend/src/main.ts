@@ -14,9 +14,10 @@ import {
   type MetricsServerHandle,
 } from "@credify/server";
 
-function logConfigurationDiagnostics(): void {
+function validateConfigurationDiagnostics(): void {
   const checker = new ConfigurationChecker(process.env, {
     readFileSync: (filePath) => readFileSync(filePath, "utf8"),
+    serviceRole: "backend",
   });
   const issues = checker.check();
 
@@ -26,11 +27,17 @@ function logConfigurationDiagnostics(): void {
   }
 
   for (const issue of issues) {
-    Logger.warn(
-      `[${issue.severity.toUpperCase()}] ${issue.key}: ${issue.message}`,
-      "ConfigurationChecker",
-    );
+    if (issue.severity === "error") {
+      Logger.error(`[ERROR] ${issue.key}: ${issue.message}`, undefined, "ConfigurationChecker");
+    } else {
+      Logger.warn(`[WARNING] ${issue.key}: ${issue.message}`, "ConfigurationChecker");
+    }
   }
+
+  if (process.env.NODE_ENV === "production" && checker.hasErrors()) {
+    checker.assertValid();
+  }
+
   Logger.warn(
     `Configuration diagnostics reported ${issues.length} item(s).`,
     "ConfigurationChecker",
@@ -57,6 +64,9 @@ async function bootstrap(): Promise<void> {
 
   app.enableShutdownHooks();
   configureBackendApp(app);
+
+  // Fail fast in production before binding HTTP ports when configuration has errors (SEC-L1)
+  validateConfigurationDiagnostics();
 
   const port = Number(process.env.PORT ?? 4000);
   await app.listen(port);
@@ -96,7 +106,6 @@ async function bootstrap(): Promise<void> {
   });
 
   Logger.log(`Credify Backend listening on http://localhost:${port}/api`, "Bootstrap");
-  logConfigurationDiagnostics();
 }
 
 void bootstrap();
