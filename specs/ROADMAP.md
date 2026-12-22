@@ -1,4 +1,4 @@
-# Credify Feature Roadmap (`F001` – `F028`)
+# Credify Feature Roadmap (`F001` – `F029`)
 
 > Status lifecycle: `planned` → `draft` → `approved` → `in-progress` → `verified`
 
@@ -59,3 +59,10 @@
 | [F026](./features/F026-obv3-lifecycle-refresh-and-verifier-parity.md) | Open Badges 3.0 Lifecycle Refresh (`awardedDate`, `validFrom`, `1EdTechCredentialRefresh`), `credentialSchema` & Full `§9.1`/`§9.3` Verifier Parity (`did:key`, `did:jwk`, `VC-JWT`, Not-Yet-Valid, Suspension, Recipient Match) | W1 / Core | `AGPL-3.0` + `MIT` | `F025` | `verified` |
 | [F027](./features/F027-obv3-rich-data-model-https-achievements-and-endorsements.md) | Open Badges 3.0 Rich Data Model & TrustEd Credentials Profile (`alignment`, `credits`, `achievementType`, `result`, HTTPS `achievement.id`) & `§9.2` `EndorsementCredential` Verification, Issuance & Attachment | W1 / W3 | `AGPL-3.0` + `MIT` | `F026` | `verified` |
 | [F028](./features/F028-obv3-host-oauth-api-and-ecdsa-sd-2023.md) | Open Badges 3.0 Host / Wallet OAuth 2.0 REST API (`/ims/ob/v3p0/*`) & W3C `ecdsa-sd-2023` Selective Disclosure Cryptosuite | W1 / W3 | `AGPL-3.0` + `MIT` | `F027` | `verified` |
+
+## Milestone 6 — Operational Diagnostics & Supportability
+
+| Spec | Title | Wedge | License Zone | Depends On | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [F029](./features/F029-diagnostic-observability-and-support-reference-ux.md) | Diagnostic Observability Correlation, Error Reference IDs & Configurable Support Link | Core / Cloud | `AGPL-3.0` | `F021`, `F022`, `F023` | `approved` |
+
