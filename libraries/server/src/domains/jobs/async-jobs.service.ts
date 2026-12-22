@@ -38,6 +38,7 @@ import { IssuanceBatchRepository } from "../../database/repositories/issuance-ba
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import type { ListJobsQueryDto } from "../../dtos/jobs/list-jobs-query.dto.js";
 import { redactString } from "../../observability/redact.util.js";
+import { RequestContextStore } from "../../observability/request-context.store.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
 import { WebhooksService } from "../b2b/webhooks.service.js";
@@ -408,6 +409,11 @@ export class AsyncJobsService implements OnModuleDestroy {
       });
     }
 
+    RequestContextStore.patch({
+      asyncJobId: row.id,
+      ...(row.temporalWorkflowId ? { workflowId: row.temporalWorkflowId } : {}),
+    });
+
     const dto = this.toDto(row);
     await this.publishUpdate(dto);
     return dto;
@@ -425,6 +431,7 @@ export class AsyncJobsService implements OnModuleDestroy {
   }
 
   async setWorkflowId(jobId: string, temporalWorkflowId: string): Promise<AsyncJobDto> {
+    RequestContextStore.patch({ asyncJobId: jobId, workflowId: temporalWorkflowId });
     const updated = await this.asyncJobRepository.update(jobId, { temporalWorkflowId });
     const dto = this.toDto(updated);
     await this.publishUpdate(dto);
@@ -668,6 +675,7 @@ export class AsyncJobsService implements OnModuleDestroy {
   }
 
   async cancelJob(ctx: AsyncJobScopeContext, jobId: string): Promise<AsyncJobDto> {
+    RequestContextStore.patch({ asyncJobId: jobId });
     const isTestFilter = this.resolveIsTestFilter(undefined, ctx.apiKeyMode);
     const job = await this.asyncJobRepository.findByIdScoped({
       id: jobId,
@@ -678,6 +686,9 @@ export class AsyncJobsService implements OnModuleDestroy {
     });
     if (!job) {
       throw new NotFoundException("Async job not found.");
+    }
+    if (job.temporalWorkflowId) {
+      RequestContextStore.patch({ workflowId: job.temporalWorkflowId });
     }
 
     if (job.type !== "BATCH_ISSUANCE") {
@@ -771,6 +782,7 @@ export class AsyncJobsService implements OnModuleDestroy {
   }
 
   async retryJob(ctx: AsyncJobScopeContext, jobId: string): Promise<AsyncJobDto> {
+    RequestContextStore.patch({ asyncJobId: jobId });
     const isTestFilter = this.resolveIsTestFilter(undefined, ctx.apiKeyMode);
     const job = await this.asyncJobRepository.findByIdScoped({
       id: jobId,
@@ -781,6 +793,9 @@ export class AsyncJobsService implements OnModuleDestroy {
     });
     if (!job) {
       throw new NotFoundException("Async job not found.");
+    }
+    if (job.temporalWorkflowId) {
+      RequestContextStore.patch({ workflowId: job.temporalWorkflowId });
     }
 
     if (job.status === "QUEUED" || job.status === "RUNNING") {

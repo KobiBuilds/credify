@@ -199,6 +199,20 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
       }
     }
 
+    // 3b. Verify F029 /jobs detail dialog renders copyable Job ID and Workflow ID badges cleanly
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/jobs", { waitUntil: "load" });
+    await page
+      .getByRole("button", { name: /Timeline for Roster Batch.*a11y-roster\.csv/i })
+      .click();
+    await expect(page.getByRole("button", { name: "Copy Job ID" })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.getByRole("button", { name: "Copy Workflow ID" })).toBeVisible({
+      timeout: 15_000,
+    });
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+
     // 4. Toggle Dark theme via the real UI control and re-scan key authenticated & public routes
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/", { waitUntil: "load" });

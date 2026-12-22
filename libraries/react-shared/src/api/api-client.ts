@@ -16,19 +16,34 @@ export class ApiError extends Error {
   readonly statusCode: number;
   readonly code?: string;
   readonly details?: Record<string, unknown>;
+  readonly requestId?: string;
 
   constructor(
     statusCode: number,
     message: string,
     code?: string,
     details?: Record<string, unknown>,
+    requestId?: string,
   ) {
     super(message);
     this.name = "ApiError";
     this.statusCode = statusCode;
     this.code = code;
     this.details = details;
+    this.requestId = requestId?.trim() || undefined;
   }
+}
+
+export function extractResponseRequestId(
+  res: Response,
+  details?: Record<string, unknown>,
+): string | undefined {
+  const headerValue = res.headers?.get("x-request-id")?.trim();
+  if (headerValue) {
+    return headerValue;
+  }
+  const detailValue = typeof details?.requestId === "string" ? details.requestId.trim() : "";
+  return detailValue || undefined;
 }
 
 export interface ApiFetchOptions extends Omit<RequestInit, "body"> {
@@ -197,7 +212,13 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
       tenantForbiddenObserver({ path, orgId, workspaceId });
     }
     const errPayload = await parseErrorPayload(response);
-    throw new ApiError(response.status, errPayload.message, errPayload.code, errPayload.details);
+    throw new ApiError(
+      response.status,
+      errPayload.message,
+      errPayload.code,
+      errPayload.details,
+      extractResponseRequestId(response, errPayload.details),
+    );
   }
 
   if (response.status === 204) {

@@ -1,0 +1,154 @@
+// @vitest-environment jsdom
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { VariableContextComponent } from "@credify/react-shared";
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/jobs",
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+}));
+
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+    ...rest
+  }: {
+    href: string;
+    children: ReactNode;
+    [key: string]: unknown;
+  }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+vi.mock("../context/tenant-context", () => ({
+  persistActiveTenantSelection: vi.fn(),
+  useTenant: () => ({
+    user: { id: "u-1", name: "Operator", email: "ops@example.com" },
+    organizations: [
+      {
+        id: "org-1",
+        name: "Acme Org",
+        slug: "acme",
+        role: "OWNER",
+        workspaces: [{ id: "ws-1", name: "Main", slug: "main", isDefault: true }],
+      },
+    ],
+    activeOrg: {
+      id: "org-1",
+      name: "Acme Org",
+      slug: "acme",
+      role: "OWNER",
+      workspaces: [{ id: "ws-1", name: "Main", slug: "main", isDefault: true }],
+    },
+    activeWorkspace: { id: "ws-1", name: "Main", slug: "main", isDefault: true, role: "OWNER" },
+    setActiveOrgId: vi.fn(),
+    setActiveWorkspaceId: vi.fn(),
+    refreshSession: vi.fn(),
+  }),
+}));
+
+import { DashboardShell } from "./dashboard-shell";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+describe("DashboardShell support link (F029 AC-6)", () => {
+  let container: HTMLDivElement | null = null;
+  let root: Root | null = null;
+
+  afterEach(async () => {
+    if (root) {
+      await act(async () => {
+        root?.unmount();
+      });
+      root = null;
+    }
+    container?.remove();
+    container = null;
+    delete window.__CREDIFY_VARS__;
+  });
+
+  async function renderShell(support?: {
+    supportUrl?: string | null;
+    supportEmail?: string | null;
+  }) {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <VariableContextComponent
+          mainUrl="http://localhost:3000"
+          frontendUrl="http://localhost:3000"
+          apiBaseUrl="http://localhost:4000/api"
+          billingEnabled={false}
+          selfHosted={true}
+          genericOauthEnabled={false}
+          oauthDisplayName="SSO"
+          storageProvider="local"
+          disableRegistration={false}
+          version="0.5.2"
+          supportUrl={support?.supportUrl ?? null}
+          supportEmail={support?.supportEmail ?? null}
+        >
+          <DashboardShell>
+            <div>Main Content</div>
+          </DashboardShell>
+        </VariableContextComponent>,
+      );
+    });
+
+    return container;
+  }
+
+  it("renders nothing when neither supportUrl nor supportEmail is configured", async () => {
+    const el = await renderShell();
+    const links = Array.from(el.querySelectorAll("a")).filter((a) =>
+      a.textContent?.includes("Help & Support"),
+    );
+    expect(links).toHaveLength(0);
+  });
+
+  it("renders Help & Support external link with rel=noopener noreferrer when supportUrl is configured (taking precedence over supportEmail)", async () => {
+    const el = await renderShell({
+      supportUrl: "https://support.example.com/tickets",
+      supportEmail: "help@example.com",
+    });
+    const link = Array.from(el.querySelectorAll("a")).find((a) =>
+      a.textContent?.includes("Help & Support"),
+    );
+    expect(link).toBeDefined();
+    expect(link!.getAttribute("href")).toBe("https://support.example.com/tickets");
+    expect(link!.getAttribute("target")).toBe("_blank");
+    expect(link!.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
+  it("renders direct mailto: Help & Support link when only supportEmail is configured", async () => {
+    const el = await renderShell({
+      supportUrl: null,
+      supportEmail: "help@example.com",
+    });
+    const link = Array.from(el.querySelectorAll("a")).find((a) =>
+      a.textContent?.includes("Help & Support"),
+    );
+    expect(link).toBeDefined();
+    expect(link!.getAttribute("href")).toBe("mailto:help@example.com");
+    expect(link!.getAttribute("target")).toBeNull();
+  });
+
+  it("renders nothing when supportUrl and supportEmail contain unsafe schemes or mailto injection", async () => {
+    const el = await renderShell({
+      supportUrl: "javascript:alert(1)",
+      supportEmail: "help@example.com?cc=evil@example.com",
+    });
+    const links = Array.from(el.querySelectorAll("a")).filter((a) =>
+      a.textContent?.includes("Help & Support"),
+    );
+    expect(links).toHaveLength(0);
+  });
+});

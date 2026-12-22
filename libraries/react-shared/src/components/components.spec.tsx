@@ -9,6 +9,7 @@ import { ToastProvider, useToast } from "./toast.js";
 import { Badge } from "./badge.js";
 import { DataTable } from "./data-table.js";
 import { EmptyState } from "./empty-state.js";
+import { ErrorReferenceBadge } from "./error-reference-badge.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -158,5 +159,110 @@ describe("@credify/react-shared owned UI primitives", () => {
     });
     expect(container!.querySelectorAll("tbody tr")).toHaveLength(1);
     expect(container!.textContent).toContain("Alice");
+  });
+
+  it("renders ErrorReferenceBadge with distinct aria-labels, safe clipboard copy, and unmount timer cleanup (F029 AC-5)", async () => {
+    vi.useFakeTimers();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    try {
+      await act(async () => {
+        root!.render(
+          <div>
+            <ErrorReferenceBadge referenceId="req-abc-123" />
+            <ErrorReferenceBadge label="Job ID" referenceId="job-456" />
+            <ErrorReferenceBadge label="Workflow ID" referenceId="wf-789" />
+          </div>,
+        );
+      });
+
+      const defaultBtn = container!.querySelector(
+        'button[aria-label="Copy reference ID"]',
+      ) as HTMLButtonElement;
+      const jobBtn = container!.querySelector(
+        'button[aria-label="Copy Job ID"]',
+      ) as HTMLButtonElement;
+      const wfBtn = container!.querySelector(
+        'button[aria-label="Copy Workflow ID"]',
+      ) as HTMLButtonElement;
+
+      expect(defaultBtn).not.toBeNull();
+      expect(jobBtn).not.toBeNull();
+      expect(wfBtn).not.toBeNull();
+
+      await act(async () => {
+        defaultBtn.click();
+      });
+      expect(writeText).toHaveBeenCalledWith("req-abc-123");
+
+      // Unmount while copied reset timer is pending -> should clean up cleanly with zero errors
+      await act(async () => {
+        root!.unmount();
+        root = null;
+      });
+      vi.advanceTimersByTime(3_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("trims blank referenceId on ToastProvider and extends error toast duration to 8000ms when referenceId is present (F029 AC-5)", async () => {
+    vi.useFakeTimers();
+    let fireToasts!: () => void;
+
+    function Trigger() {
+      const { toast } = useToast();
+      fireToasts = () => {
+        toast({
+          title: "Error with ref",
+          description: "Something failed",
+          variant: "error",
+          referenceId: "  req-err-888  ",
+        });
+        toast({
+          title: "Error with blank ref",
+          variant: "error",
+          referenceId: "   ",
+        });
+      };
+      return null;
+    }
+
+    try {
+      await act(async () => {
+        root!.render(
+          <ToastProvider>
+            <Trigger />
+          </ToastProvider>,
+        );
+      });
+
+      await act(async () => {
+        fireToasts();
+      });
+
+      expect(container!.textContent).toContain("Error with ref");
+      expect(container!.textContent).toContain("req-err-888");
+      expect(container!.querySelectorAll('button[aria-label="Copy reference ID"]')).toHaveLength(1);
+
+      // After 5000ms, blank-ref error toast (4500ms) is dismissed while ref error toast (8000ms) remains visible
+      await act(async () => {
+        vi.advanceTimersByTime(5_000);
+      });
+      expect(container!.textContent).not.toContain("Error with blank ref");
+      expect(container!.textContent).toContain("Error with ref");
+
+      // After another 3500ms (8500ms total), ref error toast dismisses
+      await act(async () => {
+        vi.advanceTimersByTime(3_500);
+      });
+      expect(container!.textContent).not.toContain("Error with ref");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

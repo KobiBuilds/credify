@@ -103,6 +103,7 @@ export default function WebhooksPage() {
         variant: "error",
         title: "Failed to add webhook endpoint",
         description: err instanceof ApiError ? err.message : "Unexpected error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setCreating(false);
@@ -126,6 +127,7 @@ export default function WebhooksPage() {
         variant: "error",
         title: "Failed to rotate secret",
         description: err instanceof ApiError ? err.message : "Unexpected error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     }
   }
@@ -146,6 +148,7 @@ export default function WebhooksPage() {
         variant: "error",
         title: "Failed to delete endpoint",
         description: err instanceof ApiError ? err.message : "Unexpected error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setDeleting(false);
@@ -164,6 +167,7 @@ export default function WebhooksPage() {
         variant: "error",
         title: "Replay failed",
         description: err instanceof ApiError ? err.message : "Unexpected error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setReplayingId(null);

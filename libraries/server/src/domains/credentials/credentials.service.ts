@@ -31,6 +31,7 @@ import {
 } from "../../database/repositories/issued-credential.repository.js";
 import { LearnerVisibilityRepository } from "../../database/repositories/learner-visibility.repository.js";
 import { MetricsService } from "../../observability/metrics.service.js";
+import { RequestContextStore } from "../../observability/request-context.store.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
 import { SelectiveDisclosurePointerError } from "../../providers/credentials/data-integrity-ecdsa-sd.util.js";
@@ -439,6 +440,10 @@ export class CredentialsService {
     const isPreRevoked = historical.revokedAt !== null && historical.revocationReason !== null;
     const sendRecipientEmail = isPreRevoked ? false : (options?.sendRecipientEmail ?? !isTest);
 
+    if (options?.batchId) {
+      RequestContextStore.patch({ batchId: options.batchId });
+    }
+
     if (historical.externalId) {
       const existing = await this.issuedCredentialRepository.findActiveByExternalIdInWorkspace(
         organizationId,
@@ -451,6 +456,7 @@ export class CredentialsService {
             `externalId "${historical.externalId}" already exists in this workspace with a different mode (isTest=${String(existing.isTest)}).`,
           );
         }
+        RequestContextStore.patch({ credentialId: existing.id });
         const portalOrigin = await this.resolvePortalOrigin(organizationId);
         return { credential: this.toIssuerDto(existing, portalOrigin), deduplicated: true };
       }
@@ -504,6 +510,10 @@ export class CredentialsService {
     const standardType: CredentialStandardKey = dto.standardType ?? "OBV3";
     const provider = this.credentialStandardManager.getProvider(standardType);
     const credentialId = randomUUID();
+    RequestContextStore.patch({
+      credentialId,
+      ...(options?.batchId ? { batchId: options.batchId } : {}),
+    });
     const credentialUri = this.buildPublicCredentialUrl(credentialId);
     const resolvedAchievementId = this.resolveCanonicalAchievementId({
       credentialId,
@@ -817,6 +827,7 @@ export class CredentialsService {
     dto: PatchCredentialDto,
     isTestFilter?: boolean,
   ): Promise<IssuedCredentialDto> {
+    RequestContextStore.patch({ credentialId });
     validateObv3RichInputs({
       achievementType: dto.achievementType,
       achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | null | undefined,
@@ -1137,6 +1148,7 @@ export class CredentialsService {
     reason: string,
     isTestFilter?: boolean,
   ): Promise<IssuedCredentialDto> {
+    RequestContextStore.patch({ credentialId });
     const trimmedReason = reason.trim();
     if (!trimmedReason) {
       throw new BadRequestException("Revocation reason must not be empty.");

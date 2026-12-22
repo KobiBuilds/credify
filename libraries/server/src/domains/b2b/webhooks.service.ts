@@ -19,6 +19,7 @@ import type { CreateWebhookEndpointDto } from "../../dtos/b2b/create-webhook-end
 import type { ListWebhookDeliveriesQueryDto } from "../../dtos/b2b/list-webhook-deliveries-query.dto.js";
 import type { UpdateWebhookEndpointDto } from "../../dtos/b2b/update-webhook-endpoint.dto.js";
 import { MetricsService } from "../../observability/metrics.service.js";
+import { RequestContextStore } from "../../observability/request-context.store.js";
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
@@ -318,6 +319,10 @@ export class WebhooksService {
       data: input.payload,
     };
 
+    if (typeof input.payload.credentialId === "string" && input.payload.credentialId.length > 0) {
+      RequestContextStore.patch({ credentialId: input.payload.credentialId });
+    }
+
     const createdIds: string[] = [];
     for (const endpoint of endpoints) {
       const delivery = await this.deliveryRepository.create({
@@ -331,7 +336,7 @@ export class WebhooksService {
       });
       createdIds.push(delivery.id);
       if (this.asyncJobsService) {
-        await this.asyncJobsService
+        const createdJob = await this.asyncJobsService
           .createJob({
             organizationId: input.organizationId,
             workspaceId: input.workspaceId,
@@ -349,11 +354,32 @@ export class WebhooksService {
               webhookEndpointId: endpoint.id,
             },
           })
-          .catch(() => undefined);
+          .catch(() => null);
+        if (createdJob) {
+          RequestContextStore.patch({ asyncJobId: createdJob.id });
+        }
       }
     }
 
     return createdIds;
+  }
+
+  private extractPayloadCredentialId(payloadJson: unknown): string | undefined {
+    if (!payloadJson || typeof payloadJson !== "object" || Array.isArray(payloadJson)) {
+      return undefined;
+    }
+    const record = payloadJson as Record<string, unknown>;
+    if (typeof record.credentialId === "string" && record.credentialId.length > 0) {
+      return record.credentialId;
+    }
+    const data = record.data;
+    if (data && typeof data === "object" && !Array.isArray(data)) {
+      const nested = (data as Record<string, unknown>).credentialId;
+      if (typeof nested === "string" && nested.length > 0) {
+        return nested;
+      }
+    }
+    return undefined;
   }
 
   async listWorkspaceDeliveries(
@@ -408,6 +434,11 @@ export class WebhooksService {
       throw new NotFoundException("Webhook delivery not found.");
     }
 
+    const originalCredentialId = this.extractPayloadCredentialId(original.payloadJson);
+    if (originalCredentialId) {
+      RequestContextStore.patch({ credentialId: originalCredentialId });
+    }
+
     const endpoint = await this.endpointRepository.findActiveByIdInWorkspace(
       organizationId,
       workspaceId,
@@ -450,12 +481,16 @@ export class WebhooksService {
         })
         .catch(() => null);
       replayJobId = createdJob?.id ?? null;
+      if (replayJobId) {
+        RequestContextStore.patch({ asyncJobId: replayJobId });
+      }
     }
 
     try {
       const { workflowId } = await this.temporalClient.startDeliverWebhookWorkflow({
         deliveryId: replayed.id,
       });
+      RequestContextStore.patch({ workflowId });
       if (replayJobId && this.asyncJobsService) {
         await this.asyncJobsService.setWorkflowId(replayJobId, workflowId).catch(() => undefined);
       }
@@ -510,6 +545,10 @@ export class WebhooksService {
           },
         });
       }
+      RequestContextStore.patch({
+        asyncJobId: job.id,
+        ...(job.temporalWorkflowId ? { workflowId: job.temporalWorkflowId } : {}),
+      });
 
       if (outcome.kind === "running") {
         await this.asyncJobsService.markRunning(job.id);
@@ -565,6 +604,12 @@ export class WebhooksService {
         };
       }
       loadedDelivery = delivery;
+      const deliveryCredentialId = this.extractPayloadCredentialId(delivery.payloadJson);
+      RequestContextStore.patch({
+        orgId: delivery.organizationId,
+        workspaceId: delivery.workspaceId,
+        ...(deliveryCredentialId ? { credentialId: deliveryCredentialId } : {}),
+      });
       await this.syncWebhookDeliveryJob(delivery, { kind: "running", attemptNumber });
 
       const endpoint = await this.endpointRepository.findForDeliveryById(

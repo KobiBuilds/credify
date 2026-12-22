@@ -15,7 +15,10 @@ vi.mock("@temporalio/worker", () => ({
   },
 }));
 
+import type { Context as ActivityContext } from "@temporalio/activity";
+import { OpenTelemetryActivityInboundInterceptor } from "@temporalio/interceptors-opentelemetry-v2";
 import { TemporalWorkerService } from "./temporal-worker.service.js";
+import { CredifyActivityContextInterceptor } from "./interceptors/activity-context.interceptor.js";
 import type { MainQueueActivities } from "./activities/main-queue.activities.js";
 import type { RenderQueueActivities } from "./activities/render-queue.activities.js";
 import type { EmailQueueActivities } from "./activities/email-queue.activities.js";
@@ -174,5 +177,61 @@ describe("TemporalWorkerService", () => {
     await service.onModuleDestroy();
     expect(service.getHealthSnapshot().status).toBe("stopping");
     expect(workerCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("registers CredifyActivityContextInterceptor on all 4 workers unconditionally and after OTel when OTEL_ENABLED=true (F029 AC-4)", async () => {
+    const fakeCtx = {
+      info: {
+        workflowExecution: { workflowId: "wf-1", runId: "run-1" },
+        activityId: "act-1",
+        activityType: "probeMainQueue",
+        taskQueue: "main",
+        attempt: 1,
+      },
+    } as unknown as ActivityContext;
+
+    // 1. OTEL_ENABLED=false -> strictly [CredifyActivityContextInterceptor] on all 4 queues
+    delete process.env.OTEL_ENABLED;
+    const serviceNoOtel = new TemporalWorkerService(mainActs, renderActs, emailActs, webhookActs);
+    serviceNoOtel.onModuleInit();
+    await vi.waitFor(() => {
+      expect(serviceNoOtel.getHealthSnapshot().status).toBe("ok");
+    });
+
+    expect(createdWorkers).toHaveLength(4);
+    for (const worker of createdWorkers) {
+      const interceptors = worker.options.interceptors as {
+        activity?: Array<(ctx: ActivityContext) => { inbound?: unknown }>;
+      };
+      expect(interceptors?.activity).toHaveLength(1);
+      expect(interceptors.activity![0]!(fakeCtx).inbound).toBeInstanceOf(
+        CredifyActivityContextInterceptor,
+      );
+    }
+    await serviceNoOtel.onModuleDestroy();
+
+    // 2. OTEL_ENABLED=true -> [OpenTelemetryActivityInboundInterceptor, CredifyActivityContextInterceptor] in order
+    createdWorkers = [];
+    process.env.OTEL_ENABLED = "true";
+    const serviceWithOtel = new TemporalWorkerService(mainActs, renderActs, emailActs, webhookActs);
+    serviceWithOtel.onModuleInit();
+    await vi.waitFor(() => {
+      expect(serviceWithOtel.getHealthSnapshot().status).toBe("ok");
+    });
+
+    expect(createdWorkers).toHaveLength(4);
+    for (const worker of createdWorkers) {
+      const interceptors = worker.options.interceptors as {
+        activity?: Array<(ctx: ActivityContext) => { inbound?: unknown }>;
+      };
+      expect(interceptors?.activity).toHaveLength(2);
+      expect(interceptors.activity![0]!(fakeCtx).inbound).toBeInstanceOf(
+        OpenTelemetryActivityInboundInterceptor,
+      );
+      expect(interceptors.activity![1]!(fakeCtx).inbound).toBeInstanceOf(
+        CredifyActivityContextInterceptor,
+      );
+    }
+    await serviceWithOtel.onModuleDestroy();
   });
 });

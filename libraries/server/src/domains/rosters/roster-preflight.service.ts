@@ -41,6 +41,7 @@ import type {
   RosterMappingEntryDto,
   UpdateRosterMappingDto,
 } from "../../dtos/rosters/roster-preflight.dto.js";
+import { RequestContextStore } from "../../observability/request-context.store.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 import {
   CredentialRenderService,
@@ -1396,9 +1397,12 @@ export class RosterPreflightService {
         }
       },
       afterBatchCreateTx: async (tx, batchId) => {
+        RequestContextStore.patch({ batchId });
         await this.rosterPreflightRepository.linkDispatchedBatchTx(tx, preflight.id, batchId);
       },
     });
+
+    RequestContextStore.patch({ batchId: enqueued.batchId });
 
     return {
       preflightId: preflight.id,

@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
+import { ErrorReferenceBadge } from "./error-reference-badge.js";
 
 export type ToastVariant = "success" | "error" | "info";
 
@@ -18,6 +19,7 @@ export interface ToastInput {
   description?: string;
   variant?: ToastVariant;
   durationMs?: number;
+  referenceId?: string;
 }
 
 export interface ToastItem {
@@ -25,6 +27,7 @@ export interface ToastItem {
   title: string;
   description?: string;
   variant: ToastVariant;
+  referenceId?: string;
 }
 
 export interface ToastContextValue {
@@ -79,7 +82,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       counterRef.current += 1;
       const id = `toast-${counterRef.current}`;
       const variant: ToastVariant = input.variant ?? "info";
-      const durationMs = input.durationMs ?? 4_500;
+      const normalizedRef = input.referenceId?.trim() || undefined;
+      const durationMs = input.durationMs ?? (variant === "error" && normalizedRef ? 8_000 : 4_500);
 
       setToasts((prev) => [
         ...prev,
@@ -88,6 +92,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           title: input.title,
           description: input.description,
           variant,
+          ...(normalizedRef ? { referenceId: normalizedRef } : {}),
         },
       ]);
 
@@ -138,6 +143,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 <p className="text-sm font-medium text-fg">{item.title}</p>
                 {item.description && (
                   <p className="mt-0.5 text-xs text-muted">{item.description}</p>
+                )}
+                {item.referenceId && (
+                  <div className="mt-1.5">
+                    <ErrorReferenceBadge referenceId={item.referenceId} />
+                  </div>
                 )}
               </div>
               <button

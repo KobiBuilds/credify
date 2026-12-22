@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isCookieFreePublicCorsPath, parseTrustProxySetting } from "./app.bootstrap.js";
+import {
+  COOKIE_FREE_CORS_EXPOSED_HEADERS,
+  CREDENTIALED_CORS_EXPOSED_HEADERS,
+  isCookieFreePublicCorsPath,
+  parseTrustProxySetting,
+} from "./app.bootstrap.js";
 
 describe("app.bootstrap security helpers (SEC-M1, SEC-M7)", () => {
   it("disallows TRUST_PROXY=true across production (throw) and non-production (false) while permitting hop counts and subnets", () => {
@@ -25,5 +30,14 @@ describe("app.bootstrap security helpers (SEC-M1, SEC-M7)", () => {
     expect(isCookieFreePublicCorsPath("/API/MCP/Grants/123")).toBe(false);
     expect(isCookieFreePublicCorsPath("/api/auth/me")).toBe(false);
     expect(isCookieFreePublicCorsPath("/api/orgs/current")).toBe(false);
+  });
+
+  it("exposes X-Request-Id across both cookie-free and credentialed CORS header lists (F029 AC-5)", () => {
+    expect(COOKIE_FREE_CORS_EXPOSED_HEADERS.split(",").map((h) => h.trim())).toContain(
+      "X-Request-Id",
+    );
+    expect(CREDENTIALED_CORS_EXPOSED_HEADERS.split(",").map((h) => h.trim())).toContain(
+      "X-Request-Id",
+    );
   });
 });

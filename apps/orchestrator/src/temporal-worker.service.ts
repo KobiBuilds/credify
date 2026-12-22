@@ -19,6 +19,7 @@ import { MainQueueActivities } from "./activities/main-queue.activities.js";
 import { RenderQueueActivities } from "./activities/render-queue.activities.js";
 import { EmailQueueActivities } from "./activities/email-queue.activities.js";
 import { WebhookQueueActivities } from "./activities/webhook-queue.activities.js";
+import { CredifyActivityContextInterceptor } from "./interceptors/activity-context.interceptor.js";
 
 const require = createRequire(import.meta.url);
 
@@ -216,31 +217,33 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
             },
           };
 
+    const credifyContextInterceptorFactory = (ctx: ActivityContext) => ({
+      inbound: new CredifyActivityContextInterceptor(ctx),
+    });
+
     const activityInterceptors = otelEnabled
       ? [
           (ctx: ActivityContext) => ({
             inbound: new OpenTelemetryActivityInboundInterceptor(ctx),
             outbound: new OpenTelemetryActivityOutboundInterceptor(ctx),
           }),
+          credifyContextInterceptorFactory,
         ]
-      : undefined;
+      : [credifyContextInterceptorFactory];
 
     const unbundledWorkflowModules =
       "workflowsPath" in workflowOptions
         ? [require.resolve("@temporalio/interceptors-opentelemetry-v2/workflow")]
         : undefined;
 
-    const mainInterceptors =
-      activityInterceptors || unbundledWorkflowModules
-        ? {
-            ...(activityInterceptors ? { activity: activityInterceptors } : {}),
-            ...(unbundledWorkflowModules ? { workflowModules: unbundledWorkflowModules } : {}),
-          }
-        : undefined;
+    const mainInterceptors = {
+      activity: activityInterceptors,
+      ...(unbundledWorkflowModules ? { workflowModules: unbundledWorkflowModules } : {}),
+    };
 
-    const activityOnlyInterceptors = activityInterceptors
-      ? { activity: activityInterceptors }
-      : undefined;
+    const activityOnlyInterceptors = {
+      activity: activityInterceptors,
+    };
 
     const mainMaxConcurrent = parsePositiveInt(process.env.TEMPORAL_MAIN_MAX_CONCURRENT, 20);
     const renderMaxConcurrent = parsePositiveInt(process.env.TEMPORAL_RENDER_MAX_CONCURRENT, 4);

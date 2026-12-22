@@ -943,4 +943,79 @@ describe("ConfigurationChecker", () => {
     expect(keys).toContain("SMTP_SECURE");
     expect(keys).toContain("SMTP_REQUIRE_TLS");
   });
+
+  it("validates optional F029 SUPPORT_URL and SUPPORT_EMAIL across all service roles (AC-1)", () => {
+    const { JWT_SECRET: _omitJwt, ...orchestratorEnv } = VALID_SELFHOST_ENV;
+
+    // Empty / unset values produce zero issues across all roles
+    for (const serviceRole of ["all", "backend", "orchestrator"] as const) {
+      const env = serviceRole === "orchestrator" ? orchestratorEnv : VALID_SELFHOST_ENV;
+      const checker = new ConfigurationChecker(
+        {
+          ...env,
+          SUPPORT_URL: "",
+          SUPPORT_EMAIL: "",
+        },
+        { serviceRole },
+      );
+      expect(checker.check()).toEqual([]);
+    }
+
+    // Valid values pass (including http:// in non-production)
+    const validDev = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      NODE_ENV: "development",
+      SUPPORT_URL: "http://localhost:8080/support",
+      SUPPORT_EMAIL: "support@example.com",
+    });
+    expect(validDev.check()).toEqual([]);
+
+    const syntheticCaddyAsk = "x".repeat(24);
+    const validProd = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      NODE_ENV: "production",
+      CADDY_ASK_SECRET: syntheticCaddyAsk,
+      SUPPORT_URL: "https://support.example.com",
+      SUPPORT_EMAIL: "support@example.com",
+    });
+    expect(validProd.check()).toEqual([]);
+
+    // Production rejects http:// SUPPORT_URL
+    const prodHttp = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      NODE_ENV: "production",
+      CADDY_ASK_SECRET: syntheticCaddyAsk,
+      SUPPORT_URL: "http://support.example.com",
+    });
+    prodHttp.check();
+    expect(prodHttp.hasErrors()).toBe(true);
+    expect(prodHttp.getIssues().map((i) => i.key)).toContain("SUPPORT_URL");
+
+    // Rejects javascript:, embedded credentials, control chars before trim, and mailto: injection
+    const badInputs = new ConfigurationChecker(
+      {
+        ...orchestratorEnv,
+        SUPPORT_URL: "\nhttps://user:pass@support.example.com",
+        SUPPORT_EMAIL: "help@example.com?cc=evil@example.com",
+      },
+      { serviceRole: "orchestrator" },
+    );
+    badInputs.check();
+    expect(badInputs.hasErrors()).toBe(true);
+    const badKeys = badInputs.getIssues().map((i) => i.key);
+    expect(badKeys).toContain("SUPPORT_URL");
+    expect(badKeys).toContain("SUPPORT_EMAIL");
+
+    const badSchemeAndControlEmail = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      SUPPORT_URL: "javascript:alert(1)",
+      SUPPORT_EMAIL: "\thelp@example.com\r",
+    });
+    badSchemeAndControlEmail.check();
+    expect(badSchemeAndControlEmail.hasErrors()).toBe(true);
+    expect(badSchemeAndControlEmail.getIssues().map((i) => i.key)).toEqual([
+      "SUPPORT_URL",
+      "SUPPORT_EMAIL",
+    ]);
+  });
 });

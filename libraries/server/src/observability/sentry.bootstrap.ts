@@ -29,6 +29,11 @@ export function scrubSentryEvent<T extends Record<string, unknown>>(event: T): T
     ...(traceId ? { traceId } : {}),
     ...(spanId ? { spanId } : {}),
     ...(reqCtx?.orgId ? { orgId: reqCtx.orgId } : {}),
+    ...(reqCtx?.workspaceId ? { workspaceId: reqCtx.workspaceId } : {}),
+    ...(reqCtx?.batchId ? { batchId: reqCtx.batchId } : {}),
+    ...(reqCtx?.asyncJobId ? { asyncJobId: reqCtx.asyncJobId } : {}),
+    ...(reqCtx?.workflowId ? { workflowId: reqCtx.workflowId } : {}),
+    ...(reqCtx?.credentialId ? { credentialId: reqCtx.credentialId } : {}),
   };
 
   return cloned as T;
@@ -87,6 +92,11 @@ export function captureSentryException(
     if (traceId) scope.setTag("traceId", traceId);
     if (spanId) scope.setTag("spanId", spanId);
     if (reqCtx?.orgId) scope.setTag("orgId", reqCtx.orgId);
+    if (reqCtx?.workspaceId) scope.setTag("workspaceId", reqCtx.workspaceId);
+    if (reqCtx?.batchId) scope.setTag("batchId", reqCtx.batchId);
+    if (reqCtx?.asyncJobId) scope.setTag("asyncJobId", reqCtx.asyncJobId);
+    if (reqCtx?.workflowId) scope.setTag("workflowId", reqCtx.workflowId);
+    if (reqCtx?.credentialId) scope.setTag("credentialId", reqCtx.credentialId);
 
     if (extra) {
       scope.setExtras(redactSensitiveData(extra));

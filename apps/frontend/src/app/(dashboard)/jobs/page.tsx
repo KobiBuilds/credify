@@ -11,6 +11,7 @@ import {
   DataTable,
   Dialog,
   EmptyState,
+  ErrorReferenceBadge,
   Input,
   Select,
   cancelAsyncJob,
@@ -175,6 +176,7 @@ export default function JobsPage() {
         variant: "error",
         title: "Unable to retry job",
         description: err instanceof ApiError ? err.message : "Unexpected error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setBusyJobId(null);
@@ -197,6 +199,7 @@ export default function JobsPage() {
         variant: "error",
         title: "Unable to cancel job",
         description: err instanceof ApiError ? err.message : "Unexpected error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setBusyJobId(null);
@@ -223,6 +226,7 @@ export default function JobsPage() {
         variant: "error",
         title: "Failed to download errors CSV",
         description: err instanceof ApiError ? err.message : "Unexpected error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setBusyJobId(null);
@@ -543,11 +547,14 @@ export default function JobsPage() {
                   {formatDateTime(selectedDetail.finishedAt)}
                 </span>
               </div>
-              <div className="col-span-2 truncate">
-                <span className="text-muted">Workflow ID:</span>{" "}
-                <code className="font-mono text-fg">
-                  {selectedDetail.temporalWorkflowId ?? "—"}
-                </code>
+              <div className="col-span-2 flex flex-wrap items-center gap-2 pt-1">
+                <ErrorReferenceBadge label="Job ID" referenceId={selectedDetail.id} />
+                {selectedDetail.temporalWorkflowId && (
+                  <ErrorReferenceBadge
+                    label="Workflow ID"
+                    referenceId={selectedDetail.temporalWorkflowId}
+                  />
+                )}
               </div>
             </div>
 

@@ -153,4 +153,65 @@ describe("apiFetch", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/learner/backpack");
   });
+
+  it("populates ApiError.requestId from X-Request-Id header and payload fallback across apiFetch and download helpers (F029 AC-5)", async () => {
+    const { downloadJobErrorsCsv } = await import("../hooks/jobs.hooks.js");
+    const { downloadAuditLogsExport } = await import("../hooks/governance.hooks.js");
+
+    // 1. apiFetch prefers X-Request-Id header
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ message: "Server failure", code: "INTERNAL_ERR" }), {
+        status: 500,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Request-Id": "  req-header-123  ",
+        },
+      }),
+    );
+
+    await expect(apiFetch("/jobs")).rejects.toMatchObject({
+      statusCode: 500,
+      code: "INTERNAL_ERR",
+      requestId: "req-header-123",
+    });
+
+    // 2. apiFetch falls back to details.requestId when header is absent
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ message: "Fallback failure", requestId: "req-body-456" }), {
+        status: 502,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    await expect(apiFetch("/jobs")).rejects.toMatchObject({
+      statusCode: 502,
+      requestId: "req-body-456",
+    });
+
+    // 3. downloadJobErrorsCsv populates requestId from X-Request-Id
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response("CSV export unavailable", {
+        status: 500,
+        headers: { "X-Request-Id": "req-jobs-csv-789" },
+      }),
+    );
+
+    await expect(downloadJobErrorsCsv("org-1", "ws-1", "job-1")).rejects.toMatchObject({
+      statusCode: 500,
+      requestId: "req-jobs-csv-789",
+    });
+
+    // 4. fetchAuthenticatedOrgText (via downloadAuditLogsExport) populates requestId from X-Request-Id
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response("Governance export failed", {
+        status: 503,
+        headers: { "X-Request-Id": "req-gov-exp-999" },
+      }),
+    );
+
+    await expect(downloadAuditLogsExport("org-1", { format: "csv" })).rejects.toMatchObject({
+      statusCode: 503,
+      requestId: "req-gov-exp-999",
+    });
+  });
 });
