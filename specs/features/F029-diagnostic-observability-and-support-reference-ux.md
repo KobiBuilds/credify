@@ -4,7 +4,7 @@ title: Diagnostic Observability Correlation, Error Reference IDs & Configurable 
 milestone: M6
 wedge: Core / Cloud
 license_zone: AGPL-3.0
-status: approved
+status: verified
 depends_on: [F021, F022, F023]
 ---
 

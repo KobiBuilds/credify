@@ -6,6 +6,10 @@ export interface RequestContextData {
   spanId?: string;
   orgId?: string;
   workspaceId?: string;
+  batchId?: string;
+  asyncJobId?: string;
+  workflowId?: string;
+  credentialId?: string;
   actorType?: string;
   actorId?: string;
   actorLabel?: string;

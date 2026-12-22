@@ -149,6 +149,7 @@ export default function LmsIntegrationsPage() {
         title: "Failed to create LMS registration",
         description: err instanceof ApiError ? err.message : "Unexpected error.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setSavingReg(false);
@@ -166,6 +167,7 @@ export default function LmsIntegrationsPage() {
         title: "Failed to delete registration",
         description: err instanceof ApiError ? err.message : "Unexpected error.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     }
   }
@@ -212,6 +214,7 @@ export default function LmsIntegrationsPage() {
         title: "Failed to create course rule",
         description: err instanceof ApiError ? err.message : "Unexpected error.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setSavingRule(false);
@@ -234,6 +237,7 @@ export default function LmsIntegrationsPage() {
         title: "Failed to rotate secret",
         description: err instanceof ApiError ? err.message : "Unexpected error.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     }
   }
@@ -249,6 +253,7 @@ export default function LmsIntegrationsPage() {
         title: "Failed to delete rule",
         description: err instanceof ApiError ? err.message : "Unexpected error.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     }
   }

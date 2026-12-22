@@ -158,6 +158,7 @@ export default function TemplatesPage() {
         variant: "error",
         title: "Failed to create template",
         description: err instanceof ApiError ? err.message : "Unexpected error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setSubmitting(false);
@@ -177,6 +178,7 @@ export default function TemplatesPage() {
         variant: "error",
         title: "Failed to delete template",
         description: err instanceof ApiError ? err.message : "Unexpected error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setDeleting(false);

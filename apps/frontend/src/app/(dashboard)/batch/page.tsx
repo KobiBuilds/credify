@@ -9,6 +9,7 @@ import {
   type FormEvent,
 } from "react";
 import {
+  ApiError,
   Badge,
   Button,
   DataTable,
@@ -236,6 +237,7 @@ export default function BatchStudioPage() {
         title: "Roster analysis failed",
         description: err instanceof Error ? err.message : "Could not parse roster file.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setUploading(false);
@@ -271,6 +273,7 @@ export default function BatchStudioPage() {
         title: "Could not update mapping",
         description: err instanceof Error ? err.message : "Mapping conflict.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setUpdatingMapping(false);
@@ -313,6 +316,7 @@ export default function BatchStudioPage() {
         title: "Could not update row",
         description: err instanceof Error ? err.message : "Failed to save inline override.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setSavingRow(false);
@@ -337,6 +341,7 @@ export default function BatchStudioPage() {
         title: "Preview failed",
         description: err instanceof Error ? err.message : "Could not render row preview.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setLoadingPreviewRow(null);
@@ -367,6 +372,7 @@ export default function BatchStudioPage() {
         title: "Download failed",
         description: err instanceof Error ? err.message : "Could not export errors CSV.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setDownloadingErrors(false);
@@ -405,6 +411,7 @@ export default function BatchStudioPage() {
         title: "Batch dispatch failed",
         description: err instanceof Error ? err.message : "Could not dispatch roster.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setDispatching(false);

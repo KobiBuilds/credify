@@ -15,6 +15,7 @@ import {
   KeyRound,
   LayoutDashboard,
   Layers,
+  LifeBuoy,
   LogOut,
   Menu,
   Plus,
@@ -23,6 +24,7 @@ import {
   Users,
   Webhook,
 } from "lucide-react";
+import { resolveSupportLink } from "@credify/helpers";
 import {
   ApiError,
   Badge,
@@ -69,7 +71,8 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { mutate: globalMutate } = useSWRConfig();
-  const { apiBaseUrl } = useVariables();
+  const { apiBaseUrl, supportUrl, supportEmail } = useVariables();
+  const supportLink = resolveSupportLink({ supportUrl, supportEmail });
   const { toast } = useToast();
   const {
     user,
@@ -285,6 +288,19 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         <div className="flex justify-center">
           <ThemeToggle />
         </div>
+        {supportLink && (
+          <a
+            href={supportLink.href}
+            {...(supportLink.kind === "url"
+              ? { target: "_blank", rel: "noopener noreferrer" }
+              : {})}
+            onClick={onNavigate}
+            className="flex items-center gap-3 rounded-lg border border-border bg-surface-elevated/40 px-3 py-2 text-sm font-medium text-muted transition-colors hover:bg-surface-elevated hover:text-fg"
+          >
+            <LifeBuoy className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{supportLink.label}</span>
+          </a>
+        )}
         <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface-elevated/60 p-3">
           <div className="min-w-0">
             <p className="truncate text-sm font-medium text-fg">{user.name}</p>

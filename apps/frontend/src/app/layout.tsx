@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { headers } from "next/headers";
-import { resolveAppVersion } from "@credify/helpers";
+import { resolveAppVersion, validateSupportEmail, validateSupportUrl } from "@credify/helpers";
 import {
   THEME_INIT_SCRIPT,
   ThemeProvider,
@@ -25,6 +25,12 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const rawStorage = process.env.STORAGE_PROVIDER?.trim();
   const storageProvider: "local" | "s3" | "gcs" =
     rawStorage === "s3" ? "s3" : rawStorage === "gcs" ? "gcs" : "local";
+  const supportUrlCheck = validateSupportUrl(process.env.SUPPORT_URL, {
+    allowHttp: process.env.NODE_ENV !== "production",
+  });
+  const supportEmailCheck = validateSupportEmail(process.env.SUPPORT_EMAIL);
+  const supportUrl = supportUrlCheck.valid ? (supportUrlCheck.normalized ?? null) : null;
+  const supportEmail = supportEmailCheck.valid ? (supportEmailCheck.normalized ?? null) : null;
 
   return (
     <html lang="en" suppressHydrationWarning>
@@ -43,6 +49,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           storageProvider={storageProvider}
           disableRegistration={process.env.DISABLE_REGISTRATION === "true"}
           version={resolveAppVersion()}
+          supportUrl={supportUrl}
+          supportEmail={supportEmail}
         >
           <ThemeProvider>
             <ToastProvider>{children}</ToastProvider>

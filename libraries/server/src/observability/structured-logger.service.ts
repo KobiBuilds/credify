@@ -132,6 +132,29 @@ export class CredifyLoggerService implements LoggerService {
     const stream = level === "error" ? this.stderr : this.stdout;
 
     if (format === "json") {
+      let promotedErrorCode: string | undefined;
+      let promotedHttpStatus: number | undefined;
+      for (const item of metadataItems) {
+        if (item !== null && typeof item === "object" && !Array.isArray(item)) {
+          const record = item as Record<string, unknown>;
+          if (promotedErrorCode === undefined && typeof record.errorCode === "string") {
+            const trimmedCode = record.errorCode.trim();
+            if (trimmedCode.length > 0 && trimmedCode.length <= 128) {
+              promotedErrorCode = trimmedCode;
+            }
+          }
+          if (
+            promotedHttpStatus === undefined &&
+            typeof record.httpStatus === "number" &&
+            Number.isInteger(record.httpStatus) &&
+            record.httpStatus >= 100 &&
+            record.httpStatus <= 599
+          ) {
+            promotedHttpStatus = record.httpStatus;
+          }
+        }
+      }
+
       const payload: Record<string, unknown> = {
         severity: GCP_SEVERITY[level],
         timestamp,
@@ -143,6 +166,12 @@ export class CredifyLoggerService implements LoggerService {
         ...(spanId ? { spanId } : {}),
         ...(reqCtx?.orgId ? { orgId: reqCtx.orgId } : {}),
         ...(reqCtx?.workspaceId ? { workspaceId: reqCtx.workspaceId } : {}),
+        ...(reqCtx?.batchId ? { batchId: reqCtx.batchId } : {}),
+        ...(reqCtx?.asyncJobId ? { asyncJobId: reqCtx.asyncJobId } : {}),
+        ...(reqCtx?.workflowId ? { workflowId: reqCtx.workflowId } : {}),
+        ...(reqCtx?.credentialId ? { credentialId: reqCtx.credentialId } : {}),
+        ...(promotedErrorCode ? { errorCode: promotedErrorCode } : {}),
+        ...(promotedHttpStatus !== undefined ? { httpStatus: promotedHttpStatus } : {}),
         ...(gcpProjectId && traceId
           ? { "logging.googleapis.com/trace": `projects/${gcpProjectId}/traces/${traceId}` }
           : {}),

@@ -144,6 +144,7 @@ export default function CredentialsPage() {
         title: "Dry run failed",
         description: err instanceof ApiError ? err.message : "Validation failed.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setDryRunning(false);
@@ -191,6 +192,7 @@ export default function CredentialsPage() {
         title: "Failed to issue credential",
         description: err instanceof ApiError ? err.message : "Issuance failed.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setIssuing(false);
@@ -225,6 +227,7 @@ export default function CredentialsPage() {
         title: "Failed to update credential",
         description: err instanceof ApiError ? err.message : "Update failed.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setSavingEdit(false);
@@ -251,6 +254,7 @@ export default function CredentialsPage() {
         title: "Failed to revoke credential",
         description: err instanceof ApiError ? err.message : "Revocation failed.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setRevoking(false);

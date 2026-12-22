@@ -1,4 +1,27 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const {
+  sentryInitMock,
+  sentrySetTagMock,
+  sentryWithScopeMock,
+  sentryCaptureExceptionMock,
+  sentryCloseMock,
+} = vi.hoisted(() => ({
+  sentryInitMock: vi.fn(),
+  sentrySetTagMock: vi.fn(),
+  sentryWithScopeMock: vi.fn(),
+  sentryCaptureExceptionMock: vi.fn(),
+  sentryCloseMock: vi.fn(),
+}));
+
+vi.mock("@sentry/node", () => ({
+  init: sentryInitMock,
+  setTag: sentrySetTagMock,
+  withScope: sentryWithScopeMock,
+  captureException: sentryCaptureExceptionMock,
+  close: sentryCloseMock,
+}));
+
 import { MetricsService, normalizeExpressRoute, toStatusClass } from "./metrics.service.js";
 import { startMetricsServer } from "./metrics-server.js";
 import {
@@ -9,7 +32,13 @@ import {
 } from "./otel.bootstrap.js";
 import { redactSensitiveData, redactString } from "./redact.util.js";
 import { RequestContextStore } from "./request-context.store.js";
-import { initSentry, isSentryInitialized, scrubSentryEvent } from "./sentry.bootstrap.js";
+import {
+  captureSentryException,
+  initSentry,
+  isSentryInitialized,
+  scrubSentryEvent,
+  shutdownSentry,
+} from "./sentry.bootstrap.js";
 import { createCredifyLogger } from "./structured-logger.service.js";
 
 describe("F021 Observability Spine Unit Suite", () => {
@@ -236,5 +265,148 @@ describe("F021 Observability Spine Unit Suite", () => {
       spanId: "aaaabbbbccccdddd",
       orgId: "org-9",
     });
+  });
+
+  it("emits F029 domain correlation IDs and promoted errorCode/httpStatus in JSON logs while preserving meta and secret redaction (F029 AC-2)", () => {
+    const stdoutLines: string[] = [];
+    const stderrLines: string[] = [];
+    const logger = createCredifyLogger("credify-backend", {
+      format: "json",
+      level: "debug",
+      stdout: { write: (chunk) => stdoutLines.push(chunk) },
+      stderr: { write: (chunk) => stderrLines.push(chunk) },
+    });
+
+    RequestContextStore.run(
+      {
+        requestId: "req-f029-1",
+        orgId: "org-29",
+        workspaceId: "ws-29",
+        batchId: "batch-29",
+        asyncJobId: "job-29",
+        workflowId: "issue-batch-v4:batch-29",
+        credentialId: "cred-29",
+      },
+      () => {
+        logger.error(
+          "Batch failure",
+          "Error: boom\n  at handler.ts:12",
+          {
+            httpStatus: 503,
+            errorCode: "TEMPORAL_UNAVAILABLE",
+            apiKey: "cred_live_should_be_redacted",
+          },
+          "ObservabilityExceptionFilter",
+        );
+      },
+    );
+
+    // Log outside RequestContextStore omits unset correlation keys and rejects invalid httpStatus/errorCode
+    logger.error("Bare error", undefined, { httpStatus: 999, errorCode: "   " }, "BareContext");
+
+    expect(stderrLines).toHaveLength(2);
+    const enriched = JSON.parse(stderrLines[0]!.trim()) as Record<string, unknown>;
+    expect(enriched).toMatchObject({
+      severity: "ERROR",
+      service: "credify-backend",
+      context: "ObservabilityExceptionFilter",
+      requestId: "req-f029-1",
+      orgId: "org-29",
+      workspaceId: "ws-29",
+      batchId: "batch-29",
+      asyncJobId: "job-29",
+      workflowId: "issue-batch-v4:batch-29",
+      credentialId: "cred-29",
+      errorCode: "TEMPORAL_UNAVAILABLE",
+      httpStatus: 503,
+    });
+    expect(enriched.stack).toContain("Error: boom");
+    expect(enriched.meta).toMatchObject({
+      httpStatus: 503,
+      errorCode: "TEMPORAL_UNAVAILABLE",
+      apiKey: "[REDACTED]",
+    });
+
+    const bare = JSON.parse(stderrLines[1]!.trim()) as Record<string, unknown>;
+    expect(bare.batchId).toBeUndefined();
+    expect(bare.asyncJobId).toBeUndefined();
+    expect(bare.workflowId).toBeUndefined();
+    expect(bare.credentialId).toBeUndefined();
+    expect(bare.errorCode).toBeUndefined();
+    expect(bare.httpStatus).toBeUndefined();
+  });
+
+  it("attaches F029 correlation tags in both scrubSentryEvent and captureSentryException while preserving enableOpenTelemetrySetup (F029 AC-3)", async () => {
+    vi.clearAllMocks();
+    sentryCloseMock.mockResolvedValue(true);
+    const capturedScopeTags: Record<string, string> = {};
+    const capturedExtras: Record<string, unknown>[] = [];
+    sentryWithScopeMock.mockImplementation((cb: (scope: unknown) => unknown) => {
+      const fakeScope = {
+        setTag: (k: string, v: string) => {
+          capturedScopeTags[k] = v;
+        },
+        setExtras: (extras: Record<string, unknown>) => {
+          capturedExtras.push(extras);
+        },
+      };
+      return cb(fakeScope);
+    });
+    sentryCaptureExceptionMock.mockReturnValue("sentry-evt-29");
+
+    try {
+      process.env.SENTRY_DSN = "https://public@sentry.example.com/1";
+      process.env.OTEL_ENABLED = "true";
+      expect(initSentry({ serviceName: "credify-orchestrator" })).toBe(true);
+      expect(sentryInitMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          enableOpenTelemetrySetup: false,
+        }),
+      );
+      expect(sentrySetTagMock).toHaveBeenCalledWith("service", "credify-orchestrator");
+
+      const ctx = {
+        requestId: "wf-123",
+        traceId: "11112222333344445555666677778888",
+        spanId: "aaaabbbbccccdddd",
+        orgId: "org-29",
+        workspaceId: "ws-29",
+        batchId: "batch-29",
+        asyncJobId: "job-29",
+        workflowId: "wf-123",
+        credentialId: "cred-29",
+      };
+
+      const scrubbed = RequestContextStore.run(ctx, () =>
+        scrubSentryEvent<Record<string, unknown>>({}),
+      );
+      expect(scrubbed.tags).toMatchObject(ctx);
+
+      const eventId = RequestContextStore.run(ctx, () =>
+        captureSentryException(new Error("activity boom"), {
+          errorCode: "RENDER_FAILED",
+          apiKey: "cred_live_hidden",
+        }),
+      );
+      expect(eventId).toBe("sentry-evt-29");
+      expect(capturedScopeTags).toMatchObject(ctx);
+      expect(capturedExtras[0]).toMatchObject({
+        errorCode: "RENDER_FAILED",
+        apiKey: "[REDACTED]",
+      });
+
+      await shutdownSentry();
+      sentryInitMock.mockClear();
+      delete process.env.OTEL_ENABLED;
+      expect(initSentry({ serviceName: "credify-backend" })).toBe(true);
+      expect(sentryInitMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          enableOpenTelemetrySetup: true,
+        }),
+      );
+    } finally {
+      await shutdownSentry();
+      expect(sentryCloseMock).toHaveBeenCalled();
+    }
   });
 });

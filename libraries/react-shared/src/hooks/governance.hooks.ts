@@ -2,7 +2,13 @@
 
 import useSWR, { type SWRResponse } from "swr";
 import { trimTrailingSlashes } from "@credify/helpers";
-import { ApiError, CREDIFY_API_VERSION, apiFetch, refreshAuthSession } from "../api/api-client.js";
+import {
+  ApiError,
+  CREDIFY_API_VERSION,
+  apiFetch,
+  extractResponseRequestId,
+  refreshAuthSession,
+} from "../api/api-client.js";
 import type {
   AuditActorTypeValue,
   DsarErasureResultDto,
@@ -99,7 +105,13 @@ async function fetchAuthenticatedOrgText(
 
   if (!response.ok) {
     const message = await response.text().catch(() => "Failed to download governance export.");
-    throw new ApiError(response.status, message || `HTTP ${response.status}`);
+    throw new ApiError(
+      response.status,
+      message || `HTTP ${response.status}`,
+      undefined,
+      undefined,
+      extractResponseRequestId(response),
+    );
   }
 
   const disposition = response.headers.get("content-disposition") ?? "";

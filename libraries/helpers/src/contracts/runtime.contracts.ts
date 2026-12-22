@@ -1,3 +1,5 @@
+import { hasAsciiControlChars } from "../utils/safe-return-to.util.js";
+
 export type HealthComponentStatus = "ok" | "degraded" | "error" | "skipped";
 
 export interface DependencyHealthCheck {
@@ -50,4 +52,129 @@ export function resolveAppVersion(
   }
   const normalized = LEADING_V_SEMVER_PREFIX_REGEX.test(raw) ? raw.slice(1) : raw;
   return SAFE_APP_VERSION_REGEX.test(normalized) ? normalized : DEFAULT_APP_VERSION;
+}
+
+export const SAFE_MAILTO_EMAIL_REGEX =
+  /^[^\s@?#,;<>'"\\/]+@[^\s@?#,;<>'"\\/]+\.[^\s@?#,;<>'"\\/]+$/;
+const SUPPORT_URL_MAX_LENGTH = 2048;
+const SUPPORT_EMAIL_MAX_LENGTH = 320;
+
+export interface ResolvedSupportLink {
+  href: string;
+  kind: "url" | "email";
+  label: string;
+}
+
+export function validateSupportUrl(
+  raw: string | null | undefined,
+  options?: { allowHttp?: boolean },
+): { valid: boolean; normalized?: string; error?: string } {
+  if (raw === null || raw === undefined) {
+    return { valid: true };
+  }
+  if (hasAsciiControlChars(raw)) {
+    return {
+      valid: false,
+      error: "SUPPORT_URL must not contain ASCII control characters.",
+    };
+  }
+
+  const normalized = raw.trim();
+  if (normalized.length === 0) {
+    return { valid: true };
+  }
+  if (normalized.length > SUPPORT_URL_MAX_LENGTH) {
+    return {
+      valid: false,
+      error: `SUPPORT_URL must be at most ${SUPPORT_URL_MAX_LENGTH} characters.`,
+    };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(normalized);
+  } catch {
+    return { valid: false, error: "SUPPORT_URL is not a valid URL." };
+  }
+
+  const allowHttp = options?.allowHttp ?? true;
+  const schemeAllowed = parsed.protocol === "https:" || (allowHttp && parsed.protocol === "http:");
+  if (!schemeAllowed) {
+    return {
+      valid: false,
+      error: allowHttp
+        ? "SUPPORT_URL must use https:// or http://."
+        : "SUPPORT_URL must use https:// in production.",
+    };
+  }
+
+  if (parsed.username !== "" || parsed.password !== "") {
+    return {
+      valid: false,
+      error: "SUPPORT_URL must not contain embedded credentials.",
+    };
+  }
+
+  return { valid: true, normalized };
+}
+
+export function validateSupportEmail(raw: string | null | undefined): {
+  valid: boolean;
+  normalized?: string;
+  error?: string;
+} {
+  if (raw === null || raw === undefined) {
+    return { valid: true };
+  }
+  if (hasAsciiControlChars(raw)) {
+    return {
+      valid: false,
+      error: "SUPPORT_EMAIL must not contain ASCII control characters.",
+    };
+  }
+
+  const normalized = raw.trim();
+  if (normalized.length === 0) {
+    return { valid: true };
+  }
+  if (normalized.length > SUPPORT_EMAIL_MAX_LENGTH) {
+    return {
+      valid: false,
+      error: `SUPPORT_EMAIL must be at most ${SUPPORT_EMAIL_MAX_LENGTH} characters.`,
+    };
+  }
+  if (!SAFE_MAILTO_EMAIL_REGEX.test(normalized)) {
+    return {
+      valid: false,
+      error: "SUPPORT_EMAIL must be a valid email address without mailto: injection characters.",
+    };
+  }
+
+  return { valid: true, normalized };
+}
+
+export function resolveSupportLink(input: {
+  supportUrl?: string | null;
+  supportEmail?: string | null;
+  allowHttp?: boolean;
+}): ResolvedSupportLink | null {
+  const urlResult = validateSupportUrl(input.supportUrl, { allowHttp: input.allowHttp });
+  if (urlResult.valid && urlResult.normalized) {
+    return {
+      href: urlResult.normalized,
+      kind: "url",
+      label: "Help & Support",
+    };
+  }
+
+  const emailResult = validateSupportEmail(input.supportEmail);
+  if (emailResult.valid && emailResult.normalized) {
+    return {
+      href: `mailto:${emailResult.normalized}`,
+      kind: "email",
+      label: "Help & Support",
+    };
+  }
+
+  return null;
 }

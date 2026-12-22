@@ -6,7 +6,12 @@ import {
 } from "../contracts/billing.contracts.js";
 import { SLUG_REGEX } from "../contracts/credentials.contracts.js";
 import { DOMAIN_HOSTNAME_REGEX } from "../contracts/domains.contracts.js";
-import { RUNTIME_FLAG_KEYS, SAFE_APP_VERSION_REGEX } from "../contracts/runtime.contracts.js";
+import {
+  RUNTIME_FLAG_KEYS,
+  SAFE_APP_VERSION_REGEX,
+  validateSupportEmail,
+  validateSupportUrl,
+} from "../contracts/runtime.contracts.js";
 
 export type ConfigSeverity = "error" | "warning";
 
@@ -91,6 +96,7 @@ export class ConfigurationChecker {
     this.checkTrustProxy();
     this.checkRuntimeHardening();
     this.checkObservability();
+    this.checkSupportChannel();
 
     return this.getIssues();
   }
@@ -1464,6 +1470,21 @@ export class ConfigurationChecker {
         "error",
         "AUDIT_IP_HASH_SALT must be at least 16 characters when configured.",
       );
+    }
+  }
+
+  private checkSupportChannel(): void {
+    const nodeEnv = this.get("NODE_ENV");
+    const urlCheck = validateSupportUrl(this.env["SUPPORT_URL"], {
+      allowHttp: nodeEnv !== "production",
+    });
+    if (!urlCheck.valid && urlCheck.error) {
+      this.addIssue("SUPPORT_URL", "error", urlCheck.error);
+    }
+
+    const emailCheck = validateSupportEmail(this.env["SUPPORT_EMAIL"]);
+    if (!emailCheck.valid && emailCheck.error) {
+      this.addIssue("SUPPORT_EMAIL", "error", emailCheck.error);
     }
   }
 }

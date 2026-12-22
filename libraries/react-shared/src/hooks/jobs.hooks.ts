@@ -3,7 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import useSWR, { type SWRResponse } from "swr";
 import { trimTrailingSlashes } from "@credify/helpers";
-import { ApiError, CREDIFY_API_VERSION, apiFetch, refreshAuthSession } from "../api/api-client.js";
+import {
+  ApiError,
+  CREDIFY_API_VERSION,
+  apiFetch,
+  extractResponseRequestId,
+  refreshAuthSession,
+} from "../api/api-client.js";
 import type {
   AsyncJobDetailDto,
   AsyncJobDto,
@@ -137,7 +143,13 @@ export async function downloadJobErrorsCsv(
 
   if (!response.ok) {
     const message = await response.text().catch(() => "Failed to download failed-rows CSV.");
-    throw new ApiError(response.status, message || `HTTP ${response.status}`);
+    throw new ApiError(
+      response.status,
+      message || `HTTP ${response.status}`,
+      undefined,
+      undefined,
+      extractResponseRequestId(response),
+    );
   }
   return response.text();
 }

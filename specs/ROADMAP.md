@@ -64,5 +64,5 @@
 
 | Spec | Title | Wedge | License Zone | Depends On | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [F029](./features/F029-diagnostic-observability-and-support-reference-ux.md) | Diagnostic Observability Correlation, Error Reference IDs & Configurable Support Link | Core / Cloud | `AGPL-3.0` | `F021`, `F022`, `F023` | `approved` |
+| [F029](./features/F029-diagnostic-observability-and-support-reference-ux.md) | Diagnostic Observability Correlation, Error Reference IDs & Configurable Support Link | Core / Cloud | `AGPL-3.0` | `F021`, `F022`, `F023` | `verified` |
 

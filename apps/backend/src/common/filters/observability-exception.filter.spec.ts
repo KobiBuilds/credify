@@ -3,6 +3,7 @@ import {
   HttpException,
   HttpStatus,
   InternalServerErrorException,
+  Logger,
   type ArgumentsHost,
 } from "@nestjs/common";
 import { BaseExceptionFilter } from "@nestjs/core";
@@ -10,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as serverPkg from "@credify/server";
 import { ObservabilityExceptionFilter } from "./observability-exception.filter.js";
 
-describe("ObservabilityExceptionFilter (F021 AC-5)", () => {
+describe("ObservabilityExceptionFilter (F021 AC-5 & F029 AC-3)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -41,8 +42,9 @@ describe("ObservabilityExceptionFilter (F021 AC-5)", () => {
     expect(superCatchSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("captures 5xx HttpExceptions and unhandled Errors to Sentry while preserving BaseExceptionFilter serialization", () => {
+  it("captures 5xx HttpExceptions and unhandled Errors with errorCode and httpStatus in both logger.error(msg, stack, meta) and Sentry", () => {
     const captureSpy = vi.spyOn(serverPkg, "captureSentryException").mockReturnValue("evt-1");
+    const loggerErrorSpy = vi.spyOn(Logger.prototype, "error").mockImplementation(() => {});
     const superCatchSpy = vi
       .spyOn(BaseExceptionFilter.prototype, "catch")
       .mockImplementation(() => {});
@@ -51,22 +53,64 @@ describe("ObservabilityExceptionFilter (F021 AC-5)", () => {
     const host = createMockHost();
 
     const err500 = new InternalServerErrorException("DB blew up");
-    const rawErr = new Error("Unexpected crash");
+    const coded503 = new HttpException(
+      { code: "STORAGE_UNAVAILABLE", message: "Upstream bucket timeout" },
+      HttpStatus.SERVICE_UNAVAILABLE,
+    );
+    const rawErr = new TypeError("Unexpected crash");
 
     filter.catch(err500, host);
+    filter.catch(coded503, host);
     filter.catch(rawErr, host);
+    filter.catch("non-error string throw", host);
 
-    expect(captureSpy).toHaveBeenCalledTimes(2);
+    expect(captureSpy).toHaveBeenCalledTimes(4);
     expect(captureSpy).toHaveBeenNthCalledWith(1, err500, {
       httpMethod: "POST",
       httpPath: "/api/credentials",
       httpStatus: 500,
+      errorCode: "InternalServerErrorException",
     });
-    expect(captureSpy).toHaveBeenNthCalledWith(2, rawErr, {
+    expect(captureSpy).toHaveBeenNthCalledWith(2, coded503, {
+      httpMethod: "POST",
+      httpPath: "/api/credentials",
+      httpStatus: 503,
+      errorCode: "STORAGE_UNAVAILABLE",
+    });
+    expect(captureSpy).toHaveBeenNthCalledWith(3, rawErr, {
+      httpMethod: "POST",
+      httpPath: "/api/credentials",
+      httpStatus: 500,
+      errorCode: "TypeError",
+    });
+    expect(captureSpy).toHaveBeenNthCalledWith(4, "non-error string throw", {
       httpMethod: "POST",
       httpPath: "/api/credentials",
       httpStatus: 500,
     });
-    expect(superCatchSpy).toHaveBeenCalledTimes(2);
+
+    // Verify (message, stack, metadata) parameter ordering for CredifyLoggerService
+    expect(loggerErrorSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining("Unhandled server exception on POST /api/credentials"),
+      coded503.stack,
+      {
+        httpMethod: "POST",
+        httpPath: "/api/credentials",
+        httpStatus: 503,
+        errorCode: "STORAGE_UNAVAILABLE",
+      },
+    );
+    expect(loggerErrorSpy).toHaveBeenNthCalledWith(
+      4,
+      expect.stringContaining("non-error string throw"),
+      undefined,
+      {
+        httpMethod: "POST",
+        httpPath: "/api/credentials",
+        httpStatus: 500,
+      },
+    );
+    expect(superCatchSpy).toHaveBeenCalledTimes(4);
   });
 });

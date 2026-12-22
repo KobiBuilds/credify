@@ -14,6 +14,8 @@ export interface CredifyRuntimeVars {
   storageProvider: "local" | "s3" | "gcs";
   disableRegistration: boolean;
   version: string;
+  supportUrl?: string | null;
+  supportEmail?: string | null;
 }
 
 const DEFAULT_VARS: CredifyRuntimeVars = {
@@ -27,6 +29,8 @@ const DEFAULT_VARS: CredifyRuntimeVars = {
   storageProvider: "local",
   disableRegistration: false,
   version: DEFAULT_APP_VERSION,
+  supportUrl: null,
+  supportEmail: null,
 };
 
 const VariableContext = createContext<CredifyRuntimeVars>(DEFAULT_VARS);

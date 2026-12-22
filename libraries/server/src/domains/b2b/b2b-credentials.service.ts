@@ -51,6 +51,7 @@ import {
   buildDefaultTemplateConfig,
   type RenderTemplateConfig,
 } from "../../rendering/credential-render.service.js";
+import { RequestContextStore } from "../../observability/request-context.store.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
 import { normalizeEmail } from "../auth/auth.crypto.js";
 import { BillingService } from "../billing/billing.service.js";
@@ -543,6 +544,8 @@ export class B2bCredentialsService {
         },
       );
 
+    RequestContextStore.patch({ credentialId: issued.id });
+
     // Deduplicated re-imports and historically pre-revoked imports skip issueCredentialWorkflowV1
     // completely so zero duplicate emails or false credential.issued webhooks fire (F015 §4.1).
     if (deduplicated || issued.status === "REVOKED") {
@@ -575,6 +578,7 @@ export class B2bCredentialsService {
           },
         });
         renderJobId = job.id;
+        RequestContextStore.patch({ asyncJobId: renderJobId });
       } catch {
         renderJobId = null;
       }
@@ -590,6 +594,7 @@ export class B2bCredentialsService {
         isTest,
         sendRecipientEmail,
       });
+      RequestContextStore.patch({ workflowId });
       await this.issuedCredentialRepository.updateTemporalWorkflowId(issued.id, workflowId);
       if (renderJobId && this.asyncJobsService) {
         await this.asyncJobsService.setWorkflowId(renderJobId, workflowId).catch(() => undefined);
@@ -724,6 +729,7 @@ export class B2bCredentialsService {
     const netNewCount = Math.max(0, normalizedItems.length - existingMatches.length);
 
     const batchId = randomUUID();
+    RequestContextStore.patch({ batchId });
     const itemsStorageKey = `batches/${organizationId}/${batchId}/items.json`;
 
     // 1. Atomically reserve net-new batch quota upfront ONLY when !isTest && netNewCount > 0 (F015 §4.1, F018 §4.1)
@@ -784,6 +790,7 @@ export class B2bCredentialsService {
           metadataJson: { templateId: tpl?.id ?? null },
         });
         batchJobId = job.id;
+        RequestContextStore.patch({ asyncJobId: batchJobId });
       } catch {
         batchJobId = null;
       }
@@ -799,6 +806,7 @@ export class B2bCredentialsService {
         isTest,
         itemsStorageKey,
       });
+      RequestContextStore.patch({ workflowId });
       await this.batchRepository.setWorkflowId(batchId, workflowId);
       if (batchJobId && this.asyncJobsService) {
         await this.asyncJobsService.setWorkflowId(batchJobId, workflowId).catch(() => undefined);
@@ -862,6 +870,7 @@ export class B2bCredentialsService {
     }
 
     const batchId = randomUUID();
+    RequestContextStore.patch({ batchId });
     const itemsStorageKey = `batches/${input.organizationId}/${batchId}/items.json`;
 
     // 2. Upload items.json to StorageService before DB tx
@@ -941,6 +950,7 @@ export class B2bCredentialsService {
           },
         });
         preparedJobId = job.id;
+        RequestContextStore.patch({ asyncJobId: preparedJobId });
       } catch {
         preparedJobId = null;
       }
@@ -956,6 +966,7 @@ export class B2bCredentialsService {
         isTest: input.isTest,
         itemsStorageKey,
       });
+      RequestContextStore.patch({ workflowId });
       await this.batchRepository.setWorkflowId(batchId, workflowId);
       if (preparedJobId && this.asyncJobsService) {
         await this.asyncJobsService.setWorkflowId(preparedJobId, workflowId).catch(() => undefined);

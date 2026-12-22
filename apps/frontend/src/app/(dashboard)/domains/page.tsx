@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  ApiError,
   Badge,
   Button,
   DataTable,
@@ -191,6 +192,7 @@ export default function DomainsPage() {
         title: "Could not add domain",
         description: err instanceof Error ? err.message : "Failed to add custom domain.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setAddingDomain(false);
@@ -216,6 +218,7 @@ export default function DomainsPage() {
         title: "Verification failed",
         description: err instanceof Error ? err.message : "Failed to verify domain.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setVerifyingDomainId(null);
@@ -238,6 +241,7 @@ export default function DomainsPage() {
         title: "Could not update primary domain",
         description: err instanceof Error ? err.message : "Operation failed.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setPromotingDomainId(null);
@@ -260,6 +264,7 @@ export default function DomainsPage() {
         title: "Could not remove domain",
         description: err instanceof Error ? err.message : "Operation failed.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setDeletingDomain(false);
@@ -292,6 +297,7 @@ export default function DomainsPage() {
         title: "Could not save branding",
         description: err instanceof Error ? err.message : "Validation failed.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setSavingBranding(false);
@@ -329,6 +335,7 @@ export default function DomainsPage() {
         title: "Could not save SMTP settings",
         description: err instanceof Error ? err.message : "Validation failed.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setSavingSmtp(false);
@@ -358,6 +365,7 @@ export default function DomainsPage() {
         title: "SMTP test delivery failed",
         description: err instanceof Error ? err.message : "Could not deliver test email.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setTestingSmtp(false);
@@ -391,6 +399,7 @@ export default function DomainsPage() {
         title: "Could not initialize SESv2 DKIM",
         description: err instanceof Error ? err.message : "Operation failed.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setInitializingSes(false);
@@ -416,6 +425,7 @@ export default function DomainsPage() {
         title: "SESv2 verification failed",
         description: err instanceof Error ? err.message : "Operation failed.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setVerifyingSes(false);
@@ -440,6 +450,7 @@ export default function DomainsPage() {
         title: "Could not revert email configuration",
         description: err instanceof Error ? err.message : "Operation failed.",
         variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
       });
     } finally {
       setRevertingEmail(false);
