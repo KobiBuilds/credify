@@ -17,6 +17,8 @@ export const ALL_AUDIT_ACTOR_TYPES: readonly AuditActorTypeValue[] = [
 export const AUDIT_ACTIONS = {
   CREDENTIAL_ISSUED: "credential.issued",
   CREDENTIAL_PATCHED: "credential.patched",
+  CREDENTIAL_SUSPENDED: "credential.suspended",
+  CREDENTIAL_REINSTATED: "credential.reinstated",
   CREDENTIAL_REVOKED: "credential.revoked",
   DESIGN_CREATED: "design.created",
   DESIGN_UPDATED: "design.updated",
@@ -114,6 +116,7 @@ export interface DsarExportPayloadDto {
     workspaceId: string;
     standardType: string;
     status: string;
+    statusMode?: string;
     revision: number;
     recipientName: string;
     recipientEmail: string;
@@ -124,9 +127,12 @@ export interface DsarExportPayloadDto {
     subjectMetadata?: AchievementSubjectMetadataDto | null;
     portalUrl: string;
     issuedAt: string;
+    validFrom?: string;
     expiresAt: string | null;
     revokedAt: string | null;
     revocationReason: string | null;
+    suspendedAt?: string | null;
+    suspensionReason?: string | null;
     firstViewedAt: string | null;
     claimedAt: string | null;
     erasedAt: string | null;

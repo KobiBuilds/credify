@@ -4,6 +4,7 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
+  IsISO8601,
   IsObject,
   IsOptional,
   IsString,
@@ -157,6 +158,10 @@ export class DispatchRosterDto {
   @IsOptional()
   @IsBoolean({ message: "sendRecipientEmail must be a boolean." })
   sendRecipientEmail?: boolean;
+
+  @IsOptional()
+  @IsISO8601({}, { message: "validFrom must be a valid ISO-8601 date-time." })
+  validFrom?: string;
 }
 
 export class ListRosterRowsQueryDto {

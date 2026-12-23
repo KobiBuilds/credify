@@ -264,7 +264,11 @@ export class PublicPortalService {
       skipRefresh: true,
     });
 
-    const isRevoked = row.status === "REVOKED";
+    const effectiveStatus = publicCredential.effectiveStatus;
+    const isContained =
+      effectiveStatus === "REVOKED" ||
+      effectiveStatus === "SUSPENDED" ||
+      effectiveStatus === "NOT_YET_VALID";
     const apiBase = getConfiguredApiBaseUrl();
     const encodedId = encodeURIComponent(row.id);
 
@@ -272,22 +276,22 @@ export class PublicPortalService {
     const hasBadge = Boolean(row.badgePngKey);
 
     const certificatePreviewUrl =
-      !isRevoked && row.certificatePngKey
+      !isContained && row.certificatePngKey
         ? `${apiBase}/public/credentials/${encodedId}/preview?artifact=certificate&v=${row.revision}`
         : null;
     const badgePreviewUrl =
-      !isRevoked && row.badgePngKey
+      !isContained && row.badgePngKey
         ? `${apiBase}/public/credentials/${encodedId}/preview?artifact=badge&v=${row.revision}`
         : null;
     const previewImageUrl = certificatePreviewUrl ?? badgePreviewUrl;
     const ogImageUrl =
-      !isRevoked && row.ogImageKey
+      !isContained && row.ogImageKey
         ? `${apiBase}/public/credentials/${encodedId}/og-image?v=${row.revision}`
         : null;
 
     const badgeEmbedSrc = `${apiBase}/public/credentials/${encodedId}/preview?artifact=badge`;
     const badgeEmbedHtml =
-      !isRevoked && hasBadge
+      !isContained && hasBadge
         ? `<a href="${escapeHtmlAttr(canonicalPortalUrl)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtmlAttr(badgeEmbedSrc)}" alt="${escapeHtmlAttr(`${row.achievementName} — Verified Digital Badge by ${org.name}`)}" width="160" height="160" style="border:0;display:inline-block;" /></a>`
         : null;
 
@@ -301,25 +305,25 @@ export class PublicPortalService {
     };
 
     const downloads = {
-      enabled: !isRevoked,
+      enabled: !isContained,
       certificatePdfUrl:
-        !isRevoked && row.certificatePdfKey
+        !isContained && row.certificatePdfKey
           ? `${apiBase}/public/credentials/${encodedId}/download?artifact=certificate&format=pdf`
           : null,
       certificatePngUrl:
-        !isRevoked && row.certificatePngKey
+        !isContained && row.certificatePngKey
           ? `${apiBase}/public/credentials/${encodedId}/download?artifact=certificate&format=png`
           : null,
       certificateSvgUrl:
-        !isRevoked && row.certificateSvgKey
+        !isContained && row.certificateSvgKey
           ? `${apiBase}/public/credentials/${encodedId}/download?artifact=certificate&format=svg`
           : null,
       badgePngUrl:
-        !isRevoked && row.badgePngKey
+        !isContained && row.badgePngKey
           ? `${apiBase}/public/credentials/${encodedId}/download?artifact=badge&format=png`
           : null,
       badgeSvgUrl:
-        !isRevoked && row.badgeSvgKey
+        !isContained && row.badgeSvgKey
           ? `${apiBase}/public/credentials/${encodedId}/download?artifact=badge&format=svg`
           : null,
       jsonLdUrl: `${apiBase}/public/credentials/${encodedId}?format=jsonld&download=1`,
@@ -337,9 +341,13 @@ export class PublicPortalService {
       badgeImageUrl: badgePreviewUrl,
       apiBaseUrl: apiBase,
       status: row.status as CredentialStatusKey,
+      effectiveStatus,
       isTest: row.isTest,
       issuedAt: row.issuedAt,
+      validFrom: row.validFrom,
       expiresAt: row.expiresAt,
+      suspendedAt: row.suspendedAt,
+      suspensionReason: row.suspensionReason,
       portalUrl: canonicalPortalUrl,
     });
 

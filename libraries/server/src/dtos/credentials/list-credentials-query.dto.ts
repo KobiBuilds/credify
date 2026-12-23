@@ -18,7 +18,7 @@ export class ListCredentialsQueryDto {
   limit?: number;
 
   @IsOptional()
-  @IsIn(["PENDING", "PROCESSING", "ACTIVE", "REVOKED", "EXPIRED", "FAILED"])
+  @IsIn(["PENDING", "PROCESSING", "ACTIVE", "SUSPENDED", "REVOKED", "EXPIRED", "FAILED"])
   status?: CredentialStatusKey;
 
   @IsOptional()

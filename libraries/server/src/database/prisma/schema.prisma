@@ -363,6 +363,7 @@ enum CredentialStatus {
   PENDING
   PROCESSING
   ACTIVE
+  SUSPENDED
   REVOKED
   EXPIRED
   FAILED
@@ -372,8 +373,17 @@ enum CredentialStatus {
 
 enum StatusListPurpose {
   REVOCATION
+  SUSPENSION
 
   @@map("status_list_purpose")
+}
+
+enum CredentialStatusMode {
+  REVOCATION_ONLY
+  SUSPENSION_ONLY
+  REVOCATION_AND_SUSPENSION
+
+  @@map("credential_status_mode")
 }
 
 model StatusList {
@@ -390,10 +400,11 @@ model StatusList {
   createdAt                DateTime          @default(now()) @map("created_at")
   updatedAt                DateTime          @updatedAt @map("updated_at")
 
-  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  signingKey         OrganizationKey?    @relation(fields: [signingKeyId], references: [id], onDelete: SetNull)
-  credentials        IssuedCredential[]
-  issuedEndorsements IssuedEndorsement[]
+  organization         Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  signingKey           OrganizationKey?    @relation(fields: [signingKeyId], references: [id], onDelete: SetNull)
+  credentials          IssuedCredential[]  @relation("CredentialRevocationStatusList")
+  suspendedCredentials IssuedCredential[]  @relation("CredentialSuspensionStatusList")
+  issuedEndorsements   IssuedEndorsement[]
 
   @@unique([organizationId, purpose, shardNumber])
   @@index([organizationId, purpose, isFull])
@@ -401,64 +412,71 @@ model StatusList {
 }
 
 model IssuedCredential {
-  id                           String             @id
-  publicCode                   String             @unique @map("public_code")
-  organizationId               String             @map("organization_id")
-  workspaceId                  String             @map("workspace_id")
-  signingKeyId                 String?            @map("signing_key_id")
-  standardType                 CredentialStandard @default(OBV3) @map("standard_type")
-  status                       CredentialStatus   @default(ACTIVE)
-  revision                     Int                @default(1)
-  recipientName                String             @map("recipient_name")
-  recipientEmail               String             @map("recipient_email")
-  recipientEmailHash           String             @map("recipient_email_hash")
-  identitySalt                 String             @map("identity_salt")
-  achievementName              String             @map("achievement_name")
-  achievementDescription       String             @map("achievement_description")
-  achievementCriteriaNarrative String?            @map("achievement_criteria_narrative")
-  achievementImageUrl          String?            @map("achievement_image_url")
-  achievementType              String?            @map("achievement_type")
-  achievementMetadataJson      Json?              @map("achievement_metadata_json")
-  subjectMetadataJson          Json?              @map("subject_metadata_json")
-  evidenceJson                 Json?              @map("evidence_json")
-  customFieldsJson             Json?              @map("custom_fields_json")
-  cryptosuite                  String             @default("eddsa-rdfc-2022")
-  mandatoryPointersJson        Json?              @map("mandatory_pointers_json")
-  signedPayloadJson            Json               @map("signed_payload_json")
-  publicSignedPayloadJson      Json?              @map("public_signed_payload_json")
-  proofSummaryJson             Json               @map("proof_summary_json")
-  statusListId                 String             @map("status_list_id")
-  statusListIndex              Int                @map("status_list_index")
-  issuedAt                     DateTime           @default(now()) @map("issued_at")
-  expiresAt                    DateTime?          @map("expires_at")
-  revokedAt                    DateTime?          @map("revoked_at")
-  revocationReason             String?            @map("revocation_reason")
-  certificatePdfKey            String?            @map("certificate_pdf_key")
-  certificatePngKey            String?            @map("certificate_png_key")
-  certificateSvgKey            String?            @map("certificate_svg_key")
-  badgePngKey                  String?            @map("badge_png_key")
-  badgeSvgKey                  String?            @map("badge_svg_key")
-  ogImageKey                   String?            @map("og_image_key")
-  designSnapshotJson           Json?              @map("design_snapshot_json")
-  achievementId                String?            @map("achievement_id")
-  certificateDesignId          String?            @map("certificate_design_id")
-  badgeDesignId                String?            @map("badge_design_id")
-  batchId                      String?            @map("batch_id")
-  externalId                   String?            @map("external_id")
-  isTest                       Boolean            @default(false) @map("is_test")
-  sendRecipientEmail           Boolean            @default(true) @map("send_recipient_email")
-  temporalWorkflowId           String?            @map("temporal_workflow_id")
-  firstViewedAt                DateTime?          @map("first_viewed_at")
-  claimedAt                    DateTime?          @map("claimed_at")
-  erasedAt                     DateTime?          @map("erased_at")
-  deletedAt                    DateTime?          @map("deleted_at")
-  createdAt                    DateTime           @default(now()) @map("created_at")
-  updatedAt                    DateTime           @updatedAt @map("updated_at")
+  id                           String               @id
+  publicCode                   String               @unique @map("public_code")
+  organizationId               String               @map("organization_id")
+  workspaceId                  String               @map("workspace_id")
+  signingKeyId                 String?              @map("signing_key_id")
+  standardType                 CredentialStandard   @default(OBV3) @map("standard_type")
+  status                       CredentialStatus     @default(ACTIVE)
+  statusMode                   CredentialStatusMode @default(REVOCATION_ONLY) @map("status_mode")
+  revision                     Int                  @default(1)
+  recipientName                String               @map("recipient_name")
+  recipientEmail               String               @map("recipient_email")
+  recipientEmailHash           String               @map("recipient_email_hash")
+  identitySalt                 String               @map("identity_salt")
+  achievementName              String               @map("achievement_name")
+  achievementDescription       String               @map("achievement_description")
+  achievementCriteriaNarrative String?              @map("achievement_criteria_narrative")
+  achievementImageUrl          String?              @map("achievement_image_url")
+  achievementType              String?              @map("achievement_type")
+  achievementMetadataJson      Json?                @map("achievement_metadata_json")
+  subjectMetadataJson          Json?                @map("subject_metadata_json")
+  evidenceJson                 Json?                @map("evidence_json")
+  customFieldsJson             Json?                @map("custom_fields_json")
+  cryptosuite                  String               @default("eddsa-rdfc-2022")
+  mandatoryPointersJson        Json?                @map("mandatory_pointers_json")
+  signedPayloadJson            Json                 @map("signed_payload_json")
+  publicSignedPayloadJson      Json?                @map("public_signed_payload_json")
+  proofSummaryJson             Json                 @map("proof_summary_json")
+  statusListId                 String?              @map("status_list_id")
+  statusListIndex              Int?                 @map("status_list_index")
+  suspensionStatusListId       String?              @map("suspension_status_list_id")
+  suspensionStatusListIndex    Int?                 @map("suspension_status_list_index")
+  issuedAt                     DateTime             @default(now()) @map("issued_at")
+  validFrom                    DateTime             @default(now()) @map("valid_from")
+  expiresAt                    DateTime?            @map("expires_at")
+  suspendedAt                  DateTime?            @map("suspended_at")
+  suspensionReason             String?              @map("suspension_reason")
+  revokedAt                    DateTime?            @map("revoked_at")
+  revocationReason             String?              @map("revocation_reason")
+  certificatePdfKey            String?              @map("certificate_pdf_key")
+  certificatePngKey            String?              @map("certificate_png_key")
+  certificateSvgKey            String?              @map("certificate_svg_key")
+  badgePngKey                  String?              @map("badge_png_key")
+  badgeSvgKey                  String?              @map("badge_svg_key")
+  ogImageKey                   String?              @map("og_image_key")
+  designSnapshotJson           Json?                @map("design_snapshot_json")
+  achievementId                String?              @map("achievement_id")
+  certificateDesignId          String?              @map("certificate_design_id")
+  badgeDesignId                String?              @map("badge_design_id")
+  batchId                      String?              @map("batch_id")
+  externalId                   String?              @map("external_id")
+  isTest                       Boolean              @default(false) @map("is_test")
+  sendRecipientEmail           Boolean              @default(true) @map("send_recipient_email")
+  temporalWorkflowId           String?              @map("temporal_workflow_id")
+  firstViewedAt                DateTime?            @map("first_viewed_at")
+  claimedAt                    DateTime?            @map("claimed_at")
+  erasedAt                     DateTime?            @map("erased_at")
+  deletedAt                    DateTime?            @map("deleted_at")
+  createdAt                    DateTime             @default(now()) @map("created_at")
+  updatedAt                    DateTime             @updatedAt @map("updated_at")
 
   organization             Organization                    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   workspace                Workspace                       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   signingKey               OrganizationKey?                @relation(fields: [signingKeyId], references: [id], onDelete: SetNull)
-  statusList               StatusList                      @relation(fields: [statusListId], references: [id], onDelete: Restrict)
+  statusList               StatusList?                     @relation("CredentialRevocationStatusList", fields: [statusListId], references: [id], onDelete: Restrict)
+  suspensionStatusList     StatusList?                     @relation("CredentialSuspensionStatusList", fields: [suspensionStatusListId], references: [id], onDelete: Restrict)
   achievement              Achievement?                    @relation(fields: [achievementId], references: [id], onDelete: SetNull)
   certificateDesign        DesignTemplate?                 @relation("CredentialCertificateDesign", fields: [certificateDesignId], references: [id], onDelete: SetNull)
   badgeDesign              DesignTemplate?                 @relation("CredentialBadgeDesign", fields: [badgeDesignId], references: [id], onDelete: SetNull)
@@ -469,7 +487,9 @@ model IssuedCredential {
   appleWalletRegistrations AppleWalletDeviceRegistration[]
 
   @@unique([statusListId, statusListIndex])
+  @@unique([suspensionStatusListId, suspensionStatusListIndex])
   @@index([organizationId, workspaceId, deletedAt, createdAt])
+  @@index([organizationId, workspaceId, status, validFrom])
   @@index([organizationId, workspaceId, achievementType])
   @@index([achievementId, deletedAt])
   @@index([certificateDesignId])
@@ -559,9 +579,10 @@ model Achievement {
   achievementType              String?   @map("achievement_type")
   achievementMetadataJson      Json?     @map("achievement_metadata_json")
   attachedEndorsementsJson     Json?     @map("attached_endorsements_json")
-  defaultCryptosuite           String    @default("eddsa-rdfc-2022") @map("default_cryptosuite")
-  defaultMandatoryPointersJson Json?     @map("default_mandatory_pointers_json")
-  defaultExpiresInDays         Int?      @map("default_expires_in_days")
+  defaultCryptosuite           String               @default("eddsa-rdfc-2022") @map("default_cryptosuite")
+  defaultMandatoryPointersJson Json?                @map("default_mandatory_pointers_json")
+  defaultStatusMode            CredentialStatusMode @default(REVOCATION_ONLY) @map("default_status_mode")
+  defaultExpiresInDays         Int?                 @map("default_expires_in_days")
   emailSubjectTemplate         String?   @map("email_subject_template")
   emailIntroText               String?   @map("email_intro_text")
   deletedAt                    DateTime? @map("deleted_at")

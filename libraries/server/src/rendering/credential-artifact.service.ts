@@ -5,14 +5,16 @@ import {
   NotFoundException,
   Optional,
 } from "@nestjs/common";
-import type {
-  DesignKindValue,
-  DesignOverlayElement,
-  DesignPresetValue,
-  DesignStarterKey,
-  DesignTintModeValue,
-  ReRenderDesignSource,
-  RenderWarningDto,
+import {
+  computeEffectiveCredentialStatus,
+  type CredentialStatusKey,
+  type DesignKindValue,
+  type DesignOverlayElement,
+  type DesignPresetValue,
+  type DesignStarterKey,
+  type DesignTintModeValue,
+  type ReRenderDesignSource,
+  type RenderWarningDto,
 } from "@credify/helpers";
 import {
   DesignTemplateRepository,
@@ -451,10 +453,27 @@ export class CredentialArtifactService {
       );
     }
 
-    if (credential.status === "REVOKED") {
+    const effectiveStatus = computeEffectiveCredentialStatus({
+      status: credential.status as CredentialStatusKey,
+      validFrom: credential.validFrom,
+      expiresAt: credential.expiresAt,
+    });
+    if (effectiveStatus === "REVOKED") {
       throw new ConflictException({
         code: "CREDENTIAL_REVOKED",
         message: "Downloads are disabled for revoked credentials.",
+      });
+    }
+    if (effectiveStatus === "SUSPENDED") {
+      throw new ConflictException({
+        code: "CREDENTIAL_SUSPENDED",
+        message: "Downloads are disabled while this credential is suspended.",
+      });
+    }
+    if (effectiveStatus === "NOT_YET_VALID") {
+      throw new ConflictException({
+        code: "CREDENTIAL_NOT_YET_VALID",
+        message: "Downloads are disabled until this credential's validFrom timestamp is reached.",
       });
     }
 
@@ -513,7 +532,7 @@ export class CredentialArtifactService {
   }
 
   /**
-   * Revocation-gated inline PNG preview for GET /api/public/credentials/:id/preview?artifact=certificate|badge.
+   * Lifecycle-gated inline PNG preview for GET /api/public/credentials/:id/preview?artifact=certificate|badge.
    */
   async loadPublicPreviewArtifact(
     credentialIdOrCode: string,
@@ -543,10 +562,28 @@ export class CredentialArtifactService {
       );
     }
 
-    if (credential.status === "REVOKED") {
+    const effectiveStatus = computeEffectiveCredentialStatus({
+      status: credential.status as CredentialStatusKey,
+      validFrom: credential.validFrom,
+      expiresAt: credential.expiresAt,
+    });
+    if (effectiveStatus === "REVOKED") {
       throw new ConflictException({
         code: "CREDENTIAL_REVOKED",
         message: "Visual preview is disabled for revoked credentials.",
+      });
+    }
+    if (effectiveStatus === "SUSPENDED") {
+      throw new ConflictException({
+        code: "CREDENTIAL_SUSPENDED",
+        message: "Visual preview is disabled while this credential is suspended.",
+      });
+    }
+    if (effectiveStatus === "NOT_YET_VALID") {
+      throw new ConflictException({
+        code: "CREDENTIAL_NOT_YET_VALID",
+        message:
+          "Visual preview is disabled until this credential's validFrom timestamp is reached.",
       });
     }
 
@@ -569,7 +606,7 @@ export class CredentialArtifactService {
   }
 
   /**
-   * Revocation-gated 1200x630 OpenGraph PNG for GET /api/public/credentials/:id/og-image.
+   * Lifecycle-gated 1200x630 OpenGraph PNG for GET /api/public/credentials/:id/og-image.
    */
   async loadPublicOgImageArtifact(
     credentialIdOrCode: string,
@@ -588,10 +625,28 @@ export class CredentialArtifactService {
       );
     }
 
-    if (credential.status === "REVOKED") {
+    const effectiveStatus = computeEffectiveCredentialStatus({
+      status: credential.status as CredentialStatusKey,
+      validFrom: credential.validFrom,
+      expiresAt: credential.expiresAt,
+    });
+    if (effectiveStatus === "REVOKED") {
       throw new ConflictException({
         code: "CREDENTIAL_REVOKED",
         message: "OpenGraph image is disabled for revoked credentials.",
+      });
+    }
+    if (effectiveStatus === "SUSPENDED") {
+      throw new ConflictException({
+        code: "CREDENTIAL_SUSPENDED",
+        message: "OpenGraph image is disabled while this credential is suspended.",
+      });
+    }
+    if (effectiveStatus === "NOT_YET_VALID") {
+      throw new ConflictException({
+        code: "CREDENTIAL_NOT_YET_VALID",
+        message:
+          "OpenGraph image is disabled until this credential's validFrom timestamp is reached.",
       });
     }
 

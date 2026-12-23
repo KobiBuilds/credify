@@ -12,9 +12,11 @@ import {
 import {
   RESERVED_LEARNER_USERNAMES,
   SLUG_REGEX,
+  computeEffectiveCredentialStatus,
   isSafeBackpackOAuthReturnTo,
   type CredentialCryptosuiteKey,
   type CredentialStatusKey,
+  type CredentialStatusMode,
   type DeriveSelectiveDisclosureResponseDto,
   type LearnerBackpackCredentialDto,
   type LearnerBackpackResponseDto,
@@ -48,7 +50,6 @@ import { EmailService } from "../../providers/mail/email.service.js";
 import { AnalyticsService } from "../analytics/analytics.service.js";
 import { normalizeEmail } from "../auth/auth.crypto.js";
 import { RateLimiterService } from "../auth/rate-limiter.service.js";
-import { computeEffectiveCredentialStatus } from "../credentials/credentials.service.js";
 import { validateLearnerDidValue } from "../obv3-host/obv3-host-api.service.js";
 import { Obv3OAuthService } from "../obv3-host/obv3-oauth.service.js";
 import { PortalUrlService } from "../portal/portal-url.service.js";
@@ -346,9 +347,20 @@ export class LearnerBackpackService {
         consumed.contextCredentialId,
         normalizedEmail,
       );
-      if (owned && owned.status !== "REVOKED") {
-        await this.analyticsService.recordClaim(owned.id, now);
-        await this.learnerVisibilityRepository.ensureVisibilityRow(profile.id, owned.id);
+      if (owned) {
+        const ownedEffective = computeEffectiveCredentialStatus({
+          status: owned.status as CredentialStatusKey,
+          validFrom: owned.validFrom,
+          expiresAt: owned.expiresAt,
+        });
+        if (
+          ownedEffective !== "REVOKED" &&
+          ownedEffective !== "SUSPENDED" &&
+          ownedEffective !== "NOT_YET_VALID"
+        ) {
+          await this.analyticsService.recordClaim(owned.id, now);
+          await this.learnerVisibilityRepository.ensureVisibilityRow(profile.id, owned.id);
+        }
       }
     }
 
@@ -396,20 +408,31 @@ export class LearnerBackpackService {
     const items: LearnerBackpackCredentialDto[] = credentials.map((cred) => {
       const vis = visByCredId.get(cred.id);
       const status = cred.status as CredentialStatusKey;
-      const effectiveStatus = computeEffectiveCredentialStatus(status, cred.expiresAt);
+      const statusMode = (cred.statusMode ?? "REVOCATION_ONLY") as CredentialStatusMode;
+      const validFrom = cred.validFrom ?? cred.issuedAt;
+      const effectiveStatus = computeEffectiveCredentialStatus({
+        status,
+        validFrom,
+        expiresAt: cred.expiresAt,
+      });
+      const isContained =
+        effectiveStatus === "REVOKED" ||
+        effectiveStatus === "SUSPENDED" ||
+        effectiveStatus === "NOT_YET_VALID";
       const portalOrigin =
         originByOrgId.get(cred.organizationId) ?? this.portalUrlService.getPlatformFrontendOrigin();
       const cryptosuite: CredentialCryptosuiteKey =
         cred.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
       const signedDoc = asRecord(cred.signedPayloadJson);
-      const canDeriveSelectiveDisclosure = signedDoc !== null && isEcdsaSd2023BaseProof(signedDoc);
+      const canDeriveSelectiveDisclosure =
+        !isContained && signedDoc !== null && isEcdsaSd2023BaseProof(signedDoc);
       const disclosablePointers =
         canDeriveSelectiveDisclosure && signedDoc ? listDisclosablePointers(signedDoc) : [];
 
       const deliverables = buildLearnerCardDeliverables({
         id: cred.id,
         revision: cred.revision,
-        isRevoked: status === "REVOKED",
+        isRevoked: isContained,
         certificatePngKey: cred.certificatePngKey,
         badgePngKey: cred.badgePngKey,
         certificateDesign: cred.certificateDesign,
@@ -423,13 +446,17 @@ export class LearnerBackpackService {
         issuerLogoUrl: sanitizePublicProfileUrl(cred.organization.logoUrl),
         achievementName: cred.achievementName,
         achievementDescription: cred.achievementDescription,
+        statusMode,
         status,
         effectiveStatus,
         cryptosuite,
         canDeriveSelectiveDisclosure,
         disclosablePointers,
         issuedAt: cred.issuedAt.toISOString(),
+        validFrom: validFrom.toISOString(),
         expiresAt: cred.expiresAt ? cred.expiresAt.toISOString() : null,
+        suspendedAt: cred.suspendedAt ? cred.suspendedAt.toISOString() : null,
+        suspensionReason: cred.suspensionReason ?? null,
         portalUrl: this.portalUrlService.formatCredentialPortalUrl(portalOrigin, cred.publicCode),
         ...deliverables,
         isVisible: vis?.isVisible ?? false,
@@ -589,6 +616,16 @@ export class LearnerBackpackService {
       throw new NotFoundException("Credential not found in your backpack.");
     }
 
+    const effectiveStatus = computeEffectiveCredentialStatus({
+      status: credential.status as CredentialStatusKey,
+      validFrom: credential.validFrom,
+      expiresAt: credential.expiresAt,
+    });
+    const isContained =
+      effectiveStatus === "REVOKED" ||
+      effectiveStatus === "SUSPENDED" ||
+      effectiveStatus === "NOT_YET_VALID";
+
     const updated = await this.learnerVisibilityRepository.upsertVisibility({
       learnerProfileId: profile.id,
       credentialId: credential.id,
@@ -596,7 +633,7 @@ export class LearnerBackpackService {
       sortOrder: dto.sortOrder,
     });
 
-    if (dto.isVisible && credential.status !== "REVOKED") {
+    if (dto.isVisible && !isContained) {
       await this.analyticsService.recordClaim(credential.id);
     }
 
@@ -676,6 +713,31 @@ export class LearnerBackpackService {
     );
     if (!credential) {
       throw new NotFoundException("Credential not found in your backpack.");
+    }
+
+    const effectiveStatus = computeEffectiveCredentialStatus({
+      status: credential.status as CredentialStatusKey,
+      validFrom: credential.validFrom,
+      expiresAt: credential.expiresAt,
+    });
+    if (effectiveStatus === "REVOKED") {
+      throw new ConflictException({
+        code: "CREDENTIAL_REVOKED",
+        message: "Selective disclosure is disabled for revoked credentials.",
+      });
+    }
+    if (effectiveStatus === "SUSPENDED") {
+      throw new ConflictException({
+        code: "CREDENTIAL_SUSPENDED",
+        message: "Selective disclosure is disabled while this credential is suspended.",
+      });
+    }
+    if (effectiveStatus === "NOT_YET_VALID") {
+      throw new ConflictException({
+        code: "CREDENTIAL_NOT_YET_VALID",
+        message:
+          "Selective disclosure is disabled until this credential's validFrom timestamp is reached.",
+      });
     }
 
     const baseDoc = asRecord(credential.signedPayloadJson);
@@ -787,10 +849,11 @@ export class LearnerBackpackService {
     const apiBase = getConfiguredApiBaseUrl();
 
     const credentials: PublicLearnerCredentialCardDto[] = rows.map(({ credential }) => {
-      const effective = computeEffectiveCredentialStatus(
-        credential.status as CredentialStatusKey,
-        credential.expiresAt,
-      );
+      const effective = computeEffectiveCredentialStatus({
+        status: credential.status as CredentialStatusKey,
+        validFrom: credential.validFrom,
+        expiresAt: credential.expiresAt,
+      });
       const portalOrigin =
         originByOrgId.get(credential.organizationId) ??
         this.portalUrlService.getPlatformFrontendOrigin();

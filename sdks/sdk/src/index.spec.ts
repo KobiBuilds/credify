@@ -605,4 +605,127 @@ describe("@credify/sdk", () => {
       warnSpy.mockRestore();
     }
   });
+
+  it("supports F032 validFrom, statusMode, credentials.suspend, credentials.reinstate, and suspended verification metadata", async () => {
+    const calls: Array<{
+      url: string;
+      method?: string;
+      headers?: Record<string, string>;
+      body?: string;
+    }> = [];
+    const mockFetch = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = String(input);
+      calls.push({
+        url,
+        method: init.method,
+        headers: init.headers as Record<string, string> | undefined,
+        body: typeof init.body === "string" ? init.body : undefined,
+      });
+
+      if (url.endsWith("/api/v1/credentials") && init.method === "POST") {
+        return jsonResponse(
+          {
+            id: "crd_0196f8a2b3c47abc8def012350",
+            publicCode: "8yLqR0nP3cS5",
+            status: "ACTIVE",
+            effectiveStatus: "NOT_YET_VALID",
+            statusMode: "REVOCATION_AND_SUSPENSION",
+            validFrom: "2030-06-01T00:00:00.000Z",
+            suspendedAt: null,
+            suspensionReason: null,
+          },
+          201,
+        );
+      }
+
+      if (
+        url.endsWith("/api/v1/credentials/crd_0196f8a2b3c47abc8def012350/suspend") &&
+        init.method === "POST"
+      ) {
+        return jsonResponse(
+          {
+            id: "crd_0196f8a2b3c47abc8def012350",
+            status: "SUSPENDED",
+            effectiveStatus: "SUSPENDED",
+            statusMode: "REVOCATION_AND_SUSPENSION",
+            suspendedAt: "2026-12-23T18:00:00.000Z",
+            suspensionReason: "Pending renewal audit",
+          },
+          200,
+        );
+      }
+
+      if (
+        url.endsWith("/api/v1/credentials/crd_0196f8a2b3c47abc8def012350/reinstate") &&
+        init.method === "POST"
+      ) {
+        return jsonResponse(
+          {
+            id: "crd_0196f8a2b3c47abc8def012350",
+            status: "ACTIVE",
+            effectiveStatus: "ACTIVE",
+            statusMode: "REVOCATION_AND_SUSPENSION",
+            suspendedAt: null,
+            suspensionReason: null,
+          },
+          200,
+        );
+      }
+
+      if (url.endsWith("/api/verify") && init.method === "POST") {
+        return jsonResponse(
+          {
+            valid: false,
+            status: "SUSPENDED",
+            suspendedAt: "2026-12-23T18:00:00.000Z",
+            suspensionReason: "Pending renewal audit",
+            checks: [],
+          },
+          200,
+        );
+      }
+
+      return jsonResponse({ message: "Not found" }, 404);
+    });
+
+    const client = new CredifyClient({
+      apiKey: "cred_live_test",
+      baseUrl: "https://api.example.edu/api/v1",
+      fetch: mockFetch as typeof globalThis.fetch,
+    });
+
+    const issued = await client.credentials.issue({
+      recipientName: "Ada Lovelace",
+      recipientEmail: "ada@example.edu",
+      achievementName: "Licensed Engineer",
+      achievementDescription: "Professional engineering license.",
+      validFrom: "2030-06-01T00:00:00.000Z",
+      statusMode: "REVOCATION_AND_SUSPENSION",
+    });
+    expect(issued.statusMode).toBe("REVOCATION_AND_SUSPENSION");
+    expect(issued.validFrom).toBe("2030-06-01T00:00:00.000Z");
+
+    const suspended = await client.credentials.suspend(issued.id, {
+      reason: "Pending renewal audit",
+      idempotencyKey: "susp-idem-1",
+    });
+    expect(suspended.status).toBe("SUSPENDED");
+    expect(suspended.suspensionReason).toBe("Pending renewal audit");
+    expect(calls[1]?.headers?.["Idempotency-Key"]).toBe("susp-idem-1");
+    expect(JSON.parse(calls[1]?.body ?? "{}")).toEqual({ reason: "Pending renewal audit" });
+
+    const verified = await client.verify.json({
+      "@context": ["https://www.w3.org/ns/credentials/v2"],
+    });
+    expect(verified.status).toBe("SUSPENDED");
+    expect(verified.suspendedAt).toBe("2026-12-23T18:00:00.000Z");
+    expect(verified.suspensionReason).toBe("Pending renewal audit");
+
+    const reinstated = await client.credentials.reinstate(issued.id, {
+      idempotencyKey: "reinst-idem-1",
+    });
+    expect(reinstated.status).toBe("ACTIVE");
+    expect(reinstated.suspendedAt).toBeNull();
+    expect(calls[3]?.headers?.["Idempotency-Key"]).toBe("reinst-idem-1");
+  });
 });

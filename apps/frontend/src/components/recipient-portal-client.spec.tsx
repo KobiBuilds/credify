@@ -21,6 +21,7 @@ function makePortalFixture(
       workspaceId: "ws-1",
       standardType: "OBV3",
       status: "ACTIVE",
+      statusMode: "REVOCATION_ONLY",
       effectiveStatus: "ACTIVE",
       revision: 1,
       recipientName: "Ada Lovelace",
@@ -43,9 +44,12 @@ function makePortalFixture(
       publicCredentialUrl: "https://api.credify.io/api/public/credentials/cred-1",
       portalUrl: "https://certs.acme.edu/c/cred-1",
       issuedAt: "2026-11-29T00:00:00.000Z",
+      validFrom: "2026-11-29T00:00:00.000Z",
       expiresAt: null,
       revokedAt: null,
       revocationReason: null,
+      suspendedAt: null,
+      suspensionReason: null,
       certificatePdfKey: "credentials/org-1/cred-1/r1/certificate.pdf",
       certificatePngKey: "credentials/org-1/cred-1/r1/certificate.png",
       certificateSvgKey: "credentials/org-1/cred-1/r1/certificate.svg",
@@ -544,5 +548,110 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
         }),
       ]),
     );
+  });
+
+  it("renders SUSPENDED warning banner with reason and hides visual downloads, LinkedIn, and wallets (F032 AC-6)", async () => {
+    const base = makePortalFixture();
+    const suspendedPortal = makePortalFixture({
+      credential: {
+        ...base.credential,
+        status: "SUSPENDED",
+        statusMode: "REVOCATION_AND_SUSPENSION",
+        effectiveStatus: "SUSPENDED",
+        suspendedAt: "2026-12-20T00:00:00.000Z",
+        suspensionReason: "Pending continuing education renewal",
+        ogImageKey: null,
+      },
+      verification: {
+        ...base.verification,
+        valid: false,
+        status: "SUSPENDED",
+        suspendedAt: "2026-12-20T00:00:00.000Z",
+        suspensionReason: "Pending continuing education renewal",
+      },
+      previewImageUrl: null,
+      ogImageUrl: null,
+      deliverables: {
+        ...base.deliverables,
+        certificatePreviewUrl: null,
+        badgePreviewUrl: null,
+        badgeEmbedHtml: null,
+      },
+      downloads: {
+        enabled: false,
+        certificatePdfUrl: null,
+        certificatePngUrl: null,
+        certificateSvgUrl: null,
+        badgePngUrl: null,
+        badgeSvgUrl: null,
+        jsonLdUrl: base.downloads.jsonLdUrl,
+      },
+      shareActions: [],
+    });
+
+    const el = await mountPortal(<RecipientPortalClient portal={suspendedPortal} />);
+    const banner = el.querySelector('[data-testid="portal-suspended-banner"]');
+    expect(banner?.textContent).toContain("SUSPENDED");
+    expect(banner?.textContent).toContain("Pending continuing education renewal");
+    expect(el.textContent).not.toContain("Add to LinkedIn Profile");
+    expect(el.textContent).not.toContain("PDF Certificate");
+    expect(el.querySelector('[data-testid="wallet-apple-button"]')).toBeNull();
+    expect(el.querySelector('[data-testid="wallet-google-button"]')).toBeNull();
+
+    const jsonLdLink = Array.from(el.querySelectorAll("a")).find((a) =>
+      a.textContent?.includes("Raw OBv3 JSON-LD"),
+    );
+    expect(jsonLdLink?.getAttribute("href")).toContain("?format=jsonld&download=1");
+  });
+
+  it("renders NOT_YET_VALID info notice with formatted UTC validFrom and hides downloads, LinkedIn, and wallets (F032 AC-6)", async () => {
+    const base = makePortalFixture();
+    const scheduledPortal = makePortalFixture({
+      credential: {
+        ...base.credential,
+        status: "ACTIVE",
+        effectiveStatus: "NOT_YET_VALID",
+        validFrom: "2030-06-15T14:30:00.000Z",
+        ogImageKey: null,
+      },
+      verification: {
+        ...base.verification,
+        valid: false,
+        status: "NOT_YET_VALID",
+      },
+      previewImageUrl: null,
+      ogImageUrl: null,
+      deliverables: {
+        ...base.deliverables,
+        certificatePreviewUrl: null,
+        badgePreviewUrl: null,
+        badgeEmbedHtml: null,
+      },
+      downloads: {
+        enabled: false,
+        certificatePdfUrl: null,
+        certificatePngUrl: null,
+        certificateSvgUrl: null,
+        badgePngUrl: null,
+        badgeSvgUrl: null,
+        jsonLdUrl: base.downloads.jsonLdUrl,
+      },
+      shareActions: [],
+    });
+
+    const el = await mountPortal(<RecipientPortalClient portal={scheduledPortal} />);
+    const banner = el.querySelector('[data-testid="portal-not-yet-valid-banner"]');
+    expect(banner?.textContent).toContain("NOT YET VALID");
+    expect(banner?.textContent).toContain("June 15, 2030");
+    expect(banner?.textContent).toContain("UTC");
+    expect(el.textContent).not.toContain("Add to LinkedIn Profile");
+    expect(el.textContent).not.toContain("PDF Certificate");
+    expect(el.querySelector('[data-testid="wallet-apple-button"]')).toBeNull();
+    expect(el.querySelector('[data-testid="wallet-google-button"]')).toBeNull();
+
+    const jsonLdLink = Array.from(el.querySelectorAll("a")).find((a) =>
+      a.textContent?.includes("Raw OBv3 JSON-LD"),
+    );
+    expect(jsonLdLink?.getAttribute("href")).toContain("?format=jsonld&download=1");
   });
 });

@@ -32,6 +32,7 @@ import {
   PatchCredentialDto,
   ReRenderCredentialDto,
   RevokeCredentialDto,
+  SuspendCredentialDto,
 } from "@credify/server";
 import { GetOrgId, GetWorkspaceId } from "../../common/decorators/auth.decorators.js";
 import { RequiresPlanLimit } from "../../common/decorators/plan-limit.decorator.js";
@@ -320,5 +321,58 @@ export class V1CredentialsController {
       dto.reason,
       req.apiKeyMode,
     );
+  }
+
+  @Post(":id/suspend")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(CombinedAuthGuard, ScopesGuard, IdempotencyGuard)
+  @UseInterceptors(IdempotencyInterceptor)
+  @RequireScopes("credentials:revoke")
+  @ApiOperation({
+    summary:
+      "Temporarily suspend a credential via W3C Bitstring Status List and emit credential.suspended webhook",
+  })
+  @ApiHeader({
+    name: "Idempotency-Key",
+    required: false,
+    description: "24-hour idempotency key (1–128 URL-safe chars).",
+  })
+  async suspend(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", new ParseEntityIdPipe("crd")) id: string,
+    @Body() dto: SuspendCredentialDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<IssuedCredentialDto> {
+    return this.b2bCredentialsService.suspendCredentialV1(
+      orgId,
+      workspaceId,
+      id,
+      dto?.reason,
+      req.apiKeyMode,
+    );
+  }
+
+  @Post(":id/reinstate")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(CombinedAuthGuard, ScopesGuard, IdempotencyGuard)
+  @UseInterceptors(IdempotencyInterceptor)
+  @RequireScopes("credentials:revoke")
+  @ApiOperation({
+    summary:
+      "Reinstate a previously suspended credential via W3C Bitstring Status List and emit credential.reinstated webhook",
+  })
+  @ApiHeader({
+    name: "Idempotency-Key",
+    required: false,
+    description: "24-hour idempotency key (1–128 URL-safe chars).",
+  })
+  async reinstate(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", new ParseEntityIdPipe("crd")) id: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<IssuedCredentialDto> {
+    return this.b2bCredentialsService.reinstateCredentialV1(orgId, workspaceId, id, req.apiKeyMode);
   }
 }

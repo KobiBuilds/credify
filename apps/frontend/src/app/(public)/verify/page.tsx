@@ -393,7 +393,13 @@ function VerifyPageContent() {
               className="rounded-xl border border-warning/40 bg-warning/10 p-4 text-sm text-warning space-y-1"
             >
               <p className="font-semibold">This credential is currently suspended by the issuer.</p>
+              {result.suspensionReason && <p>Reason: {result.suspensionReason}</p>}
               {result.statusMessage && <p>Status message: {result.statusMessage}</p>}
+              {result.suspendedAt && (
+                <p className="text-xs">
+                  Suspended at: {new Date(result.suspendedAt).toLocaleString()}
+                </p>
+              )}
             </div>
           )}
 

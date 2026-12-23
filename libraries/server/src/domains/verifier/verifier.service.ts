@@ -656,6 +656,8 @@ export class VerifierService {
     let isSuspended = false;
     let revokedAt: string | null = null;
     let revocationReason: string | null = null;
+    let suspendedAt: string | null = null;
+    let suspensionReason: string | null = null;
     let revocationMessage: string | null = null;
     let suspensionMessage: string | null = null;
     let infoStatusMessage: string | null = null;
@@ -836,12 +838,31 @@ export class VerifierService {
             } else if (statusPurpose === "suspension") {
               isSuspended = true;
               suspensionMessage = decodedMsg;
+              if (
+                resolvedList.localStatusListId &&
+                typeof this.issuedCredentialRepository.findPublicBySuspensionStatusListEntry ===
+                  "function"
+              ) {
+                const localSuspended =
+                  await this.issuedCredentialRepository.findPublicBySuspensionStatusListEntry(
+                    resolvedList.localStatusListId,
+                    statusIndex,
+                  );
+                if (localSuspended) {
+                  suspendedAt = localSuspended.suspendedAt
+                    ? localSuspended.suspendedAt.toISOString()
+                    : null;
+                  suspensionReason = localSuspended.suspensionReason ?? null;
+                }
+              }
               checks.push({
                 name: "suspension_status",
                 passed: false,
-                detail: decodedMsg
-                  ? `Credential is SUSPENDED at Bitstring index ${statusIndex}: ${decodedMsg}`
-                  : `Credential is SUSPENDED at Bitstring index ${statusIndex}.`,
+                detail: suspensionReason
+                  ? `Credential is SUSPENDED at Bitstring index ${statusIndex}: ${suspensionReason}`
+                  : decodedMsg
+                    ? `Credential is SUSPENDED at Bitstring index ${statusIndex}: ${decodedMsg}`
+                    : `Credential is SUSPENDED at Bitstring index ${statusIndex}.`,
               });
             } else {
               const resolvedInfoMsg = decodedMsg ?? `0x${bitVal.toString(16)}`;
@@ -917,6 +938,8 @@ export class VerifierService {
         standardType: provider.id,
         issuerDid: activeIssuerDid,
         meta,
+        suspendedAt,
+        suspensionReason,
         statusMessage: suspensionMessage,
         refreshed,
         originalValidFrom,
@@ -1309,6 +1332,8 @@ export class VerifierService {
     meta: ReturnType<typeof extractMetadata>;
     revokedAt?: string | null;
     revocationReason?: string | null;
+    suspendedAt?: string | null;
+    suspensionReason?: string | null;
     statusMessage?: string | null;
     refreshed: boolean;
     originalValidFrom: string | null;
@@ -1334,6 +1359,8 @@ export class VerifierService {
       expiresAt: input.meta.expiresAt,
       revokedAt: input.revokedAt ?? null,
       revocationReason: input.revocationReason ?? null,
+      suspendedAt: input.suspendedAt ?? null,
+      suspensionReason: input.suspensionReason ?? null,
       statusMessage: input.statusMessage ?? null,
       refreshed: input.refreshed,
       originalValidFrom: input.originalValidFrom,

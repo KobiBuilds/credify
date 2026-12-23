@@ -16,6 +16,7 @@ import {
   type ApiKeyModeValue,
   type BatchStatusValue,
   type CredentialCryptosuiteKey,
+  type CredentialStatusMode,
   type DryRunCredentialResponseDto,
   type EnqueueBatchResponseDto,
   type IssuanceBatchDto,
@@ -116,6 +117,8 @@ export interface StoredBatchItem {
   achievementType?: string;
   achievementMetadata?: AchievementMetadataDto;
   subjectMetadata?: AchievementSubjectMetadataDto;
+  validFrom?: string;
+  statusMode?: CredentialStatusMode;
   expiresAt?: string | null;
   customFields?: Record<string, string | number | boolean>;
   evidence?: Array<{ id?: string; name?: string; narrative?: string }>;
@@ -286,6 +289,7 @@ export class B2bCredentialsService {
       achievementMetadata?: AchievementMetadataDto;
       cryptosuite?: CredentialCryptosuiteKey;
       mandatoryPointers?: string[];
+      statusMode?: CredentialStatusMode;
     },
   ): Promise<{
     achievement: AchievementRecord | null;
@@ -301,6 +305,7 @@ export class B2bCredentialsService {
     achievementMetadata?: AchievementMetadataDto;
     cryptosuite: CredentialCryptosuiteKey;
     mandatoryPointers?: string[];
+    statusMode: CredentialStatusMode;
   }> {
     const [achievement, adHocDesigns] = await Promise.all([
       input.achievementId
@@ -378,6 +383,10 @@ export class B2bCredentialsService {
       : undefined;
     const mandatoryPointers =
       input.mandatoryPointers !== undefined ? input.mandatoryPointers : achievementPointers;
+    const statusMode: CredentialStatusMode =
+      input.statusMode ??
+      (achievement?.defaultStatusMode as CredentialStatusMode | undefined) ??
+      "REVOCATION_ONLY";
 
     return {
       achievement,
@@ -393,11 +402,12 @@ export class B2bCredentialsService {
       achievementMetadata,
       cryptosuite,
       mandatoryPointers,
+      statusMode,
     };
   }
 
   /**
-   * Stateless ?dry_run=true preflight (F008 §4.5 / F030 §4.2):
+   * Stateless ?dry_run=true preflight (F008 §4.5 / F030 §4.2 / F032 §4.2):
    * Zero DB writes, zero StatusList allocation, zero Temporal workflows, zero Cloud quota consumed.
    */
   async dryRunCredential(
@@ -421,6 +431,7 @@ export class B2bCredentialsService {
     const historical = this.credentialsService.parseHistoricalImportFields({
       externalId: dto.externalId,
       issuedAt: dto.issuedAt,
+      validFrom: dto.validFrom,
       expiresAt: dto.expiresAt,
       revokedAt: dto.revokedAt,
       revocationReason: dto.revocationReason,
@@ -430,8 +441,16 @@ export class B2bCredentialsService {
       ...dto,
       achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | undefined,
     });
+    const isPreRevoked = historical.revokedAt !== null && historical.revocationReason !== null;
+    if (isPreRevoked && resolved.statusMode === "SUSPENSION_ONLY") {
+      throw new BadRequestException({
+        code: "CREDENTIAL_REVOCATION_UNSUPPORTED",
+        message: "Pre-revoked credentials cannot be issued in SUSPENSION_ONLY status mode.",
+      });
+    }
     const previewId = `dry-run-${randomUUID()}`;
     const issuedAt = historical.issuedAt;
+    const effectiveValidFrom = historical.validFrom;
     let effectiveExpiresAt = historical.expiresAt;
     if (
       dto.expiresAt === undefined &&
@@ -439,7 +458,7 @@ export class B2bCredentialsService {
       resolved.achievement?.defaultExpiresInDays !== undefined
     ) {
       effectiveExpiresAt = new Date(
-        issuedAt.getTime() + resolved.achievement.defaultExpiresInDays * 86_400_000,
+        effectiveValidFrom.getTime() + resolved.achievement.defaultExpiresInDays * 86_400_000,
       );
     }
 
@@ -599,7 +618,7 @@ export class B2bCredentialsService {
         ...(issuerImageUrl ? { image: { id: issuerImageUrl, type: "Image" } } : {}),
       },
       awardedDate: issuedAt.toISOString(),
-      validFrom: issuedAt.toISOString(),
+      validFrom: effectiveValidFrom.toISOString(),
       ...(effectiveExpiresAt ? { validUntil: effectiveExpiresAt.toISOString() } : {}),
       credentialSchema: [
         {
@@ -620,6 +639,7 @@ export class B2bCredentialsService {
       isTest,
       standardType: "OBV3",
       cryptosuite: resolved.cryptosuite,
+      statusMode: resolved.statusMode,
       issuerDid,
       achievementId: resolved.achievementId,
       certificateDesignId: resolved.certificateDesignId,
@@ -675,6 +695,7 @@ export class B2bCredentialsService {
           standardType: dto.standardType ?? "OBV3",
           cryptosuite: resolved.cryptosuite,
           mandatoryPointers: resolved.mandatoryPointers,
+          statusMode: resolved.statusMode,
           recipientName: dto.recipientName,
           recipientEmail: dto.recipientEmail,
           achievementName: resolved.achievementName,
@@ -685,6 +706,7 @@ export class B2bCredentialsService {
           achievementMetadata:
             resolved.achievementMetadata as IssueV1CredentialDto["achievementMetadata"],
           subjectMetadata: dto.subjectMetadata,
+          validFrom: dto.validFrom,
           expiresAt: dto.expiresAt,
           customFields: dto.customFields,
           evidence: dto.evidence,
@@ -695,6 +717,8 @@ export class B2bCredentialsService {
           badgeDesignId: resolved.badgeDesignId,
           externalId: dto.externalId,
           issuedAt: dto.issuedAt,
+          validFrom: dto.validFrom,
+          statusMode: resolved.statusMode,
           revokedAt: dto.revokedAt,
           revocationReason: dto.revocationReason,
           isTest,
@@ -837,6 +861,7 @@ export class B2bCredentialsService {
         const historical = this.credentialsService.parseHistoricalImportFields({
           externalId: item.externalId,
           issuedAt: item.issuedAt,
+          validFrom: item.validFrom,
           expiresAt: item.expiresAt,
           revokedAt: item.revokedAt,
           revocationReason: item.revocationReason,
@@ -852,6 +877,16 @@ export class B2bCredentialsService {
         }
 
         const isPreRevoked = historical.revokedAt !== null;
+        const itemStatusMode: CredentialStatusMode =
+          item.statusMode ??
+          (achievement?.defaultStatusMode as CredentialStatusMode | undefined) ??
+          "REVOCATION_ONLY";
+        if (isPreRevoked && itemStatusMode === "SUSPENSION_ONLY") {
+          throw new BadRequestException({
+            code: "CREDENTIAL_REVOCATION_UNSUPPORTED",
+            message: `Batch item at index ${index} cannot be pre-revoked in SUSPENSION_ONLY status mode.`,
+          });
+        }
         const mergedAchievementMeta = mergeAchievementAndOverrideMeta(
           (achievement?.achievementMetadataJson as AchievementMetadataDto | null) ?? null,
           item.achievementMetadata as AchievementMetadataDto | undefined,
@@ -891,8 +926,10 @@ export class B2bCredentialsService {
           achievementMetadata: mergedAchievementMeta,
           subjectMetadata: item.subjectMetadata as AchievementSubjectMetadataDto | undefined,
           ...(itemCryptosuite ? { cryptosuite: itemCryptosuite } : {}),
+          statusMode: itemStatusMode,
           ...(itemMandatoryPointers ? { mandatoryPointers: itemMandatoryPointers } : {}),
           issuedAt: item.issuedAt ? historical.issuedAt.toISOString() : undefined,
+          ...(item.validFrom ? { validFrom: historical.validFrom.toISOString() } : {}),
           ...(itemExpiresAt !== undefined ? { expiresAt: itemExpiresAt } : {}),
           externalId: historical.externalId ?? undefined,
           revokedAt: historical.revokedAt ? historical.revokedAt.toISOString() : undefined,
@@ -1363,6 +1400,38 @@ export class B2bCredentialsService {
     );
   }
 
+  async suspendCredentialV1(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+    reason?: string,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<IssuedCredentialDto> {
+    const isTestFilter = this.resolveReadIsTestFilter(undefined, apiKeyMode);
+    return this.credentialsService.suspendCredential(
+      organizationId,
+      workspaceId,
+      credentialId,
+      reason,
+      isTestFilter,
+    );
+  }
+
+  async reinstateCredentialV1(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<IssuedCredentialDto> {
+    const isTestFilter = this.resolveReadIsTestFilter(undefined, apiKeyMode);
+    return this.credentialsService.reinstateCredential(
+      organizationId,
+      workspaceId,
+      credentialId,
+      isTestFilter,
+    );
+  }
+
   // --- Orchestrator DI Activity Methods ---
 
   async markBatchProcessing(batchId: string): Promise<{ totalCount: number }> {
@@ -1421,6 +1490,7 @@ export class B2bCredentialsService {
         {
           standardType: "OBV3",
           ...(input.item.cryptosuite ? { cryptosuite: input.item.cryptosuite } : {}),
+          ...(input.item.statusMode ? { statusMode: input.item.statusMode } : {}),
           ...(input.item.mandatoryPointers
             ? { mandatoryPointers: input.item.mandatoryPointers }
             : {}),
@@ -1434,6 +1504,7 @@ export class B2bCredentialsService {
           achievementMetadata: input.item
             .achievementMetadata as IssueV1CredentialDto["achievementMetadata"],
           subjectMetadata: input.item.subjectMetadata as IssueV1CredentialDto["subjectMetadata"],
+          ...(input.item.validFrom ? { validFrom: input.item.validFrom } : {}),
           expiresAt: input.item.expiresAt,
           customFields: input.item.customFields,
           evidence: input.item.evidence,
@@ -1445,6 +1516,8 @@ export class B2bCredentialsService {
           batchId: input.batchId,
           externalId: input.item.externalId,
           issuedAt: input.item.issuedAt,
+          validFrom: input.item.validFrom,
+          statusMode: input.item.statusMode,
           revokedAt: input.item.revokedAt,
           revocationReason: input.item.revocationReason,
           isTest: input.isTest,

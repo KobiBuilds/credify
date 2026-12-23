@@ -7,6 +7,7 @@ import type {
 
 export {
   ALL_API_KEY_SCOPES,
+  ALL_CREDENTIAL_STATUS_MODES,
   ALL_DESIGN_KINDS,
   ALL_DESIGN_PRESETS,
   ALL_DESIGN_STARTER_KEYS,
@@ -15,6 +16,7 @@ export {
   DESIGN_PRESET_DIMENSIONS,
   SLUG_REGEX,
   SUPPORTED_CREDIFY_API_VERSIONS,
+  computeEffectiveCredentialStatus,
   type AchievementDto,
   type ApiKeyDto,
   type ApiKeyModeValue,
@@ -25,6 +27,8 @@ export {
   type CredentialEvidenceItem,
   type CredentialStandardKey,
   type CredentialStatusKey,
+  type CredentialStatusMode,
+  type EffectiveCredentialStatusKey,
   type DesignElementAlign,
   type DesignFontFamily,
   type DesignImageElement,

@@ -1,6 +1,11 @@
 import { Injectable } from "@nestjs/common";
 import { generatePrefixedId, isPrefixedId, isPublicCode } from "@credify/helpers";
-import type { CredentialStandard, CredentialStatus, Prisma } from "../generated/prisma/client.js";
+import type {
+  CredentialStandard,
+  CredentialStatus,
+  CredentialStatusMode,
+  Prisma,
+} from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
 /**
@@ -15,6 +20,7 @@ export const ISSUED_CREDENTIAL_ISSUER_SELECT = {
   signingKeyId: true,
   standardType: true,
   status: true,
+  statusMode: true,
   revision: true,
   recipientName: true,
   recipientEmail: true,
@@ -34,8 +40,13 @@ export const ISSUED_CREDENTIAL_ISSUER_SELECT = {
   proofSummaryJson: true,
   statusListId: true,
   statusListIndex: true,
+  suspensionStatusListId: true,
+  suspensionStatusListIndex: true,
   issuedAt: true,
+  validFrom: true,
   expiresAt: true,
+  suspendedAt: true,
+  suspensionReason: true,
   revokedAt: true,
   revocationReason: true,
   certificatePdfKey: true,
@@ -71,6 +82,7 @@ export const ISSUED_CREDENTIAL_PUBLIC_SELECT = {
   workspaceId: true,
   standardType: true,
   status: true,
+  statusMode: true,
   revision: true,
   recipientName: true,
   achievementName: true,
@@ -87,8 +99,13 @@ export const ISSUED_CREDENTIAL_PUBLIC_SELECT = {
   proofSummaryJson: true,
   statusListId: true,
   statusListIndex: true,
+  suspensionStatusListId: true,
+  suspensionStatusListIndex: true,
   issuedAt: true,
+  validFrom: true,
   expiresAt: true,
+  suspendedAt: true,
+  suspensionReason: true,
   revokedAt: true,
   revocationReason: true,
   certificatePdfKey: true,
@@ -140,6 +157,8 @@ const ISSUED_CREDENTIAL_ANALYTICS_INTERNAL_SELECT = {
   achievementId: true,
   identitySalt: true,
   status: true,
+  validFrom: true,
+  expiresAt: true,
   isTest: true,
   deletedAt: true,
   firstViewedAt: true,
@@ -156,11 +175,15 @@ export const ISSUED_CREDENTIAL_LEARNER_SELECT = {
   achievementName: true,
   achievementDescription: true,
   status: true,
+  statusMode: true,
   revision: true,
   cryptosuite: true,
   signedPayloadJson: true,
   issuedAt: true,
+  validFrom: true,
   expiresAt: true,
+  suspendedAt: true,
+  suspensionReason: true,
   updatedAt: true,
   certificatePngKey: true,
   badgePngKey: true,
@@ -203,6 +226,8 @@ export interface IssuedCredentialAnalyticsInternalRecord {
   achievementId: string | null;
   identitySalt: string;
   status: CredentialStatus;
+  validFrom: Date;
+  expiresAt: Date | null;
   isTest: boolean;
   deletedAt: Date | null;
   firstViewedAt: Date | null;
@@ -219,11 +244,15 @@ export interface IssuedCredentialLearnerRecord {
   achievementName: string;
   achievementDescription: string;
   status: CredentialStatus;
+  statusMode: CredentialStatusMode;
   revision: number;
   cryptosuite: string;
   signedPayloadJson: Prisma.JsonValue;
   issuedAt: Date;
+  validFrom: Date;
   expiresAt: Date | null;
+  suspendedAt: Date | null;
+  suspensionReason: string | null;
   updatedAt: Date;
   certificatePngKey: string | null;
   badgePngKey: string | null;
@@ -247,6 +276,7 @@ export interface IssuedCredentialIssuerRecord {
   signingKeyId: string | null;
   standardType: CredentialStandard;
   status: CredentialStatus;
+  statusMode: CredentialStatusMode;
   revision: number;
   recipientName: string;
   recipientEmail: string;
@@ -264,10 +294,15 @@ export interface IssuedCredentialIssuerRecord {
   signedPayloadJson: Prisma.JsonValue;
   publicSignedPayloadJson: Prisma.JsonValue | null;
   proofSummaryJson: Prisma.JsonValue;
-  statusListId: string;
-  statusListIndex: number;
+  statusListId: string | null;
+  statusListIndex: number | null;
+  suspensionStatusListId: string | null;
+  suspensionStatusListIndex: number | null;
   issuedAt: Date;
+  validFrom: Date;
   expiresAt: Date | null;
+  suspendedAt: Date | null;
+  suspensionReason: string | null;
   revokedAt: Date | null;
   revocationReason: string | null;
   certificatePdfKey: string | null;
@@ -298,6 +333,7 @@ export interface IssuedCredentialPublicRecord {
   workspaceId: string;
   standardType: CredentialStandard;
   status: CredentialStatus;
+  statusMode: CredentialStatusMode;
   revision: number;
   recipientName: string;
   achievementName: string;
@@ -312,10 +348,15 @@ export interface IssuedCredentialPublicRecord {
   signedPayloadJson: Prisma.JsonValue;
   publicSignedPayloadJson: Prisma.JsonValue | null;
   proofSummaryJson: Prisma.JsonValue;
-  statusListId: string;
-  statusListIndex: number;
+  statusListId: string | null;
+  statusListIndex: number | null;
+  suspensionStatusListId: string | null;
+  suspensionStatusListIndex: number | null;
   issuedAt: Date;
+  validFrom: Date;
   expiresAt: Date | null;
+  suspendedAt: Date | null;
+  suspensionReason: string | null;
   revokedAt: Date | null;
   revocationReason: string | null;
   certificatePdfKey: string | null;
@@ -353,6 +394,7 @@ export class IssuedCredentialRepository {
       signingKeyId: string | null;
       standardType: CredentialStandard;
       status: CredentialStatus;
+      statusMode?: CredentialStatusMode;
       revision: number;
       recipientName: string;
       recipientEmail: string;
@@ -372,10 +414,15 @@ export class IssuedCredentialRepository {
       signedPayloadJson: Prisma.InputJsonValue;
       publicSignedPayloadJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       proofSummaryJson: Prisma.InputJsonValue;
-      statusListId: string;
-      statusListIndex: number;
+      statusListId: string | null;
+      statusListIndex: number | null;
+      suspensionStatusListId?: string | null;
+      suspensionStatusListIndex?: number | null;
       issuedAt: Date;
+      validFrom?: Date;
       expiresAt: Date | null;
+      suspendedAt?: Date | null;
+      suspensionReason?: string | null;
       revokedAt?: Date | null;
       revocationReason?: string | null;
       designSnapshotJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
@@ -394,6 +441,7 @@ export class IssuedCredentialRepository {
       data: {
         ...data,
         id: data.id ?? generatePrefixedId("crd"),
+        validFrom: data.validFrom ?? data.issuedAt,
       },
       select: ISSUED_CREDENTIAL_ISSUER_SELECT,
     });
@@ -536,6 +584,17 @@ export class IssuedCredentialRepository {
   ): Promise<IssuedCredentialPublicRecord | null> {
     return db.issuedCredential.findFirst({
       where: { statusListId, statusListIndex, deletedAt: null },
+      select: ISSUED_CREDENTIAL_PUBLIC_SELECT,
+    });
+  }
+
+  async findPublicBySuspensionStatusListEntry(
+    suspensionStatusListId: string,
+    suspensionStatusListIndex: number,
+    db: DbClient = this.prisma,
+  ): Promise<IssuedCredentialPublicRecord | null> {
+    return db.issuedCredential.findFirst({
+      where: { suspensionStatusListId, suspensionStatusListIndex, deletedAt: null },
       select: ISSUED_CREDENTIAL_PUBLIC_SELECT,
     });
   }
@@ -687,6 +746,7 @@ export class IssuedCredentialRepository {
       signedPayloadJson: Prisma.InputJsonValue;
       publicSignedPayloadJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       proofSummaryJson: Prisma.InputJsonValue;
+      validFrom?: Date;
       expiresAt: Date | null;
       claimedAt?: Date | null;
     },
@@ -715,6 +775,50 @@ export class IssuedCredentialRepository {
         status: "REVOKED",
         revokedAt,
         revocationReason,
+      },
+      select: ISSUED_CREDENTIAL_ISSUER_SELECT,
+    });
+  }
+
+  /**
+   * Decoupled Reversible Suspension (F032 §4.2, CONSTITUTION.md Law #5):
+   * Strictly sets status = "SUSPENDED", suspendedAt, suspensionReason, and bumps updatedAt
+   * (for pull-based Apple PassKit refresh) — NEVER touches deletedAt.
+   */
+  async markSuspended(
+    id: string,
+    suspendedAt: Date,
+    suspensionReason: string | null,
+    db: DbClient = this.prisma,
+  ): Promise<IssuedCredentialIssuerRecord> {
+    return db.issuedCredential.update({
+      where: { id },
+      data: {
+        status: "SUSPENDED",
+        suspendedAt,
+        suspensionReason,
+        updatedAt: suspendedAt,
+      },
+      select: ISSUED_CREDENTIAL_ISSUER_SELECT,
+    });
+  }
+
+  /**
+   * Reinstates a previously suspended credential back to ACTIVE (F032 §4.2).
+   * Bumps updatedAt for pull-based Apple PassKit refresh and never touches deletedAt.
+   */
+  async markReinstated(
+    id: string,
+    reinstatedAt: Date,
+    db: DbClient = this.prisma,
+  ): Promise<IssuedCredentialIssuerRecord> {
+    return db.issuedCredential.update({
+      where: { id },
+      data: {
+        status: "ACTIVE",
+        suspendedAt: null,
+        suspensionReason: null,
+        updatedAt: reinstatedAt,
       },
       select: ISSUED_CREDENTIAL_ISSUER_SELECT,
     });

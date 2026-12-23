@@ -295,6 +295,7 @@ describe("F006 Bitstring Revocation, Live PATCH & Public Verifier E2E (live PG 1
         recipientEmail: "expired@example.org",
         achievementName: "Temp Cert",
         achievementDescription: "Expired cert.",
+        validFrom: "2019-01-01T00:00:00.000Z",
         expiresAt: "2020-01-01T00:00:00.000Z",
       }),
     });

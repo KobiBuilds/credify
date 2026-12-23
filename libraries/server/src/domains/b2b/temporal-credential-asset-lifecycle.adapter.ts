@@ -167,4 +167,70 @@ export class TemporalCredentialAssetLifecycleAdapter implements CredentialAssetL
       );
     }
   }
+
+  async onCredentialSuspended(input: {
+    organizationId: string;
+    workspaceId: string;
+    credentialId: string;
+    reason?: string | null;
+  }): Promise<void> {
+    try {
+      const credential = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+        input.organizationId,
+        input.workspaceId,
+        input.credentialId,
+      );
+      const deliveryIds = await this.webhooksService.enqueueDeliveriesForEvent({
+        organizationId: input.organizationId,
+        workspaceId: input.workspaceId,
+        eventType: "credential.suspended",
+        isTest: credential?.isTest ?? false,
+        payload: {
+          credentialId: input.credentialId,
+          reason: input.reason ?? credential?.suspensionReason ?? null,
+          suspendedAt: credential?.suspendedAt?.toISOString() ?? new Date().toISOString(),
+        },
+      });
+
+      for (const deliveryId of deliveryIds) {
+        await this.temporalClient.startDeliverWebhookWorkflow({ deliveryId });
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Failed to dispatch credential.suspended webhook workflow for credential ${input.credentialId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  async onCredentialReinstated(input: {
+    organizationId: string;
+    workspaceId: string;
+    credentialId: string;
+  }): Promise<void> {
+    try {
+      const credential = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+        input.organizationId,
+        input.workspaceId,
+        input.credentialId,
+      );
+      const deliveryIds = await this.webhooksService.enqueueDeliveriesForEvent({
+        organizationId: input.organizationId,
+        workspaceId: input.workspaceId,
+        eventType: "credential.reinstated",
+        isTest: credential?.isTest ?? false,
+        payload: {
+          credentialId: input.credentialId,
+          reinstatedAt: new Date().toISOString(),
+        },
+      });
+
+      for (const deliveryId of deliveryIds) {
+        await this.temporalClient.startDeliverWebhookWorkflow({ deliveryId });
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Failed to dispatch credential.reinstated webhook workflow for credential ${input.credentialId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
 }

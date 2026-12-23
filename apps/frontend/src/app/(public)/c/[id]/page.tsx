@@ -30,11 +30,21 @@ export async function generateMetadata({ params }: CredentialPortalPageProps): P
   }
 
   const { credential, issuer, canonicalPortalUrl, ogImageUrl } = result.data;
+  const effectiveStatus = credential.effectiveStatus ?? credential.status;
+  const isContained =
+    effectiveStatus === "REVOKED" ||
+    effectiveStatus === "SUSPENDED" ||
+    effectiveStatus === "NOT_YET_VALID";
+  const safeOgImageUrl = isContained ? null : ogImageUrl;
   const title = `${credential.achievementName} — ${credential.recipientName} | ${issuer.name}`;
   const description =
-    credential.status === "REVOKED"
+    effectiveStatus === "REVOKED"
       ? `Revoked credential record from ${issuer.name}.`
-      : `Verified digital credential "${credential.achievementName}" awarded to ${credential.recipientName} by ${issuer.name}.`;
+      : effectiveStatus === "SUSPENDED"
+        ? `Temporarily suspended credential record from ${issuer.name}.`
+        : effectiveStatus === "NOT_YET_VALID"
+          ? `Scheduled credential record from ${issuer.name}.`
+          : `Verified digital credential "${credential.achievementName}" awarded to ${credential.recipientName} by ${issuer.name}.`;
 
   return {
     title,
@@ -49,10 +59,10 @@ export async function generateMetadata({ params }: CredentialPortalPageProps): P
       url: canonicalPortalUrl,
       type: "website",
       siteName: issuer.name,
-      images: ogImageUrl
+      images: safeOgImageUrl
         ? [
             {
-              url: ogImageUrl,
+              url: safeOgImageUrl,
               width: 1200,
               height: 630,
               alt: `${credential.achievementName} — ${issuer.name}`,
@@ -64,7 +74,7 @@ export async function generateMetadata({ params }: CredentialPortalPageProps): P
       card: "summary_large_image",
       title,
       description,
-      ...(ogImageUrl ? { images: [ogImageUrl] } : {}),
+      ...(safeOgImageUrl ? { images: [safeOgImageUrl] } : {}),
     },
   };
 }

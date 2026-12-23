@@ -17,10 +17,12 @@ import {
   ValidateIf,
   ValidateNested,
 } from "class-validator";
-import type {
-  CredentialCryptosuiteKey,
-  CredentialEvidenceItem,
-  CredentialStandardKey,
+import {
+  ALL_CREDENTIAL_STATUS_MODES,
+  type CredentialCryptosuiteKey,
+  type CredentialEvidenceItem,
+  type CredentialStandardKey,
+  type CredentialStatusMode,
 } from "@credify/helpers";
 import { RFC6901_POINTER_PATTERN } from "../achievements/create-achievement.dto.js";
 import { IsEntityId } from "../common/is-entity-id.decorator.js";
@@ -108,8 +110,16 @@ export class IssueV1CredentialDto {
   subjectMetadata?: AchievementSubjectMetadataInputDto;
 
   @IsOptional()
+  @IsIn(ALL_CREDENTIAL_STATUS_MODES)
+  statusMode?: CredentialStatusMode;
+
+  @IsOptional()
   @IsISO8601()
   issuedAt?: string;
+
+  @IsOptional()
+  @IsISO8601()
+  validFrom?: string;
 
   @IsOptional()
   @ValidateIf((_obj, value) => value !== null && value !== undefined)

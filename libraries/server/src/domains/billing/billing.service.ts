@@ -144,9 +144,10 @@ export class BillingService {
   }
 
   /**
-   * Counts strictly live (`isTest: false`, `deletedAt: null`, `status: "ACTIVE"`)
-   * non-expired credentials for an organization (F018 §4.1, Law #5).
-   * Revoked and expired credentials are 100% free and never count.
+   * Counts strictly live (`isTest: false`, `deletedAt: null`) non-revoked, non-expired
+   * credentials (`status IN ("ACTIVE", "SUSPENDED")`, including future-scheduled `validFrom > now`)
+   * for an organization (F018 §4.1, F032 §4.2, Law #5).
+   * Only terminal REVOKED and EXPIRED credentials are excluded.
    */
   async countActiveHostedCredentials(
     organizationId: string,
@@ -161,7 +162,7 @@ export class BillingService {
         organizationId,
         isTest: false,
         deletedAt: null,
-        status: "ACTIVE",
+        status: { in: ["ACTIVE", "SUSPENDED"] },
         OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
       },
     });

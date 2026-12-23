@@ -24,6 +24,7 @@ import {
   PatchCredentialDto,
   ReRenderCredentialDto,
   RevokeCredentialDto,
+  SuspendCredentialDto,
 } from "@credify/server";
 import {
   GetOrgId,
@@ -116,5 +117,28 @@ export class CredentialsController {
     @Body() dto: RevokeCredentialDto,
   ): Promise<IssuedCredentialDto> {
     return this.credentialsService.revokeCredential(orgId, workspaceId, id, dto.reason);
+  }
+
+  @Post(":id/suspend")
+  @HttpCode(HttpStatus.OK)
+  @RequireWorkspacePermissions("workspace:credentials:revoke")
+  async suspend(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", new ParseEntityIdPipe("crd")) id: string,
+    @Body() dto: SuspendCredentialDto,
+  ): Promise<IssuedCredentialDto> {
+    return this.credentialsService.suspendCredential(orgId, workspaceId, id, dto?.reason);
+  }
+
+  @Post(":id/reinstate")
+  @HttpCode(HttpStatus.OK)
+  @RequireWorkspacePermissions("workspace:credentials:revoke")
+  async reinstate(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", new ParseEntityIdPipe("crd")) id: string,
+  ): Promise<IssuedCredentialDto> {
+    return this.credentialsService.reinstateCredential(orgId, workspaceId, id);
   }
 }

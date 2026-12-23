@@ -116,16 +116,27 @@ export class ApplePassKitProvider implements WalletProvider {
 
   /**
    * Law #3: Never gated behind BILLING_ENABLED.
-   * Returns true iff active, non-test, non-expired, and all 5 APPLE_WALLET_* vars are configured.
+   * Returns true iff effectively ACTIVE, non-test, non-expired, and all 5 APPLE_WALLET_* vars are configured.
    */
   isApplicable(input: WalletShareInput): boolean {
     if (!this.isConfigured()) {
       return false;
     }
-    if (input.isTest || input.status !== "ACTIVE") {
+    if (input.isTest) {
       return false;
     }
-    if (input.expiresAt !== null && input.expiresAt.getTime() <= Date.now()) {
+    if (input.effectiveStatus !== undefined) {
+      if (input.effectiveStatus !== "ACTIVE") {
+        return false;
+      }
+    } else if (input.status !== "ACTIVE") {
+      return false;
+    }
+    const now = Date.now();
+    if (input.validFrom && input.validFrom.getTime() > now) {
+      return false;
+    }
+    if (input.expiresAt !== null && input.expiresAt.getTime() <= now) {
       return false;
     }
     return true;
@@ -268,7 +279,12 @@ export class ApplePassKitProvider implements WalletProvider {
     const colors = formatPassColors(passInput.brandPrimaryColor);
     const apiBase = trimTrailingSlashes(passInput.apiBaseUrl);
     const authenticationToken = this.derivePassAuthToken(passInput.credentialId);
-    const isVoided = passInput.status === "REVOKED" || passInput.effectiveStatus === "EXPIRED";
+    const isVoided =
+      passInput.status === "REVOKED" ||
+      passInput.status === "SUSPENDED" ||
+      passInput.effectiveStatus === "REVOKED" ||
+      passInput.effectiveStatus === "SUSPENDED" ||
+      passInput.effectiveStatus === "EXPIRED";
 
     const backFields: Array<{ key: string; label: string; value: string }> = [
       {
@@ -288,11 +304,17 @@ export class ApplePassKitProvider implements WalletProvider {
       },
     ];
 
-    if (passInput.status === "REVOKED") {
+    if (passInput.status === "REVOKED" || passInput.effectiveStatus === "REVOKED") {
       backFields.unshift({
         key: "revocationReason",
         label: "REVOCATION REASON",
         value: passInput.revocationReason?.trim() || "Credential revoked by issuer.",
+      });
+    } else if (passInput.status === "SUSPENDED" || passInput.effectiveStatus === "SUSPENDED") {
+      backFields.unshift({
+        key: "suspensionReason",
+        label: "SUSPENSION REASON",
+        value: passInput.suspensionReason?.trim() || "Credential temporarily suspended by issuer.",
       });
     }
 

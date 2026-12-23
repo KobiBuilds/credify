@@ -11,6 +11,7 @@ import { validateSync } from "class-validator";
 import jsonld from "jsonld";
 import {
   AUDIT_ACTIONS,
+  computeEffectiveCredentialStatus,
   generatePrefixedId,
   type AchievementMetadataDto,
   type ApiKeyModeValue,
@@ -45,7 +46,6 @@ import {
 } from "../../providers/credentials/offline-context-loader.js";
 import { parseVcJwtUnverified } from "../../providers/credentials/vc-jwt.util.js";
 import { BillingService } from "../billing/billing.service.js";
-import { computeEffectiveCredentialStatus } from "../credentials/credentials.service.js";
 import { StatusListService } from "../credentials/status-list.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
@@ -224,10 +224,10 @@ export class EndorsementsService {
   }
 
   toDto(row: IssuedEndorsementRecord): IssuedEndorsementDto {
-    const effectiveStatus = computeEffectiveCredentialStatus(
-      row.status as CredentialStatusKey,
-      row.expiresAt,
-    );
+    const effectiveStatus = computeEffectiveCredentialStatus({
+      status: row.status as CredentialStatusKey,
+      expiresAt: row.expiresAt,
+    }) as CredentialStatusKey;
     return {
       id: row.id,
       organizationId: row.organizationId,
@@ -252,10 +252,10 @@ export class EndorsementsService {
   }
 
   toPublicDto(row: IssuedEndorsementRecord): PublicEndorsementResponseDto {
-    const effectiveStatus = computeEffectiveCredentialStatus(
-      row.status as CredentialStatusKey,
-      row.expiresAt,
-    );
+    const effectiveStatus = computeEffectiveCredentialStatus({
+      status: row.status as CredentialStatusKey,
+      expiresAt: row.expiresAt,
+    }) as CredentialStatusKey;
     return {
       id: row.id,
       organizationId: row.organizationId,

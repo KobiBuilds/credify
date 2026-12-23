@@ -196,6 +196,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/credentials/{id}/reinstate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reinstate a previously suspended credential via W3C Bitstring Status List and emit credential.reinstated webhook */
+        post: operations["V1CredentialsController_reinstate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/credentials/{id}/revoke": {
         parameters: {
             query?: never;
@@ -207,6 +224,23 @@ export interface paths {
         put?: never;
         /** Revoke a credential via W3C Bitstring Status List and emit credential.revoked webhook */
         post: operations["V1CredentialsController_revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/credentials/{id}/suspend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Temporarily suspend a credential via W3C Bitstring Status List and emit credential.suspended webhook */
+        post: operations["V1CredentialsController_suspend"];
         delete?: never;
         options?: never;
         head?: never;
@@ -722,6 +756,8 @@ export interface components {
             defaultCryptosuite: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
             defaultMandatoryPointers: string[] | null;
             defaultExpiresInDays: number | null;
+            /** @enum {string} */
+            defaultStatusMode: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
             emailSubjectTemplate: string | null;
             emailIntroText: string | null;
             attachedEndorsements: components["schemas"]["AttachedEndorsementRecordDto"][];
@@ -917,7 +953,11 @@ export interface components {
                 /** Format: date-time */
                 issuedAt?: string;
                 /** Format: date-time */
-                expiresAt?: string;
+                validFrom?: string;
+                /** @enum {string} */
+                statusMode?: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
+                /** Format: date-time */
+                expiresAt?: string | null;
                 externalId?: string;
                 /** Format: date-time */
                 revokedAt?: string;
@@ -989,6 +1029,8 @@ export interface components {
             defaultCryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
             defaultMandatoryPointers?: string[];
             defaultExpiresInDays?: number | null;
+            /** @enum {string} */
+            defaultStatusMode?: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
             emailSubjectTemplate?: string | null;
             emailIntroText?: string | null;
         };
@@ -1037,7 +1079,7 @@ export interface components {
             /** Format: uri */
             url: string;
             description?: string;
-            events: ("credential.issued" | "credential.rendered" | "credential.updated" | "credential.revoked" | "batch.completed")[];
+            events: ("credential.issued" | "credential.rendered" | "credential.updated" | "credential.suspended" | "credential.reinstated" | "credential.revoked" | "batch.completed")[];
             isActive?: boolean;
         };
         CreateWebhookEndpointResponseDto: {
@@ -1173,6 +1215,8 @@ export interface components {
             skipInvalidRows?: boolean;
             deduplicateEmails?: boolean;
             sendRecipientEmail?: boolean;
+            /** Format: date-time */
+            validFrom?: string;
         };
         DispatchRosterResponseDto: {
             preflightId: string;
@@ -1194,6 +1238,8 @@ export interface components {
             standardType: "OBV3";
             /** @enum {string} */
             cryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            /** @enum {string} */
+            statusMode?: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
             issuerDid: string;
             achievementId: string | null;
             certificateDesignId: string | null;
@@ -1323,6 +1369,10 @@ export interface components {
             /** Format: date-time */
             issuedAt?: string;
             /** Format: date-time */
+            validFrom?: string;
+            /** @enum {string} */
+            statusMode?: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
+            /** Format: date-time */
             expiresAt?: string | null;
             externalId?: string;
             /** Format: date-time */
@@ -1354,9 +1404,11 @@ export interface components {
             cryptosuite: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
             mandatoryPointers?: string[] | null;
             /** @enum {string} */
-            status: "PENDING" | "PROCESSING" | "ACTIVE" | "REVOKED" | "EXPIRED" | "FAILED";
+            statusMode: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
             /** @enum {string} */
-            effectiveStatus: "PENDING" | "PROCESSING" | "ACTIVE" | "REVOKED" | "EXPIRED" | "FAILED";
+            status: "PENDING" | "PROCESSING" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "FAILED";
+            /** @enum {string} */
+            effectiveStatus: "PENDING" | "PROCESSING" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "FAILED" | "NOT_YET_VALID";
             revision: number;
             recipientName: string;
             /** Format: email */
@@ -1457,10 +1509,15 @@ export interface components {
             /** Format: date-time */
             issuedAt: string;
             /** Format: date-time */
+            validFrom: string;
+            /** Format: date-time */
             expiresAt: string | null;
             /** Format: date-time */
             revokedAt: string | null;
             revocationReason: string | null;
+            /** Format: date-time */
+            suspendedAt: string | null;
+            suspensionReason: string | null;
             certificatePdfKey: string | null;
             certificatePngKey: string | null;
             certificateSvgKey: string | null;
@@ -1491,7 +1548,7 @@ export interface components {
             organizationId: string;
             workspaceId: string;
             /** @enum {string} */
-            status: "PENDING" | "PROCESSING" | "ACTIVE" | "REVOKED" | "EXPIRED" | "FAILED";
+            status: "PENDING" | "PROCESSING" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "FAILED";
             name: string;
             description: string | null;
             endorsedTargetId: string;
@@ -1653,6 +1710,8 @@ export interface components {
                 }[];
             } | null;
             /** Format: date-time */
+            validFrom?: string;
+            /** Format: date-time */
             expiresAt?: string | null;
             customFields?: {
                 [key: string]: string | number | boolean;
@@ -1798,6 +1857,9 @@ export interface components {
             message: string;
             rawValue?: string;
         };
+        SuspendCredentialDto: {
+            reason?: string;
+        };
         UpdateAchievementDto: {
             name?: string;
             description?: string;
@@ -1850,6 +1912,8 @@ export interface components {
             defaultCryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
             defaultMandatoryPointers?: string[] | null;
             defaultExpiresInDays?: number | null;
+            /** @enum {string} */
+            defaultStatusMode?: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
             emailSubjectTemplate?: string | null;
             emailIntroText?: string | null;
         };
@@ -1880,7 +1944,7 @@ export interface components {
             /** Format: uri */
             url?: string;
             description?: string | null;
-            events?: ("credential.issued" | "credential.rendered" | "credential.updated" | "credential.revoked" | "batch.completed")[];
+            events?: ("credential.issued" | "credential.rendered" | "credential.updated" | "credential.suspended" | "credential.reinstated" | "credential.revoked" | "batch.completed")[];
             isActive?: boolean;
         };
         WebhookDeliveryDto: {
@@ -1890,7 +1954,7 @@ export interface components {
             webhookEndpointId: string;
             eventId: string;
             /** @enum {string} */
-            eventType: "credential.issued" | "credential.rendered" | "credential.updated" | "credential.revoked" | "batch.completed";
+            eventType: "credential.issued" | "credential.rendered" | "credential.updated" | "credential.suspended" | "credential.reinstated" | "credential.revoked" | "batch.completed";
             isTest: boolean;
             payloadJson: {
                 [key: string]: unknown;
@@ -1918,7 +1982,7 @@ export interface components {
             /** Format: uri */
             url: string;
             description: string | null;
-            events: ("credential.issued" | "credential.rendered" | "credential.updated" | "credential.revoked" | "batch.completed")[];
+            events: ("credential.issued" | "credential.rendered" | "credential.updated" | "credential.suspended" | "credential.reinstated" | "credential.revoked" | "batch.completed")[];
             isActive: boolean;
             /** Format: date-time */
             createdAt: string;
@@ -2200,7 +2264,7 @@ export interface operations {
                 isTest?: "true" | "false";
                 page?: number;
                 limit?: number;
-                status?: "PENDING" | "PROCESSING" | "ACTIVE" | "REVOKED" | "EXPIRED" | "FAILED";
+                status?: "PENDING" | "PROCESSING" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "FAILED";
                 q?: string;
                 achievementId?: string;
                 batchId?: string;
@@ -2381,6 +2445,33 @@ export interface operations {
             };
         };
     };
+    V1CredentialsController_reinstate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                "Credify-Version"?: string;
+                /** @description 24-hour idempotency key (1–128 URL-safe chars). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reinstated credential record. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedCredentialDto"];
+                };
+            };
+        };
+    };
     V1CredentialsController_revoke: {
         parameters: {
             query?: never;
@@ -2402,6 +2493,37 @@ export interface operations {
         };
         responses: {
             /** @description Revoked credential record. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedCredentialDto"];
+                };
+            };
+        };
+    };
+    V1CredentialsController_suspend: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                "Credify-Version"?: string;
+                /** @description 24-hour idempotency key (1–128 URL-safe chars). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuspendCredentialDto"];
+            };
+        };
+        responses: {
+            /** @description Suspended credential record. */
             200: {
                 headers: {
                     [name: string]: unknown;

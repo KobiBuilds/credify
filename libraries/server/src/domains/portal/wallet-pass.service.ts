@@ -7,7 +7,7 @@ import {
   Optional,
   UnauthorizedException,
 } from "@nestjs/common";
-import type { CredentialStatusKey } from "@credify/helpers";
+import { computeEffectiveCredentialStatus, type CredentialStatusKey } from "@credify/helpers";
 import { AppleWalletRegistrationRepository } from "../../database/repositories/apple-wallet-registration.repository.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
@@ -157,15 +157,34 @@ export class WalletPassService {
       });
     }
 
-    if (row.status === "REVOKED") {
+    const effectiveStatus = computeEffectiveCredentialStatus({
+      status: row.status as CredentialStatusKey,
+      validFrom: row.validFrom,
+      expiresAt: row.expiresAt,
+    });
+
+    if (effectiveStatus === "REVOKED") {
       throw new ConflictException({
         code: "CREDENTIAL_REVOKED",
         message: "Revoked credentials cannot be added to digital wallets.",
       });
     }
 
-    const now = Date.now();
-    if (row.expiresAt !== null && row.expiresAt.getTime() <= now) {
+    if (effectiveStatus === "SUSPENDED") {
+      throw new ConflictException({
+        code: "CREDENTIAL_SUSPENDED",
+        message: "Suspended credentials cannot be added to digital wallets.",
+      });
+    }
+
+    if (effectiveStatus === "NOT_YET_VALID") {
+      throw new ConflictException({
+        code: "CREDENTIAL_NOT_YET_VALID",
+        message: "Credentials cannot be added to digital wallets before their validFrom date.",
+      });
+    }
+
+    if (effectiveStatus === "EXPIRED") {
       throw new ConflictException({
         code: "CREDENTIAL_EXPIRED",
         message: "Expired credentials cannot be added to digital wallets.",
@@ -209,11 +228,14 @@ export class WalletPassService {
         apiBaseUrl,
         canonicalPortalUrl,
         status: row.status as CredentialStatusKey,
-        effectiveStatus: "ACTIVE",
+        effectiveStatus,
         issuedAt: row.issuedAt,
+        validFrom: row.validFrom,
         expiresAt: row.expiresAt,
         revokedAt: row.revokedAt,
         revocationReason: row.revocationReason,
+        suspendedAt: row.suspendedAt,
+        suspensionReason: row.suspensionReason,
       },
     };
   }
@@ -405,20 +427,24 @@ export class WalletPassService {
       row.publicCode,
     );
 
-    const effectiveStatus: CredentialStatusKey =
-      row.status === "REVOKED"
-        ? "REVOKED"
-        : row.expiresAt !== null && row.expiresAt.getTime() <= Date.now()
-          ? "EXPIRED"
-          : (row.status as CredentialStatusKey);
+    const effectiveStatus = computeEffectiveCredentialStatus({
+      status: row.status as CredentialStatusKey,
+      validFrom: row.validFrom,
+      expiresAt: row.expiresAt,
+    });
+    const isContained =
+      effectiveStatus === "REVOKED" ||
+      effectiveStatus === "SUSPENDED" ||
+      effectiveStatus === "NOT_YET_VALID";
 
     const apiBaseUrl = getConfiguredApiBaseUrl();
     const badgeImageUrl =
-      row.status !== "REVOKED" && row.badgePngKey
+      !isContained && row.badgePngKey
         ? `${apiBaseUrl}/public/credentials/${encodeURIComponent(row.id)}/preview?artifact=badge&v=${row.revision}`
         : null;
-    const badgeImageBuffer =
-      row.status !== "REVOKED" ? await this.loadOptionalBadgeBuffer(row.badgePngKey) : null;
+    const badgeImageBuffer = !isContained
+      ? await this.loadOptionalBadgeBuffer(row.badgePngKey)
+      : null;
 
     const buffer = await this.applePassKitProvider.generatePkpassBuffer({
       organizationId: org.id,
@@ -436,9 +462,12 @@ export class WalletPassService {
       status: row.status as CredentialStatusKey,
       effectiveStatus,
       issuedAt: row.issuedAt,
+      validFrom: row.validFrom,
       expiresAt: row.expiresAt,
       revokedAt: row.revokedAt,
       revocationReason: row.revocationReason,
+      suspendedAt: row.suspendedAt,
+      suspensionReason: row.suspensionReason,
     });
 
     return {

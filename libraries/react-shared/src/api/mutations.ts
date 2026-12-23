@@ -348,6 +348,8 @@ export function createCredential(
     achievementType?: string;
     achievementMetadata?: import("./types.js").AchievementMetadataDto;
     subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
+    validFrom?: string | null;
+    statusMode?: import("./types.js").CredentialStatusMode;
     expiresAt?: string | null;
     customFields?: Record<string, string | number | boolean>;
     cryptosuite?: import("./types.js").CredentialCryptosuiteKey;
@@ -378,6 +380,7 @@ export function patchCredential(
     achievementType?: string | null;
     achievementMetadata?: import("./types.js").AchievementMetadataDto | null;
     subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto | null;
+    validFrom?: string;
     expiresAt?: string | null;
     customFields?: Record<string, string | number | boolean> | null;
   },
@@ -409,6 +412,43 @@ export function revokeCredential(
       orgId,
       workspaceId,
       body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function suspendCredential(
+  orgId: string,
+  workspaceId: string,
+  credentialId: string,
+  input: { reason?: string } = {},
+  baseUrl?: string,
+): Promise<import("./types.js").IssuedCredentialDto> {
+  return apiFetch<import("./types.js").IssuedCredentialDto>(
+    `/credentials/${encodeURIComponent(credentialId)}/suspend`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function reinstateCredential(
+  orgId: string,
+  workspaceId: string,
+  credentialId: string,
+  baseUrl?: string,
+): Promise<import("./types.js").IssuedCredentialDto> {
+  return apiFetch<import("./types.js").IssuedCredentialDto>(
+    `/credentials/${encodeURIComponent(credentialId)}/reinstate`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: {},
       baseUrl,
     },
   );
@@ -640,6 +680,7 @@ export function createAchievement(
     achievementMetadata?: import("./types.js").AchievementMetadataDto;
     defaultCryptosuite?: import("./types.js").CredentialCryptosuiteKey;
     defaultMandatoryPointers?: string[];
+    defaultStatusMode?: import("./types.js").CredentialStatusMode;
     defaultExpiresInDays?: number | null;
     emailSubjectTemplate?: string | null;
     emailIntroText?: string | null;
@@ -669,6 +710,7 @@ export function updateAchievement(
     achievementMetadata?: import("./types.js").AchievementMetadataDto | null;
     defaultCryptosuite?: import("./types.js").CredentialCryptosuiteKey;
     defaultMandatoryPointers?: string[] | null;
+    defaultStatusMode?: import("./types.js").CredentialStatusMode;
     defaultExpiresInDays?: number | null;
     emailSubjectTemplate?: string | null;
     emailIntroText?: string | null;
@@ -847,6 +889,8 @@ export function issueV1Credential(
     subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
     cryptosuite?: import("./types.js").CredentialCryptosuiteKey;
     mandatoryPointers?: string[];
+    validFrom?: string | null;
+    statusMode?: import("./types.js").CredentialStatusMode;
     expiresAt?: string | null;
     isTest?: boolean;
     sendRecipientEmail?: boolean;
@@ -880,6 +924,8 @@ export function dryRunV1Credential(
     subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
     cryptosuite?: import("./types.js").CredentialCryptosuiteKey;
     mandatoryPointers?: string[];
+    validFrom?: string | null;
+    statusMode?: import("./types.js").CredentialStatusMode;
     expiresAt?: string | null;
     isTest?: boolean;
   },
@@ -1184,6 +1230,7 @@ export function dispatchRosterPreflight(
     skipInvalidRows?: boolean;
     deduplicateEmails?: boolean;
     sendRecipientEmail?: boolean;
+    validFrom?: string;
   },
   options?: { idempotencyKey?: string; baseUrl?: string },
 ): Promise<import("./types.js").DispatchRosterResponseDto> {

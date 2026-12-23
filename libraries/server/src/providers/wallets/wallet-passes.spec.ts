@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FontRegistryService } from "../../rendering/font-registry.service.js";
 import { ApplePassKitProvider } from "./apple-passkit.provider.js";
 import { GoogleWalletProvider } from "./google-wallet.provider.js";
+import { LinkedInDeepLinkProvider } from "./linkedin-deeplink.provider.js";
 import {
   createDetachedPkcs7Signature,
   verifyDetachedPkcs7Signature,
@@ -316,5 +317,81 @@ describe("F017 Apple .pkpass & Google Wallet Providers (Zero-Subprocess Pure ESM
       type: "QR_CODE",
       value: "https://certs.acme.edu/c/cred-1",
     });
+  });
+
+  it("enforces F032 SUSPENDED and NOT_YET_VALID containment across Apple, Google, and LinkedIn providers and emits voided+suspensionReason on Apple .pkpass", async () => {
+    const apple = new ApplePassKitProvider(new FontRegistryService());
+    const googleWallet = new GoogleWalletProvider();
+    const linkedin = new LinkedInDeepLinkProvider();
+
+    const baseShare = {
+      organizationId: "org_0196f8a2b3c47abc8def012345",
+      credentialId: "crd_0196f8a2b3c47abc8def012345",
+      recipientName: "Ada Lovelace",
+      achievementName: "Licensed Architect",
+      issuerName: "Acme Board",
+      brandPrimaryColor: "#1d4ed8",
+      apiBaseUrl: "https://api.credify.io/api",
+      status: "ACTIVE" as const,
+      effectiveStatus: "ACTIVE" as const,
+      isTest: false,
+      issuedAt: new Date("2026-11-29T00:00:00.000Z"),
+      validFrom: new Date("2026-11-29T00:00:00.000Z"),
+      expiresAt: new Date("2030-01-01T00:00:00.000Z"),
+      portalUrl: "https://certs.acme.edu/c/7xKpQ9mN2bR4",
+    };
+
+    expect(apple.isApplicable(baseShare)).toBe(true);
+    expect(googleWallet.isApplicable(baseShare)).toBe(true);
+    expect(linkedin.isApplicable(baseShare)).toBe(true);
+
+    const suspendedShare = {
+      ...baseShare,
+      status: "SUSPENDED" as const,
+      effectiveStatus: "SUSPENDED" as const,
+    };
+    expect(apple.isApplicable(suspendedShare)).toBe(false);
+    expect(googleWallet.isApplicable(suspendedShare)).toBe(false);
+    expect(linkedin.isApplicable(suspendedShare)).toBe(false);
+
+    const futureShare = {
+      ...baseShare,
+      effectiveStatus: "NOT_YET_VALID" as const,
+      validFrom: new Date("2030-06-01T00:00:00.000Z"),
+    };
+    expect(apple.isApplicable(futureShare)).toBe(false);
+    expect(googleWallet.isApplicable(futureShare)).toBe(false);
+    expect(linkedin.isApplicable(futureShare)).toBe(false);
+
+    // Suspended Apple pass update emits voided: true and suspensionReason back-field
+    const suspendedPkpass = await apple.generatePkpassBuffer({
+      organizationId: baseShare.organizationId,
+      credentialId: baseShare.credentialId,
+      recipientName: baseShare.recipientName,
+      achievementName: baseShare.achievementName,
+      achievementDescription: "Renewable professional license.",
+      issuerName: baseShare.issuerName,
+      brandPrimaryColor: baseShare.brandPrimaryColor,
+      apiBaseUrl: baseShare.apiBaseUrl,
+      canonicalPortalUrl: baseShare.portalUrl,
+      status: "SUSPENDED",
+      effectiveStatus: "SUSPENDED",
+      issuedAt: baseShare.issuedAt,
+      validFrom: baseShare.validFrom,
+      expiresAt: baseShare.expiresAt,
+      suspendedAt: new Date("2026-12-23T12:00:00.000Z"),
+      suspensionReason: "Pending renewal audit",
+    });
+
+    const passJson = JSON.parse(
+      readZipArchive(suspendedPkpass).get("pass.json")!.toString("utf8"),
+    ) as {
+      voided: boolean;
+      generic: { backFields: Array<{ key: string; label: string; value: string }> };
+    };
+    expect(passJson.voided).toBe(true);
+    expect(passJson.generic.backFields.find((f) => f.key === "suspensionReason")?.value).toBe(
+      "Pending renewal audit",
+    );
   });
 });

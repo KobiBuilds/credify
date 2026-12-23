@@ -616,6 +616,7 @@
                 "PENDING",
                 "PROCESSING",
                 "ACTIVE",
+                "SUSPENDED",
                 "REVOKED",
                 "EXPIRED",
                 "FAILED"
@@ -984,6 +985,60 @@
         ]
       }
     },
+    "/api/v1/credentials/{id}/reinstate": {
+      "post": {
+        "operationId": "V1CredentialsController_reinstate",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "24-hour idempotency key (1–128 URL-safe chars).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reinstated credential record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedCredentialDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Reinstate a previously suspended credential via W3C Bitstring Status List and emit credential.reinstated webhook",
+        "tags": [
+          "Credentials"
+        ]
+      }
+    },
     "/api/v1/credentials/{id}/revoke": {
       "post": {
         "operationId": "V1CredentialsController_revoke",
@@ -1043,6 +1098,70 @@
           }
         ],
         "summary": "Revoke a credential via W3C Bitstring Status List and emit credential.revoked webhook",
+        "tags": [
+          "Credentials"
+        ]
+      }
+    },
+    "/api/v1/credentials/{id}/suspend": {
+      "post": {
+        "operationId": "V1CredentialsController_suspend",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "24-hour idempotency key (1–128 URL-safe chars).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuspendCredentialDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Suspended credential record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedCredentialDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Temporarily suspend a credential via W3C Bitstring Status List and emit credential.suspended webhook",
         "tags": [
           "Credentials"
         ]
@@ -2803,6 +2922,7 @@
           "defaultCryptosuite",
           "defaultMandatoryPointers",
           "defaultExpiresInDays",
+          "defaultStatusMode",
           "emailSubjectTemplate",
           "emailIntroText",
           "attachedEndorsements",
@@ -3048,6 +3168,14 @@
           "defaultExpiresInDays": {
             "type": "integer",
             "nullable": true
+          },
+          "defaultStatusMode": {
+            "type": "string",
+            "enum": [
+              "REVOCATION_ONLY",
+              "SUSPENSION_ONLY",
+              "REVOCATION_AND_SUSPENSION"
+            ]
           },
           "emailSubjectTemplate": {
             "type": "string",
@@ -3807,9 +3935,22 @@
                   "type": "string",
                   "format": "date-time"
                 },
-                "expiresAt": {
+                "validFrom": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "statusMode": {
+                  "type": "string",
+                  "enum": [
+                    "REVOCATION_ONLY",
+                    "SUSPENSION_ONLY",
+                    "REVOCATION_AND_SUSPENSION"
+                  ]
+                },
+                "expiresAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "nullable": true
                 },
                 "externalId": {
                   "type": "string",
@@ -4112,6 +4253,14 @@
             "maximum": 36500,
             "nullable": true
           },
+          "defaultStatusMode": {
+            "type": "string",
+            "enum": [
+              "REVOCATION_ONLY",
+              "SUSPENSION_ONLY",
+              "REVOCATION_AND_SUSPENSION"
+            ]
+          },
           "emailSubjectTemplate": {
             "type": "string",
             "maxLength": 200,
@@ -4318,6 +4467,8 @@
                 "credential.issued",
                 "credential.rendered",
                 "credential.updated",
+                "credential.suspended",
+                "credential.reinstated",
                 "credential.revoked",
                 "batch.completed"
               ]
@@ -4948,6 +5099,10 @@
           },
           "sendRecipientEmail": {
             "type": "boolean"
+          },
+          "validFrom": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -5030,6 +5185,14 @@
             "enum": [
               "eddsa-rdfc-2022",
               "ecdsa-sd-2023"
+            ]
+          },
+          "statusMode": {
+            "type": "string",
+            "enum": [
+              "REVOCATION_ONLY",
+              "SUSPENSION_ONLY",
+              "REVOCATION_AND_SUSPENSION"
             ]
           },
           "issuerDid": {
@@ -5536,6 +5699,18 @@
             "type": "string",
             "format": "date-time"
           },
+          "validFrom": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "statusMode": {
+            "type": "string",
+            "enum": [
+              "REVOCATION_ONLY",
+              "SUSPENSION_ONLY",
+              "REVOCATION_AND_SUSPENSION"
+            ]
+          },
           "expiresAt": {
             "type": "string",
             "format": "date-time",
@@ -5621,6 +5796,7 @@
           "workspaceId",
           "standardType",
           "cryptosuite",
+          "statusMode",
           "status",
           "effectiveStatus",
           "revision",
@@ -5640,9 +5816,12 @@
           "publicCredentialUrl",
           "portalUrl",
           "issuedAt",
+          "validFrom",
           "expiresAt",
           "revokedAt",
           "revocationReason",
+          "suspendedAt",
+          "suspensionReason",
           "certificatePdfKey",
           "certificatePngKey",
           "certificateSvgKey",
@@ -5687,12 +5866,21 @@
             },
             "nullable": true
           },
+          "statusMode": {
+            "type": "string",
+            "enum": [
+              "REVOCATION_ONLY",
+              "SUSPENSION_ONLY",
+              "REVOCATION_AND_SUSPENSION"
+            ]
+          },
           "status": {
             "type": "string",
             "enum": [
               "PENDING",
               "PROCESSING",
               "ACTIVE",
+              "SUSPENDED",
               "REVOKED",
               "EXPIRED",
               "FAILED"
@@ -5704,9 +5892,11 @@
               "PENDING",
               "PROCESSING",
               "ACTIVE",
+              "SUSPENDED",
               "REVOKED",
               "EXPIRED",
-              "FAILED"
+              "FAILED",
+              "NOT_YET_VALID"
             ]
           },
           "revision": {
@@ -6081,6 +6271,10 @@
             "type": "string",
             "format": "date-time"
           },
+          "validFrom": {
+            "type": "string",
+            "format": "date-time"
+          },
           "expiresAt": {
             "type": "string",
             "format": "date-time",
@@ -6092,6 +6286,15 @@
             "nullable": true
           },
           "revocationReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "suspendedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "suspensionReason": {
             "type": "string",
             "nullable": true
           },
@@ -6213,6 +6416,7 @@
               "PENDING",
               "PROCESSING",
               "ACTIVE",
+              "SUSPENDED",
               "REVOKED",
               "EXPIRED",
               "FAILED"
@@ -6855,6 +7059,10 @@
             },
             "nullable": true
           },
+          "validFrom": {
+            "type": "string",
+            "format": "date-time"
+          },
           "expiresAt": {
             "type": "string",
             "format": "date-time",
@@ -7434,6 +7642,15 @@
           }
         }
       },
+      "SuspendCredentialDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
       "UpdateAchievementDto": {
         "type": "object",
         "properties": {
@@ -7664,6 +7881,14 @@
             "maximum": 36500,
             "nullable": true
           },
+          "defaultStatusMode": {
+            "type": "string",
+            "enum": [
+              "REVOCATION_ONLY",
+              "SUSPENSION_ONLY",
+              "REVOCATION_AND_SUSPENSION"
+            ]
+          },
           "emailSubjectTemplate": {
             "type": "string",
             "maxLength": 200,
@@ -7804,6 +8029,8 @@
                 "credential.issued",
                 "credential.rendered",
                 "credential.updated",
+                "credential.suspended",
+                "credential.reinstated",
                 "credential.revoked",
                 "batch.completed"
               ]
@@ -7858,6 +8085,8 @@
               "credential.issued",
               "credential.rendered",
               "credential.updated",
+              "credential.suspended",
+              "credential.reinstated",
               "credential.revoked",
               "batch.completed"
             ]
@@ -7955,6 +8184,8 @@
                 "credential.issued",
                 "credential.rendered",
                 "credential.updated",
+                "credential.suspended",
+                "credential.reinstated",
                 "credential.revoked",
                 "batch.completed"
               ]

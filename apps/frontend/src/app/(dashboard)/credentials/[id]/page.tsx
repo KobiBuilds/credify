@@ -11,6 +11,8 @@ import {
   FileText,
   Mail,
   Palette,
+  PauseCircle,
+  PlayCircle,
   Save,
   Send,
   ShieldCheck,
@@ -26,7 +28,9 @@ import {
   Select,
   createCredential,
   deleteAchievement,
+  reinstateCredential,
   revokeCredential,
+  suspendCredential,
   updateAchievement,
   useAchievement,
   useCredentials,
@@ -35,6 +39,7 @@ import {
   useVariables,
   type AchievementMetadataDto,
   type CredentialCryptosuiteKey,
+  type CredentialStatusMode,
   type IssuedCredentialDto,
 } from "@credify/react-shared";
 import { AchievementObv3Panel } from "../../../../components/achievement-obv3-panel";
@@ -93,6 +98,8 @@ export default function CredentialHubPage() {
   const [defaultCryptosuite, setDefaultCryptosuite] =
     useState<CredentialCryptosuiteKey>("eddsa-rdfc-2022");
   const [defaultMandatoryPointersText, setDefaultMandatoryPointersText] = useState("");
+  const [defaultStatusMode, setDefaultStatusMode] =
+    useState<CredentialStatusMode>("REVOCATION_ONLY");
   const [defaultExpiresInDays, setDefaultExpiresInDays] = useState("");
   const [emailSubjectTemplate, setEmailSubjectTemplate] = useState("");
   const [emailIntroText, setEmailIntroText] = useState("");
@@ -102,14 +109,19 @@ export default function CredentialHubPage() {
   const [issueOpen, setIssueOpen] = useState(false);
   const [recipientName, setRecipientName] = useState("");
   const [recipientEmail, setRecipientEmail] = useState("");
+  const [issueValidFrom, setIssueValidFrom] = useState("");
   const [issuing, setIssuing] = useState(false);
 
-  // Delete / Revoke modals
+  // Delete / Revoke / Suspend modals
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<IssuedCredentialDto | null>(null);
   const [revokeReason, setRevokeReason] = useState("");
   const [revoking, setRevoking] = useState(false);
+  const [suspendTarget, setSuspendTarget] = useState<IssuedCredentialDto | null>(null);
+  const [suspendReason, setSuspendReason] = useState("");
+  const [suspending, setSuspending] = useState(false);
+  const [reinstatingId, setReinstatingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!achievement) return;
@@ -124,6 +136,7 @@ export default function CredentialHubPage() {
       achievement.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022",
     );
     setDefaultMandatoryPointersText((achievement.defaultMandatoryPointers ?? []).join("\n"));
+    setDefaultStatusMode(achievement.defaultStatusMode ?? "REVOCATION_ONLY");
     setDefaultExpiresInDays(
       achievement.defaultExpiresInDays !== null ? String(achievement.defaultExpiresInDays) : "",
     );
@@ -172,6 +185,7 @@ export default function CredentialHubPage() {
           defaultCryptosuite,
           defaultMandatoryPointers:
             defaultCryptosuite === "ecdsa-sd-2023" && pointers.length > 0 ? pointers : null,
+          defaultStatusMode,
           defaultExpiresInDays: parsedDays,
           emailSubjectTemplate: emailSubjectTemplate.trim() ? emailSubjectTemplate.trim() : null,
           emailIntroText: emailIntroText.trim() ? emailIntroText.trim() : null,
@@ -194,6 +208,19 @@ export default function CredentialHubPage() {
   async function handleIssue(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!orgId || !workspaceId || !achievement) return;
+    const trimmedValidFrom = issueValidFrom.trim();
+    const parsedValidFrom = trimmedValidFrom
+      ? new Date(trimmedValidFrom.endsWith("Z") ? trimmedValidFrom : `${trimmedValidFrom}Z`)
+      : null;
+    if (parsedValidFrom && Number.isNaN(parsedValidFrom.getTime())) {
+      toast({
+        variant: "error",
+        title: "Invalid Valid From date",
+        description: "Enter a valid UTC date and time.",
+      });
+      return;
+    }
+
     setIssuing(true);
     try {
       const issued = await createCredential(
@@ -203,6 +230,7 @@ export default function CredentialHubPage() {
           achievementId: achievement.id,
           recipientName: recipientName.trim(),
           recipientEmail: recipientEmail.trim(),
+          ...(parsedValidFrom ? { validFrom: parsedValidFrom.toISOString() } : {}),
         },
         apiBaseUrl,
       );
@@ -210,6 +238,7 @@ export default function CredentialHubPage() {
       setIssueOpen(false);
       setRecipientName("");
       setRecipientEmail("");
+      setIssueValidFrom("");
       setActiveTab("issued");
       toast({
         variant: "success",
@@ -268,6 +297,51 @@ export default function CredentialHubPage() {
       });
     } finally {
       setRevoking(false);
+    }
+  }
+
+  async function handleSuspend(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!orgId || !workspaceId || !suspendTarget) return;
+    setSuspending(true);
+    try {
+      await suspendCredential(
+        orgId,
+        workspaceId,
+        suspendTarget.id,
+        suspendReason.trim() ? { reason: suspendReason.trim() } : {},
+        apiBaseUrl,
+      );
+      await issuedQuery.mutate();
+      setSuspendTarget(null);
+      setSuspendReason("");
+      toast({ variant: "success", title: "Credential suspended" });
+    } catch (err) {
+      toast({
+        variant: "error",
+        title: "Suspension failed",
+        description: err instanceof ApiError ? err.message : "Could not suspend credential.",
+      });
+    } finally {
+      setSuspending(false);
+    }
+  }
+
+  async function handleReinstate(target: IssuedCredentialDto) {
+    if (!orgId || !workspaceId) return;
+    setReinstatingId(target.id);
+    try {
+      await reinstateCredential(orgId, workspaceId, target.id, apiBaseUrl);
+      await issuedQuery.mutate();
+      toast({ variant: "success", title: "Credential reinstated" });
+    } catch (err) {
+      toast({
+        variant: "error",
+        title: "Reinstatement failed",
+        description: err instanceof ApiError ? err.message : "Could not reinstate credential.",
+      });
+    } finally {
+      setReinstatingId(null);
     }
   }
 
@@ -607,7 +681,9 @@ export default function CredentialHubPage() {
                           : "warning"
                     }
                   >
-                    {row.effectiveStatus}
+                    {row.effectiveStatus === "NOT_YET_VALID"
+                      ? "NOT YET VALID"
+                      : row.effectiveStatus}
                   </Badge>
                 ),
               },
@@ -633,18 +709,47 @@ export default function CredentialHubPage() {
                       Portal
                       <ExternalLink className="h-3 w-3" aria-hidden="true" />
                     </Link>
-                    {canManage && row.status !== "REVOKED" && (
+                    {canManage &&
+                      row.status === "ACTIVE" &&
+                      row.effectiveStatus !== "EXPIRED" &&
+                      row.statusMode !== "REVOCATION_ONLY" && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setSuspendTarget(row);
+                            setSuspendReason("");
+                          }}
+                        >
+                          <PauseCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                          Suspend
+                        </Button>
+                      )}
+                    {canManage && row.status === "SUSPENDED" && (
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => {
-                          setRevokeTarget(row);
-                          setRevokeReason("");
-                        }}
+                        loading={reinstatingId === row.id}
+                        onClick={() => void handleReinstate(row)}
                       >
-                        Revoke
+                        <PlayCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                        Reinstate
                       </Button>
                     )}
+                    {canManage &&
+                      row.status !== "REVOKED" &&
+                      row.statusMode !== "SUSPENSION_ONLY" && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setRevokeTarget(row);
+                            setRevokeReason("");
+                          }}
+                        >
+                          Revoke
+                        </Button>
+                      )}
                   </div>
                 ),
               },
@@ -684,10 +789,42 @@ export default function CredentialHubPage() {
       {activeTab === "delivery" && (
         <section className="rounded-2xl border border-border bg-surface p-6 space-y-5">
           <div>
-            <h2 className="text-base font-semibold text-fg">Expiration &amp; Claim Email</h2>
+            <h2 className="text-base font-semibold text-fg">
+              Status Lists, Expiration &amp; Claim Email
+            </h2>
             <p className="text-xs text-muted">
               Defaults applied automatically whenever this Credential is issued via Dashboard, B2B
               API, Batch Studio, or LTI 1.3.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <Select
+              label="Status List Mode"
+              disabled={!canManage}
+              value={defaultStatusMode}
+              onChange={(e) => setDefaultStatusMode(e.target.value as CredentialStatusMode)}
+              options={[
+                {
+                  value: "REVOCATION_ONLY",
+                  label: "Revocation only (Strict OB 3.0 Certified)",
+                },
+                {
+                  value: "SUSPENSION_ONLY",
+                  label: "Suspension only (Strict OB 3.0 Certified — reversible)",
+                },
+                {
+                  value: "REVOCATION_AND_SUSPENSION",
+                  label: "Revocation + Suspension (W3C VC 2.0 Extended)",
+                },
+              ]}
+            />
+            <p className="text-xs text-muted">
+              <strong>Revocation only</strong> (default) and <strong>Suspension only</strong> emit a
+              single-object <code>credentialStatus</code> passing strict 1EdTech OB 3.0 JSON Schema.{" "}
+              <strong>Revocation + Suspension</strong> emits a 2-entry W3C VC 2.0 array supporting
+              both reversible suspension and permanent revocation outside strict single-object OB
+              3.0 schema validation.
             </p>
           </div>
 
@@ -701,7 +838,7 @@ export default function CredentialHubPage() {
               value={defaultExpiresInDays}
               onChange={(e) => setDefaultExpiresInDays(e.target.value)}
               placeholder="Never expires"
-              hint="Leave blank for credentials that do not expire."
+              hint="Computed relative to validFrom. Leave blank for credentials that do not expire."
             />
             <Input
               label="Email subject template"
@@ -763,6 +900,13 @@ export default function CredentialHubPage() {
             onChange={(e) => setRecipientEmail(e.target.value)}
             placeholder="ada@example.org"
           />
+          <Input
+            label="Valid From (Scheduled Start, UTC — optional)"
+            type="datetime-local"
+            value={issueValidFrom}
+            onChange={(e) => setIssueValidFrom(e.target.value)}
+            hint="Leave blank to activate immediately. Interpreted in UTC."
+          />
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="secondary" onClick={() => setIssueOpen(false)}>
               Cancel
@@ -794,6 +938,31 @@ export default function CredentialHubPage() {
         <p className="text-sm text-muted">
           Soft-delete Credential definition <strong>{achievement.name}</strong>?
         </p>
+      </Dialog>
+
+      {/* Suspend Issued Credential Dialog */}
+      <Dialog
+        open={Boolean(suspendTarget)}
+        onClose={() => setSuspendTarget(null)}
+        title="Suspend Issued Credential"
+        description={`Temporarily suspend credential for ${suspendTarget?.recipientName ?? ""}? You can reinstate it later.`}
+      >
+        <form onSubmit={handleSuspend} className="space-y-4">
+          <Input
+            label="Suspension reason (optional)"
+            value={suspendReason}
+            onChange={(e) => setSuspendReason(e.target.value)}
+            placeholder="Pending continuing education renewal"
+          />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="secondary" onClick={() => setSuspendTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={suspending}>
+              Suspend Credential
+            </Button>
+          </div>
+        </form>
       </Dialog>
 
       {/* Revoke Issued Credential Dialog */}

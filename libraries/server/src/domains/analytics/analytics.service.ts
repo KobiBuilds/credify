@@ -9,14 +9,15 @@ import {
   OnModuleDestroy,
 } from "@nestjs/common";
 import { Redis } from "ioredis";
-import type {
-  AnalyticsDailyPointDto,
-  AnalyticsDownloadFormat,
-  AnalyticsShareChannel,
-  AnalyticsTopCredentialDto,
-  CredentialAnalyticsDetailDto,
-  RecordAnalyticsEventResponseDto,
-  WorkspaceAnalyticsOverviewDto,
+import {
+  computeEffectiveCredentialStatus,
+  type AnalyticsDailyPointDto,
+  type AnalyticsDownloadFormat,
+  type AnalyticsShareChannel,
+  type AnalyticsTopCredentialDto,
+  type CredentialAnalyticsDetailDto,
+  type RecordAnalyticsEventResponseDto,
+  type WorkspaceAnalyticsOverviewDto,
 } from "@credify/helpers";
 import { AnalyticsRepository } from "../../database/repositories/analytics.repository.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
@@ -314,10 +315,30 @@ export class AnalyticsService implements OnModuleDestroy {
           message: "Invalid or expired claim token.",
         });
       }
-      if (credential.status === "REVOKED") {
+      const effectiveStatus = computeEffectiveCredentialStatus(
+        {
+          status: credential.status,
+          validFrom: credential.validFrom ?? null,
+          expiresAt: credential.expiresAt ?? null,
+        },
+        now,
+      );
+      if (effectiveStatus === "REVOKED") {
         throw new ConflictException({
           code: "CREDENTIAL_REVOKED",
           message: "Revoked credentials cannot be claimed.",
+        });
+      }
+      if (effectiveStatus === "SUSPENDED") {
+        throw new ConflictException({
+          code: "CREDENTIAL_SUSPENDED",
+          message: "Suspended credentials cannot be claimed.",
+        });
+      }
+      if (effectiveStatus === "NOT_YET_VALID") {
+        throw new ConflictException({
+          code: "CREDENTIAL_NOT_YET_VALID",
+          message: "Credentials cannot be claimed before their validFrom date.",
         });
       }
       if (credential.isTest) {
@@ -485,11 +506,21 @@ export class AnalyticsService implements OnModuleDestroy {
    */
   async recordClaim(credentialId: string, now = new Date()): Promise<boolean> {
     const credential = await this.issuedCredentialRepository.findInternalForAnalytics(credentialId);
+    if (!credential || credential.deletedAt !== null || credential.isTest) {
+      return false;
+    }
+    const effectiveStatus = computeEffectiveCredentialStatus(
+      {
+        status: credential.status,
+        validFrom: credential.validFrom ?? null,
+        expiresAt: credential.expiresAt ?? null,
+      },
+      now,
+    );
     if (
-      !credential ||
-      credential.deletedAt !== null ||
-      credential.isTest ||
-      credential.status === "REVOKED"
+      effectiveStatus === "REVOKED" ||
+      effectiveStatus === "SUSPENDED" ||
+      effectiveStatus === "NOT_YET_VALID"
     ) {
       return false;
     }

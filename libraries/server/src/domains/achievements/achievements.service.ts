@@ -11,6 +11,7 @@ import {
   generatePrefixedId,
   type AchievementDto,
   type AchievementMetadataDto,
+  type CredentialStatusMode,
   type DesignKindValue,
   type DesignPresetValue,
   type DesignStarterKey,
@@ -187,6 +188,7 @@ export class AchievementsService {
         ? row.defaultMandatoryPointersJson.filter((p): p is string => typeof p === "string")
         : null,
       defaultExpiresInDays: row.defaultExpiresInDays ?? null,
+      defaultStatusMode: (row.defaultStatusMode ?? "REVOCATION_ONLY") as CredentialStatusMode,
       emailSubjectTemplate: row.emailSubjectTemplate ?? null,
       emailIntroText: row.emailIntroText ?? null,
       publicAchievementUrl,
@@ -320,6 +322,7 @@ export class AchievementsService {
           ? (dto.defaultMandatoryPointers as unknown as Prisma.InputJsonValue)
           : Prisma.JsonNull,
       defaultExpiresInDays: dto.defaultExpiresInDays ?? null,
+      defaultStatusMode: dto.defaultStatusMode ?? "REVOCATION_ONLY",
       emailSubjectTemplate: sanitizeEmailSubjectTemplate(dto.emailSubjectTemplate) ?? null,
       emailIntroText: sanitizeEmailIntroText(dto.emailIntroText) ?? null,
     });
@@ -412,6 +415,7 @@ export class AchievementsService {
       ...(dto.defaultExpiresInDays !== undefined
         ? { defaultExpiresInDays: dto.defaultExpiresInDays }
         : {}),
+      ...(dto.defaultStatusMode !== undefined ? { defaultStatusMode: dto.defaultStatusMode } : {}),
       ...(dto.emailSubjectTemplate !== undefined
         ? { emailSubjectTemplate: sanitizeEmailSubjectTemplate(dto.emailSubjectTemplate) }
         : {}),

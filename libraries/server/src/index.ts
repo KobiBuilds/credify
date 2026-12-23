@@ -423,6 +423,7 @@ export { PatchCredentialDto } from "./dtos/credentials/patch-credential.dto.js";
 export { ReRenderCredentialDto } from "./dtos/credentials/re-render-credential.dto.js";
 export { IsEntityId } from "./dtos/common/is-entity-id.decorator.js";
 export { RevokeCredentialDto } from "./dtos/credentials/revoke-credential.dto.js";
+export { SuspendCredentialDto } from "./dtos/credentials/suspend-credential.dto.js";
 export { ListCredentialsQueryDto } from "./dtos/credentials/list-credentials-query.dto.js";
 export {
   IsCredentialPayloadConstraint,

@@ -1392,8 +1392,20 @@ export class RosterPreflightService {
     }
 
     const achievement = achievementCtx.achievement;
+    let dispatchValidFromIso: string | undefined;
+    if (input.dto.validFrom !== undefined) {
+      const parsedValidFrom = new Date(input.dto.validFrom);
+      if (Number.isNaN(parsedValidFrom.getTime())) {
+        throw new BadRequestException({
+          code: "INVALID_VALIDITY_WINDOW",
+          message: "validFrom must be a valid ISO-8601 date-time.",
+        });
+      }
+      dispatchValidFromIso = parsedValidFrom.toISOString();
+    }
     const defaultCryptosuite: CredentialCryptosuiteKey | undefined =
       achievement?.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : undefined;
+    const defaultStatusMode = achievement?.defaultStatusMode ?? undefined;
     const defaultMandatoryPointers = Array.isArray(achievement?.defaultMandatoryPointersJson)
       ? achievement.defaultMandatoryPointersJson.filter((p): p is string => typeof p === "string")
       : undefined;
@@ -1420,6 +1432,17 @@ export class RosterPreflightService {
         seenEmails.add(row.recipientEmail);
       }
 
+      if (
+        dispatchValidFromIso &&
+        row.expiresAt &&
+        new Date(dispatchValidFromIso).getTime() >= new Date(row.expiresAt).getTime()
+      ) {
+        throw new BadRequestException({
+          code: "INVALID_VALIDITY_WINDOW",
+          message: `Row ${row.rowIndex}: validFrom must be strictly before expiresAt.`,
+        });
+      }
+
       dispatchableItems.push({
         index: row.rowIndex,
         recipientName: row.recipientName,
@@ -1433,7 +1456,9 @@ export class RosterPreflightService {
         ...(achievement?.achievementType ? { achievementType: achievement.achievementType } : {}),
         ...(defaultAchievementMeta ? { achievementMetadata: defaultAchievementMeta } : {}),
         ...(defaultCryptosuite ? { cryptosuite: defaultCryptosuite } : {}),
+        ...(defaultStatusMode ? { statusMode: defaultStatusMode } : {}),
         ...(defaultMandatoryPointers ? { mandatoryPointers: defaultMandatoryPointers } : {}),
+        ...(dispatchValidFromIso ? { validFrom: dispatchValidFromIso } : {}),
         ...(row.expiresAt ? { expiresAt: row.expiresAt } : {}),
         ...(row.customFields ? { customFields: row.customFields } : {}),
         sendRecipientEmail: preflight.isTest ? false : (row.sendRecipientEmail ?? defaultSendEmail),

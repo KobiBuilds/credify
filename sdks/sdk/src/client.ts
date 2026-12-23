@@ -14,7 +14,9 @@ export type BatchIssueCredentialsInput = Schemas["BatchIssueCredentialsDto"];
 export type EnqueueBatchResponse = Schemas["EnqueueBatchResponseDto"];
 export type IssuanceBatch = Schemas["IssuanceBatchDto"];
 export type PaginatedBatches = Schemas["PaginatedBatchesDto"];
+export type CredentialStatusMode = IssuedCredential["statusMode"];
 export type PatchCredentialInput = Schemas["PatchCredentialDto"];
+export type SuspendCredentialInput = Schemas["SuspendCredentialDto"];
 export type ReRenderCredentialInput = Schemas["ReRenderCredentialDto"];
 export type ReRenderCredentialResponse = Schemas["ReRenderCredentialResponseDto"];
 export type DesignTemplate = Schemas["DesignTemplateDto"];
@@ -101,6 +103,8 @@ export interface VerificationResult {
   expiresAt: string | null;
   revokedAt: string | null;
   revocationReason: string | null;
+  suspendedAt?: string | null;
+  suspensionReason?: string | null;
   statusMessage?: string | null;
   refreshed?: boolean;
   originalValidFrom?: string | null;
@@ -269,6 +273,11 @@ export class CredifyClient {
       id: string,
       input: { reason: string; idempotencyKey?: string },
     ) => Promise<IssuedCredential>;
+    suspend: (
+      id: string,
+      input?: { reason?: string; idempotencyKey?: string },
+    ) => Promise<IssuedCredential>;
+    reinstate: (id: string, options?: { idempotencyKey?: string }) => Promise<IssuedCredential>;
   };
 
   public readonly batches: {
@@ -461,6 +470,20 @@ export class CredifyClient {
           path: `/credentials/${encodeURIComponent(id)}/revoke`,
           body: { reason: input.reason },
           idempotencyKey: input.idempotencyKey ?? generateIdempotencyKey(),
+        }),
+      suspend: (id, input) =>
+        this.request<IssuedCredential>({
+          method: "POST",
+          path: `/credentials/${encodeURIComponent(id)}/suspend`,
+          body: input?.reason !== undefined ? { reason: input.reason } : {},
+          idempotencyKey: input?.idempotencyKey ?? generateIdempotencyKey(),
+        }),
+      reinstate: (id, opts) =>
+        this.request<IssuedCredential>({
+          method: "POST",
+          path: `/credentials/${encodeURIComponent(id)}/reinstate`,
+          body: {},
+          idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
         }),
     };
 

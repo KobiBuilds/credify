@@ -16,6 +16,17 @@ export interface CredentialAssetLifecyclePort {
     credentialId: string;
     reason: string;
   }): Promise<void>;
+  onCredentialSuspended?(input: {
+    organizationId: string;
+    workspaceId: string;
+    credentialId: string;
+    reason?: string | null;
+  }): Promise<void>;
+  onCredentialReinstated?(input: {
+    organizationId: string;
+    workspaceId: string;
+    credentialId: string;
+  }): Promise<void>;
   requestManualReRender?(input: {
     organizationId: string;
     workspaceId: string;

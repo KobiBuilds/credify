@@ -51,16 +51,27 @@ export class GoogleWalletProvider implements WalletProvider {
 
   /**
    * Law #3: Never gated behind BILLING_ENABLED.
-   * Returns true iff active, non-test, non-expired, and all 3 GOOGLE_WALLET_* vars are configured.
+   * Returns true iff effectively ACTIVE, non-test, non-expired, and all 3 GOOGLE_WALLET_* vars are configured.
    */
   isApplicable(input: WalletShareInput): boolean {
     if (!this.isConfigured()) {
       return false;
     }
-    if (input.isTest || input.status !== "ACTIVE") {
+    if (input.isTest) {
       return false;
     }
-    if (input.expiresAt !== null && input.expiresAt.getTime() <= Date.now()) {
+    if (input.effectiveStatus !== undefined) {
+      if (input.effectiveStatus !== "ACTIVE") {
+        return false;
+      }
+    } else if (input.status !== "ACTIVE") {
+      return false;
+    }
+    const now = Date.now();
+    if (input.validFrom && input.validFrom.getTime() > now) {
+      return false;
+    }
+    if (input.expiresAt !== null && input.expiresAt.getTime() <= now) {
       return false;
     }
     return true;

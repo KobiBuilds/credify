@@ -25,6 +25,7 @@ import {
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import type { DsarEraseRequestDto } from "../../dtos/governance/governance.dto.js";
 import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
+import type { CredentialStatusEntryInput } from "../../providers/credentials/credential-standard-provider.interface.js";
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 import { StatusListService } from "../credentials/status-list.service.js";
@@ -158,9 +159,13 @@ export class PrivacyDsarService {
           achievementMetadataJson: true,
           subjectMetadataJson: true,
           issuedAt: true,
+          validFrom: true,
+          statusMode: true,
           expiresAt: true,
           revokedAt: true,
           revocationReason: true,
+          suspendedAt: true,
+          suspensionReason: true,
           firstViewedAt: true,
           claimedAt: true,
           erasedAt: true,
@@ -220,6 +225,7 @@ export class PrivacyDsarService {
         workspaceId: c.workspaceId,
         standardType: c.standardType,
         status: c.status,
+        statusMode: c.statusMode ?? "REVOCATION_ONLY",
         revision: c.revision,
         recipientName: c.recipientName,
         recipientEmail: c.recipientEmail,
@@ -240,9 +246,12 @@ export class PrivacyDsarService {
             : null,
         portalUrl: `${portalOrigin}/c/${encodeURIComponent(c.publicCode)}`,
         issuedAt: c.issuedAt.toISOString(),
+        validFrom: (c.validFrom ?? c.issuedAt).toISOString(),
         expiresAt: c.expiresAt ? c.expiresAt.toISOString() : null,
         revokedAt: c.revokedAt ? c.revokedAt.toISOString() : null,
         revocationReason: c.revocationReason,
+        suspendedAt: c.suspendedAt ? c.suspendedAt.toISOString() : null,
+        suspensionReason: c.suspensionReason ?? null,
         firstViewedAt: c.firstViewedAt ? c.firstViewedAt.toISOString() : null,
         claimedAt: c.claimedAt ? c.claimedAt.toISOString() : null,
         erasedAt: c.erasedAt ? c.erasedAt.toISOString() : null,
@@ -456,8 +465,13 @@ export class PrivacyDsarService {
             mandatoryPointersJson: true,
             revision: true,
             achievementId: true,
+            statusMode: true,
             statusListId: true,
             statusListIndex: true,
+            suspensionStatusListId: true,
+            suspensionStatusListIndex: true,
+            suspendedAt: true,
+            suspensionReason: true,
             achievementName: true,
             achievementDescription: true,
             achievementCriteriaNarrative: true,
@@ -466,6 +480,7 @@ export class PrivacyDsarService {
             achievementMetadataJson: true,
             signedPayloadJson: true,
             issuedAt: true,
+            validFrom: true,
             expiresAt: true,
             certificatePdfKey: true,
             certificatePngKey: true,
@@ -506,16 +521,53 @@ export class PrivacyDsarService {
           const provider = this.credentialStandardManager.getProvider(
             cred.standardType as CredentialStandardKey,
           );
-          const statusListUrl = this.statusListService.buildStatusListUrl(
-            org.id,
-            cred.statusListId,
-          );
+          const statusEntries: CredentialStatusEntryInput[] = [];
+          if (cred.statusListId !== null && cred.statusListIndex !== null) {
+            const revocationListUrl = this.statusListService.buildStatusListUrl(
+              org.id,
+              cred.statusListId,
+            );
+            statusEntries.push({
+              id: `${revocationListUrl}#${cred.statusListIndex}`,
+              statusListCredential: revocationListUrl,
+              statusListIndex: String(cred.statusListIndex),
+              statusPurpose: "revocation",
+            });
+          }
+          if (cred.suspensionStatusListId !== null && cred.suspensionStatusListIndex !== null) {
+            const suspensionListUrl = this.statusListService.buildStatusListUrl(
+              org.id,
+              cred.suspensionStatusListId,
+            );
+            statusEntries.push({
+              id: `${suspensionListUrl}#${cred.suspensionStatusListIndex}`,
+              statusListCredential: suspensionListUrl,
+              statusListIndex: String(cred.suspensionStatusListIndex),
+              statusPurpose: "suspension",
+            });
+          }
           const credentialUri = this.buildPublicCredentialUrl(cred.id);
-          const prevValidFrom = extractStoredValidFrom(cred.signedPayloadJson, cred.issuedAt);
-          const nextValidFrom = await computeNextMonotonicValidFrom({
-            previousValidFrom: prevValidFrom,
-            expiresAt: cred.expiresAt,
-          });
+          const prevValidFrom = extractStoredValidFrom(
+            cred.signedPayloadJson,
+            cred.validFrom ?? cred.issuedAt,
+          );
+          let nextValidFrom: Date;
+          if (prevValidFrom.getTime() > now.getTime()) {
+            const bumpedMs = prevValidFrom.getTime() + 1;
+            if (cred.expiresAt !== null && bumpedMs >= cred.expiresAt.getTime()) {
+              nextValidFrom =
+                prevValidFrom.getTime() < cred.expiresAt.getTime() - 1
+                  ? new Date(cred.expiresAt.getTime() - 1)
+                  : prevValidFrom;
+            } else {
+              nextValidFrom = new Date(bumpedMs);
+            }
+          } else {
+            nextValidFrom = await computeNextMonotonicValidFrom({
+              previousValidFrom: prevValidFrom,
+              expiresAt: cred.expiresAt,
+            });
+          }
 
           const achievementMetadata =
             cred.achievementMetadataJson &&
@@ -592,20 +644,17 @@ export class PrivacyDsarService {
                   }
                 : {}),
               awardedAt: cred.issuedAt,
-              issuedAt: nextValidFrom,
+              issuedAt: cred.issuedAt,
+              validFrom: nextValidFrom,
               ...(cred.expiresAt ? { expiresAt: cred.expiresAt } : {}),
-              statusListEntry: {
-                id: `${statusListUrl}#${cred.statusListIndex}`,
-                statusListCredential: statusListUrl,
-                statusListIndex: String(cred.statusListIndex),
-                statusPurpose: "revocation",
-              },
+              statusEntries,
             },
             signingKey,
           });
 
-          // Law #5: NEVER touch status, statusListId, statusListIndex, revokedAt, revocationReason, or deletedAt!
-          // F027 §4.2 / F028 §4.2 / F030 §5 / F031 §3.2: Scrub recipient PII, email hash & all 6 artifact keys.
+          // Law #5: NEVER touch status, statusMode, statusListId, statusListIndex, suspensionStatusListId,
+          // suspensionStatusListIndex, suspendedAt, suspensionReason, revokedAt, revocationReason, or deletedAt!
+          // F027 §4.2 / F028 §4.2 / F030 §5 / F031 §3.2 / F032 §4.2: Scrub recipient PII, sync validFrom & null all 6 artifact keys.
           await tx.issuedCredential.update({
             where: { id: cred.id },
             data: {
@@ -627,6 +676,7 @@ export class PrivacyDsarService {
                 ? (envelope.publicSignedPayloadJson as Prisma.InputJsonValue)
                 : Prisma.JsonNull,
               proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
+              validFrom: nextValidFrom,
               revision: cred.revision + 1,
               erasedAt: now,
               certificatePdfKey: null,

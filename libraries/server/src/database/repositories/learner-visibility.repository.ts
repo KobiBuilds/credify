@@ -36,6 +36,7 @@ export interface PublicVisibleCredentialRow {
     status: CredentialStatus;
     revision: number;
     issuedAt: Date;
+    validFrom: Date;
     expiresAt: Date | null;
     certificatePngKey: string | null;
     badgePngKey: string | null;
@@ -141,7 +142,9 @@ export class LearnerVisibilityRepository {
     learnerProfileId: string;
     verifiedEmail: string;
     scopedOrganizationId?: string | null;
+    now?: Date;
   }): Promise<PublicVisibleCredentialRow[]> {
+    const now = input.now ?? new Date();
     return this.prisma.learnerCredentialVisibility.findMany({
       where: {
         learnerProfileId: input.learnerProfileId,
@@ -150,7 +153,8 @@ export class LearnerVisibilityRepository {
           recipientEmail: input.verifiedEmail,
           deletedAt: null,
           isTest: false,
-          status: { not: "REVOKED" },
+          status: { notIn: ["REVOKED", "SUSPENDED"] },
+          validFrom: { lte: now },
           organization: { deletedAt: null },
           ...(input.scopedOrganizationId ? { organizationId: input.scopedOrganizationId } : {}),
         },
@@ -168,6 +172,7 @@ export class LearnerVisibilityRepository {
             status: true,
             revision: true,
             issuedAt: true,
+            validFrom: true,
             expiresAt: true,
             certificatePngKey: true,
             badgePngKey: true,

@@ -73,6 +73,10 @@ export class PatchCredentialDto {
   subjectMetadata?: AchievementSubjectMetadataInputDto | null;
 
   @IsOptional()
+  @IsISO8601({}, { message: "validFrom must be a valid ISO-8601 timestamp." })
+  validFrom?: string;
+
+  @IsOptional()
   @IsISO8601({}, { message: "expiresAt must be a valid ISO-8601 timestamp." })
   expiresAt?: string | null;
 

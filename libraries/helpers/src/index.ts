@@ -31,12 +31,17 @@ export {
 } from "./utils/prefixed-id.util.js";
 
 export {
+  ALL_CREDENTIAL_STATUS_MODES,
   SLUG_REGEX,
+  computeEffectiveCredentialStatus,
   type CredentialCryptosuiteKey,
   type CredentialEvidenceItem,
   type CredentialStandardKey,
   type CredentialStatusKey,
+  type CredentialStatusMode,
   type Ed25519PublicJwk,
+  type EffectiveCredentialStatusInput,
+  type EffectiveCredentialStatusKey,
   type IssuedCredentialDto,
   type OrgKeyOriginKey,
   type OrgKeyStatusKey,

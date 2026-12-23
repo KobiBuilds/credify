@@ -1,6 +1,7 @@
 import type { INestApplication } from "@nestjs/common";
 import { DocumentBuilder, SwaggerModule, type OpenAPIObject } from "@nestjs/swagger";
 import {
+  ALL_CREDENTIAL_STATUS_MODES,
   ALL_DESIGN_KINDS,
   ALL_DESIGN_PRESETS,
   ALL_DESIGN_STARTER_KEYS,
@@ -27,7 +28,17 @@ const DESIGN_PRESETS = [...ALL_DESIGN_PRESETS];
 const DESIGN_STARTER_KEYS = [...ALL_DESIGN_STARTER_KEYS];
 const DESIGN_TINT_MODES = [...ALL_DESIGN_TINT_MODES];
 
-const CREDENTIAL_STATUSES = ["PENDING", "PROCESSING", "ACTIVE", "REVOKED", "EXPIRED", "FAILED"];
+const CREDENTIAL_STATUS_MODES = [...ALL_CREDENTIAL_STATUS_MODES];
+const CREDENTIAL_STATUSES = [
+  "PENDING",
+  "PROCESSING",
+  "ACTIVE",
+  "SUSPENDED",
+  "REVOKED",
+  "EXPIRED",
+  "FAILED",
+];
+const EFFECTIVE_CREDENTIAL_STATUSES = [...CREDENTIAL_STATUSES, "NOT_YET_VALID"];
 
 const BATCH_STATUSES = [
   "QUEUED",
@@ -257,7 +268,9 @@ const BATCH_CREDENTIAL_ITEM_SCHEMA: SchemaObject = {
     achievementMetadata: ACHIEVEMENT_METADATA_SCHEMA,
     subjectMetadata: ACHIEVEMENT_SUBJECT_METADATA_SCHEMA,
     issuedAt: { type: "string", format: "date-time" },
-    expiresAt: { type: "string", format: "date-time" },
+    validFrom: { type: "string", format: "date-time" },
+    statusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
+    expiresAt: { type: "string", format: "date-time", nullable: true },
     externalId: { type: "string", minLength: 1, maxLength: 255 },
     revokedAt: { type: "string", format: "date-time" },
     revocationReason: { type: "string", minLength: 1, maxLength: 500 },
@@ -626,6 +639,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
       defaultMandatoryPointers: MANDATORY_POINTERS_SCHEMA,
       defaultExpiresInDays: { type: "integer", minimum: 1, maximum: 36500, nullable: true },
+      defaultStatusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
       emailSubjectTemplate: { type: "string", maxLength: 200, nullable: true },
       emailIntroText: { type: "string", maxLength: 1000, nullable: true },
     },
@@ -643,6 +657,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
       defaultMandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
       defaultExpiresInDays: { type: "integer", minimum: 1, maximum: 36500, nullable: true },
+      defaultStatusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
       emailSubjectTemplate: { type: "string", maxLength: 200, nullable: true },
       emailIntroText: { type: "string", maxLength: 1000, nullable: true },
     },
@@ -665,6 +680,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "defaultCryptosuite",
       "defaultMandatoryPointers",
       "defaultExpiresInDays",
+      "defaultStatusMode",
       "emailSubjectTemplate",
       "emailIntroText",
       "attachedEndorsements",
@@ -690,6 +706,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
       defaultMandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
       defaultExpiresInDays: { type: "integer", nullable: true },
+      defaultStatusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
       emailSubjectTemplate: { type: "string", nullable: true },
       emailIntroText: { type: "string", nullable: true },
       attachedEndorsements: {
@@ -739,6 +756,8 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       achievementMetadata: ACHIEVEMENT_METADATA_SCHEMA,
       subjectMetadata: ACHIEVEMENT_SUBJECT_METADATA_SCHEMA,
       issuedAt: { type: "string", format: "date-time" },
+      validFrom: { type: "string", format: "date-time" },
+      statusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
       expiresAt: { type: "string", format: "date-time", nullable: true },
       externalId: { type: "string", minLength: 1, maxLength: 255 },
       revokedAt: { type: "string", format: "date-time" },
@@ -760,6 +779,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "workspaceId",
       "standardType",
       "cryptosuite",
+      "statusMode",
       "status",
       "effectiveStatus",
       "revision",
@@ -779,9 +799,12 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "publicCredentialUrl",
       "portalUrl",
       "issuedAt",
+      "validFrom",
       "expiresAt",
       "revokedAt",
       "revocationReason",
+      "suspendedAt",
+      "suspensionReason",
       "certificatePdfKey",
       "certificatePngKey",
       "certificateSvgKey",
@@ -799,8 +822,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       standardType: { type: "string", enum: ["OBV3"] },
       cryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
       mandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
+      statusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
       status: { type: "string", enum: CREDENTIAL_STATUSES },
-      effectiveStatus: { type: "string", enum: CREDENTIAL_STATUSES },
+      effectiveStatus: { type: "string", enum: EFFECTIVE_CREDENTIAL_STATUSES },
       revision: { type: "integer" },
       recipientName: { type: "string" },
       recipientEmail: { type: "string", format: "email" },
@@ -818,9 +842,12 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       publicCredentialUrl: { type: "string", format: "uri" },
       portalUrl: { type: "string", format: "uri" },
       issuedAt: { type: "string", format: "date-time" },
+      validFrom: { type: "string", format: "date-time" },
       expiresAt: { type: "string", format: "date-time", nullable: true },
       revokedAt: { type: "string", format: "date-time", nullable: true },
       revocationReason: { type: "string", nullable: true },
+      suspendedAt: { type: "string", format: "date-time", nullable: true },
+      suspensionReason: { type: "string", nullable: true },
       certificatePdfKey: { type: "string", nullable: true },
       certificatePngKey: { type: "string", nullable: true },
       certificateSvgKey: { type: "string", nullable: true },
@@ -872,6 +899,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       isTest: { type: "boolean" },
       standardType: { type: "string", enum: ["OBV3"] },
       cryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      statusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
       issuerDid: { type: "string" },
       achievementId: { type: "string", nullable: true },
       certificateDesignId: { type: "string", nullable: true },
@@ -979,6 +1007,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       achievementType: { type: "string", maxLength: 100, nullable: true },
       achievementMetadata: { ...ACHIEVEMENT_METADATA_SCHEMA, nullable: true },
       subjectMetadata: { ...ACHIEVEMENT_SUBJECT_METADATA_SCHEMA, nullable: true },
+      validFrom: { type: "string", format: "date-time" },
       expiresAt: { type: "string", format: "date-time", nullable: true },
       customFields: { ...CUSTOM_FIELDS_SCHEMA, nullable: true },
       evidence: { type: "array", items: CREDENTIAL_EVIDENCE_ITEM_SCHEMA, nullable: true },
@@ -1007,6 +1036,12 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
     required: ["reason"],
     properties: {
       reason: { type: "string", minLength: 1, maxLength: 500 },
+    },
+  },
+  SuspendCredentialDto: {
+    type: "object",
+    properties: {
+      reason: { type: "string", maxLength: 500 },
     },
   },
   CreateWebhookEndpointDto: {
@@ -1370,6 +1405,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       skipInvalidRows: { type: "boolean" },
       deduplicateEmails: { type: "boolean" },
       sendRecipientEmail: { type: "boolean" },
+      validFrom: { type: "string", format: "date-time" },
     },
   },
   AsyncJobEventDto: {
@@ -1653,6 +1689,22 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     responses: {
       "200": {
         description: "Revoked credential record.",
+        schema: { $ref: "#/components/schemas/IssuedCredentialDto" },
+      },
+    },
+  },
+  V1CredentialsController_suspend: {
+    responses: {
+      "200": {
+        description: "Suspended credential record.",
+        schema: { $ref: "#/components/schemas/IssuedCredentialDto" },
+      },
+    },
+  },
+  V1CredentialsController_reinstate: {
+    responses: {
+      "200": {
+        description: "Reinstated credential record.",
         schema: { $ref: "#/components/schemas/IssuedCredentialDto" },
       },
     },

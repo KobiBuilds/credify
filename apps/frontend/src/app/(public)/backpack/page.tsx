@@ -712,8 +712,27 @@ function BackpackInner() {
             ) : (
               <ul className="space-y-3">
                 {credentials.map((cred) => {
-                  const isRevoked = cred.status === "REVOKED";
-                  const isExpired = !isRevoked && cred.effectiveStatus === "EXPIRED";
+                  const isRevoked = cred.effectiveStatus === "REVOKED" || cred.status === "REVOKED";
+                  const isSuspended =
+                    !isRevoked &&
+                    (cred.effectiveStatus === "SUSPENDED" || cred.status === "SUSPENDED");
+                  const isNotYetValid =
+                    !isRevoked && !isSuspended && cred.effectiveStatus === "NOT_YET_VALID";
+                  const isExpired =
+                    !isRevoked &&
+                    !isSuspended &&
+                    !isNotYetValid &&
+                    cred.effectiveStatus === "EXPIRED";
+                  const isContained = isRevoked || isSuspended || isNotYetValid;
+                  const statusLabel = isRevoked
+                    ? "REVOKED"
+                    : isSuspended
+                      ? "SUSPENDED"
+                      : isNotYetValid
+                        ? "NOT YET VALID"
+                        : isExpired
+                          ? "EXPIRED"
+                          : "VERIFIED";
                   return (
                     <li
                       key={cred.id}
@@ -724,9 +743,15 @@ function BackpackInner() {
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="font-semibold text-fg">{cred.achievementName}</p>
                             <Badge
-                              variant={isRevoked ? "danger" : isExpired ? "warning" : "success"}
+                              variant={
+                                isRevoked
+                                  ? "danger"
+                                  : isSuspended || isNotYetValid || isExpired
+                                    ? "warning"
+                                    : "success"
+                              }
                             >
-                              {isRevoked ? "REVOKED" : isExpired ? "EXPIRED" : "VERIFIED"}
+                              {statusLabel}
                             </Badge>
                             {cred.cryptosuite === "ecdsa-sd-2023" && (
                               <Badge variant="neutral">ecdsa-sd-2023</Badge>
@@ -742,7 +767,7 @@ function BackpackInner() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          {cred.canDeriveSelectiveDisclosure && !isRevoked && (
+                          {cred.canDeriveSelectiveDisclosure && !isContained && (
                             <Button
                               type="button"
                               size="sm"
@@ -764,19 +789,23 @@ function BackpackInner() {
                           <Button
                             type="button"
                             size="sm"
-                            variant={cred.isVisible ? "primary" : "secondary"}
+                            variant={cred.isVisible && !isContained ? "primary" : "secondary"}
                             loading={togglingCredId === cred.id}
-                            disabled={isRevoked}
+                            disabled={isContained}
                             title={
                               isRevoked
                                 ? "Revoked credentials are excluded from public portfolios"
-                                : cred.isVisible
-                                  ? "Hide from public portfolio"
-                                  : "Show on public portfolio"
+                                : isSuspended
+                                  ? "Suspended credentials are excluded from public portfolios"
+                                  : isNotYetValid
+                                    ? "Scheduled credentials are excluded from public portfolios until validFrom"
+                                    : cred.isVisible
+                                      ? "Hide from public portfolio"
+                                      : "Show on public portfolio"
                             }
                             onClick={() => handleToggleVisibility(cred)}
                           >
-                            {cred.isVisible && !isRevoked ? (
+                            {cred.isVisible && !isContained ? (
                               <>
                                 <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                                 Public

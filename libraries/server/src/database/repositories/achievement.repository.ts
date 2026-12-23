@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { Prisma } from "../generated/prisma/client.js";
+import type { CredentialStatusMode, Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 import {
   DESIGN_SUMMARY_SELECT,
@@ -28,6 +28,7 @@ export const ACHIEVEMENT_SELECT = {
   attachedEndorsementsJson: true,
   defaultCryptosuite: true,
   defaultMandatoryPointersJson: true,
+  defaultStatusMode: true,
   defaultExpiresInDays: true,
   emailSubjectTemplate: true,
   emailIntroText: true,
@@ -59,6 +60,7 @@ export interface AchievementRecord {
   attachedEndorsementsJson: Prisma.JsonValue | null;
   defaultCryptosuite: string;
   defaultMandatoryPointersJson: Prisma.JsonValue | null;
+  defaultStatusMode: CredentialStatusMode;
   defaultExpiresInDays: number | null;
   emailSubjectTemplate: string | null;
   emailIntroText: string | null;
@@ -167,6 +169,7 @@ export class AchievementRepository {
       attachedEndorsementsJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       defaultCryptosuite?: string;
       defaultMandatoryPointersJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      defaultStatusMode?: CredentialStatusMode;
       defaultExpiresInDays?: number | null;
       emailSubjectTemplate?: string | null;
       emailIntroText?: string | null;
@@ -192,6 +195,7 @@ export class AchievementRepository {
       attachedEndorsementsJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       defaultCryptosuite?: string;
       defaultMandatoryPointersJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      defaultStatusMode?: CredentialStatusMode;
       defaultExpiresInDays?: number | null;
       emailSubjectTemplate?: string | null;
       emailIntroText?: string | null;
