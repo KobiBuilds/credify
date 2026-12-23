@@ -470,7 +470,7 @@ describe("F013 Production MCP Server & OAuth 2.1 DCR Live E2E", () => {
       },
     );
     expect(v1ListLiveRes.status).toBe(200);
-    expect(((await v1ListLiveRes.json()) as { items: unknown[] }).items).toHaveLength(0);
+    expect(((await v1ListLiveRes.json()) as { data: unknown[] }).data).toHaveLength(0);
 
     const v1ReplayLiveRes = await fetch(
       `${live.baseUrl}/api/v1/webhooks/deliveries/${liveDeliveryIds[0]}/replay`,
@@ -526,9 +526,12 @@ describe("F013 Production MCP Server & OAuth 2.1 DCR Live E2E", () => {
       }),
     });
     const listHookJson = (await listHookRes.json()) as {
-      result: { structuredContent: { items: unknown[] } };
+      result: {
+        structuredContent: { data: unknown[]; nextCursor: string | null; hasMore: boolean };
+      };
     };
-    expect(listHookJson.result.structuredContent.items).toHaveLength(0);
+    expect(listHookJson.result.structuredContent.data).toHaveLength(0);
+    expect(listHookJson.result.structuredContent.hasMore).toBe(false);
 
     const replayLiveRes = await fetch(`${live.baseUrl}/api/mcp`, {
       method: "POST",

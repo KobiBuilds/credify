@@ -21,12 +21,19 @@ import {
   type CredentialStandardKey,
   type CredentialStatusKey,
   type CredentialStatusMode,
+  type CursorPaginatedResponseDto,
   type IssuedCredentialDto,
   type PaginatedCredentialsDto,
   type PublicCredentialResponseDto,
   type ReRenderCredentialResponseDto,
   type ReRenderDesignSource,
 } from "@credify/helpers";
+import {
+  DEFAULT_V1_CURSOR_LIMIT,
+  finalizeKeysetPage,
+  normalizeCursorLimit,
+  parseKeysetCursorOrThrow,
+} from "../../common/cursor-pagination.util.js";
 import { Prisma } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
 import { AchievementRepository } from "../../database/repositories/achievement.repository.js";
@@ -51,6 +58,7 @@ import {
   OBV3_EXTENSIONS_CONTEXT_URL,
   W3C_VC_V2_CONTEXT_URL,
 } from "../../providers/credentials/offline-context-loader.js";
+import type { V1ListCredentialsQueryDto } from "../../dtos/b2b/v1-cursor-query.dtos.js";
 import type { CreateCredentialDto } from "../../dtos/credentials/create-credential.dto.js";
 import type { ListCredentialsQueryDto } from "../../dtos/credentials/list-credentials-query.dto.js";
 import { validateObv3RichInputs } from "../../dtos/credentials/obv3-rich.dto.js";
@@ -1031,6 +1039,14 @@ export class CredentialsService {
     const limit = query.limit ?? 20;
     const hasExternalId =
       query.hasExternalId === "true" ? true : query.hasExternalId === "false" ? false : undefined;
+    const resolvedIsTest =
+      isTestFilter !== undefined
+        ? isTestFilter
+        : query.isTest === "true"
+          ? true
+          : query.isTest === "false"
+            ? false
+            : undefined;
 
     const [{ items, total }, portalOrigin] = await Promise.all([
       this.issuedCredentialRepository.listInWorkspace({
@@ -1040,7 +1056,7 @@ export class CredentialsService {
         limit,
         status: query.status,
         q: query.q,
-        isTest: isTestFilter,
+        isTest: resolvedIsTest,
         achievementId: query.achievementId,
         batchId: query.batchId,
         externalId: query.externalId,
@@ -1055,6 +1071,46 @@ export class CredentialsService {
       page,
       limit,
     };
+  }
+
+  async listCredentialsCursor(
+    organizationId: string,
+    workspaceId: string,
+    query: V1ListCredentialsQueryDto,
+    isTestFilter?: boolean,
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<IssuedCredentialDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "crd");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+    const hasExternalId =
+      query.hasExternalId === "true" ? true : query.hasExternalId === "false" ? false : undefined;
+    const resolvedIsTest =
+      isTestFilter !== undefined
+        ? isTestFilter
+        : query.isTest === "true"
+          ? true
+          : query.isTest === "false"
+            ? false
+            : undefined;
+
+    const [rows, portalOrigin] = await Promise.all([
+      this.issuedCredentialRepository.listInWorkspaceCursor({
+        organizationId,
+        workspaceId,
+        limit,
+        cursor,
+        status: query.status,
+        q: query.q,
+        isTest: resolvedIsTest,
+        achievementId: query.achievementId,
+        batchId: query.batchId,
+        externalId: query.externalId,
+        hasExternalId,
+      }),
+      this.resolvePortalOrigin(organizationId),
+    ]);
+
+    return finalizeKeysetPage(rows, limit, (row) => this.toIssuerDto(row, portalOrigin));
   }
 
   async getCredential(

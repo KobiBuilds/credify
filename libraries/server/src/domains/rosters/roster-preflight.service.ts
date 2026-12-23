@@ -8,6 +8,7 @@ import {
   UnprocessableEntityException,
 } from "@nestjs/common";
 import {
+  encodeRowIndexCursor,
   generatePrefixedId,
   type AchievementMetadataDto,
   type ApiKeyModeValue,
@@ -26,8 +27,14 @@ import {
   type RosterPreflightSummaryDto,
   type RosterRowIssueDto,
   type RosterRowOverrideInput,
+  type RosterRowsCursorPaginatedResponseDto,
   type RosterTargetField,
 } from "@credify/helpers";
+import {
+  DEFAULT_V1_ROSTER_ROWS_CURSOR_LIMIT,
+  normalizeCursorLimit,
+  parseRowIndexCursorOrThrow,
+} from "../../common/cursor-pagination.util.js";
 import type { Prisma, RosterPreflight } from "../../database/generated/prisma/client.js";
 import {
   AchievementRepository,
@@ -39,6 +46,7 @@ import {
 } from "../../database/repositories/design-template.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { RosterPreflightRepository } from "../../database/repositories/roster-preflight.repository.js";
+import type { V1ListRosterRowsQueryDto } from "../../dtos/b2b/v1-cursor-query.dtos.js";
 import type {
   CreateRosterPreflightDto,
   DispatchRosterDto,
@@ -976,13 +984,13 @@ export class RosterPreflightService {
     return this.toDto(preflight, previews);
   }
 
-  async listRows(
+  private async loadFilteredNormalizedRows(
     organizationId: string,
     workspaceId: string,
     preflightId: string,
-    query: ListRosterRowsQueryDto,
+    query: { severity?: "all" | "valid" | "warning" | "error"; search?: string },
     apiKeyMode?: ApiKeyModeValue,
-  ): Promise<PaginatedRosterRowsDto> {
+  ): Promise<{ preflight: RosterPreflight; filtered: RosterNormalizedRowDto[] }> {
     const preflight = await this.loadPreflightOrThrow(
       organizationId,
       workspaceId,
@@ -1011,19 +1019,39 @@ export class RosterPreflightService {
     const severityFilter = query.severity ?? "all";
     const search = query.search?.trim().toLowerCase() ?? "";
 
-    const filtered = evaluated.normalizedRows.filter((row) => {
-      if (severityFilter !== "all" && row.severity !== severityFilter) {
-        return false;
-      }
-      if (search) {
-        const hay =
-          `${row.recipientName} ${row.recipientEmail} ${row.achievementName}`.toLowerCase();
-        if (!hay.includes(search)) {
+    const filtered = evaluated.normalizedRows
+      .filter((row) => {
+        if (severityFilter !== "all" && row.severity !== severityFilter) {
           return false;
         }
-      }
-      return true;
-    });
+        if (search) {
+          const hay =
+            `${row.recipientName} ${row.recipientEmail} ${row.achievementName}`.toLowerCase();
+          if (!hay.includes(search)) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .sort((a, b) => a.rowIndex - b.rowIndex);
+
+    return { preflight, filtered };
+  }
+
+  async listRows(
+    organizationId: string,
+    workspaceId: string,
+    preflightId: string,
+    query: ListRosterRowsQueryDto,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<PaginatedRosterRowsDto> {
+    const { preflight, filtered } = await this.loadFilteredNormalizedRows(
+      organizationId,
+      workspaceId,
+      preflightId,
+      query,
+      apiKeyMode,
+    );
 
     const page = Math.max(1, query.page ?? 1);
     const limit = Math.min(200, Math.max(1, query.limit ?? 50));
@@ -1035,6 +1063,39 @@ export class RosterPreflightService {
       total: filtered.length,
       page,
       limit,
+    };
+  }
+
+  async listRowsCursor(
+    organizationId: string,
+    workspaceId: string,
+    preflightId: string,
+    query: V1ListRosterRowsQueryDto,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<RosterRowsCursorPaginatedResponseDto<RosterNormalizedRowDto>> {
+    const cursor = parseRowIndexCursorOrThrow(query.cursor);
+    const limit = normalizeCursorLimit(query.limit, DEFAULT_V1_ROSTER_ROWS_CURSOR_LIMIT);
+
+    const { preflight, filtered } = await this.loadFilteredNormalizedRows(
+      organizationId,
+      workspaceId,
+      preflightId,
+      query,
+      apiKeyMode,
+    );
+
+    const afterCursor =
+      cursor !== undefined ? filtered.filter((row) => row.rowIndex > cursor.rowIndex) : filtered;
+    const hasMore = afterCursor.length > limit;
+    const pageRows = hasMore ? afterCursor.slice(0, limit) : afterCursor;
+    const last = pageRows.length > 0 ? pageRows[pageRows.length - 1] : undefined;
+    const nextCursor = hasMore && last !== undefined ? encodeRowIndexCursor(last.rowIndex) : null;
+
+    return {
+      preflightId: preflight.id,
+      data: pageRows,
+      nextCursor,
+      hasMore,
     };
   }
 

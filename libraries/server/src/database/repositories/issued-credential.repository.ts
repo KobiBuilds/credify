@@ -649,22 +649,18 @@ export class IssuedCredentialRepository {
     return counts;
   }
 
-  async listInWorkspace(
-    input: {
-      organizationId: string;
-      workspaceId: string;
-      page: number;
-      limit: number;
-      status?: CredentialStatus;
-      q?: string;
-      isTest?: boolean;
-      achievementId?: string;
-      batchId?: string;
-      externalId?: string;
-      hasExternalId?: boolean;
-    },
-    db: DbClient = this.prisma,
-  ): Promise<{ items: IssuedCredentialIssuerRecord[]; total: number }> {
+  private buildWorkspaceListWhere(input: {
+    organizationId: string;
+    workspaceId: string;
+    status?: CredentialStatus;
+    q?: string;
+    isTest?: boolean;
+    achievementId?: string;
+    batchId?: string;
+    externalId?: string;
+    hasExternalId?: boolean;
+    cursor?: { createdAt: Date; id: string };
+  }): Prisma.IssuedCredentialWhereInput {
     const now = new Date();
     const andFilters: Prisma.IssuedCredentialWhereInput[] = [
       {
@@ -707,13 +703,41 @@ export class IssuedCredentialRepository {
       });
     }
 
-    const where: Prisma.IssuedCredentialWhereInput = { AND: andFilters };
+    if (input.cursor) {
+      andFilters.push({
+        OR: [
+          { createdAt: { lt: input.cursor.createdAt } },
+          { createdAt: input.cursor.createdAt, id: { lt: input.cursor.id } },
+        ],
+      });
+    }
+
+    return { AND: andFilters };
+  }
+
+  async listInWorkspace(
+    input: {
+      organizationId: string;
+      workspaceId: string;
+      page: number;
+      limit: number;
+      status?: CredentialStatus;
+      q?: string;
+      isTest?: boolean;
+      achievementId?: string;
+      batchId?: string;
+      externalId?: string;
+      hasExternalId?: boolean;
+    },
+    db: DbClient = this.prisma,
+  ): Promise<{ items: IssuedCredentialIssuerRecord[]; total: number }> {
+    const where = this.buildWorkspaceListWhere(input);
 
     const [items, total] = await Promise.all([
       db.issuedCredential.findMany({
         where,
         select: ISSUED_CREDENTIAL_ISSUER_SELECT,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (input.page - 1) * input.limit,
         take: input.limit,
       }),
@@ -721,6 +745,31 @@ export class IssuedCredentialRepository {
     ]);
 
     return { items, total };
+  }
+
+  async listInWorkspaceCursor(
+    input: {
+      organizationId: string;
+      workspaceId: string;
+      limit: number;
+      cursor?: { createdAt: Date; id: string };
+      status?: CredentialStatus;
+      q?: string;
+      isTest?: boolean;
+      achievementId?: string;
+      batchId?: string;
+      externalId?: string;
+      hasExternalId?: boolean;
+    },
+    db: DbClient = this.prisma,
+  ): Promise<IssuedCredentialIssuerRecord[]> {
+    const where = this.buildWorkspaceListWhere(input);
+    return db.issuedCredential.findMany({
+      where,
+      select: ISSUED_CREDENTIAL_ISSUER_SELECT,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: input.limit + 1,
+    });
   }
 
   async updatePatched(

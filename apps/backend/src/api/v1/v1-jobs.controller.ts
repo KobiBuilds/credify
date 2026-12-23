@@ -13,8 +13,8 @@ import {
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
-import type { AsyncJobDetailDto, AsyncJobDto, PaginatedAsyncJobsDto } from "@credify/helpers";
-import { AsyncJobsService, ListJobsQueryDto, type AsyncJobScopeContext } from "@credify/server";
+import type { AsyncJobDetailDto, AsyncJobDto, CursorPaginatedResponseDto } from "@credify/helpers";
+import { AsyncJobsService, V1ListJobsQueryDto, type AsyncJobScopeContext } from "@credify/server";
 import { GetOrgId, GetWorkspaceId } from "../../common/decorators/auth.decorators.js";
 import { RequireScopes } from "../../common/decorators/scopes.decorator.js";
 import { CombinedAuthGuard } from "../../common/guards/combined-auth.guard.js";
@@ -24,10 +24,15 @@ import { CredifyVersionInterceptor } from "../../common/interceptors/credify-ver
 import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.interceptor.js";
 import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
+import { setNextPageLinkHeader } from "../../common/utils/cursor-link-header.util.js";
 
 @ApiTags("Jobs")
 @ApiBearerAuth()
-@ApiHeader({ name: "Credify-Version", required: false })
+@ApiHeader({
+  name: "Credify-Version",
+  required: false,
+  description: "Pinned Credify B2B API version (default: 2027-01-01).",
+})
 @Controller("v1/jobs")
 @UseGuards(CombinedAuthGuard, ScopesGuard)
 @UseInterceptors(CredifyVersionInterceptor)
@@ -50,14 +55,31 @@ export class V1JobsController {
 
   @Get()
   @RequireScopes("jobs:read")
-  @ApiOperation({ summary: "List workspace asynchronous jobs paginated newest-first" })
+  @ApiOperation({ summary: "List workspace asynchronous jobs cursor-paginated newest-first" })
   async list(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Query() query: ListJobsQueryDto,
+    @Query() query: V1ListJobsQueryDto,
     @Req() req: AuthenticatedRequest,
-  ): Promise<PaginatedAsyncJobsDto> {
-    return this.asyncJobsService.listJobs(this.buildScopeContext(orgId, workspaceId, req), query);
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<CursorPaginatedResponseDto<AsyncJobDto>> {
+    const page = await this.asyncJobsService.listJobsCursor(
+      this.buildScopeContext(orgId, workspaceId, req),
+      query,
+    );
+    setNextPageLinkHeader(
+      res,
+      "/jobs",
+      {
+        limit: query.limit,
+        type: query.type,
+        status: query.status,
+        isTest: query.isTest,
+        search: query.search,
+      },
+      page.nextCursor,
+    );
+    return page;
   }
 
   @Get(":id")

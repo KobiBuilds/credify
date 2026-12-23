@@ -402,13 +402,11 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   PaginatedEndorsementsDto: {
     type: "object",
-    required: ["items", "total", "page", "limit", "totalPages"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: { type: "array", items: { $ref: "#/components/schemas/IssuedEndorsementDto" } },
-      total: { type: "integer" },
-      page: { type: "integer" },
-      limit: { type: "integer" },
-      totalPages: { type: "integer" },
+      data: { type: "array", items: { $ref: "#/components/schemas/IssuedEndorsementDto" } },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   DesignOverlayElementDto: {
@@ -605,12 +603,14 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   ListDesignsResponseDto: {
     type: "object",
-    required: ["items"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: {
+      data: {
         type: "array",
         items: { $ref: "#/components/schemas/DesignTemplateDto" },
       },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   DesignPreviewResponseDto: {
@@ -723,12 +723,14 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   ListAchievementsResponseDto: {
     type: "object",
-    required: ["items"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: {
+      data: {
         type: "array",
         items: { $ref: "#/components/schemas/AchievementDto" },
       },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   DeletedResponseDto: {
@@ -871,12 +873,11 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   PaginatedCredentialsDto: {
     type: "object",
-    required: ["items", "total", "page", "limit"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: { type: "array", items: { $ref: "#/components/schemas/IssuedCredentialDto" } },
-      total: { type: "integer" },
-      page: { type: "integer" },
-      limit: { type: "integer" },
+      data: { type: "array", items: { $ref: "#/components/schemas/IssuedCredentialDto" } },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   DryRunCredentialResponseDto: {
@@ -987,12 +988,11 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   PaginatedBatchesDto: {
     type: "object",
-    required: ["items", "total", "page", "limit"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: { type: "array", items: { $ref: "#/components/schemas/IssuanceBatchDto" } },
-      total: { type: "integer" },
-      page: { type: "integer" },
-      limit: { type: "integer" },
+      data: { type: "array", items: { $ref: "#/components/schemas/IssuanceBatchDto" } },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   PatchCredentialDto: {
@@ -1098,9 +1098,11 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   ListWebhookEndpointsResponseDto: {
     type: "object",
-    required: ["items"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: { type: "array", items: { $ref: "#/components/schemas/WebhookEndpointDto" } },
+      data: { type: "array", items: { $ref: "#/components/schemas/WebhookEndpointDto" } },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   CreateWebhookEndpointResponseDto: {
@@ -1156,12 +1158,11 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   PaginatedWebhookDeliveriesDto: {
     type: "object",
-    required: ["items", "total", "page", "limit"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: { type: "array", items: { $ref: "#/components/schemas/WebhookDeliveryDto" } },
-      total: { type: "integer" },
-      page: { type: "integer" },
-      limit: { type: "integer" },
+      data: { type: "array", items: { $ref: "#/components/schemas/WebhookDeliveryDto" } },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   RosterMappingEntryDto: {
@@ -1320,13 +1321,12 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   PaginatedRosterRowsDto: {
     type: "object",
-    required: ["preflightId", "items", "total", "page", "limit"],
+    required: ["preflightId", "data", "nextCursor", "hasMore"],
     properties: {
       preflightId: { type: "string" },
-      items: { type: "array", items: { $ref: "#/components/schemas/RosterNormalizedRowDto" } },
-      total: { type: "integer" },
-      page: { type: "integer" },
-      limit: { type: "integer" },
+      data: { type: "array", items: { $ref: "#/components/schemas/RosterNormalizedRowDto" } },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   PatchRosterRowResponseDto: {
@@ -1489,15 +1489,14 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   PaginatedAsyncJobsDto: {
     type: "object",
-    required: ["items", "total", "page", "limit"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: {
+      data: {
         type: "array",
         items: { $ref: "#/components/schemas/AsyncJobDto" },
       },
-      total: { type: "integer" },
-      page: { type: "integer" },
-      limit: { type: "integer" },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   AuditLogDto: {
@@ -1537,15 +1536,14 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   PaginatedAuditLogsDto: {
     type: "object",
-    required: ["items", "total", "page", "limit"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: {
+      data: {
         type: "array",
         items: { $ref: "#/components/schemas/AuditLogDto" },
       },
-      total: { type: "integer" },
-      page: { type: "integer" },
-      limit: { type: "integer" },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
 };
@@ -1555,11 +1553,12 @@ interface OperationEnrichment {
   responses: Record<string, { description: string; schema?: SchemaObject; contentType?: string }>;
 }
 
-const PAGE_QUERY_PARAM: ParameterObject = {
-  name: "page",
+const CURSOR_QUERY_PARAM: ParameterObject = {
+  name: "cursor",
   in: "query",
   required: false,
-  schema: { type: "integer", minimum: 1 },
+  description: "Opaque keyset pagination cursor returned as nextCursor from the previous page.",
+  schema: { type: "string", maxLength: 256 },
 };
 
 const LIMIT_QUERY_PARAM: ParameterObject = {
@@ -1572,7 +1571,7 @@ const LIMIT_QUERY_PARAM: ParameterObject = {
 const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
   V1AuditLogsController_list: {
     queryParams: [
-      PAGE_QUERY_PARAM,
+      CURSOR_QUERY_PARAM,
       LIMIT_QUERY_PARAM,
       { name: "action", in: "query", required: false, schema: { type: "string" } },
       {
@@ -1603,14 +1602,14 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     ],
     responses: {
       "200": {
-        description: "Paginated immutable tenant audit log entries.",
+        description: "Cursor-paginated immutable tenant audit log entries.",
         schema: { $ref: "#/components/schemas/PaginatedAuditLogsDto" },
       },
     },
   },
   V1CredentialsController_list: {
     queryParams: [
-      PAGE_QUERY_PARAM,
+      CURSOR_QUERY_PARAM,
       LIMIT_QUERY_PARAM,
       {
         name: "status",
@@ -1636,7 +1635,7 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     ],
     responses: {
       "200": {
-        description: "Paginated workspace credentials.",
+        description: "Cursor-paginated workspace credentials.",
         schema: { $ref: "#/components/schemas/PaginatedCredentialsDto" },
       },
     },
@@ -1711,18 +1710,18 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
   },
   V1BatchesController_list: {
     queryParams: [
-      PAGE_QUERY_PARAM,
+      CURSOR_QUERY_PARAM,
       LIMIT_QUERY_PARAM,
       {
-        name: "status",
+        name: "isTest",
         in: "query",
         required: false,
-        schema: { type: "string", enum: BATCH_STATUSES },
+        schema: { type: "boolean" },
       },
     ],
     responses: {
       "200": {
-        description: "Paginated workspace issuance batches.",
+        description: "Cursor-paginated workspace issuance batches.",
         schema: { $ref: "#/components/schemas/PaginatedBatchesDto" },
       },
     },
@@ -1753,9 +1752,10 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     },
   },
   V1DesignsController_list: {
+    queryParams: [CURSOR_QUERY_PARAM, LIMIT_QUERY_PARAM],
     responses: {
       "200": {
-        description: "Active Certificate and Badge designs in workspace.",
+        description: "Cursor-paginated active Certificate and Badge designs in workspace.",
         schema: { $ref: "#/components/schemas/ListDesignsResponseDto" },
       },
     },
@@ -1801,9 +1801,10 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     },
   },
   V1AchievementsController_list: {
+    queryParams: [CURSOR_QUERY_PARAM, LIMIT_QUERY_PARAM],
     responses: {
       "200": {
-        description: "Active credential definitions (Achievements) in workspace.",
+        description: "Cursor-paginated active credential definitions (Achievements) in workspace.",
         schema: { $ref: "#/components/schemas/ListAchievementsResponseDto" },
       },
     },
@@ -1858,19 +1859,19 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
   },
   V1RostersController_listRows: {
     queryParams: [
-      PAGE_QUERY_PARAM,
+      CURSOR_QUERY_PARAM,
       LIMIT_QUERY_PARAM,
       {
         name: "severity",
         in: "query",
         required: false,
-        schema: { type: "string", enum: ["valid", "warning", "error"] },
+        schema: { type: "string", enum: ["all", "valid", "warning", "error"] },
       },
       { name: "search", in: "query", required: false, schema: { type: "string" } },
     ],
     responses: {
       "200": {
-        description: "Paginated normalized roster rows.",
+        description: "Cursor-paginated normalized roster rows.",
         schema: { $ref: "#/components/schemas/PaginatedRosterRowsDto" },
       },
     },
@@ -1925,9 +1926,10 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     },
   },
   V1WebhooksController_list: {
+    queryParams: [CURSOR_QUERY_PARAM, LIMIT_QUERY_PARAM],
     responses: {
       "200": {
-        description: "Workspace webhook endpoints.",
+        description: "Cursor-paginated workspace webhook endpoints.",
         schema: { $ref: "#/components/schemas/ListWebhookEndpointsResponseDto" },
       },
     },
@@ -1957,19 +1959,10 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     },
   },
   V1WebhooksController_listDeliveries: {
-    queryParams: [
-      PAGE_QUERY_PARAM,
-      LIMIT_QUERY_PARAM,
-      {
-        name: "status",
-        in: "query",
-        required: false,
-        schema: { type: "string", enum: ["PENDING", "SUCCEEDED", "FAILED"] },
-      },
-    ],
+    queryParams: [CURSOR_QUERY_PARAM, LIMIT_QUERY_PARAM],
     responses: {
       "200": {
-        description: "Paginated webhook delivery attempts.",
+        description: "Cursor-paginated webhook delivery attempts.",
         schema: { $ref: "#/components/schemas/PaginatedWebhookDeliveriesDto" },
       },
     },
@@ -1984,7 +1977,7 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
   },
   V1JobsController_list: {
     queryParams: [
-      PAGE_QUERY_PARAM,
+      CURSOR_QUERY_PARAM,
       LIMIT_QUERY_PARAM,
       {
         name: "type",
@@ -2008,7 +2001,7 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     ],
     responses: {
       "200": {
-        description: "Paginated workspace asynchronous jobs.",
+        description: "Cursor-paginated workspace asynchronous jobs.",
         schema: { $ref: "#/components/schemas/PaginatedAsyncJobsDto" },
       },
     },
@@ -2064,7 +2057,7 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
   },
   V1EndorsementsController_list: {
     queryParams: [
-      PAGE_QUERY_PARAM,
+      CURSOR_QUERY_PARAM,
       LIMIT_QUERY_PARAM,
       {
         name: "status",
@@ -2082,7 +2075,7 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     ],
     responses: {
       "200": {
-        description: "Paginated issued OB 3.0 EndorsementCredentials.",
+        description: "Cursor-paginated issued OB 3.0 EndorsementCredentials.",
         schema: { $ref: "#/components/schemas/PaginatedEndorsementsDto" },
       },
     },

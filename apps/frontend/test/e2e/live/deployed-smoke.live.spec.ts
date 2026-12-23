@@ -494,7 +494,7 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
       defaultDesignId: certDesign.id,
     });
     const designs = await compat.designs.list();
-    expect(designs.items.some((d) => d.id === certDesign.id)).toBe(true);
+    expect(designs.data.some((d) => d.id === certDesign.id)).toBe(true);
 
     // Journey 9: Outbound Webhook Lifecycle
     const echoUrl = process.env.LIVE_WEBHOOK_ECHO_URL?.trim();
@@ -507,7 +507,7 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
       expect(whCreate.secret).toMatch(/^cred_whs_/);
     } else {
       const whList = await sdkClient.webhooks.listEndpoints();
-      expect(Array.isArray(whList.items)).toBe(true);
+      expect(Array.isArray(whList.data)).toBe(true);
     }
 
     // Journey 10: MCP OAuth 2.1 Discovery + Streamable HTTP Tool Execution (get_workspace_context, list_jobs)

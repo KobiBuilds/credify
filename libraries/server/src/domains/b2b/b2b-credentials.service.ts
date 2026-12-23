@@ -17,15 +17,21 @@ import {
   type BatchStatusValue,
   type CredentialCryptosuiteKey,
   type CredentialStatusMode,
+  type CursorPaginatedResponseDto,
   type DryRunCredentialResponseDto,
   type EnqueueBatchResponseDto,
   type IssuanceBatchDto,
   type IssuanceBatchErrorItem,
   type IssuedCredentialDto,
-  type PaginatedCredentialsDto,
   type ReRenderCredentialResponseDto,
   type RenderWarningDto,
 } from "@credify/helpers";
+import {
+  DEFAULT_V1_CURSOR_LIMIT,
+  finalizeKeysetPage,
+  normalizeCursorLimit,
+  parseKeysetCursorOrThrow,
+} from "../../common/cursor-pagination.util.js";
 import { Prisma, type IssuanceBatch } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
 import {
@@ -44,7 +50,10 @@ import type {
   BatchIssueCredentialsDto,
 } from "../../dtos/b2b/batch-issue-credentials.dto.js";
 import type { IssueV1CredentialDto } from "../../dtos/b2b/issue-v1-credential.dto.js";
-import type { ListCredentialsQueryDto } from "../../dtos/credentials/list-credentials-query.dto.js";
+import type {
+  V1ListBatchesQueryDto,
+  V1ListCredentialsQueryDto,
+} from "../../dtos/b2b/v1-cursor-query.dtos.js";
 import { validateObv3RichInputs } from "../../dtos/credentials/obv3-rich.dto.js";
 import type { PatchCredentialDto } from "../../dtos/credentials/patch-credential.dto.js";
 import type { ReRenderCredentialDto } from "../../dtos/credentials/re-render-credential.dto.js";
@@ -1264,6 +1273,29 @@ export class B2bCredentialsService {
     };
   }
 
+  async listBatchesCursor(
+    organizationId: string,
+    workspaceId: string,
+    query: V1ListBatchesQueryDto,
+    apiKeyMode?: ApiKeyModeValue,
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<IssuanceBatchDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "bat");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+    const isTestFilter =
+      apiKeyMode === "TEST" ? true : apiKeyMode === "LIVE" ? false : query.isTest;
+
+    const rows = await this.batchRepository.listInWorkspaceCursor({
+      organizationId,
+      workspaceId,
+      isTest: isTestFilter,
+      limit,
+      cursor,
+    });
+
+    return finalizeKeysetPage(rows, limit, (row) => this.toBatchDto(row));
+  }
+
   async recordBatchProgress(
     batchId: string,
     processedCount: number,
@@ -1320,16 +1352,18 @@ export class B2bCredentialsService {
   async listCredentialsV1(
     organizationId: string,
     workspaceId: string,
-    query: ListCredentialsQueryDto,
+    query: V1ListCredentialsQueryDto,
     queryIsTest: string | undefined,
     apiKeyMode?: ApiKeyModeValue,
-  ): Promise<PaginatedCredentialsDto> {
-    const isTestFilter = this.resolveReadIsTestFilter(queryIsTest, apiKeyMode);
-    return this.credentialsService.listCredentials(
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<IssuedCredentialDto>> {
+    const isTestFilter = this.resolveReadIsTestFilter(queryIsTest ?? query.isTest, apiKeyMode);
+    return this.credentialsService.listCredentialsCursor(
       organizationId,
       workspaceId,
       query,
       isTestFilter,
+      defaultLimit,
     );
   }
 

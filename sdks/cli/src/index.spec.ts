@@ -404,9 +404,11 @@ describe("@credify/cli F015/F030 unit suite", () => {
       const url = new URL(typeof input === "string" ? input : input.toString());
       const method = (init?.method ?? "GET").toUpperCase();
       if (url.pathname === "/api/v1/credentials" && method === "GET") {
-        const page = Number(url.searchParams.get("page") ?? "1");
+        expect(url.searchParams.has("page")).toBe(false);
+        expect((init?.headers as Record<string, string>)?.["Credify-Version"]).toBe("2027-01-01");
+        const cursor = url.searchParams.get("cursor");
         const limit = Number(url.searchParams.get("limit") ?? "100");
-        const start = (page - 1) * limit;
+        const start = cursor ? Number(cursor.replace("offset:", "")) : 0;
         const slice = rows.slice(start, start + limit).map((r, idx) => {
           const seq = String(start + idx + 1).padStart(4, "0");
           return {
@@ -417,10 +419,19 @@ describe("@credify/cli F015/F030 unit suite", () => {
             status: "ACTIVE",
           };
         });
-        return new Response(JSON.stringify({ items: slice, total: rows.length, page, limit }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
+        const nextStart = start + slice.length;
+        const hasMore = nextStart < rows.length;
+        return new Response(
+          JSON.stringify({
+            data: slice,
+            nextCursor: hasMore ? `offset:${nextStart}` : null,
+            hasMore,
+          }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
       }
       if (url.pathname === "/api/v1/credentials/batch" && method === "POST") {
         batchPosts += 1;
@@ -653,7 +664,7 @@ describe("@credify/cli F015/F030 unit suite", () => {
         async () =>
           new Response(
             JSON.stringify({
-              items: [
+              data: [
                 {
                   id: "crd_0196f8a2b3c47abc8def012355",
                   publicCode: "8yLqR2mP5cS9",
@@ -662,7 +673,8 @@ describe("@credify/cli F015/F030 unit suite", () => {
                   status: "ACTIVE",
                 },
               ],
-              total: 1,
+              nextCursor: null,
+              hasMore: false,
             }),
             { status: 200, headers: { "Content-Type": "application/json" } },
           ),

@@ -176,7 +176,7 @@ describe("F010 Live E2E: Fuzzy Roster Preflight, Inline Fixes, Errors CSV & Batc
       Authorization: `Bearer ${token}`,
       "x-credify-org": orgId,
       "x-credify-workspace": workspaceId,
-      "Credify-Version": "2026-11-01",
+      "Credify-Version": "2027-01-01",
     };
 
     // 1. Multipart CSV with messy headers, 29/11/2026, 05/06/2026, duplicate email, invalid email, formula injection, and 95-char name
@@ -319,18 +319,20 @@ describe("F010 Live E2E: Fuzzy Roster Preflight, Inline Fixes, Errors CSV & Batc
     });
     expect(dupDispatch.status).toBe(409);
 
-    // 8. GET /api/v1/batches lists the dispatched batch with sourceFileName
-    const batchesRes = await fetch(`${live.baseUrl}/api/v1/batches?page=1&limit=10`, {
+    // 8. GET /api/v1/batches lists the dispatched batch with sourceFileName (cursor-paginated)
+    const batchesRes = await fetch(`${live.baseUrl}/api/v1/batches?limit=10`, {
       headers: authHeaders,
     });
     expect(batchesRes.status).toBe(200);
     const batchesBody = (await batchesRes.json()) as {
-      items: Array<{ id: string; sourceFileName: string | null; totalCount: number }>;
-      total: number;
+      data: Array<{ id: string; sourceFileName: string | null; totalCount: number }>;
+      nextCursor: string | null;
+      hasMore: boolean;
     };
-    expect(batchesBody.total).toBe(1);
-    expect(batchesBody.items[0].id).toBe(dispatched.batchId);
-    expect(batchesBody.items[0].sourceFileName).toBe("cohort.csv");
+    expect(batchesBody.data).toHaveLength(1);
+    expect(batchesBody.hasMore).toBe(false);
+    expect(batchesBody.data[0].id).toBe(dispatched.batchId);
+    expect(batchesBody.data[0].sourceFileName).toBe("cohort.csv");
 
     // 9. Multipart XLSX upload also works end-to-end
     const xlsxBuf = buildSingleSheetXlsxBuffer("Cohort", [
@@ -369,7 +371,7 @@ describe("F010 Live E2E: Fuzzy Roster Preflight, Inline Fixes, Errors CSV & Batc
       Authorization: `Bearer ${token}`,
       "x-credify-org": orgId,
       "x-credify-workspace": workspaceId,
-      "Credify-Version": "2026-11-01",
+      "Credify-Version": "2027-01-01",
     };
 
     // 1. Standard non-roster JSON route keeps default 100kb body limit -> 413

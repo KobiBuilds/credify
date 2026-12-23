@@ -266,13 +266,17 @@ describe("F023 Enterprise Governance — Immutable AuditLog & GDPR DSAR Export /
       },
     );
     expect(v1KeyListRes.status).toBe(200);
-    const v1KeyPayload = (await v1KeyListRes.json()) as PaginatedAuditLogsDto;
-    expect(v1KeyPayload.items.length).toBeGreaterThanOrEqual(2);
-    for (const item of v1KeyPayload.items) {
+    const v1KeyPayload = (await v1KeyListRes.json()) as {
+      data: AuditLogDto[];
+      nextCursor: string | null;
+      hasMore: boolean;
+    };
+    expect(v1KeyPayload.data.length).toBeGreaterThanOrEqual(2);
+    for (const item of v1KeyPayload.data) {
       expect(item.workspaceId).toBe(orgA.workspaceId);
       expect(item.resourceId).not.toBe(credWs2.id);
     }
-    expect(v1KeyPayload.items.some((i) => i.resourceId === credWs1.id)).toBe(true);
+    expect(v1KeyPayload.data.some((i) => i.resourceId === credWs1.id)).toBe(true);
 
     // 6. Org OWNER sees org-wide + both workspaces in /api/orgs/current/audit-logs and zero secrets leaked
     const ownerListRes = await fetch(`${live.baseUrl}/api/orgs/current/audit-logs?limit=100`, {

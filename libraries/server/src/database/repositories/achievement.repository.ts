@@ -87,7 +87,39 @@ export class AchievementRepository {
     return db.achievement.findMany({
       where: { organizationId, workspaceId, deletedAt: null },
       select: ACHIEVEMENT_SELECT,
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    });
+  }
+
+  async listInWorkspaceCursor(
+    input: {
+      organizationId: string;
+      workspaceId: string;
+      limit: number;
+      cursor?: { createdAt: Date; id: string };
+    },
+    db: DbClient = this.prisma,
+  ): Promise<AchievementRecord[]> {
+    const andFilters: Prisma.AchievementWhereInput[] = [
+      {
+        organizationId: input.organizationId,
+        workspaceId: input.workspaceId,
+        deletedAt: null,
+      },
+    ];
+    if (input.cursor) {
+      andFilters.push({
+        OR: [
+          { createdAt: { lt: input.cursor.createdAt } },
+          { createdAt: input.cursor.createdAt, id: { lt: input.cursor.id } },
+        ],
+      });
+    }
+    return db.achievement.findMany({
+      where: { AND: andFilters },
+      select: ACHIEVEMENT_SELECT,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: input.limit + 1,
     });
   }
 

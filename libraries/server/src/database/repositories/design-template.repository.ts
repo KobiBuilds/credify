@@ -106,7 +106,41 @@ export class DesignTemplateRepository {
         ...(kind ? { kind } : {}),
       },
       select: DESIGN_TEMPLATE_SELECT,
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    });
+  }
+
+  async listInWorkspaceCursor(
+    input: {
+      organizationId: string;
+      workspaceId: string;
+      kind?: DesignKind;
+      limit: number;
+      cursor?: { createdAt: Date; id: string };
+    },
+    db: DbClient = this.prisma,
+  ): Promise<DesignTemplateRecord[]> {
+    const andFilters: Prisma.DesignTemplateWhereInput[] = [
+      {
+        organizationId: input.organizationId,
+        workspaceId: input.workspaceId,
+        deletedAt: null,
+        ...(input.kind ? { kind: input.kind } : {}),
+      },
+    ];
+    if (input.cursor) {
+      andFilters.push({
+        OR: [
+          { createdAt: { lt: input.cursor.createdAt } },
+          { createdAt: input.cursor.createdAt, id: { lt: input.cursor.id } },
+        ],
+      });
+    }
+    return db.designTemplate.findMany({
+      where: { AND: andFilters },
+      select: DESIGN_TEMPLATE_SELECT,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: input.limit + 1,
     });
   }
 

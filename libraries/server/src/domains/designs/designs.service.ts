@@ -13,6 +13,7 @@ import {
   BRAND_HEX_COLOR_REGEX,
   DESIGN_PRESET_DIMENSIONS,
   generatePrefixedId,
+  type CursorPaginatedResponseDto,
   type DesignKindValue,
   type DesignOverlayElement,
   type DesignPresetValue,
@@ -23,6 +24,12 @@ import {
   type DesignTemplateDto,
   type RenderWarningDto,
 } from "@credify/helpers";
+import {
+  DEFAULT_V1_CURSOR_LIMIT,
+  finalizeKeysetPageAsync,
+  normalizeCursorLimit,
+  parseKeysetCursorOrThrow,
+} from "../../common/cursor-pagination.util.js";
 import {
   type DesignKind,
   type DesignPreset,
@@ -266,23 +273,49 @@ export class DesignsService {
     };
   }
 
+  private parseDesignKindFilter(kindRaw?: string): DesignKind | undefined {
+    if (!kindRaw || kindRaw.trim().length === 0) {
+      return undefined;
+    }
+    const normalized = kindRaw.trim().toUpperCase();
+    if (!(ALL_DESIGN_KINDS as readonly string[]).includes(normalized)) {
+      throw new BadRequestException(`kind must be one of: ${ALL_DESIGN_KINDS.join(", ")}.`);
+    }
+    return normalized as DesignKind;
+  }
+
   async listDesigns(
     organizationId: string,
     workspaceId: string,
     kindRaw?: string,
   ): Promise<{ items: DesignTemplateDto[] }> {
-    let kind: DesignKind | undefined;
-    if (kindRaw && kindRaw.trim().length > 0) {
-      const normalized = kindRaw.trim().toUpperCase();
-      if (!(ALL_DESIGN_KINDS as readonly string[]).includes(normalized)) {
-        throw new BadRequestException(`kind must be one of: ${ALL_DESIGN_KINDS.join(", ")}.`);
-      }
-      kind = normalized as DesignKind;
-    }
-
+    const kind = this.parseDesignKindFilter(kindRaw);
     const rows = await this.designRepository.listInWorkspace(organizationId, workspaceId, kind);
     const items = await Promise.all(rows.map((row) => this.toDto(row)));
     return { items };
+  }
+
+  async listDesignsCursor(
+    organizationId: string,
+    workspaceId: string,
+    query: { cursor?: string; limit?: number; kind?: string } = {},
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<DesignTemplateDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "dsn");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+    const kind = this.parseDesignKindFilter(query.kind);
+
+    const rows = await this.designRepository.listInWorkspaceCursor({
+      organizationId,
+      workspaceId,
+      kind,
+      limit,
+      cursor,
+    });
+
+    return finalizeKeysetPageAsync(rows, limit, (pageRows) =>
+      Promise.all(pageRows.map((row) => this.toDto(row))),
+    );
   }
 
   async getDesign(

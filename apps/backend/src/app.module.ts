@@ -26,6 +26,8 @@ import { EndorsementsController } from "./api/endorsements/endorsements.controll
 import { PublicEndorsementsController } from "./api/endorsements/public-endorsements.controller.js";
 import { VerifyController } from "./api/verify/verify.controller.js";
 import { CredentialsController } from "./api/credentials/credentials.controller.js";
+import { BatchesController } from "./api/batches/batches.controller.js";
+import { RostersController } from "./api/rosters/rosters.controller.js";
 import { ApiKeysController } from "./api/api-keys/api-keys.controller.js";
 import { WebhooksController } from "./api/webhooks/webhooks.controller.js";
 import { JobsController } from "./api/jobs/jobs.controller.js";
@@ -126,6 +128,8 @@ const ENV_FILE_PATHS = [
     LmsIntegrationsController,
     VerifyController,
     CredentialsController,
+    BatchesController,
+    RostersController,
     EndorsementsController,
     ApiKeysController,
     WebhooksController,

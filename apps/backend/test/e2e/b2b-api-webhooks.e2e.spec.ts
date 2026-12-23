@@ -86,7 +86,7 @@ describe("F008 Idempotent B2B API (/api/v1/*), Scoped Keys, Batch Quota Guard, W
     // 1. OpenAPI 3.1 endpoint
     const openapiRes = await fetch(`${live.baseUrl}/api/v1/openapi.json`);
     expect(openapiRes.status).toBe(200);
-    expect(openapiRes.headers.get("credify-version")).toBe("2026-11-01");
+    expect(openapiRes.headers.get("credify-version")).toBe("2027-01-01");
     const openapiDoc = (await openapiRes.json()) as {
       openapi: string;
       servers: Array<{ url: string }>;
@@ -452,10 +452,12 @@ describe("F008 Idempotent B2B API (/api/v1/*), Scoped Keys, Batch Quota Guard, W
       );
       expect(deliveriesListRes.status).toBe(200);
       const deliveriesList = (await deliveriesListRes.json()) as {
-        items: Array<{ id: string; eventId: string }>;
+        data: Array<{ id: string; eventId: string }>;
+        nextCursor: string | null;
+        hasMore: boolean;
       };
-      expect(deliveriesList.items).toHaveLength(2);
-      expect(deliveriesList.items[0]!.eventId).toBe(deliveriesList.items[1]!.eventId);
+      expect(deliveriesList.data).toHaveLength(2);
+      expect(deliveriesList.data[0]!.eventId).toBe(deliveriesList.data[1]!.eventId);
     } finally {
       await new Promise<void>((resolve) => receiver.close(() => resolve()));
     }

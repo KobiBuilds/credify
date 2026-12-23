@@ -108,7 +108,7 @@ describe("F032 Scheduled validFrom & Opt-In SUSPENDED Bitstring Status Lists E2E
       v1Headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKeyJson.rawKey}`,
-        "Credify-Version": "2026-11-01",
+        "Credify-Version": "2027-01-01",
       },
     };
   }

@@ -8,16 +8,18 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
   UseInterceptors,
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiQuery, ApiTags } from "@nestjs/swagger";
-import type { IssuedEndorsementDto, PaginatedEndorsementsDto } from "@credify/helpers";
+import type { Response } from "express";
+import type { CursorPaginatedResponseDto, IssuedEndorsementDto } from "@credify/helpers";
 import {
   CreateEndorsementDto,
   EndorsementsService,
-  ListEndorsementsQueryDto,
   RevokeCredentialDto,
+  V1ListEndorsementsQueryDto,
 } from "@credify/server";
 import { GetOrgId, GetWorkspaceId } from "../../common/decorators/auth.decorators.js";
 import { RequiresPlanLimit } from "../../common/decorators/plan-limit.decorator.js";
@@ -30,6 +32,7 @@ import { CredifyVersionInterceptor } from "../../common/interceptors/credify-ver
 import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.interceptor.js";
 import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
+import { setNextPageLinkHeader } from "../../common/utils/cursor-link-header.util.js";
 
 function isTestEndorsementRequest(req: AuthenticatedRequest): boolean {
   if (req.apiKeyMode === "TEST") {
@@ -44,7 +47,7 @@ function isTestEndorsementRequest(req: AuthenticatedRequest): boolean {
 @ApiHeader({
   name: "Credify-Version",
   required: false,
-  description: "Pinned Credify B2B API version (default: 2026-11-01).",
+  description: "Pinned Credify B2B API version (default: 2027-01-01).",
 })
 @Controller("v1/endorsements")
 @UseInterceptors(CredifyVersionInterceptor)
@@ -54,15 +57,35 @@ export class V1EndorsementsController {
   @Get()
   @UseGuards(CombinedAuthGuard, ScopesGuard)
   @RequireScopes("credentials:read")
-  @ApiOperation({ summary: "List issued OB 3.0 EndorsementCredentials in the workspace" })
+  @ApiOperation({
+    summary: "List issued OB 3.0 EndorsementCredentials in the workspace with cursor pagination",
+  })
   @ApiQuery({ name: "isTest", required: false, enum: ["true", "false"] })
   async list(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Query() query: ListEndorsementsQueryDto,
+    @Query() query: V1ListEndorsementsQueryDto,
     @Req() req: AuthenticatedRequest,
-  ): Promise<PaginatedEndorsementsDto> {
-    return this.endorsementsService.listEndorsements(orgId, workspaceId, query, req.apiKeyMode);
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<CursorPaginatedResponseDto<IssuedEndorsementDto>> {
+    const page = await this.endorsementsService.listEndorsementsCursor(
+      orgId,
+      workspaceId,
+      query,
+      req.apiKeyMode,
+    );
+    setNextPageLinkHeader(
+      res,
+      "/endorsements",
+      {
+        limit: query.limit,
+        status: query.status,
+        isTest: query.isTest,
+        q: query.q,
+      },
+      page.nextCursor,
+    );
+    return page;
   }
 
   @Post()

@@ -1,6 +1,6 @@
 import type { RenderWarningDto } from "./designs.contracts.js";
 
-export const CREDIFY_API_VERSION = "2026-11-01" as const;
+export const CREDIFY_API_VERSION = "2027-01-01" as const;
 
 export const SUPPORTED_CREDIFY_API_VERSIONS: readonly string[] = [CREDIFY_API_VERSION];
 

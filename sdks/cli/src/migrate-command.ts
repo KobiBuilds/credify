@@ -102,14 +102,14 @@ async function hydrateExistingExternalIds(
 ): Promise<Map<string, { credentialId: string; portalUrl: string; status: string }>> {
   const map = new Map<string, { credentialId: string; portalUrl: string; status: string }>();
   const limit = 100;
-  let page = 1;
+  let cursor: string | undefined;
   for (;;) {
     const res = await client.credentials.list({
       hasExternalId: "true",
       limit,
-      page,
+      ...(cursor ? { cursor } : {}),
     });
-    for (const item of res.items) {
+    for (const item of res.data) {
       if (item.externalId) {
         map.set(item.externalId, {
           credentialId: item.id,
@@ -118,11 +118,10 @@ async function hydrateExistingExternalIds(
         });
       }
     }
-    const totalPages = Math.max(1, Math.ceil(res.total / limit));
-    if (page >= totalPages || res.items.length === 0) {
+    if (!res.hasMore || !res.nextCursor || res.data.length === 0) {
       break;
     }
-    page += 1;
+    cursor = res.nextCursor;
   }
   return map;
 }
@@ -133,15 +132,18 @@ async function listAllBatchCredentials(
 ): Promise<IssuedCredential[]> {
   const all: IssuedCredential[] = [];
   const limit = 100;
-  let page = 1;
+  let cursor: string | undefined;
   for (;;) {
-    const res = await client.credentials.list({ batchId, limit, page });
-    all.push(...res.items);
-    const totalPages = Math.max(1, Math.ceil(res.total / limit));
-    if (page >= totalPages || res.items.length === 0) {
+    const res = await client.credentials.list({
+      batchId,
+      limit,
+      ...(cursor ? { cursor } : {}),
+    });
+    all.push(...res.data);
+    if (!res.hasMore || !res.nextCursor || res.data.length === 0) {
       break;
     }
-    page += 1;
+    cursor = res.nextCursor;
   }
   return all;
 }

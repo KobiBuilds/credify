@@ -18,12 +18,19 @@ import {
   type AttachEndorsementResponseDto,
   type AttachedEndorsementRecord,
   type CredentialStatusKey,
+  type CursorPaginatedResponseDto,
   type DetachEndorsementResponseDto,
   type IssuedEndorsementDto,
   type OrgEndorsementsListResponseDto,
   type PaginatedEndorsementsDto,
   type PublicEndorsementResponseDto,
 } from "@credify/helpers";
+import {
+  DEFAULT_V1_CURSOR_LIMIT,
+  finalizeKeysetPage,
+  normalizeCursorLimit,
+  parseKeysetCursorOrThrow,
+} from "../../common/cursor-pagination.util.js";
 import { Prisma, type EndorsedTargetType } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
 import { AchievementRepository } from "../../database/repositories/achievement.repository.js";
@@ -32,6 +39,7 @@ import {
   type IssuedEndorsementRecord,
 } from "../../database/repositories/issued-endorsement.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
+import type { V1ListEndorsementsQueryDto } from "../../dtos/b2b/v1-cursor-query.dtos.js";
 import {
   CreateEndorsementDto,
   type ListEndorsementsQueryDto,
@@ -445,6 +453,30 @@ export class EndorsementsService {
       limit,
       totalPages: Math.max(1, Math.ceil(total / limit)),
     };
+  }
+
+  async listEndorsementsCursor(
+    organizationId: string,
+    workspaceId: string,
+    query: V1ListEndorsementsQueryDto,
+    apiKeyMode?: ApiKeyModeValue,
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<IssuedEndorsementDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "end");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+    const isTestFilter = this.resolveReadIsTestFilter(query.isTest, apiKeyMode);
+
+    const rows = await this.issuedEndorsementRepository.listInWorkspaceCursor({
+      organizationId,
+      workspaceId,
+      limit,
+      cursor,
+      status: query.status,
+      isTest: isTestFilter,
+      q: query.q,
+    });
+
+    return finalizeKeysetPage(rows, limit, (row) => this.toDto(row));
   }
 
   async getEndorsement(

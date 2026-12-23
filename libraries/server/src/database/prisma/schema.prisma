@@ -488,7 +488,7 @@ model IssuedCredential {
 
   @@unique([statusListId, statusListIndex])
   @@unique([suspensionStatusListId, suspensionStatusListIndex])
-  @@index([organizationId, workspaceId, deletedAt, createdAt])
+  @@index([organizationId, workspaceId, deletedAt, createdAt, id])
   @@index([organizationId, workspaceId, status, validFrom])
   @@index([organizationId, workspaceId, achievementType])
   @@index([achievementId, deletedAt])
@@ -562,7 +562,7 @@ model DesignTemplate {
   certificateBatches      IssuanceBatch[]    @relation("BatchCertificateDesign")
   badgeBatches            IssuanceBatch[]    @relation("BatchBadgeDesign")
 
-  @@index([organizationId, workspaceId, deletedAt, createdAt])
+  @@index([organizationId, workspaceId, deletedAt, createdAt, id])
   @@index([organizationId, workspaceId, kind, deletedAt])
   @@map("design_templates")
 }
@@ -599,7 +599,7 @@ model Achievement {
   analyticsDaily    CredentialAnalyticsDaily[]
   lmsCourseRules    LmsCourseRule[]
 
-  @@index([organizationId, workspaceId, deletedAt, createdAt])
+  @@index([organizationId, workspaceId, deletedAt, createdAt, id])
   @@index([organizationId, workspaceId, achievementType])
   @@index([certificateDesignId])
   @@index([badgeDesignId])
@@ -645,7 +645,7 @@ model IssuedEndorsement {
   statusList   StatusList       @relation(fields: [statusListId], references: [id], onDelete: Restrict)
 
   @@unique([statusListId, statusListIndex])
-  @@index([organizationId, workspaceId, deletedAt, createdAt])
+  @@index([organizationId, workspaceId, deletedAt, createdAt, id])
   @@index([organizationId, status, deletedAt])
   @@index([workspaceId, isTest, deletedAt])
   @@index([workspaceId, externalId])
@@ -708,7 +708,7 @@ model IssuanceBatch {
   credentials       IssuedCredential[]
   rosterPreflight   RosterPreflight?
 
-  @@index([organizationId, workspaceId, createdAt])
+  @@index([organizationId, workspaceId, createdAt, id])
   @@index([organizationId, workspaceId, isTest, createdAt])
   @@map("issuance_batches")
 }
@@ -722,7 +722,7 @@ model ApiKey {
   keyPrefix       String     @map("key_prefix")
   keyHash         String     @unique @map("key_hash")
   scopes          String[]
-  apiVersion      String     @default("2026-11-01") @map("api_version")
+  apiVersion      String     @default("2027-01-01") @map("api_version")
   createdByUserId String?    @map("created_by_user_id")
   lastUsedAt      DateTime?  @map("last_used_at")
   expiresAt       DateTime?  @map("expires_at")
@@ -756,6 +756,7 @@ model WebhookEndpoint {
   deliveries   WebhookDelivery[]
 
   @@index([organizationId, workspaceId, isActive, deletedAt])
+  @@index([organizationId, workspaceId, deletedAt, createdAt, id])
   @@map("webhook_endpoints")
 }
 
@@ -783,7 +784,8 @@ model WebhookDelivery {
   workspace       Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   webhookEndpoint WebhookEndpoint @relation(fields: [webhookEndpointId], references: [id], onDelete: Cascade)
 
-  @@index([webhookEndpointId, createdAt])
+  @@index([webhookEndpointId, createdAt, id])
+  @@index([organizationId, workspaceId, createdAt, id])
   @@index([workspaceId, status, createdAt])
   @@map("webhook_deliveries")
 }
@@ -1426,7 +1428,7 @@ model AsyncJob {
   createdBy    User?           @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
   events       AsyncJobEvent[]
 
-  @@index([organizationId, workspaceId, createdAt])
+  @@index([organizationId, workspaceId, createdAt, id])
   @@index([workspaceId, status, createdAt])
   @@index([workspaceId, type, isTest, createdAt])
   @@index([workspaceId, resourceType, resourceId])
@@ -1494,8 +1496,8 @@ model AuditLog {
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   workspace    Workspace?   @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
 
-  @@index([organizationId, createdAt])
-  @@index([organizationId, workspaceId, createdAt])
+  @@index([organizationId, createdAt, id])
+  @@index([organizationId, workspaceId, createdAt, id])
   @@index([organizationId, action, createdAt])
   @@index([organizationId, resourceType, resourceId])
   @@map("audit_logs")

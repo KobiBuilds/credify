@@ -39,6 +39,7 @@ const CREDENTIALED_CORS_ALLOWED_HEADERS = [
 ].join(", ");
 export const CREDENTIALED_CORS_EXPOSED_HEADERS = [
   "Credify-Version",
+  "Link",
   "Idempotency-Replayed",
   "Content-Disposition",
   "X-Credify-External-Deduplicated",

@@ -108,7 +108,7 @@ export class AuditLogRepository {
     const [items, total] = await Promise.all([
       db.auditLog.findMany({
         where,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (filter.page - 1) * filter.limit,
         take: filter.limit,
         select: AUDIT_LOG_SELECT,
@@ -117,6 +117,33 @@ export class AuditLogRepository {
     ]);
 
     return { items, total };
+  }
+
+  async listCursor(
+    filter: Omit<ListAuditLogsFilter, "page"> & { cursor?: { createdAt: Date; id: string } },
+    db: DbClient = this.prisma,
+  ): Promise<AuditLogRecord[]> {
+    const baseWhere = this.buildWhere(filter);
+    const where: Prisma.AuditLogWhereInput = filter.cursor
+      ? {
+          AND: [
+            baseWhere,
+            {
+              OR: [
+                { createdAt: { lt: filter.cursor.createdAt } },
+                { createdAt: filter.cursor.createdAt, id: { lt: filter.cursor.id } },
+              ],
+            },
+          ],
+        }
+      : baseWhere;
+
+    return db.auditLog.findMany({
+      where,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: filter.limit + 1,
+      select: AUDIT_LOG_SELECT,
+    });
   }
 
   async listForExport(

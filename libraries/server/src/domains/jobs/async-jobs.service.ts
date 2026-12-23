@@ -21,9 +21,16 @@ import {
   type AsyncJobStatusValue,
   type AsyncJobStreamEventDto,
   type AsyncJobTypeValue,
+  type CursorPaginatedResponseDto,
   type IssuanceBatchErrorItem,
   type PaginatedAsyncJobsDto,
 } from "@credify/helpers";
+import {
+  DEFAULT_V1_CURSOR_LIMIT,
+  finalizeKeysetPage,
+  normalizeCursorLimit,
+  parseKeysetCursorOrThrow,
+} from "../../common/cursor-pagination.util.js";
 import type {
   AsyncJobStatus,
   AsyncJobType,
@@ -36,6 +43,7 @@ import {
 } from "../../database/repositories/async-job.repository.js";
 import { IssuanceBatchRepository } from "../../database/repositories/issuance-batch.repository.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
+import type { V1ListJobsQueryDto } from "../../dtos/b2b/v1-cursor-query.dtos.js";
 import type { ListJobsQueryDto } from "../../dtos/jobs/list-jobs-query.dto.js";
 import { redactString } from "../../observability/redact.util.js";
 import { RequestContextStore } from "../../observability/request-context.store.js";
@@ -653,6 +661,30 @@ export class AsyncJobsService implements OnModuleDestroy {
       page,
       limit,
     };
+  }
+
+  async listJobsCursor(
+    ctx: AsyncJobScopeContext,
+    query: V1ListJobsQueryDto = {},
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<AsyncJobDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "job");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+    const isTestFilter = this.resolveIsTestFilter(query.isTest, ctx.apiKeyMode);
+
+    const rows = await this.asyncJobRepository.listScopedCursor({
+      organizationId: ctx.organizationId,
+      workspaceId: ctx.workspaceId,
+      includeOrgDataExports: ctx.includeOrgDataExports && !ctx.apiKeyMode,
+      type: query.type as AsyncJobType | undefined,
+      status: query.status as AsyncJobStatus | undefined,
+      isTestFilter,
+      search: query.search,
+      limit,
+      cursor,
+    });
+
+    return finalizeKeysetPage(rows, limit, (row) => this.toDto(row));
   }
 
   async getJobDetail(ctx: AsyncJobScopeContext, jobId: string): Promise<AsyncJobDetailDto> {

@@ -1058,3 +1058,28 @@ export {
   normalizeObv3IdentityUri,
   validateLearnerDidValue,
 } from "./domains/obv3-host/obv3-host-api.service.js";
+export {
+  DEFAULT_MCP_CURSOR_LIMIT,
+  DEFAULT_V1_CURSOR_LIMIT,
+  DEFAULT_V1_ROSTER_ROWS_CURSOR_LIMIT,
+  MAX_CURSOR_LIMIT,
+  buildDescendingKeysetWhere,
+  finalizeKeysetPage,
+  finalizeKeysetPageAsync,
+  normalizeCursorLimit,
+  parseKeysetCursorOrThrow,
+  parseRowIndexCursorOrThrow,
+} from "./common/cursor-pagination.util.js";
+export { CursorQueryDto } from "./dtos/common/cursor-query.dto.js";
+export {
+  V1ListAchievementsQueryDto,
+  V1ListAuditLogsQueryDto,
+  V1ListBatchesQueryDto,
+  V1ListCredentialsQueryDto,
+  V1ListDesignsQueryDto,
+  V1ListEndorsementsQueryDto,
+  V1ListJobsQueryDto,
+  V1ListRosterRowsQueryDto,
+  V1ListWebhookDeliveriesQueryDto,
+  V1ListWebhooksQueryDto,
+} from "./dtos/b2b/v1-cursor-query.dtos.js";

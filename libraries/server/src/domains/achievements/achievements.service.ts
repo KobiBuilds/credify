@@ -12,6 +12,7 @@ import {
   type AchievementDto,
   type AchievementMetadataDto,
   type CredentialStatusMode,
+  type CursorPaginatedResponseDto,
   type DesignKindValue,
   type DesignPresetValue,
   type DesignStarterKey,
@@ -20,6 +21,12 @@ import {
   type Obv3AlignmentItem,
   type Obv3ResultDescriptionItem,
 } from "@credify/helpers";
+import {
+  DEFAULT_V1_CURSOR_LIMIT,
+  finalizeKeysetPageAsync,
+  normalizeCursorLimit,
+  parseKeysetCursorOrThrow,
+} from "../../common/cursor-pagination.util.js";
 import { Prisma } from "../../database/generated/prisma/client.js";
 import {
   AchievementRepository,
@@ -254,6 +261,33 @@ export class AchievementsService {
 
     const items = await Promise.all(rows.map((row) => this.toDto(row, counts.get(row.id) ?? 0)));
     return { items };
+  }
+
+  async listAchievementsCursor(
+    organizationId: string,
+    workspaceId: string,
+    query: { cursor?: string; limit?: number } = {},
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<AchievementDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "ach");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+    const rows = await this.achievementRepository.listInWorkspaceCursor({
+      organizationId,
+      workspaceId,
+      limit,
+      cursor,
+    });
+
+    return finalizeKeysetPageAsync(rows, limit, async (pageRows) => {
+      const counts = this.issuedCredentialRepository
+        ? await this.issuedCredentialRepository.countIssuedByAchievementIds(
+            organizationId,
+            workspaceId,
+            pageRows.map((r) => r.id),
+          )
+        : new Map<string, number>();
+      return Promise.all(pageRows.map((row) => this.toDto(row, counts.get(row.id) ?? 0)));
+    });
   }
 
   async getAchievement(

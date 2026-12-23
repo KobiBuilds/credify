@@ -36,7 +36,7 @@ describe("@credify/sdk", () => {
     expect(client.baseUrl).toBe("https://certs.example.com/api/v1");
     expect(client.getHeaders("idem-123")).toMatchObject({
       Authorization: "Bearer cred_test_example",
-      "Credify-Version": "2026-11-01",
+      "Credify-Version": "2027-01-01",
       "Idempotency-Key": "idem-123",
     });
 
@@ -206,7 +206,7 @@ describe("@credify/sdk", () => {
     await expect(client.credentials.get("missing")).rejects.toBeInstanceOf(CredifyApiError);
   });
 
-  it("maps CertifierCompatClient create, createAndIssue, retrieve, list, revoke, and designs methods", async () => {
+  it("maps CertifierCompatClient create, createAndIssue, retrieve, list (cursor + emulated page 1..20), revoke, and designs methods", async () => {
     const requests: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
     const mockFetch = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
       const url = String(input);
@@ -218,14 +218,42 @@ describe("@credify/sdk", () => {
       if (url.endsWith("/credentials") && init.method === "POST") {
         return jsonResponse({ id: "cred-certifier", status: "ACTIVE" }, 201);
       }
+      if (url.includes("/credentials?") && (init.method ?? "GET") === "GET") {
+        const parsed = new URL(url);
+        expect(parsed.searchParams.has("page")).toBe(false);
+        const cursor = parsed.searchParams.get("cursor");
+        if (!cursor) {
+          return jsonResponse({
+            data: [{ id: "crd-1", status: "ACTIVE" }],
+            nextCursor: "cur-cred-2",
+            hasMore: true,
+          });
+        }
+        return jsonResponse({
+          data: [{ id: "crd-2", status: "ACTIVE" }],
+          nextCursor: null,
+          hasMore: false,
+        });
+      }
       if (url.endsWith("/credentials/cred-certifier/revoke")) {
         return jsonResponse({ id: "cred-certifier", status: "REVOKED" }, 200);
       }
-      if (url.endsWith("/designs")) {
-        return jsonResponse(
-          { items: [{ id: "des-1", name: "Diploma", kind: "CERTIFICATE" }] },
-          200,
-        );
+      if (url.includes("/designs") && !url.endsWith("/designs/des-1")) {
+        const parsed = new URL(url);
+        expect(parsed.searchParams.has("page")).toBe(false);
+        const cursor = parsed.searchParams.get("cursor");
+        if (!cursor) {
+          return jsonResponse({
+            data: [{ id: "des-1", name: "Diploma", kind: "CERTIFICATE" }],
+            nextCursor: "cur-des-2",
+            hasMore: true,
+          });
+        }
+        return jsonResponse({
+          data: [{ id: "des-2", name: "Badge", kind: "BADGE" }],
+          nextCursor: null,
+          hasMore: false,
+        });
       }
       return jsonResponse({ id: "des-1", name: "Diploma", kind: "CERTIFICATE" }, 200);
     });
@@ -268,8 +296,20 @@ describe("@credify/sdk", () => {
     await compat.credentials.revoke("cred-certifier");
     expect(requests[2]!.body).toEqual({ reason: "Revoked via CertifierCompatClient" });
 
-    const designs = await compat.designs.list();
-    expect(designs.items).toHaveLength(1);
+    // Compat page=2 walks nextCursor internally without ever sending ?page=2
+    const credsPage2 = await compat.credentials.list({ limit: 1, page: 2, groupId: "ach-group-1" });
+    expect(credsPage2.data.map((c) => c.id)).toEqual(["crd-2"]);
+    expect(credsPage2.hasMore).toBe(false);
+
+    const designsPage1 = await compat.designs.list();
+    expect(designsPage1.data).toHaveLength(1);
+    expect(designsPage1.nextCursor).toBe("cur-des-2");
+
+    const designsPage2 = await compat.designs.list({ page: 2, limit: 1 });
+    expect(designsPage2.data.map((d) => d.id)).toEqual(["des-2"]);
+
+    await expect(compat.credentials.list({ page: 21 })).rejects.toThrow("pages 1–20");
+
     const design = await compat.designs.retrieve("des-1");
     expect(design.id).toBe("des-1");
   });
@@ -315,10 +355,13 @@ describe("@credify/sdk", () => {
     const generatedPath = path.join(sdkRoot, "src/generated/v1-openapi.ts");
 
     const openapi = JSON.parse(readFileSync(openapiPath, "utf8")) as {
+      info: { version: string };
       paths: Record<string, Record<string, { operationId?: string }>>;
       components: { schemas: Record<string, unknown> };
     };
     const generated = readFileSync(generatedPath, "utf8");
+
+    expect(openapi.info.version).toBe("2027-01-01");
 
     for (const routePath of Object.keys(openapi.paths)) {
       expect(generated).toContain(`"${routePath}"`);
@@ -379,10 +422,9 @@ describe("@credify/sdk", () => {
       calls.push({ url, init });
       if (url.includes("/jobs?") && init.method === "GET") {
         return jsonResponse({
-          items: [{ id: "job-1", status: "FAILED" }],
-          total: 1,
-          page: 1,
-          limit: 10,
+          data: [{ id: "job-1", status: "FAILED" }],
+          nextCursor: null,
+          hasMore: false,
         });
       }
       if (url.endsWith("/jobs/job-1") && init.method === "GET") {
@@ -410,7 +452,8 @@ describe("@credify/sdk", () => {
     });
 
     const list = await client.jobs.list({ type: "BATCH_ISSUANCE", status: "FAILED", limit: 10 });
-    expect(list.total).toBe(1);
+    expect(list.data).toHaveLength(1);
+    expect(list.hasMore).toBe(false);
 
     const detail = await client.jobs.get("job-1");
     expect(detail.id).toBe("job-1");
@@ -435,7 +478,7 @@ describe("@credify/sdk", () => {
       const url = String(input);
       requestedUrls.push(url);
       return jsonResponse({
-        items: [
+        data: [
           {
             id: "audit-1",
             organizationId: "org-1",
@@ -453,9 +496,8 @@ describe("@credify/sdk", () => {
             createdAt: "2026-12-01T00:00:00.000Z",
           },
         ],
-        total: 1,
-        page: 1,
-        limit: 20,
+        nextCursor: null,
+        hasMore: false,
       });
     });
 
@@ -470,8 +512,8 @@ describe("@credify/sdk", () => {
       actorType: "USER",
       limit: 20,
     });
-    expect(res.total).toBe(1);
-    expect(res.items[0]?.action).toBe("credential.revoked");
+    expect(res.data).toHaveLength(1);
+    expect(res.data[0]?.action).toBe("credential.revoked");
     expect(requestedUrls[0]).toContain("/audit-logs?");
     expect(requestedUrls[0]).toContain("action=credential.revoked");
     expect(requestedUrls[0]).toContain("actorType=USER");
@@ -503,11 +545,9 @@ describe("@credify/sdk", () => {
       }
       if (url.includes("/endorsements?") && init.method === "GET") {
         return jsonResponse({
-          items: [{ id: "end-1", status: "ACTIVE" }],
-          total: 1,
-          page: 1,
-          limit: 20,
-          totalPages: 1,
+          data: [{ id: "end-1", status: "ACTIVE" }],
+          nextCursor: null,
+          hasMore: false,
         });
       }
       if (url.endsWith("/endorsements") && init.method === "POST") {
@@ -540,7 +580,7 @@ describe("@credify/sdk", () => {
     expect(calls[0]?.headers?.["Idempotency-Key"]).toBe("end-idem-1");
 
     const listed = await client.endorsements.list({ status: "ACTIVE", limit: 20 });
-    expect(listed.total).toBe(1);
+    expect(listed.data).toHaveLength(1);
 
     const fetched = await client.endorsements.get("end-1");
     expect(fetched.id).toBe("end-1");
@@ -576,6 +616,41 @@ describe("@credify/sdk", () => {
 
     const detached = await client.achievements.detachEndorsement("ach-1", "att-1");
     expect(detached.deleted).toBe(true);
+  });
+
+  it("streams multi-page cursor results cleanly with .iterate() AsyncGenerator helpers (F033 AC-6)", async () => {
+    const requestedCursors: Array<string | null> = [];
+    const mockFetch = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      const cursor = url.searchParams.get("cursor");
+      requestedCursors.push(cursor);
+      if (!cursor) {
+        return jsonResponse({
+          data: [{ id: "crd-3" }, { id: "crd-2" }],
+          nextCursor: "cur-page-2",
+          hasMore: true,
+        });
+      }
+      return jsonResponse({
+        data: [{ id: "crd-1" }],
+        nextCursor: null,
+        hasMore: false,
+      });
+    });
+
+    const client = new CredifyClient({
+      apiKey: "cred_live_test",
+      baseUrl: "https://api.example.edu/api/v1",
+      fetch: mockFetch as typeof globalThis.fetch,
+    });
+
+    const ids: string[] = [];
+    for await (const cred of client.credentials.iterate({ limit: 2 })) {
+      ids.push(cred.id);
+    }
+
+    expect(ids).toEqual(["crd-3", "crd-2", "crd-1"]);
+    expect(requestedCursors).toEqual([null, "cur-page-2"]);
   });
 
   it("warns via console.warn when baseUrl uses non-localhost plaintext http:// (SEC-L8)", () => {

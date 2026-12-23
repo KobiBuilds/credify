@@ -18,21 +18,21 @@ import {
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiQuery, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
 import type {
+  CursorPaginatedResponseDto,
   DryRunCredentialResponseDto,
   EnqueueBatchResponseDto,
   IssuedCredentialDto,
-  PaginatedCredentialsDto,
   ReRenderCredentialResponseDto,
 } from "@credify/helpers";
 import {
   B2bCredentialsService,
   BatchIssueCredentialsDto,
   IssueV1CredentialDto,
-  ListCredentialsQueryDto,
   PatchCredentialDto,
   ReRenderCredentialDto,
   RevokeCredentialDto,
   SuspendCredentialDto,
+  V1ListCredentialsQueryDto,
 } from "@credify/server";
 import { GetOrgId, GetWorkspaceId } from "../../common/decorators/auth.decorators.js";
 import { RequiresPlanLimit } from "../../common/decorators/plan-limit.decorator.js";
@@ -45,6 +45,7 @@ import { CredifyVersionInterceptor } from "../../common/interceptors/credify-ver
 import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.interceptor.js";
 import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
+import { setNextPageLinkHeader } from "../../common/utils/cursor-link-header.util.js";
 
 function isTestIssuanceRequest(req: AuthenticatedRequest): boolean {
   if (req.apiKeyMode === "TEST") {
@@ -97,7 +98,7 @@ function assertCanImportPreRevoked(req: AuthenticatedRequest): void {
 @ApiHeader({
   name: "Credify-Version",
   required: false,
-  description: "Pinned Credify B2B API version (default: 2026-11-01).",
+  description: "Pinned Credify B2B API version (default: 2027-01-01).",
 })
 @Controller("v1/credentials")
 @UseInterceptors(CredifyVersionInterceptor)
@@ -107,22 +108,38 @@ export class V1CredentialsController {
   @Get()
   @UseGuards(CombinedAuthGuard, ScopesGuard)
   @RequireScopes("credentials:read")
-  @ApiOperation({ summary: "List issued credentials in the workspace" })
+  @ApiOperation({ summary: "List issued credentials in the workspace with cursor pagination" })
   @ApiQuery({ name: "isTest", required: false, enum: ["true", "false"] })
   async list(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Query() query: ListCredentialsQueryDto,
-    @Query("isTest") isTestQuery: string | undefined,
+    @Query() query: V1ListCredentialsQueryDto,
     @Req() req: AuthenticatedRequest,
-  ): Promise<PaginatedCredentialsDto> {
-    return this.b2bCredentialsService.listCredentialsV1(
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<CursorPaginatedResponseDto<IssuedCredentialDto>> {
+    const page = await this.b2bCredentialsService.listCredentialsV1(
       orgId,
       workspaceId,
       query,
-      isTestQuery,
+      query.isTest,
       req.apiKeyMode,
     );
+    setNextPageLinkHeader(
+      res,
+      "/credentials",
+      {
+        limit: query.limit,
+        status: query.status,
+        q: query.q,
+        isTest: query.isTest,
+        achievementId: query.achievementId,
+        batchId: query.batchId,
+        externalId: query.externalId,
+        hasExternalId: query.hasExternalId,
+      },
+      page.nextCursor,
+    );
+    return page;
   }
 
   @Post()

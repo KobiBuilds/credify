@@ -1,11 +1,23 @@
 import { createHmac, hkdfSync } from "node:crypto";
 import { Injectable, Logger } from "@nestjs/common";
-import type { AuditActorTypeValue, AuditLogDto, PaginatedAuditLogsDto } from "@credify/helpers";
+import type {
+  AuditActorTypeValue,
+  AuditLogDto,
+  CursorPaginatedResponseDto,
+  PaginatedAuditLogsDto,
+} from "@credify/helpers";
+import {
+  DEFAULT_V1_CURSOR_LIMIT,
+  finalizeKeysetPage,
+  normalizeCursorLimit,
+  parseKeysetCursorOrThrow,
+} from "../../common/cursor-pagination.util.js";
 import type { AuditActorType, Prisma } from "../../database/generated/prisma/client.js";
 import {
   AuditLogRepository,
   type AuditLogRecord,
 } from "../../database/repositories/audit-log.repository.js";
+import type { V1ListAuditLogsQueryDto } from "../../dtos/b2b/v1-cursor-query.dtos.js";
 import type {
   ExportAuditLogsQueryDto,
   ListAuditLogsQueryDto,
@@ -174,6 +186,30 @@ export class AuditLogService {
       page,
       limit,
     };
+  }
+
+  async listLogsCursor(
+    organizationId: string,
+    query: V1ListAuditLogsQueryDto = {},
+    pinnedWorkspaceId?: string,
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<AuditLogDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "aud");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+
+    const rows = await this.auditLogRepository.listCursor({
+      organizationId,
+      workspaceId: pinnedWorkspaceId ?? query.workspaceId,
+      action: query.action?.trim() || undefined,
+      actorType: query.actorType as AuditActorType | undefined,
+      resourceType: query.resourceType?.trim() || undefined,
+      from: query.from ? new Date(query.from) : undefined,
+      to: query.to ? new Date(query.to) : undefined,
+      limit,
+      cursor,
+    });
+
+    return finalizeKeysetPage(rows, limit, (row) => this.toDto(row));
   }
 
   async exportLogs(

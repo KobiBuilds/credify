@@ -348,7 +348,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
       if (url.includes("/achievements") || url.includes("/designs")) {
         return Promise.resolve(jsonResponse({ items: [] }));
       }
-      if (url.includes("/v1/batches")) {
+      if (url.includes("/batches")) {
         return Promise.resolve(jsonResponse({ items: [], total: 0, page: 1, limit: 10 }));
       }
       return Promise.resolve(jsonResponse({}));

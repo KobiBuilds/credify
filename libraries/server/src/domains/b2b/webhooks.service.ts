@@ -4,12 +4,20 @@ import {
   AUDIT_ACTIONS,
   generatePrefixedId,
   type CreateWebhookEndpointResponseDto,
+  type CursorPaginatedResponseDto,
   type PaginatedWebhookDeliveriesDto,
   type WebhookDeliveryDto,
   type WebhookDeliveryStatusValue,
   type WebhookEndpointDto,
   type WebhookEventType,
 } from "@credify/helpers";
+import {
+  DEFAULT_MCP_CURSOR_LIMIT,
+  DEFAULT_V1_CURSOR_LIMIT,
+  finalizeKeysetPage,
+  normalizeCursorLimit,
+  parseKeysetCursorOrThrow,
+} from "../../common/cursor-pagination.util.js";
 import type { Prisma, WebhookDelivery } from "../../database/generated/prisma/client.js";
 import { WebhookDeliveryRepository } from "../../database/repositories/webhook-delivery.repository.js";
 import {
@@ -19,6 +27,10 @@ import {
 import type { CreateWebhookEndpointDto } from "../../dtos/b2b/create-webhook-endpoint.dto.js";
 import type { ListWebhookDeliveriesQueryDto } from "../../dtos/b2b/list-webhook-deliveries-query.dto.js";
 import type { UpdateWebhookEndpointDto } from "../../dtos/b2b/update-webhook-endpoint.dto.js";
+import type {
+  V1ListWebhookDeliveriesQueryDto,
+  V1ListWebhooksQueryDto,
+} from "../../dtos/b2b/v1-cursor-query.dtos.js";
 import { MetricsService } from "../../observability/metrics.service.js";
 import { RequestContextStore } from "../../observability/request-context.store.js";
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
@@ -128,6 +140,23 @@ export class WebhooksService {
   ): Promise<{ items: WebhookEndpointDto[] }> {
     const rows = await this.endpointRepository.listActiveInWorkspace(organizationId, workspaceId);
     return { items: rows.map((row) => this.toEndpointDto(row)) };
+  }
+
+  async listEndpointsCursor(
+    organizationId: string,
+    workspaceId: string,
+    query: V1ListWebhooksQueryDto = {},
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<WebhookEndpointDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "whk");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+    const rows = await this.endpointRepository.listActiveInWorkspaceCursor({
+      organizationId,
+      workspaceId,
+      limit,
+      cursor,
+    });
+    return finalizeKeysetPage(rows, limit, (row) => this.toEndpointDto(row));
   }
 
   async createEndpoint(
@@ -290,6 +319,38 @@ export class WebhooksService {
     };
   }
 
+  async listDeliveriesCursor(
+    organizationId: string,
+    workspaceId: string,
+    endpointId: string,
+    query: V1ListWebhookDeliveriesQueryDto = {},
+    expectedIsTest?: boolean,
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<WebhookDeliveryDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "whd");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+
+    const existing = await this.endpointRepository.findActiveByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      endpointId,
+    );
+    if (!existing) {
+      throw new NotFoundException("Webhook endpoint not found.");
+    }
+
+    const rows = await this.deliveryRepository.listByEndpointCursor({
+      organizationId,
+      workspaceId,
+      webhookEndpointId: endpointId,
+      isTest: expectedIsTest,
+      limit,
+      cursor,
+    });
+
+    return finalizeKeysetPage(rows, limit, (row) => this.toDeliveryDto(row));
+  }
+
   /**
    * Creates PENDING WebhookDelivery rows for all active subscribed workspace endpoints.
    * Returns created delivery IDs for workflow fan-out.
@@ -415,6 +476,36 @@ export class WebhooksService {
       page,
       limit,
     };
+  }
+
+  async listWorkspaceDeliveriesCursor(
+    organizationId: string,
+    workspaceId: string,
+    query: {
+      cursor?: string;
+      limit?: number;
+      endpointId?: string;
+      status?: WebhookDeliveryStatusValue;
+      eventType?: WebhookEventType;
+      isTest?: boolean;
+    },
+    defaultLimit = DEFAULT_MCP_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<WebhookDeliveryDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "whd");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+
+    const rows = await this.deliveryRepository.listInWorkspaceCursor({
+      organizationId,
+      workspaceId,
+      webhookEndpointId: query.endpointId,
+      status: query.status,
+      eventType: query.eventType,
+      isTest: query.isTest,
+      limit,
+      cursor,
+    });
+
+    return finalizeKeysetPage(rows, limit, (row) => this.toDeliveryDto(row));
   }
 
   async replayDelivery(

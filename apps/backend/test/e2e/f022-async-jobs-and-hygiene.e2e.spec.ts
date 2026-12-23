@@ -274,9 +274,13 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
       headers: { Authorization: `Bearer ${liveApiKey}` },
     });
     expect(liveKeyListRes.status).toBe(200);
-    const liveKeyList = (await liveKeyListRes.json()) as { items: Array<{ id: string }> };
-    expect(liveKeyList.items.map((j) => j.id)).toContain(liveJob.id);
-    expect(liveKeyList.items.map((j) => j.id)).not.toContain(exportJob.id);
+    const liveKeyList = (await liveKeyListRes.json()) as {
+      data: Array<{ id: string }>;
+      nextCursor: string | null;
+      hasMore: boolean;
+    };
+    expect(liveKeyList.data.map((j) => j.id)).toContain(liveJob.id);
+    expect(liveKeyList.data.map((j) => j.id)).not.toContain(exportJob.id);
 
     // 5. Batch with >100 errors persisted to errorsStorageKey + formula-safe CSV + idempotent retry
     const batchId = randomUUID();
@@ -437,11 +441,17 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
       params: { name: "list_jobs", arguments: { limit: 10 } },
     });
     const mcpListResp = mcpList.response as {
-      result?: { structuredContent?: { items: Array<{ id: string }> } };
+      result?: {
+        structuredContent?: {
+          data: Array<{ id: string }>;
+          nextCursor: string | null;
+          hasMore: boolean;
+        };
+      };
     } | null;
     const mcpListResult = mcpListResp?.result?.structuredContent;
-    expect(mcpListResult?.items.map((j) => j.id)).toContain(liveJob.id);
-    expect(mcpListResult?.items.map((j) => j.id)).not.toContain(exportJob.id);
+    expect(mcpListResult?.data.map((j) => j.id)).toContain(liveJob.id);
+    expect(mcpListResult?.data.map((j) => j.id)).not.toContain(exportJob.id);
 
     const mcpDetail = await mcpServerService.handleJsonRpcPayload(mcpPrincipal as never, {
       jsonrpc: "2.0",

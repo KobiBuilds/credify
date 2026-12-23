@@ -10,20 +10,23 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
   UseInterceptors,
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from "@nestjs/swagger";
+import type { Response } from "express";
 import type {
   CreateWebhookEndpointResponseDto,
-  PaginatedWebhookDeliveriesDto,
+  CursorPaginatedResponseDto,
   WebhookDeliveryDto,
   WebhookEndpointDto,
 } from "@credify/helpers";
 import {
   CreateWebhookEndpointDto,
-  ListWebhookDeliveriesQueryDto,
   UpdateWebhookEndpointDto,
+  V1ListWebhookDeliveriesQueryDto,
+  V1ListWebhooksQueryDto,
   WebhooksService,
 } from "@credify/server";
 import { GetOrgId, GetWorkspaceId } from "../../common/decorators/auth.decorators.js";
@@ -33,10 +36,15 @@ import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
 import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
+import { setNextPageLinkHeader } from "../../common/utils/cursor-link-header.util.js";
 
 @ApiTags("Webhooks")
 @ApiBearerAuth()
-@ApiHeader({ name: "Credify-Version", required: false })
+@ApiHeader({
+  name: "Credify-Version",
+  required: false,
+  description: "Pinned Credify B2B API version (default: 2027-01-01).",
+})
 @Controller("v1/webhooks")
 @UseGuards(CombinedAuthGuard, ScopesGuard)
 @UseInterceptors(CredifyVersionInterceptor)
@@ -45,12 +53,16 @@ export class V1WebhooksController {
 
   @Get()
   @RequireScopes("webhooks:read")
-  @ApiOperation({ summary: "List workspace webhook endpoints" })
+  @ApiOperation({ summary: "List workspace webhook endpoints with cursor pagination" })
   async list(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-  ): Promise<{ items: WebhookEndpointDto[] }> {
-    return this.webhooksService.listEndpoints(orgId, workspaceId);
+    @Query() query: V1ListWebhooksQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<CursorPaginatedResponseDto<WebhookEndpointDto>> {
+    const page = await this.webhooksService.listEndpointsCursor(orgId, workspaceId, query);
+    setNextPageLinkHeader(res, "/webhooks", { limit: query.limit }, page.nextCursor);
+    return page;
   }
 
   @Post()
@@ -90,16 +102,30 @@ export class V1WebhooksController {
 
   @Get(":id/deliveries")
   @RequireScopes("webhooks:read")
-  @ApiOperation({ summary: "List paginated delivery attempts for a webhook endpoint" })
+  @ApiOperation({ summary: "List cursor-paginated delivery attempts for a webhook endpoint" })
   async listDeliveries(
     @Req() req: AuthenticatedRequest,
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
     @Param("id", new ParseEntityIdPipe("whk")) id: string,
-    @Query() query: ListWebhookDeliveriesQueryDto,
-  ): Promise<PaginatedWebhookDeliveriesDto> {
+    @Query() query: V1ListWebhookDeliveriesQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<CursorPaginatedResponseDto<WebhookDeliveryDto>> {
     const expectedIsTest = req.apiKeyMode !== undefined ? req.apiKeyMode === "TEST" : undefined;
-    return this.webhooksService.listDeliveries(orgId, workspaceId, id, query, expectedIsTest);
+    const page = await this.webhooksService.listDeliveriesCursor(
+      orgId,
+      workspaceId,
+      id,
+      query,
+      expectedIsTest,
+    );
+    setNextPageLinkHeader(
+      res,
+      `/webhooks/${id}/deliveries`,
+      { limit: query.limit },
+      page.nextCursor,
+    );
+    return page;
   }
 
   @Post("deliveries/:deliveryId/replay")

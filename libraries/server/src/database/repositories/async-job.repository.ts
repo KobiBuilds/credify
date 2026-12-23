@@ -209,20 +209,16 @@ export class AsyncJobRepository {
     });
   }
 
-  async listScoped(
-    input: {
-      organizationId: string;
-      workspaceId: string;
-      includeOrgDataExports: boolean;
-      type?: AsyncJobType;
-      status?: AsyncJobStatus;
-      isTestFilter?: boolean;
-      search?: string;
-      page: number;
-      limit: number;
-    },
-    db: DbClient = this.prisma,
-  ): Promise<{ items: AsyncJobRecord[]; total: number }> {
+  private buildScopedWhere(input: {
+    organizationId: string;
+    workspaceId: string;
+    includeOrgDataExports: boolean;
+    type?: AsyncJobType;
+    status?: AsyncJobStatus;
+    isTestFilter?: boolean;
+    search?: string;
+    cursor?: { createdAt: Date; id: string };
+  }): Prisma.AsyncJobWhereInput {
     const scopeOr: Prisma.AsyncJobWhereInput[] = [
       { organizationId: input.organizationId, workspaceId: input.workspaceId },
     ];
@@ -254,13 +250,38 @@ export class AsyncJobRepository {
         ],
       });
     }
+    if (input.cursor) {
+      andConditions.push({
+        OR: [
+          { createdAt: { lt: input.cursor.createdAt } },
+          { createdAt: input.cursor.createdAt, id: { lt: input.cursor.id } },
+        ],
+      });
+    }
 
-    const where: Prisma.AsyncJobWhereInput = { AND: andConditions };
+    return { AND: andConditions };
+  }
+
+  async listScoped(
+    input: {
+      organizationId: string;
+      workspaceId: string;
+      includeOrgDataExports: boolean;
+      type?: AsyncJobType;
+      status?: AsyncJobStatus;
+      isTestFilter?: boolean;
+      search?: string;
+      page: number;
+      limit: number;
+    },
+    db: DbClient = this.prisma,
+  ): Promise<{ items: AsyncJobRecord[]; total: number }> {
+    const where = this.buildScopedWhere(input);
 
     const [items, total] = await Promise.all([
       db.asyncJob.findMany({
         where,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (input.page - 1) * input.limit,
         take: input.limit,
         select: ASYNC_JOB_SELECT,
@@ -269,6 +290,29 @@ export class AsyncJobRepository {
     ]);
 
     return { items, total };
+  }
+
+  async listScopedCursor(
+    input: {
+      organizationId: string;
+      workspaceId: string;
+      includeOrgDataExports: boolean;
+      type?: AsyncJobType;
+      status?: AsyncJobStatus;
+      isTestFilter?: boolean;
+      search?: string;
+      limit: number;
+      cursor?: { createdAt: Date; id: string };
+    },
+    db: DbClient = this.prisma,
+  ): Promise<AsyncJobRecord[]> {
+    const where = this.buildScopedWhere(input);
+    return db.asyncJob.findMany({
+      where,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: input.limit + 1,
+      select: ASYNC_JOB_SELECT,
+    });
   }
 
   async listEvents(jobId: string, db: DbClient = this.prisma): Promise<AsyncJobEventRecord[]> {

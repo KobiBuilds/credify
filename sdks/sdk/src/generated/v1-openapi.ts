@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List active credential definitions (Achievements) in the workspace */
+        /** List active credential definitions (Achievements) in the workspace with cursor pagination */
         get: operations["V1AchievementsController_list"];
         put?: never;
         /** Create a new credential definition (Achievement) linking Certificate and/or Badge designs */
@@ -82,7 +82,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List immutable tenant audit log entries (workspace-pinned for LIVE API keys, org-admin scoped for JWT) */
+        /** List immutable tenant audit log entries with cursor pagination (workspace-pinned for LIVE API keys, org-admin scoped for JWT) */
         get: operations["V1AuditLogsController_list"];
         put?: never;
         post?: never;
@@ -99,7 +99,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List workspace issuance batches paginated newest-first */
+        /** List workspace issuance batches with cursor pagination newest-first */
         get: operations["V1BatchesController_list"];
         put?: never;
         post?: never;
@@ -133,7 +133,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List issued credentials in the workspace */
+        /** List issued credentials in the workspace with cursor pagination */
         get: operations["V1CredentialsController_list"];
         put?: never;
         /** Issue a signed OBv3 credential (or preflight with ?dry_run=true) */
@@ -254,7 +254,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List active Certificate and Badge visual designs in the workspace */
+        /** List active Certificate and Badge visual designs in the workspace with cursor pagination */
         get: operations["V1DesignsController_list"];
         put?: never;
         /** Create a new Certificate or Digital Badge visual design */
@@ -342,7 +342,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List issued OB 3.0 EndorsementCredentials in the workspace */
+        /** List issued OB 3.0 EndorsementCredentials in the workspace with cursor pagination */
         get: operations["V1EndorsementsController_list"];
         put?: never;
         /** Issue a signed OB 3.0 EndorsementCredential */
@@ -394,7 +394,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List workspace asynchronous jobs paginated newest-first */
+        /** List workspace asynchronous jobs cursor-paginated newest-first */
         get: operations["V1JobsController_list"];
         put?: never;
         post?: never;
@@ -581,7 +581,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Paginate normalized roster rows with severity and search filters */
+        /** Cursor-paginate normalized roster rows with severity and search filters */
         get: operations["V1RostersController_listRows"];
         put?: never;
         post?: never;
@@ -632,7 +632,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List workspace webhook endpoints */
+        /** List workspace webhook endpoints with cursor pagination */
         get: operations["V1WebhooksController_list"];
         put?: never;
         /** Create an SSRF-validated webhook endpoint (returns secret once) */
@@ -685,7 +685,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List paginated delivery attempts for a webhook endpoint */
+        /** List cursor-paginated delivery attempts for a webhook endpoint */
         get: operations["V1WebhooksController_listDeliveries"];
         put?: never;
         post?: never;
@@ -1575,60 +1575,58 @@ export interface components {
             updatedAt: string;
         };
         ListAchievementsResponseDto: {
-            items: components["schemas"]["AchievementDto"][];
+            data: components["schemas"]["AchievementDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         ListDesignStartersResponseDto: {
             items: components["schemas"]["DesignStarterCatalogItemDto"][];
         };
         ListDesignsResponseDto: {
-            items: components["schemas"]["DesignTemplateDto"][];
+            data: components["schemas"]["DesignTemplateDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         ListWebhookEndpointsResponseDto: {
-            items: components["schemas"]["WebhookEndpointDto"][];
+            data: components["schemas"]["WebhookEndpointDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         PaginatedAsyncJobsDto: {
-            items: components["schemas"]["AsyncJobDto"][];
-            total: number;
-            page: number;
-            limit: number;
+            data: components["schemas"]["AsyncJobDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         PaginatedAuditLogsDto: {
-            items: components["schemas"]["AuditLogDto"][];
-            total: number;
-            page: number;
-            limit: number;
+            data: components["schemas"]["AuditLogDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         PaginatedBatchesDto: {
-            items: components["schemas"]["IssuanceBatchDto"][];
-            total: number;
-            page: number;
-            limit: number;
+            data: components["schemas"]["IssuanceBatchDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         PaginatedCredentialsDto: {
-            items: components["schemas"]["IssuedCredentialDto"][];
-            total: number;
-            page: number;
-            limit: number;
+            data: components["schemas"]["IssuedCredentialDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         PaginatedEndorsementsDto: {
-            items: components["schemas"]["IssuedEndorsementDto"][];
-            total: number;
-            page: number;
-            limit: number;
-            totalPages: number;
+            data: components["schemas"]["IssuedEndorsementDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         PaginatedRosterRowsDto: {
             preflightId: string;
-            items: components["schemas"]["RosterNormalizedRowDto"][];
-            total: number;
-            page: number;
-            limit: number;
+            data: components["schemas"]["RosterNormalizedRowDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         PaginatedWebhookDeliveriesDto: {
-            items: components["schemas"]["WebhookDeliveryDto"][];
-            total: number;
-            page: number;
-            limit: number;
+            data: components["schemas"]["WebhookDeliveryDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         PatchCredentialDto: {
             recipientName?: string;
@@ -2000,8 +1998,13 @@ export type $defs = Record<string, never>;
 export interface operations {
     V1AchievementsController_list: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -2009,7 +2012,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Active credential definitions (Achievements) in workspace. */
+            /** @description Cursor-paginated active credential definitions (Achievements) in workspace. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2024,6 +2027,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 /** @description 24-hour idempotency key (1–128 URL-safe chars). */
                 "Idempotency-Key"?: string;
@@ -2052,6 +2056,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2076,6 +2081,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2100,6 +2106,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2128,6 +2135,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2156,6 +2164,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2180,7 +2189,8 @@ export interface operations {
     V1AuditLogsController_list: {
         parameters: {
             query?: {
-                page?: number;
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
                 limit?: number;
                 action?: string;
                 actorType?: "USER" | "API_KEY" | "MCP_OAUTH" | "SYSTEM" | "LMS" | "WEBHOOK";
@@ -2190,6 +2200,7 @@ export interface operations {
                 to?: string;
             };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -2197,7 +2208,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated immutable tenant audit log entries. */
+            /** @description Cursor-paginated immutable tenant audit log entries. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2211,11 +2222,13 @@ export interface operations {
     V1BatchesController_list: {
         parameters: {
             query?: {
-                page?: number;
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
                 limit?: number;
-                status?: "QUEUED" | "PROCESSING" | "COMPLETED" | "PARTIAL_FAILURE" | "FAILED" | "CANCELLED";
+                isTest?: boolean;
             };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -2223,7 +2236,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated workspace issuance batches. */
+            /** @description Cursor-paginated workspace issuance batches. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2238,6 +2251,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2262,7 +2276,8 @@ export interface operations {
         parameters: {
             query?: {
                 isTest?: "true" | "false";
-                page?: number;
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
                 limit?: number;
                 status?: "PENDING" | "PROCESSING" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "FAILED";
                 q?: string;
@@ -2272,7 +2287,7 @@ export interface operations {
                 hasExternalId?: "true" | "false";
             };
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -2280,7 +2295,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated workspace credentials. */
+            /** @description Cursor-paginated workspace credentials. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2297,7 +2312,7 @@ export interface operations {
                 dry_run?: "true" | "false";
             };
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 /** @description 24-hour idempotency key (1–128 URL-safe chars). */
                 "Idempotency-Key"?: string;
@@ -2335,7 +2350,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 /** @description 24-hour idempotency key (1–128 URL-safe chars). */
                 "Idempotency-Key"?: string;
@@ -2364,7 +2379,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2389,7 +2404,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2418,7 +2433,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 /** @description 24-hour idempotency key (1–128 URL-safe chars). */
                 "Idempotency-Key"?: string;
@@ -2449,7 +2464,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 /** @description 24-hour idempotency key (1–128 URL-safe chars). */
                 "Idempotency-Key"?: string;
@@ -2476,7 +2491,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 /** @description 24-hour idempotency key (1–128 URL-safe chars). */
                 "Idempotency-Key"?: string;
@@ -2507,7 +2522,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 /** @description 24-hour idempotency key (1–128 URL-safe chars). */
                 "Idempotency-Key"?: string;
@@ -2538,8 +2553,12 @@ export interface operations {
         parameters: {
             query?: {
                 kind?: "CERTIFICATE" | "BADGE";
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
+                limit?: number;
             };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -2547,7 +2566,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Active Certificate and Badge designs in workspace. */
+            /** @description Cursor-paginated active Certificate and Badge designs in workspace. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2562,6 +2581,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 /** @description 24-hour idempotency key (1–128 URL-safe chars). */
                 "Idempotency-Key"?: string;
@@ -2590,6 +2610,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -2615,6 +2636,7 @@ export interface operations {
                 tintMode?: "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
             };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2639,6 +2661,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2663,6 +2686,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2687,6 +2711,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2715,6 +2740,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2743,13 +2769,14 @@ export interface operations {
         parameters: {
             query?: {
                 isTest?: "true" | "false";
-                page?: number;
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
                 limit?: number;
                 status?: "ACTIVE" | "REVOKED" | "EXPIRED";
                 q?: string;
             };
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -2757,7 +2784,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated issued OB 3.0 EndorsementCredentials. */
+            /** @description Cursor-paginated issued OB 3.0 EndorsementCredentials. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2772,7 +2799,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 /** @description 24-hour idempotency key (1–128 URL-safe chars). */
                 "Idempotency-Key"?: string;
@@ -2801,7 +2828,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2826,7 +2853,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 /** @description 24-hour idempotency key (1–128 URL-safe chars). */
                 "Idempotency-Key"?: string;
@@ -2856,7 +2883,8 @@ export interface operations {
     V1JobsController_list: {
         parameters: {
             query?: {
-                page?: number;
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
                 limit?: number;
                 type?: "BATCH_ISSUANCE" | "CREDENTIAL_RENDER" | "CREDENTIAL_RERENDER" | "RECIPIENT_EMAIL" | "WEBHOOK_DELIVERY" | "LMS_ISSUANCE" | "DATA_EXPORT";
                 status?: "QUEUED" | "RUNNING" | "SUCCEEDED" | "PARTIAL_FAILURE" | "FAILED" | "CANCELLED";
@@ -2864,6 +2892,7 @@ export interface operations {
                 search?: string;
             };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -2871,7 +2900,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated workspace asynchronous jobs. */
+            /** @description Cursor-paginated workspace asynchronous jobs. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2886,6 +2915,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2910,6 +2940,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2934,6 +2965,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2958,6 +2990,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 "Idempotency-Key"?: string;
             };
@@ -3000,6 +3033,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -3027,6 +3061,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3051,6 +3086,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 "Idempotency-Key"?: string;
             };
@@ -3080,6 +3116,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3104,6 +3141,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3131,12 +3169,14 @@ export interface operations {
     V1RostersController_listRows: {
         parameters: {
             query?: {
-                page?: number;
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
                 limit?: number;
-                severity?: "valid" | "warning" | "error";
+                severity?: "all" | "valid" | "warning" | "error";
                 search?: string;
             };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3146,7 +3186,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated normalized roster rows. */
+            /** @description Cursor-paginated normalized roster rows. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3161,6 +3201,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3192,6 +3233,7 @@ export interface operations {
                 format?: "png" | "svg";
             };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3215,8 +3257,13 @@ export interface operations {
     };
     V1WebhooksController_list: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -3224,7 +3271,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Workspace webhook endpoints. */
+            /** @description Cursor-paginated workspace webhook endpoints. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3239,6 +3286,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -3265,6 +3313,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3289,6 +3338,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3313,6 +3363,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3340,11 +3391,12 @@ export interface operations {
     V1WebhooksController_listDeliveries: {
         parameters: {
             query?: {
-                page?: number;
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
                 limit?: number;
-                status?: "PENDING" | "SUCCEEDED" | "FAILED";
             };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3354,7 +3406,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated webhook delivery attempts. */
+            /** @description Cursor-paginated webhook delivery attempts. */
             200: {
                 headers: {
                     [name: string]: unknown;

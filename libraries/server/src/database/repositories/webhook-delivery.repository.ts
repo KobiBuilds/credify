@@ -67,7 +67,7 @@ export class WebhookDeliveryRepository {
     const [items, total] = await Promise.all([
       db.webhookDelivery.findMany({
         where,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (input.page - 1) * input.limit,
         take: input.limit,
       }),
@@ -75,6 +75,40 @@ export class WebhookDeliveryRepository {
     ]);
 
     return { items, total };
+  }
+
+  async listByEndpointCursor(
+    input: {
+      organizationId: string;
+      workspaceId: string;
+      webhookEndpointId: string;
+      isTest?: boolean;
+      limit: number;
+      cursor?: { createdAt: Date; id: string };
+    },
+    db: DbClient = this.prisma,
+  ): Promise<WebhookDelivery[]> {
+    const andFilters: Prisma.WebhookDeliveryWhereInput[] = [
+      {
+        organizationId: input.organizationId,
+        workspaceId: input.workspaceId,
+        webhookEndpointId: input.webhookEndpointId,
+        ...(input.isTest !== undefined ? { isTest: input.isTest } : {}),
+      },
+    ];
+    if (input.cursor) {
+      andFilters.push({
+        OR: [
+          { createdAt: { lt: input.cursor.createdAt } },
+          { createdAt: input.cursor.createdAt, id: { lt: input.cursor.id } },
+        ],
+      });
+    }
+    return db.webhookDelivery.findMany({
+      where: { AND: andFilters },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: input.limit + 1,
+    });
   }
 
   async listInWorkspace(
@@ -102,7 +136,7 @@ export class WebhookDeliveryRepository {
     const [items, total] = await Promise.all([
       db.webhookDelivery.findMany({
         where,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (input.page - 1) * input.limit,
         take: input.limit,
       }),
@@ -110,6 +144,44 @@ export class WebhookDeliveryRepository {
     ]);
 
     return { items, total };
+  }
+
+  async listInWorkspaceCursor(
+    input: {
+      organizationId: string;
+      workspaceId: string;
+      webhookEndpointId?: string;
+      status?: WebhookDeliveryStatus;
+      eventType?: string;
+      isTest?: boolean;
+      limit: number;
+      cursor?: { createdAt: Date; id: string };
+    },
+    db: DbClient = this.prisma,
+  ): Promise<WebhookDelivery[]> {
+    const andFilters: Prisma.WebhookDeliveryWhereInput[] = [
+      {
+        organizationId: input.organizationId,
+        workspaceId: input.workspaceId,
+        ...(input.webhookEndpointId ? { webhookEndpointId: input.webhookEndpointId } : {}),
+        ...(input.status ? { status: input.status } : {}),
+        ...(input.eventType ? { eventType: input.eventType } : {}),
+        ...(input.isTest !== undefined ? { isTest: input.isTest } : {}),
+      },
+    ];
+    if (input.cursor) {
+      andFilters.push({
+        OR: [
+          { createdAt: { lt: input.cursor.createdAt } },
+          { createdAt: input.cursor.createdAt, id: { lt: input.cursor.id } },
+        ],
+      });
+    }
+    return db.webhookDelivery.findMany({
+      where: { AND: andFilters },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: input.limit + 1,
+    });
   }
 
   async recordAttemptOutcome(

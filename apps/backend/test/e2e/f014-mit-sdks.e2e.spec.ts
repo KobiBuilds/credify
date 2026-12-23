@@ -255,8 +255,8 @@ describe("F014/F030 MIT SDKs, /api/v1/designs CRUD & Cookie-Free Embed CORS Live
       expect(revoked.status).toBe("REVOKED");
 
       const deliveries = await sdk.webhooks.listDeliveries(endpointRes.endpoint.id);
-      expect(deliveries.items.length).toBeGreaterThanOrEqual(1);
-      await webhooksService.deliverAttempt(deliveries.items[0]!.id, 1);
+      expect(deliveries.data.length).toBeGreaterThanOrEqual(1);
+      await webhooksService.deliverAttempt(deliveries.data[0]!.id, 1);
 
       expect(receivedSigHeader).toContain("t=");
       const sigCheck = await verifyWebhookSignature({

@@ -23,18 +23,18 @@ import {
   ROSTER_MAX_FILE_BYTES,
   type DesignPreviewResponseDto,
   type DispatchRosterResponseDto,
-  type PaginatedRosterRowsDto,
   type RosterNormalizedRowDto,
   type RosterPreflightDto,
   type RosterPreflightSummaryDto,
+  type RosterRowsCursorPaginatedResponseDto,
 } from "@credify/helpers";
 import {
   CreateRosterPreflightDto,
   DispatchRosterDto,
-  ListRosterRowsQueryDto,
   PatchRosterRowDto,
   RosterPreflightService,
   UpdateRosterMappingDto,
+  V1ListRosterRowsQueryDto,
 } from "@credify/server";
 import {
   AuthRateLimit,
@@ -50,10 +50,15 @@ import { CredifyVersionInterceptor } from "../../common/interceptors/credify-ver
 import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.interceptor.js";
 import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
+import { setNextPageLinkHeader } from "../../common/utils/cursor-link-header.util.js";
 
 @ApiTags("Rosters")
 @ApiBearerAuth()
-@ApiHeader({ name: "Credify-Version", required: false })
+@ApiHeader({
+  name: "Credify-Version",
+  required: false,
+  description: "Pinned Credify B2B API version (default: 2027-01-01).",
+})
 @Controller("v1/rosters")
 @UseGuards(CombinedAuthGuard, ScopesGuard)
 @UseInterceptors(CredifyVersionInterceptor)
@@ -114,15 +119,35 @@ export class V1RostersController {
 
   @Get(":id/rows")
   @RequireScopes("credentials:read")
-  @ApiOperation({ summary: "Paginate normalized roster rows with severity and search filters" })
+  @ApiOperation({
+    summary: "Cursor-paginate normalized roster rows with severity and search filters",
+  })
   async listRows(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
     @Param("id", new ParseEntityIdPipe("rst")) id: string,
-    @Query() query: ListRosterRowsQueryDto,
+    @Query() query: V1ListRosterRowsQueryDto,
     @Req() req: AuthenticatedRequest,
-  ): Promise<PaginatedRosterRowsDto> {
-    return this.rosterPreflightService.listRows(orgId, workspaceId, id, query, req.apiKeyMode);
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<RosterRowsCursorPaginatedResponseDto<RosterNormalizedRowDto>> {
+    const page = await this.rosterPreflightService.listRowsCursor(
+      orgId,
+      workspaceId,
+      id,
+      query,
+      req.apiKeyMode,
+    );
+    setNextPageLinkHeader(
+      res,
+      `/rosters/${id}/rows`,
+      {
+        limit: query.limit,
+        severity: query.severity,
+        search: query.search,
+      },
+      page.nextCursor,
+    );
+    return page;
   }
 
   @Patch(":id/mapping")

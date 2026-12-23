@@ -31,7 +31,11 @@ export class CredifyVersionInterceptor implements NestInterceptor {
       });
     }
 
-    const resolvedVersion = headerVersion || req.apiKey?.apiVersion || CREDIFY_API_VERSION;
+    const storedKeyVersion =
+      req.apiKey?.apiVersion && SUPPORTED_CREDIFY_API_VERSIONS.includes(req.apiKey.apiVersion)
+        ? req.apiKey.apiVersion
+        : undefined;
+    const resolvedVersion = headerVersion || storedKeyVersion || CREDIFY_API_VERSION;
     req.resolvedCredifyVersion = resolvedVersion;
     res.setHeader("Credify-Version", resolvedVersion);
 

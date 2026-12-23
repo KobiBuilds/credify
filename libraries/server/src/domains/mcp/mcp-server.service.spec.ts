@@ -74,23 +74,37 @@ describe("McpServerService (F013)", () => {
   it("enforces scope checks, search->q mapping, >100 batch cap, and TEST webhook isolation", async () => {
     const listCredentialsV1 = vi
       .fn()
-      .mockResolvedValue({ items: [], total: 0, page: 1, limit: 20 });
-    const listWorkspaceDeliveries = vi
+      .mockResolvedValue({ data: [], nextCursor: null, hasMore: false });
+    const listWorkspaceDeliveriesCursor = vi
       .fn()
-      .mockResolvedValue({ items: [], total: 0, page: 1, limit: 20 });
+      .mockResolvedValue({ data: [], nextCursor: null, hasMore: false });
+    const listDesignsCursor = vi
+      .fn()
+      .mockResolvedValue({ data: [], nextCursor: null, hasMore: false });
+    const listAchievementsCursor = vi
+      .fn()
+      .mockResolvedValue({ data: [], nextCursor: null, hasMore: false });
+    const listJobsCursor = vi
+      .fn()
+      .mockResolvedValue({ data: [], nextCursor: null, hasMore: false });
+    const listEndorsementsCursor = vi
+      .fn()
+      .mockResolvedValue({ data: [], nextCursor: null, hasMore: false });
     const replayDelivery = vi.fn().mockResolvedValue({ id: "del-1", isTest: true });
     const dryRunCredential = vi.fn().mockResolvedValue({ dryRun: true, valid: true });
 
     const svc = new McpServerService(
       { resolveActiveIssuerDid: vi.fn().mockResolvedValue("did:web:localhost:orgs:acme") } as never,
-      {} as never,
-      {} as never,
+      { listDesignsCursor } as never,
+      { listAchievementsCursor } as never,
       { listCredentialsV1, dryRunCredential } as never,
       {} as never,
       {} as never,
       {} as never,
-      { listWorkspaceDeliveries, replayDelivery } as never,
+      { listWorkspaceDeliveriesCursor, replayDelivery } as never,
       {} as never,
+      { listJobsCursor } as never,
+      { listEndorsementsCursor } as never,
     );
 
     // Missing credentials:revoke scope -> isError: true with 403
@@ -105,22 +119,76 @@ describe("McpServerService (F013)", () => {
     });
     expect((revokeRes.response as { result: { isError?: boolean } }).result.isError).toBe(true);
 
-    // list_credentials maps search -> q
+    // list_credentials maps search -> q and passes cursor + default MCP limit 20
     await svc.handleJsonRpcPayload(makePrincipal(), {
       jsonrpc: "2.0",
       id: 3,
       method: "tools/call",
       params: {
         name: "list_credentials",
-        arguments: { search: "ada@example.edu", limit: 25 },
+        arguments: { search: "ada@example.edu", limit: 25, cursor: "cur_crd" },
       },
     });
     expect(listCredentialsV1).toHaveBeenCalledWith(
       "org-1",
       "ws-1",
-      expect.objectContaining({ q: "ada@example.edu", limit: 25 }),
+      expect.objectContaining({ q: "ada@example.edu", limit: 25, cursor: "cur_crd" }),
       undefined,
       "TEST",
+      20,
+    );
+
+    // list_designs, list_achievements, list_endorsements, and list_jobs forward cursor + limit
+    await svc.handleJsonRpcPayload(makePrincipal(), {
+      jsonrpc: "2.0",
+      id: 30,
+      method: "tools/call",
+      params: { name: "list_designs", arguments: { cursor: "cur_dsn", limit: 10, kind: "BADGE" } },
+    });
+    expect(listDesignsCursor).toHaveBeenCalledWith(
+      "org-1",
+      "ws-1",
+      { cursor: "cur_dsn", limit: 10, kind: "BADGE" },
+      20,
+    );
+
+    await svc.handleJsonRpcPayload(makePrincipal(), {
+      jsonrpc: "2.0",
+      id: 31,
+      method: "tools/call",
+      params: { name: "list_achievements", arguments: { cursor: "cur_ach", limit: 15 } },
+    });
+    expect(listAchievementsCursor).toHaveBeenCalledWith(
+      "org-1",
+      "ws-1",
+      { cursor: "cur_ach", limit: 15 },
+      20,
+    );
+
+    await svc.handleJsonRpcPayload(makePrincipal(), {
+      jsonrpc: "2.0",
+      id: 32,
+      method: "tools/call",
+      params: { name: "list_endorsements", arguments: { cursor: "cur_end", limit: 12 } },
+    });
+    expect(listEndorsementsCursor).toHaveBeenCalledWith(
+      "org-1",
+      "ws-1",
+      expect.objectContaining({ cursor: "cur_end", limit: 12 }),
+      "TEST",
+      20,
+    );
+
+    await svc.handleJsonRpcPayload(makePrincipal({ scopes: ["jobs:read"] }), {
+      jsonrpc: "2.0",
+      id: 33,
+      method: "tools/call",
+      params: { name: "list_jobs", arguments: { cursor: "cur_job", limit: 8 } },
+    });
+    expect(listJobsCursor).toHaveBeenCalledWith(
+      expect.objectContaining({ organizationId: "org-1", workspaceId: "ws-1", apiKeyMode: "TEST" }),
+      expect.objectContaining({ cursor: "cur_job", limit: 8 }),
+      20,
     );
 
     // >100 batch cap rejected with guidance to preflight_roster_csv
@@ -147,10 +215,11 @@ describe("McpServerService (F013)", () => {
       method: "tools/call",
       params: { name: "list_webhook_deliveries", arguments: {} },
     });
-    expect(listWorkspaceDeliveries).toHaveBeenCalledWith(
+    expect(listWorkspaceDeliveriesCursor).toHaveBeenCalledWith(
       "org-1",
       "ws-1",
       expect.objectContaining({ isTest: true }),
+      20,
     );
 
     await svc.handleJsonRpcPayload(makePrincipal({ mode: "TEST" }), {
@@ -333,5 +402,26 @@ describe("McpServerService (F013)", () => {
         data: { statusCode: 403 },
       },
     });
+
+    // 6. Non-string cursor on MCP list tools fails closed with 400 INVALID_CURSOR
+    const nonStringCursorRes = await svc.handleJsonRpcPayload(
+      makePrincipal({ scopes: ["credentials:read"] }),
+      {
+        jsonrpc: "2.0",
+        id: 14,
+        method: "tools/call",
+        params: {
+          name: "list_credentials",
+          arguments: { cursor: 12345 },
+        },
+      },
+    );
+    const nonStringCursorTool = (
+      nonStringCursorRes.response as {
+        result: { isError: boolean; content: Array<{ text: string }> };
+      }
+    ).result;
+    expect(nonStringCursorTool.isError).toBe(true);
+    expect(nonStringCursorTool.content[0]?.text).toContain("INVALID_CURSOR");
   });
 });
