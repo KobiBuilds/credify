@@ -26,6 +26,7 @@ import {
 import type { RoleRecord } from "../../database/repositories/role.repository.js";
 import { RolesService } from "../rbac/roles.service.js";
 import type { SystemRoleKey } from "../rbac/rbac.constants.js";
+import { BillingService } from "../billing/billing.service.js";
 import type { CreateOrganizationDto } from "../../dtos/organizations/create-org.dto.js";
 import type { UpdateOrgBrandingDto } from "../../dtos/organizations/update-org-branding.dto.js";
 import type { UpdateOrganizationDto } from "../../dtos/organizations/update-org.dto.js";
@@ -94,6 +95,8 @@ export class OrganizationsService {
     private readonly auditLogService?: AuditLogService,
     @Optional()
     private readonly storageService?: StorageService,
+    @Optional()
+    private readonly billingService?: BillingService,
   ) {}
 
   async listUserOrganizations(userId: string): Promise<UserOrganizationSummary[]> {
@@ -208,7 +211,15 @@ export class OrganizationsService {
     if (!branding) {
       throw new NotFoundException("Organization not found.");
     }
-    return { branding };
+    const entitlements = this.billingService
+      ? await this.billingService.getEffectiveEntitlements(organizationId)
+      : { hideCredifyBranding: true };
+    return {
+      branding: {
+        ...branding,
+        canHideCredifyBranding: entitlements.hideCredifyBranding,
+      },
+    };
   }
 
   async updateBranding(
@@ -218,6 +229,10 @@ export class OrganizationsService {
     const existing = await this.organizationRepository.findBrandingInternalById(organizationId);
     if (!existing) {
       throw new NotFoundException("Organization not found.");
+    }
+
+    if (dto.hideCredifyBranding === true && this.billingService) {
+      await this.billingService.assertEntitlement(organizationId, "hideCredifyBranding");
     }
 
     const patch: Partial<OrganizationBrandingInternalRecord> = {};

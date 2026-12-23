@@ -44,52 +44,54 @@ describe("F003 Billing & Infra Live Integration (PostgreSQL 18.7)", () => {
   beforeEach(async () => {
     process.env.BILLING_ENABLED = "true";
     process.env.BILLING_PLANS_JSON = JSON.stringify({
-      FREE: {
-        label: "Free",
-        summary: "Free test tier.",
-        limits: {
-          credentials: 250,
-          annualCredentials: 1_000,
-          activeHostedCredentials: 1_000,
-          workspaces: 2,
-          members: 5,
-          templates: 5,
+      schemaVersion: 2,
+      defaultPlanKey: "free",
+      plans: {
+        free: {
+          label: "Free",
+          summary: "Free test tier.",
+          visibility: "public",
+          sortOrder: 0,
+          quotas: {
+            monthlyIssued: 250,
+            annualIssued: 1_000,
+            activeHosted: 1_000,
+            designs: 5,
+            workspaces: 2,
+            members: 5,
+            customDomains: 0,
+          },
+          overage: { mode: "hard_block" },
+        },
+        starter: {
+          label: "Starter",
+          summary: "Starter test tier.",
+          visibility: "public",
+          sortOrder: 10,
+          prices: {
+            monthly: {
+              stripePriceId: "price_int_starter_mo",
+              priceLabel: "$49 / mo",
+              interval: "month",
+            },
+          },
+          quotas: {
+            monthlyIssued: 2_500,
+            annualIssued: 25_000,
+            activeHosted: 25_000,
+          },
+          overage: { mode: "hard_block" },
         },
       },
-      STARTER: {
-        label: "Starter",
-        summary: "Starter test tier.",
-        limits: {
-          credentials: 2_500,
-          annualCredentials: 25_000,
-          activeHostedCredentials: 25_000,
-          workspaces: null,
-          members: null,
-          templates: null,
-        },
-      },
-      GROWTH: {
-        label: "Growth",
-        summary: "Growth test tier.",
-        limits: {
-          credentials: 15_000,
-          annualCredentials: 150_000,
-          activeHostedCredentials: 150_000,
-          workspaces: null,
-          members: null,
-          templates: null,
-        },
-      },
-      SCALE: {
-        label: "Scale",
-        summary: "Scale test tier.",
-        limits: {
-          credentials: 100_000,
-          annualCredentials: 1_000_000,
-          activeHostedCredentials: 1_000_000,
-          workspaces: null,
-          members: null,
-          templates: null,
+      creditPacks: {
+        pack_100: {
+          label: "100 Credit Pack",
+          summary: "Top-up pack.",
+          credits: 100,
+          priceLabel: "$10 one-time",
+          stripePriceId: "price_int_pack_100",
+          visibility: "public",
+          sortOrder: 10,
         },
       },
     });
@@ -128,13 +130,13 @@ describe("F003 Billing & Infra Live Integration (PostgreSQL 18.7)", () => {
         id: generatePrefixedId("org"),
         name: "Concurrent Org",
         slug: "concurrent-org",
-        planTier: "FREE",
+        planKey: "free",
         extraCredits: 50,
       },
       select: { id: true },
     });
 
-    // Effective FREE cap = 250 + 50 = 300. Launch 5 concurrent batches of 100 -> exactly 3 succeed, 2 fail with 402.
+    // Effective free cap = 250 + 50 = 300. Launch 5 concurrent batches of 100 -> exactly 3 succeed, 2 fail with 402.
     const results = await Promise.allSettled(
       Array.from({ length: 5 }, () =>
         prisma.$transaction((tx) => billingService.reserveCredentialsQuota(tx, org.id, 100)),
@@ -179,7 +181,7 @@ describe("F003 Billing & Infra Live Integration (PostgreSQL 18.7)", () => {
     ).rejects.toThrow();
   });
 
-  it("deduplicates concurrent Stripe webhook deliveries atomically without double-crediting extraCredits (AC-7)", async () => {
+  it("deduplicates concurrent Stripe webhook deliveries and cross-event credit pack replays atomically without double-crediting extraCredits (F034 AC-4)", async () => {
     process.env.STRIPE_SECRET_KEY = "stripe-int-secret-key";
     process.env.STRIPE_WEBHOOK_SECRET = "stripe-int-webhook-secret";
 
@@ -188,11 +190,19 @@ describe("F003 Billing & Infra Live Integration (PostgreSQL 18.7)", () => {
         id: generatePrefixedId("org"),
         name: "Webhook Concurrency Org",
         slug: "webhook-concurrency-org",
-        planTier: "FREE",
+        planKey: "free",
         extraCredits: 0,
       },
       select: { id: true },
     });
+
+    const makeSigned = (payload: string) => {
+      const timestamp = Math.floor(Date.now() / 1000);
+      const sigHex = createHmac("sha256", process.env.STRIPE_WEBHOOK_SECRET!)
+        .update(`${timestamp}.${payload}`, "utf8")
+        .digest("hex");
+      return `t=${timestamp},v1=${sigHex}`;
+    };
 
     const payload = JSON.stringify({
       id: "evt_concurrent_topup_1",
@@ -200,20 +210,21 @@ describe("F003 Billing & Infra Live Integration (PostgreSQL 18.7)", () => {
       type: "checkout.session.completed",
       data: {
         object: {
+          id: "cs_int_topup_1",
           mode: "payment",
           payment_status: "paid",
           client_reference_id: org.id,
           customer: "cus_concurrent_1",
-          metadata: { organizationId: org.id, extraCredits: "100" },
+          metadata: {
+            checkoutKind: "credit_pack",
+            organizationId: org.id,
+            creditPackKey: "pack_100",
+            credits: "100",
+          },
         },
       },
     });
-
-    const timestamp = Math.floor(Date.now() / 1000);
-    const sigHex = createHmac("sha256", process.env.STRIPE_WEBHOOK_SECRET)
-      .update(`${timestamp}.${payload}`, "utf8")
-      .digest("hex");
-    const sigHeader = `t=${timestamp},v1=${sigHex}`;
+    const sigHeader = makeSigned(payload);
 
     const results = await Promise.all(
       Array.from({ length: 5 }, () =>
@@ -231,11 +242,39 @@ describe("F003 Billing & Infra Live Integration (PostgreSQL 18.7)", () => {
     expect(processedCount).toBe(1);
     expect(duplicateCount).toBe(4);
 
+    // Delivering a separate async_payment_succeeded event for the SAME Checkout Session ID must NOT double-credit!
+    const asyncReplayPayload = JSON.stringify({
+      id: "evt_concurrent_topup_async_2",
+      object: "event",
+      type: "checkout.session.async_payment_succeeded",
+      data: {
+        object: {
+          id: "cs_int_topup_1",
+          mode: "payment",
+          payment_status: "paid",
+          client_reference_id: org.id,
+          customer: "cus_concurrent_1",
+          metadata: {
+            checkoutKind: "credit_pack",
+            organizationId: org.id,
+            creditPackKey: "pack_100",
+            credits: "100",
+          },
+        },
+      },
+    });
+    const asyncRes = await billingService.handleStripeWebhook(
+      Buffer.from(asyncReplayPayload, "utf8"),
+      makeSigned(asyncReplayPayload),
+    );
+    expect(asyncRes.httpStatus).toBe(200);
+
     const updatedOrg = await prisma.organization.findUniqueOrThrow({
       where: { id: org.id },
-      select: { extraCredits: true },
+      select: { extraCredits: true, hasHadSubscription: true },
     });
     expect(updatedOrg.extraCredits).toBe(100);
+    expect(updatedOrg.hasHadSubscription).toBe(false);
 
     const eventRow = await prisma.billingWebhookEvent.findUniqueOrThrow({
       where: { stripeEventId: "evt_concurrent_topup_1" },

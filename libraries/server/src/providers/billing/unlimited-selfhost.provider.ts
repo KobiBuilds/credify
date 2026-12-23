@@ -1,15 +1,16 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
-import {
-  UNLIMITED_PLAN_LIMITS,
-  type BillingCheckoutInput,
-  type BillingMeterEventInput,
-  type BillingPlanCatalogItemDto,
-  type BillingPortalInput,
-  type BillingProvider,
-  type PaidPlanTierKey,
-  type PlanLimitsMap,
-  type PlanTierKey,
-  type VerifiedBillingWebhookEvent,
+import type {
+  BillingCatalogV2,
+  BillingCreditPackCheckoutInput,
+  BillingCreditPackDto,
+  BillingMeterEventInput,
+  BillingPlanCatalogItemDto,
+  BillingPlanDefinition,
+  BillingPortalInput,
+  BillingProvider,
+  BillingSubscriptionCheckoutInput,
+  ResolvedStripePriceMatch,
+  VerifiedBillingWebhookEvent,
 } from "./billing-provider.interface.js";
 
 @Injectable()
@@ -20,8 +21,28 @@ export class UnlimitedSelfHostProvider implements BillingProvider {
     return false;
   }
 
-  isMeteredOverageEnabled(): boolean {
-    return false;
+  getCatalog(): BillingCatalogV2 | null {
+    return null;
+  }
+
+  getPlan(_planKey: string): BillingPlanDefinition | null {
+    return null;
+  }
+
+  getDefaultPlanKey(): string {
+    return "free";
+  }
+
+  getPublicPlanCatalog(): BillingPlanCatalogItemDto[] {
+    return [];
+  }
+
+  getPublicCreditPacks(): BillingCreditPackDto[] {
+    return [];
+  }
+
+  resolvePlanFromPriceId(_priceId: string): ResolvedStripePriceMatch | null {
+    return null;
   }
 
   getIssuedMeterEventName(): string | null {
@@ -32,22 +53,16 @@ export class UnlimitedSelfHostProvider implements BillingProvider {
     return null;
   }
 
-  getBaseLimits(_planTier: PlanTierKey): PlanLimitsMap {
-    return { ...UNLIMITED_PLAN_LIMITS };
-  }
-
-  getPlanCatalog(): BillingPlanCatalogItemDto[] {
-    return [];
-  }
-
-  resolvePlanTierFromPriceId(_priceId: string): PaidPlanTierKey | null {
-    return null;
-  }
-
-  async createCheckoutSession(
-    _input: BillingCheckoutInput,
+  async createSubscriptionCheckoutSession(
+    _input: BillingSubscriptionCheckoutInput,
   ): Promise<{ sessionId: string; checkoutUrl: string }> {
     throw new BadRequestException("Billing checkout is disabled in self-hosted mode.");
+  }
+
+  async createCreditPackCheckoutSession(
+    _input: BillingCreditPackCheckoutInput,
+  ): Promise<{ sessionId: string; checkoutUrl: string }> {
+    throw new BadRequestException("Credit pack checkout is disabled in self-hosted mode.");
   }
 
   async createPortalSession(_input: BillingPortalInput): Promise<{ portalUrl: string }> {

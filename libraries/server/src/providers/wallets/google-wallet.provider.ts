@@ -54,6 +54,9 @@ export class GoogleWalletProvider implements WalletProvider {
    * Returns true iff effectively ACTIVE, non-test, non-expired, and all 3 GOOGLE_WALLET_* vars are configured.
    */
   isApplicable(input: WalletShareInput): boolean {
+    if (input.walletPassesEnabled === false) {
+      return false;
+    }
     if (!this.isConfigured()) {
       return false;
     }

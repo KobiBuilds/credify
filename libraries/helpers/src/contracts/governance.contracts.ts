@@ -51,6 +51,12 @@ export const AUDIT_ACTIONS = {
   LMS_REGISTRATION_CREATED: "lms.registration_created",
   LMS_REGISTRATION_DELETED: "lms.registration_deleted",
   BILLING_PLAN_CHANGED: "billing.plan_changed",
+  BILLING_QUOTA_GRACE_ENTERED: "billing.quota_grace_entered",
+  BILLING_CREDIT_PACK_PURCHASED: "billing.credit_pack_purchased",
+  BILLING_OVERRIDES_UPDATED: "billing.overrides_updated",
+  BILLING_PLAN_UPDATED: "billing.plan_updated",
+  BILLING_CREDITS_GRANTED: "billing.credits_granted",
+  BILLING_TRIAL_UPDATED: "billing.trial_updated",
   PRIVACY_DSAR_EXPORTED: "privacy.dsar.exported",
   PRIVACY_DSAR_ERASED: "privacy.dsar.erased",
 } as const;

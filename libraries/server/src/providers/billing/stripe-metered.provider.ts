@@ -1,29 +1,28 @@
 import { readFileSync, statSync } from "node:fs";
 import { BadRequestException, Injectable } from "@nestjs/common";
 import {
-  PAID_PLAN_TIER_KEYS,
-  findDuplicateEffectiveStripePriceIds,
   parseBillingPlansJson,
-  resolveEffectiveStripePriceIds,
-  toBillingPlanCatalogItems,
-  type BillingPlanCatalogMap,
+  toPublicCreditPacks,
+  toPublicPlanCatalog,
+  type BillingCatalogV2,
+  type BillingCreditPackDto,
+  type BillingPlanCatalogItemDto,
+  type BillingPlanDefinition,
 } from "@credify/helpers";
 import Stripe from "stripe";
 import {
-  type BillingCheckoutInput,
+  type BillingCreditPackCheckoutInput,
   type BillingMeterEventInput,
-  type BillingPlanCatalogItemDto,
   type BillingPortalInput,
   type BillingProvider,
-  type PaidPlanTierKey,
-  type PlanLimitsMap,
-  type PlanTierKey,
+  type BillingSubscriptionCheckoutInput,
+  type ResolvedStripePriceMatch,
   type VerifiedBillingWebhookEvent,
 } from "./billing-provider.interface.js";
 
 interface CachedCatalogState {
   cacheKey: string;
-  catalog: BillingPlanCatalogMap;
+  catalog: BillingCatalogV2;
 }
 
 @Injectable()
@@ -42,8 +41,51 @@ export class StripeMeteredProvider implements BillingProvider {
     return true;
   }
 
-  isMeteredOverageEnabled(): boolean {
-    return process.env.STRIPE_METER_OVERAGE_ENABLED?.trim() === "true";
+  getCatalog(): BillingCatalogV2 {
+    return this.loadPlanCatalog();
+  }
+
+  getPlan(planKey: string): BillingPlanDefinition | null {
+    const catalog = this.loadPlanCatalog();
+    return Object.prototype.hasOwnProperty.call(catalog.plans, planKey)
+      ? (catalog.plans[planKey] ?? null)
+      : null;
+  }
+
+  getDefaultPlanKey(): string {
+    return this.loadPlanCatalog().defaultPlanKey;
+  }
+
+  getPublicPlanCatalog(): BillingPlanCatalogItemDto[] {
+    return toPublicPlanCatalog(this.loadPlanCatalog());
+  }
+
+  getPublicCreditPacks(): BillingCreditPackDto[] {
+    return toPublicCreditPacks(this.loadPlanCatalog());
+  }
+
+  resolvePlanFromPriceId(priceId: string): ResolvedStripePriceMatch | null {
+    const trimmed = priceId.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    const catalog = this.loadPlanCatalog();
+    for (const plan of Object.values(catalog.plans)) {
+      if (!plan.prices) {
+        continue;
+      }
+      for (const [priceKey, cfg] of Object.entries(plan.prices)) {
+        if (cfg.stripePriceId === trimmed) {
+          return {
+            planKey: plan.key,
+            priceKey,
+            interval: cfg.interval,
+          };
+        }
+      }
+    }
+    return null;
   }
 
   getIssuedMeterEventName(): string | null {
@@ -56,61 +98,100 @@ export class StripeMeteredProvider implements BillingProvider {
     return val ? val : null;
   }
 
-  getBaseLimits(planTier: PlanTierKey): PlanLimitsMap {
-    const catalog = this.loadPlanCatalog();
-    return { ...catalog[planTier].limits };
-  }
-
-  getPlanCatalog(): BillingPlanCatalogItemDto[] {
-    const catalog = this.loadPlanCatalog();
-    return toBillingPlanCatalogItems(catalog);
-  }
-
-  resolvePlanTierFromPriceId(priceId: string): PaidPlanTierKey | null {
-    const trimmed = priceId.trim();
-    if (!trimmed) {
-      return null;
-    }
-
-    const catalog = this.loadPlanCatalog();
-    const effectivePriceIds = this.resolveValidatedEffectivePriceIds(catalog);
-
-    for (const tier of PAID_PLAN_TIER_KEYS) {
-      if (effectivePriceIds[tier] && trimmed === effectivePriceIds[tier]) {
-        return tier;
-      }
-    }
-    return null;
-  }
-
-  async createCheckoutSession(
-    input: BillingCheckoutInput,
+  async createSubscriptionCheckoutSession(
+    input: BillingSubscriptionCheckoutInput,
   ): Promise<{ sessionId: string; checkoutUrl: string }> {
+    const catalog = this.loadPlanCatalog();
+    const plan = Object.prototype.hasOwnProperty.call(catalog.plans, input.planKey)
+      ? catalog.plans[input.planKey]
+      : undefined;
+    if (
+      !plan ||
+      !plan.prices ||
+      !Object.prototype.hasOwnProperty.call(plan.prices, input.priceKey)
+    ) {
+      throw new BadRequestException({
+        code: "PLAN_NOT_SELF_SERVE",
+        message: `Price "${input.priceKey}" is not configured for plan "${input.planKey}".`,
+      });
+    }
+
+    const priceConfig = plan.prices[input.priceKey]!;
     const stripe = this.resolveStripeClient();
-    const priceId = this.getRequiredPriceId(input.planTier);
 
     const session = await stripe.checkout.sessions.create({
       mode: "subscription",
-      line_items: [{ price: priceId, quantity: 1 }],
+      line_items: [{ price: priceConfig.stripePriceId, quantity: 1 }],
       success_url: input.successUrl,
       cancel_url: input.cancelUrl,
       client_reference_id: input.organizationId,
+      allow_promotion_codes: input.allowPromoCodes,
       ...(input.stripeCustomerId ? { customer: input.stripeCustomerId } : {}),
       metadata: {
+        checkoutKind: "subscription",
         organizationId: input.organizationId,
         organizationName: input.organizationName,
-        planTier: input.planTier,
+        planKey: plan.key,
+        priceKey: input.priceKey,
+        billingInterval: priceConfig.interval,
       },
       subscription_data: {
+        ...(input.trialDays && input.trialDays > 0 ? { trial_period_days: input.trialDays } : {}),
         metadata: {
           organizationId: input.organizationId,
-          planTier: input.planTier,
+          planKey: plan.key,
+          priceKey: input.priceKey,
+          billingInterval: priceConfig.interval,
         },
       },
     });
 
     if (!session.url) {
       throw new Error("Stripe Checkout Session did not return a redirect URL.");
+    }
+
+    return {
+      sessionId: session.id,
+      checkoutUrl: session.url,
+    };
+  }
+
+  async createCreditPackCheckoutSession(
+    input: BillingCreditPackCheckoutInput,
+  ): Promise<{ sessionId: string; checkoutUrl: string }> {
+    const catalog = this.loadPlanCatalog();
+    const pack =
+      catalog.creditPacks &&
+      Object.prototype.hasOwnProperty.call(catalog.creditPacks, input.creditPackKey)
+        ? catalog.creditPacks[input.creditPackKey]
+        : undefined;
+    if (!pack) {
+      throw new BadRequestException({
+        code: "CREDIT_PACK_NOT_SELF_SERVE",
+        message: `Credit pack "${input.creditPackKey}" is not available.`,
+      });
+    }
+
+    const stripe = this.resolveStripeClient();
+    const session = await stripe.checkout.sessions.create({
+      mode: "payment",
+      line_items: [{ price: pack.stripePriceId, quantity: 1 }],
+      success_url: input.successUrl,
+      cancel_url: input.cancelUrl,
+      client_reference_id: input.organizationId,
+      allow_promotion_codes: true,
+      ...(input.stripeCustomerId ? { customer: input.stripeCustomerId } : {}),
+      metadata: {
+        checkoutKind: "credit_pack",
+        organizationId: input.organizationId,
+        organizationName: input.organizationName,
+        creditPackKey: pack.key,
+        credits: String(pack.credits),
+      },
+    });
+
+    if (!session.url) {
+      throw new Error("Stripe Credit Pack Checkout Session did not return a redirect URL.");
     }
 
     return {
@@ -162,7 +243,7 @@ export class StripeMeteredProvider implements BillingProvider {
     });
   }
 
-  private loadPlanCatalog(): BillingPlanCatalogMap {
+  private loadPlanCatalog(): BillingCatalogV2 {
     const plansJson = process.env.BILLING_PLANS_JSON?.trim() ?? "";
     const plansFile = process.env.BILLING_PLANS_FILE?.trim() ?? "";
 
@@ -228,32 +309,6 @@ export class StripeMeteredProvider implements BillingProvider {
       catalog: parsed.catalog,
     };
     return parsed.catalog;
-  }
-
-  private resolveValidatedEffectivePriceIds(
-    catalog: BillingPlanCatalogMap,
-  ): Record<PaidPlanTierKey, string | undefined> {
-    const effectivePriceIds = resolveEffectiveStripePriceIds(catalog, process.env);
-    const duplicates = findDuplicateEffectiveStripePriceIds(effectivePriceIds);
-    if (duplicates.length > 0) {
-      throw new Error(
-        `Duplicate effective Stripe price ID(s) configured across multiple paid tiers: ${duplicates.join(", ")}.`,
-      );
-    }
-    return effectivePriceIds;
-  }
-
-  private getRequiredPriceId(planTier: PaidPlanTierKey): string {
-    const catalog = this.loadPlanCatalog();
-    const effectivePriceIds = this.resolveValidatedEffectivePriceIds(catalog);
-    const priceId = effectivePriceIds[planTier];
-    if (!priceId) {
-      const envVarName = `STRIPE_PRICE_${planTier}`;
-      throw new BadRequestException(
-        `${envVarName} (or ${planTier}.stripePriceId in billing plans catalog) is not configured.`,
-      );
-    }
-    return priceId;
   }
 
   private resolveStripeClient(): Stripe {

@@ -43,6 +43,7 @@ import type {
   UpdateLmsRegistrationDto,
 } from "../../dtos/lms/lms.dto.js";
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
+import { BillingService } from "../billing/billing.service.js";
 import { LmsProviderManager } from "../../providers/lms/lms-provider.manager.js";
 import { B2bCredentialsService } from "../b2b/b2b-credentials.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
@@ -206,6 +207,7 @@ export class LmsConnectorService implements OnModuleDestroy {
     @Optional() private readonly runtimeFlagsService?: RuntimeFlagsService,
     @Optional() private readonly asyncJobsService?: AsyncJobsService,
     @Optional() private readonly auditLogService?: AuditLogService,
+    @Optional() private readonly billingService?: BillingService,
   ) {
     const redisUrl = process.env.REDIS_URL?.trim();
     const disableRedisInTests =
@@ -1053,6 +1055,22 @@ export class LmsConnectorService implements OnModuleDestroy {
         };
       }
 
+      if (this.billingService) {
+        const entitlements = await this.billingService.getEffectiveEntitlements(
+          registration.organizationId,
+        );
+        if (!entitlements.lms) {
+          return {
+            kind: "html",
+            status: HttpStatus.FORBIDDEN,
+            title: "LMS Integration Unavailable",
+            heading: "LMS Integration Unavailable",
+            message:
+              "LMS integrations are not enabled on this organization's current plan. Please contact your institution administrator.",
+          };
+        }
+      }
+
       const provider = this.lmsProviderManager.getProvider(registration.provider);
       const claims = await provider.verifyLaunchAssertion({
         idToken,
@@ -1601,6 +1619,23 @@ export class LmsConnectorService implements OnModuleDestroy {
           httpStatus: HttpStatus.NOT_FOUND,
           body: { received: false, error: "LMS course rule not found or inactive." },
         };
+      }
+
+      if (this.billingService) {
+        const entitlements = await this.billingService.getEffectiveEntitlements(
+          rule.organizationId,
+        );
+        if (!entitlements.lms) {
+          return {
+            httpStatus: HttpStatus.FORBIDDEN,
+            body: {
+              received: false,
+              code: "PLAN_ENTITLEMENT_REQUIRED",
+              entitlement: "lms",
+              error: "LMS integrations are not enabled on this organization's current plan.",
+            },
+          };
+        }
       }
 
       if (!rawBody || rawBody.length === 0) {

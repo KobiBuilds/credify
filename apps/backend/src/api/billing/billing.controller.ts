@@ -1,5 +1,10 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Post, UseGuards } from "@nestjs/common";
-import { BillingService, CreateBillingCheckoutDto, CreateBillingPortalDto } from "@credify/server";
+import {
+  BillingService,
+  CreateBillingCheckoutDto,
+  CreateBillingPortalDto,
+  CreateCreditPackCheckoutDto,
+} from "@credify/server";
 import { GetOrgId, RequireOrgPermissions } from "../../common/decorators/auth.decorators.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
@@ -24,6 +29,16 @@ export class BillingController {
     @Body() dto: CreateBillingCheckoutDto,
   ) {
     return this.billingService.createCheckoutSession(organizationId, dto);
+  }
+
+  @Post("credit-packs/checkout")
+  @HttpCode(HttpStatus.CREATED)
+  @RequireOrgPermissions("org:billing:manage")
+  async createCreditPackCheckoutSession(
+    @GetOrgId() organizationId: string,
+    @Body() dto: CreateCreditPackCheckoutDto,
+  ) {
+    return this.billingService.createCreditPackCheckoutSession(organizationId, dto);
   }
 
   @Post("portal")

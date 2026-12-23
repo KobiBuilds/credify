@@ -265,7 +265,7 @@ describe("OrganizationsController (Tenant Headers & RBAC)", () => {
     billingServiceMock.assertPlanLimit.mockRejectedValueOnce(
       new PlanLimitExceededException({
         metric: "members",
-        planTier: "FREE",
+        planKey: "free",
         currentUsage: 5,
         requestedDelta: 1,
         effectiveLimit: 5,

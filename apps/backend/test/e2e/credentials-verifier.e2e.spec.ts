@@ -446,13 +446,10 @@ describe("F006 Bitstring Revocation, Live PATCH & Public Verifier E2E (live PG 1
     expect(ssrfBody.valid).toBe(false);
     expect(ssrfBody.status).toBe("UNTRUSTED_ISSUER");
 
-    // 9. Cloud quota enforcement (AC-6): FREE limit = 250 -> 402 PLAN_LIMIT_EXCEEDED
+    // 9. Cloud quota enforcement (AC-6): free limit = 250 -> 402 PLAN_LIMIT_EXCEEDED
     process.env.BILLING_ENABLED = "true";
     process.env.STRIPE_SECRET_KEY = "unit-billing-secret-placeholder";
     process.env.STRIPE_WEBHOOK_SECRET = "unit-webhook-secret-placeholder";
-    process.env.STRIPE_PRICE_STARTER = "price_starter";
-    process.env.STRIPE_PRICE_GROWTH = "price_growth";
-    process.env.STRIPE_PRICE_SCALE = "price_scale";
 
     await prisma.organization.update({
       where: { id: owner.orgId },

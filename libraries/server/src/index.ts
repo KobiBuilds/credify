@@ -150,20 +150,26 @@ export { S3StorageProvider } from "./providers/storage/s3-storage.provider.js";
 export { StorageProviderManager } from "./providers/storage/storage-provider.manager.js";
 export { StorageService } from "./providers/storage/storage.service.js";
 
-export {
-  UNLIMITED_PLAN_LIMITS,
-  type BillingCheckoutInput,
-  type BillingMeterEventInput,
-  type BillingPlanCatalogItemDto,
-  type BillingPortalInput,
-  type BillingProvider,
-  type BillingProviderId,
-  type PaidPlanTierKey,
-  type PlanLimitKey,
-  type PlanLimitsMap,
-  type PlanTierKey,
-  type PlanUsageMap,
-  type VerifiedBillingWebhookEvent,
+export type {
+  BillingCatalogV2,
+  BillingCreditPackCheckoutInput,
+  BillingCreditPackDto,
+  BillingInterval,
+  BillingMeterEventInput,
+  BillingOverageConfig,
+  BillingPlanCatalogItemDto,
+  BillingPlanDefinition,
+  BillingPortalInput,
+  BillingProvider,
+  BillingProviderId,
+  BillingSubscriptionCheckoutInput,
+  CloudEntitlementKey,
+  CloudEntitlementsMap,
+  PlanQuotaKey,
+  PlanQuotasMap,
+  PlanUsageMap,
+  ResolvedStripePriceMatch,
+  VerifiedBillingWebhookEvent,
 } from "./providers/billing/billing-provider.interface.js";
 export { UnlimitedSelfHostProvider } from "./providers/billing/unlimited-selfhost.provider.js";
 export { StripeMeteredProvider } from "./providers/billing/stripe-metered.provider.js";
@@ -173,9 +179,19 @@ export {
   type PlanLimitExceededDetails,
 } from "./domains/billing/plan-limit-exceeded.exception.js";
 export {
+  PlanEntitlementRequiredException,
+  type PlanEntitlementRequiredDetails,
+} from "./domains/billing/plan-entitlement-required.exception.js";
+export { BILLING_EMAIL_PORT, type BillingEmailPort } from "./domains/billing/billing.tokens.js";
+export {
   BillingService,
+  type AdminOrgBillingSnapshot,
   type BillingSummaryResponse,
+  type CredentialsReservationOutcome,
   type FlushBillingMeterEventsResult,
+  type GraceBufferAlertPayload,
+  type PlanLimitMetric,
+  type ResolvedEffectivePlan,
   type SnapshotActiveHostedMeterResult,
   type StripeWebhookResult,
 } from "./domains/billing/billing.service.js";
@@ -237,6 +253,7 @@ export { CreateWorkspaceDto } from "./dtos/workspaces/create-workspace.dto.js";
 export { UpdateWorkspaceDto } from "./dtos/workspaces/update-workspace.dto.js";
 export { AddWorkspaceMemberDto } from "./dtos/workspaces/add-workspace-member.dto.js";
 export { CreateBillingCheckoutDto } from "./dtos/billing/create-billing-checkout.dto.js";
+export { CreateCreditPackCheckoutDto } from "./dtos/billing/create-credit-pack-checkout.dto.js";
 export { CreateBillingPortalDto } from "./dtos/billing/create-billing-portal.dto.js";
 
 // Temporal Client (client-only, zero worker threads)

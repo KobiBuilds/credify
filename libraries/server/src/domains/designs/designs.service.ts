@@ -494,7 +494,7 @@ export class DesignsService {
     let created: DesignTemplateRecord;
     try {
       created = await this.prisma.$transaction(async (tx) => {
-        await this.billingService.reserveTemplatesQuota(tx, organizationId, 1);
+        await this.billingService.reserveDesignsQuota(tx, organizationId, 1);
         return this.designRepository.create(
           {
             id: designId,
@@ -734,7 +734,7 @@ export class DesignsService {
       }
 
       await this.designRepository.softDelete(existing.id, new Date(), tx);
-      await this.billingService.releaseTemplatesQuota(tx, organizationId, 1);
+      await this.billingService.releaseDesignsQuota(tx, organizationId, 1);
     });
 
     await this.auditLogService?.recordBestEffort({

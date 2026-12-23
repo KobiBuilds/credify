@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -17,6 +18,7 @@ import { ApplePassKitProvider } from "../../providers/wallets/apple-passkit.prov
 import { GoogleWalletProvider } from "../../providers/wallets/google-wallet.provider.js";
 import type { WalletPassRenderInput } from "../../providers/wallets/wallet-provider.interface.js";
 import { AnalyticsService } from "../analytics/analytics.service.js";
+import { BillingService } from "../billing/billing.service.js";
 import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 import { PortalUrlService } from "./portal-url.service.js";
 import { PublicPortalService } from "./public-portal.service.js";
@@ -92,6 +94,7 @@ export class WalletPassService {
     private readonly analyticsService: AnalyticsService,
     @Optional() private readonly runtimeFlagsService?: RuntimeFlagsService,
     @Optional() private readonly storageService?: StorageService,
+    @Optional() private readonly billingService?: BillingService,
   ) {}
 
   private async loadOptionalBadgeBuffer(badgePngKey: string | null): Promise<Buffer | null> {
@@ -149,6 +152,16 @@ export class WalletPassService {
       row.organizationId,
       effectiveHost,
     );
+
+    if (this.billingService) {
+      const entitlements = await this.billingService.getEffectiveEntitlements(row.organizationId);
+      if (!entitlements.walletPasses) {
+        throw new ForbiddenException({
+          code: "WALLET_PASSES_UNAVAILABLE",
+          message: "Digital wallet passes are not available for this credential.",
+        });
+      }
+    }
 
     if (row.isTest) {
       throw new BadRequestException({
@@ -248,16 +261,16 @@ export class WalletPassService {
   ): Promise<ApplePassDownloadResult> {
     await this.runtimeFlagsService?.assertFeatureEnabled("wallet_passes_enabled");
 
-    if (!this.applePassKitProvider.isConfigured()) {
-      throw new NotFoundException("Apple Wallet passes are not enabled on this deployment.");
-    }
-
     const { renderInput, updatedAt } = await this.loadAndValidatePortalPassContext(
       credentialId,
       hostHeader,
       forwardedPortalHostHeader,
       portalSecretHeader,
     );
+
+    if (!this.applePassKitProvider.isConfigured()) {
+      throw new NotFoundException("Apple Wallet passes are not enabled on this deployment.");
+    }
 
     const buffer = await this.applePassKitProvider.generatePkpassBuffer(renderInput);
 
@@ -281,16 +294,16 @@ export class WalletPassService {
   ): Promise<{ redirectUrl: string }> {
     await this.runtimeFlagsService?.assertFeatureEnabled("wallet_passes_enabled");
 
-    if (!this.googleWalletProvider.isConfigured()) {
-      throw new NotFoundException("Google Wallet passes are not enabled on this deployment.");
-    }
-
     const { renderInput } = await this.loadAndValidatePortalPassContext(
       credentialId,
       hostHeader,
       forwardedPortalHostHeader,
       portalSecretHeader,
     );
+
+    if (!this.googleWalletProvider.isConfigured()) {
+      throw new NotFoundException("Google Wallet passes are not enabled on this deployment.");
+    }
 
     const redirectUrl = await this.googleWalletProvider.buildSaveToWalletUrl(renderInput);
 

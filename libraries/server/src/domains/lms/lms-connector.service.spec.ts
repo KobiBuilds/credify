@@ -234,4 +234,65 @@ describe("LmsConnectorService (SEC-L3 deep-link jti, origin pinning & error sani
       expect(launchRes.message).not.toContain("10.0.0.5");
     }
   });
+
+  it("returns non-throwing HTTP 403 for handleLtiLaunch and handleCompletionWebhook when lms entitlement is disabled (F034)", async () => {
+    const gatedService = new LmsConnectorService(
+      lmsRepository as never,
+      templateRepository as never,
+      lmsProviderManager as never,
+      encryptionService as never,
+      { issueCredentialV1: vi.fn() } as never,
+      { resolvePortalOrigin: vi.fn() } as never,
+      undefined,
+      undefined,
+      undefined,
+      {
+        getEffectiveEntitlements: vi.fn().mockResolvedValue({ lms: false }),
+      } as never,
+    );
+
+    try {
+      const login = await gatedService.initiateOidcLogin({ login_hint: "user-1" }, "reg-1");
+      const state = new URL(login.redirectUrl).searchParams.get("state")!;
+      const launchRes = await gatedService.handleLtiLaunch(
+        { id_token: "any.jwt.token", state },
+        "launch",
+      );
+      expect(launchRes.kind).toBe("html");
+      if (launchRes.kind === "html") {
+        expect(launchRes.status).toBe(403);
+        expect(launchRes.title).toContain("LMS Integration Unavailable");
+      }
+
+      lmsRepository.findActiveRuleWithRegistrationForWebhook.mockResolvedValueOnce({
+        id: "rule-1",
+        organizationId: "org-1",
+        workspaceId: "ws-1",
+        registrationId: "reg-1",
+        templateId: "tpl-1",
+        contextId: "course-1",
+        contextTitle: "CS101",
+        minimumScorePct: null,
+        isTest: false,
+        sendRecipientEmail: true,
+        encryptedWebhookSecret: "enc:v1:wh",
+        registration: baseRegistration,
+        template: { id: "tpl-1", name: "CS Cert", defaultAchievementName: "CS101" },
+      });
+
+      const webhookRes = await gatedService.handleCompletionWebhook(
+        "rule-1",
+        Buffer.from("{}"),
+        "sig",
+      );
+      expect(webhookRes.httpStatus).toBe(403);
+      expect(webhookRes.body).toMatchObject({
+        received: false,
+        code: "PLAN_ENTITLEMENT_REQUIRED",
+        entitlement: "lms",
+      });
+    } finally {
+      await gatedService.onModuleDestroy();
+    }
+  });
 });

@@ -11,6 +11,7 @@ import {
   resolveAppVersion,
 } from "@credify/helpers";
 import {
+  BillingService,
   MaintenanceCleanupService,
   QaSeedService,
   RuntimeFlagsService,
@@ -307,6 +308,297 @@ export async function runQaSeed(
   }
 }
 
+export function parseBillingOrgSetPlanArgs(args: string[]): {
+  orgId?: string;
+  planKey?: string;
+  force: boolean;
+  error?: string;
+} {
+  let force = false;
+  const positional: string[] = [];
+
+  for (const token of args) {
+    if (token === "--") continue;
+    if (token === "--force") {
+      force = true;
+      continue;
+    }
+    if (token.startsWith("--")) {
+      return {
+        force,
+        error: `Unknown argument "${token}" for billing:org:set-plan. Usage: billing:org:set-plan <orgId> <planKey> [--force]`,
+      };
+    }
+    positional.push(token);
+  }
+
+  if (positional.length !== 2) {
+    return {
+      force,
+      error: "Usage: billing:org:set-plan <orgId> <planKey> [--force]",
+    };
+  }
+
+  return { orgId: positional[0], planKey: positional[1], force };
+}
+
+export function parseBillingOrgGrantCreditsArgs(args: string[]): {
+  orgId?: string;
+  delta?: number;
+  reason?: string;
+  error?: string;
+} {
+  const positional: string[] = [];
+  let reason: string | undefined;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i];
+    if (token === "--") continue;
+    if (token === "--reason") {
+      const next = args[i + 1];
+      if (!next || next.startsWith("--")) {
+        return { error: "Missing value for --reason." };
+      }
+      reason = next;
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("--reason=")) {
+      const raw = token.slice("--reason=".length);
+      if (!raw.trim()) {
+        return { error: "Missing value for --reason." };
+      }
+      reason = raw;
+      continue;
+    }
+    if (token.startsWith("--")) {
+      return {
+        error: `Unknown argument "${token}" for billing:org:grant-credits. Usage: billing:org:grant-credits <orgId> <delta> --reason <text>`,
+      };
+    }
+    positional.push(token);
+  }
+
+  if (positional.length !== 2) {
+    return { error: "Usage: billing:org:grant-credits <orgId> <delta> --reason <text>" };
+  }
+
+  const parsedDelta = Number(positional[1]);
+  if (!Number.isSafeInteger(parsedDelta) || parsedDelta === 0) {
+    return { error: `Invalid credit delta "${positional[1]}". Expected a non-zero integer.` };
+  }
+  if (!reason || !reason.trim()) {
+    return { error: "Missing required --reason <text>." };
+  }
+
+  return { orgId: positional[0], delta: parsedDelta, reason: reason.trim() };
+}
+
+export function parseBillingOrgSetTrialArgs(args: string[]): {
+  orgId?: string;
+  planKey?: string;
+  days?: number;
+  error?: string;
+} {
+  const positional: string[] = [];
+  let days: number | undefined;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i];
+    if (token === "--") continue;
+    if (token === "--days") {
+      const next = args[i + 1];
+      const parsed = Number(next);
+      if (!next || !Number.isSafeInteger(parsed) || parsed < 1 || parsed > 365) {
+        return { error: `Invalid --days "${next ?? ""}". Expected integer between 1 and 365.` };
+      }
+      days = parsed;
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("--days=")) {
+      const raw = token.slice("--days=".length);
+      const parsed = Number(raw);
+      if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 365) {
+        return { error: `Invalid --days "${raw}". Expected integer between 1 and 365.` };
+      }
+      days = parsed;
+      continue;
+    }
+    if (token.startsWith("--")) {
+      return {
+        error: `Unknown argument "${token}" for billing:org:set-trial. Usage: billing:org:set-trial <orgId> <planKey> --days <n>`,
+      };
+    }
+    positional.push(token);
+  }
+
+  if (positional.length !== 2) {
+    return { error: "Usage: billing:org:set-trial <orgId> <planKey> --days <n>" };
+  }
+  if (days === undefined) {
+    return { error: "Missing required --days <n>." };
+  }
+
+  return { orgId: positional[0], planKey: positional[1], days };
+}
+
+export async function runBillingOrgShow(args: string[] = []): Promise<number> {
+  const positional = args.filter((a) => a !== "--");
+  if (positional.length !== 1 || !positional[0]?.trim()) {
+    console.error("Usage: billing:org:show <orgId>");
+    return 1;
+  }
+
+  const appCtx = await NestFactory.createApplicationContext(ServerModule, {
+    logger: ["error", "warn"],
+  });
+
+  try {
+    const billingService = appCtx.get(BillingService);
+    const snapshot = await billingService.adminShowOrganizationBilling(positional[0].trim());
+    console.log(JSON.stringify(snapshot, null, 2));
+    return 0;
+  } catch (err) {
+    console.error(
+      `[credify-commands v${resolveAppVersion()}] billing:org:show failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  } finally {
+    await appCtx.close();
+  }
+}
+
+export async function runBillingOrgSetPlan(args: string[] = []): Promise<number> {
+  const parsed = parseBillingOrgSetPlanArgs(args);
+  if (parsed.error || !parsed.orgId || !parsed.planKey) {
+    console.error(`[credify-commands v${resolveAppVersion()}] ${parsed.error ?? "Invalid args."}`);
+    return 1;
+  }
+
+  const appCtx = await NestFactory.createApplicationContext(ServerModule, {
+    logger: ["error", "warn"],
+  });
+
+  try {
+    const billingService = appCtx.get(BillingService);
+    const snapshot = await billingService.adminSetOrganizationPlan(
+      parsed.orgId,
+      parsed.planKey,
+      parsed.force,
+    );
+    console.log(JSON.stringify(snapshot, null, 2));
+    return 0;
+  } catch (err) {
+    console.error(
+      `[credify-commands v${resolveAppVersion()}] billing:org:set-plan failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  } finally {
+    await appCtx.close();
+  }
+}
+
+export async function runBillingOrgSetOverrides(args: string[] = []): Promise<number> {
+  const positional = args.filter((a) => a !== "--");
+  if (positional.length !== 2 || !positional[0]?.trim() || !positional[1]?.trim()) {
+    console.error("Usage: billing:org:set-overrides <orgId> <jsonOrClear>");
+    return 1;
+  }
+
+  const orgId = positional[0].trim();
+  const rawOverrides = positional[1].trim();
+  let parsedOverrides: unknown | null = null;
+  if (rawOverrides.toLowerCase() !== "clear") {
+    try {
+      parsedOverrides = JSON.parse(rawOverrides) as unknown;
+    } catch (err) {
+      console.error(
+        `[credify-commands v${resolveAppVersion()}] billing:org:set-overrides invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return 1;
+    }
+  }
+
+  const appCtx = await NestFactory.createApplicationContext(ServerModule, {
+    logger: ["error", "warn"],
+  });
+
+  try {
+    const billingService = appCtx.get(BillingService);
+    const snapshot = await billingService.adminSetOrganizationOverrides(orgId, parsedOverrides);
+    console.log(JSON.stringify(snapshot, null, 2));
+    return 0;
+  } catch (err) {
+    console.error(
+      `[credify-commands v${resolveAppVersion()}] billing:org:set-overrides failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  } finally {
+    await appCtx.close();
+  }
+}
+
+export async function runBillingOrgGrantCredits(args: string[] = []): Promise<number> {
+  const parsed = parseBillingOrgGrantCreditsArgs(args);
+  if (parsed.error || !parsed.orgId || parsed.delta === undefined || !parsed.reason) {
+    console.error(`[credify-commands v${resolveAppVersion()}] ${parsed.error ?? "Invalid args."}`);
+    return 1;
+  }
+
+  const appCtx = await NestFactory.createApplicationContext(ServerModule, {
+    logger: ["error", "warn"],
+  });
+
+  try {
+    const billingService = appCtx.get(BillingService);
+    const snapshot = await billingService.adminGrantOrganizationCredits(
+      parsed.orgId,
+      parsed.delta,
+      parsed.reason,
+    );
+    console.log(JSON.stringify(snapshot, null, 2));
+    return 0;
+  } catch (err) {
+    console.error(
+      `[credify-commands v${resolveAppVersion()}] billing:org:grant-credits failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  } finally {
+    await appCtx.close();
+  }
+}
+
+export async function runBillingOrgSetTrial(args: string[] = []): Promise<number> {
+  const parsed = parseBillingOrgSetTrialArgs(args);
+  if (parsed.error || !parsed.orgId || !parsed.planKey || parsed.days === undefined) {
+    console.error(`[credify-commands v${resolveAppVersion()}] ${parsed.error ?? "Invalid args."}`);
+    return 1;
+  }
+
+  const appCtx = await NestFactory.createApplicationContext(ServerModule, {
+    logger: ["error", "warn"],
+  });
+
+  try {
+    const billingService = appCtx.get(BillingService);
+    const snapshot = await billingService.adminSetOrganizationTrial(
+      parsed.orgId,
+      parsed.planKey,
+      parsed.days,
+    );
+    console.log(JSON.stringify(snapshot, null, 2));
+    return 0;
+  } catch (err) {
+    console.error(
+      `[credify-commands v${resolveAppVersion()}] billing:org:set-trial failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  } finally {
+    await appCtx.close();
+  }
+}
+
 export async function runCli(argv: string[] = process.argv): Promise<number> {
   const [, , command = "config:check", ...restArgs] = argv;
   const [arg1, arg2] = restArgs;
@@ -318,6 +610,16 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
       return runTemporalPing(arg1);
     case "billing:sync-meters":
       return runBillingSyncMeters(process.env, arg1);
+    case "billing:org:show":
+      return runBillingOrgShow(restArgs);
+    case "billing:org:set-plan":
+      return runBillingOrgSetPlan(restArgs);
+    case "billing:org:set-overrides":
+      return runBillingOrgSetOverrides(restArgs);
+    case "billing:org:grant-credits":
+      return runBillingOrgGrantCredits(restArgs);
+    case "billing:org:set-trial":
+      return runBillingOrgSetTrial(restArgs);
     case "flags:list":
       return runFlagsList();
     case "flags:set":
@@ -328,7 +630,7 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
       return runQaSeed(restArgs);
     default:
       console.error(
-        `Unknown command "${command}". Available commands: config:check, temporal:ping, billing:sync-meters, flags:list, flags:set, maintenance:cleanup, qa:seed`,
+        `Unknown command "${command}". Available commands: config:check, temporal:ping, billing:sync-meters, billing:org:show, billing:org:set-plan, billing:org:set-overrides, billing:org:grant-credits, billing:org:set-trial, flags:list, flags:set, maintenance:cleanup, qa:seed`,
       );
       return 1;
   }

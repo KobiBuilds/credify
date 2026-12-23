@@ -116,15 +116,6 @@ model PasswordResetToken {
   @@map("password_reset_tokens")
 }
 
-enum PlanTier {
-  FREE
-  STARTER
-  GROWTH
-  SCALE
-
-  @@map("plan_tier")
-}
-
 enum BillingWebhookStatus {
   PROCESSING
   PROCESSED
@@ -135,20 +126,25 @@ enum BillingWebhookStatus {
 }
 
 model Organization {
-  id                      String    @id
-  name                    String
-  slug                    String
-  logoUrl                 String?   @map("logo_url")
-  logoStorageKey          String?   @map("logo_storage_key")
-  brandPrimaryColor       String?   @map("brand_primary_color")
-  faviconUrl              String?   @map("favicon_url")
-  hideCredifyBranding     Boolean   @default(false) @map("hide_credify_branding")
-  issuerWebsiteUrl        String?   @map("issuer_website_url")
-  portalSupportEmail      String?   @map("portal_support_email")
-  portalFooterText        String?   @map("portal_footer_text")
+  id                       String    @id
+  name                     String
+  slug                     String
+  logoUrl                  String?   @map("logo_url")
+  logoStorageKey           String?   @map("logo_storage_key")
+  brandPrimaryColor        String?   @map("brand_primary_color")
+  faviconUrl               String?   @map("favicon_url")
+  hideCredifyBranding      Boolean   @default(false) @map("hide_credify_branding")
+  issuerWebsiteUrl         String?   @map("issuer_website_url")
+  portalSupportEmail       String?   @map("portal_support_email")
+  portalFooterText         String?   @map("portal_footer_text")
   linkedinOrganizationId   String?   @map("linkedin_organization_id")
   attachedEndorsementsJson Json?     @map("attached_endorsements_json")
-  planTier                 PlanTier  @default(FREE) @map("plan_tier")
+  planKey                  String    @default("free") @map("plan_key")
+  billingInterval          String?   @map("billing_interval")
+  hasHadSubscription       Boolean   @default(false) @map("has_had_subscription")
+  trialEndsAt              DateTime? @map("trial_ends_at")
+  planOverridesJson        Json?     @map("plan_overrides_json")
+  quotaGraceAlertedAt      DateTime? @map("quota_grace_alerted_at")
   stripeCustomerId         String?   @unique @map("stripe_customer_id")
   stripeSubscriptionId     String?   @unique @map("stripe_subscription_id")
   extraCredits             Int       @default(0) @map("extra_credits")
@@ -156,7 +152,7 @@ model Organization {
   annualCredentialsIssued  Int       @default(0) @map("annual_credentials_issued")
   annualPeriodStart        DateTime? @map("annual_period_start")
   annualPeriodEnd          DateTime? @map("annual_period_end")
-  activeTemplatesCount     Int       @default(0) @map("active_templates_count")
+  activeDesignsCount       Int       @default(0) @map("active_designs_count")
   billingPeriodStart       DateTime? @map("billing_period_start")
   billingPeriodEnd         DateTime? @map("billing_period_end")
   deletedAt                DateTime? @map("deleted_at")
@@ -193,6 +189,7 @@ model Organization {
 
   @@index([slug, deletedAt])
   @@index([deletedAt])
+  @@index([planKey, deletedAt])
   @@map("organizations")
 }
 

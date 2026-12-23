@@ -25,6 +25,7 @@ export interface WalletShareInput {
   suspendedAt?: Date | null;
   suspensionReason?: string | null;
   portalUrl: string;
+  walletPassesEnabled?: boolean;
 }
 
 export interface WalletPassRenderInput {

@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   HttpStatus,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from "@nestjs/common";
 import {
@@ -32,6 +33,7 @@ import type {
   RegisterMcpOAuthClientDto,
 } from "../../dtos/mcp/mcp-oauth.dto.js";
 import { API_KEY_SCOPE_TO_PERMISSION } from "../b2b/api-keys.service.js";
+import { BillingService } from "../billing/billing.service.js";
 import {
   OrganizationsService,
   type OrganizationContext,
@@ -274,6 +276,7 @@ export class McpOAuthService {
     private readonly organizationsService: OrganizationsService,
     private readonly workspacesService: WorkspacesService,
     private readonly mcpSessionService: McpSessionService,
+    @Optional() private readonly billingService?: BillingService,
   ) {}
 
   getApiBaseUrl(): string {
@@ -597,6 +600,10 @@ export class McpOAuthService {
       );
     }
 
+    if (this.billingService) {
+      await this.billingService.assertEntitlement(dto.organizationId, "mcp");
+    }
+
     const rawCode = `mcp_code_${randomBytes(24).toString("hex")}`;
     const codeHash = hashMcpToken(rawCode);
     const mode: ApiKeyMode = dto.mode === "LIVE" ? "LIVE" : "TEST";
@@ -848,6 +855,17 @@ export class McpOAuthService {
       );
     }
 
+    if (this.billingService) {
+      const entitlements = await this.billingService.getEffectiveEntitlements(code.organizationId);
+      if (!entitlements.mcp) {
+        throw new McpOAuthProtocolException(
+          "access_denied",
+          "MCP Server access is not included on this organization's current plan.",
+          HttpStatus.PAYMENT_REQUIRED,
+        );
+      }
+    }
+
     const familyId = randomUUID();
     const { rawAccess, rawRefresh, accessPrefix, accessHash, refreshHash } = this.generateTokenPair(
       code.mode as ApiKeyModeValue,
@@ -1030,6 +1048,17 @@ export class McpOAuthService {
         "User no longer holds any permitted scopes in this workspace.",
         HttpStatus.BAD_REQUEST,
       );
+    }
+
+    if (this.billingService) {
+      const entitlements = await this.billingService.getEffectiveEntitlements(token.organizationId);
+      if (!entitlements.mcp) {
+        throw new McpOAuthProtocolException(
+          "access_denied",
+          "MCP Server access is not included on this organization's current plan.",
+          HttpStatus.PAYMENT_REQUIRED,
+        );
+      }
     }
 
     const newTokenId = generatePrefixedId("mot");

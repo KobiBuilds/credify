@@ -81,7 +81,7 @@ export class DesignsController {
   @HttpCode(HttpStatus.CREATED)
   @UseGuards(PlanGateGuard)
   @RequireWorkspacePermissions("workspace:designs:manage")
-  @RequiresPlanLimit("templates")
+  @RequiresPlanLimit("designs")
   async create(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,

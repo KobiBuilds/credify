@@ -119,52 +119,93 @@ export async function flushE2eRedis(
 }
 
 export const DEFAULT_E2E_BILLING_PLANS_JSON = JSON.stringify({
-  FREE: {
-    label: "Free",
-    summary: "Synthetic E2E free tier.",
-    limits: {
-      credentials: 250,
-      annualCredentials: 1_000,
-      activeHostedCredentials: 1_000,
-      workspaces: 2,
-      members: 5,
-      templates: 5,
+  schemaVersion: 2,
+  defaultPlanKey: "free",
+  plans: {
+    free: {
+      label: "Free",
+      summary: "Synthetic E2E free tier.",
+      visibility: "public",
+      sortOrder: 0,
+      quotas: {
+        monthlyIssued: 250,
+        annualIssued: 1_000,
+        activeHosted: 1_000,
+        designs: 5,
+        workspaces: 2,
+        members: 5,
+        customDomains: 1,
+      },
+      overage: { mode: "hard_block" },
     },
-  },
-  STARTER: {
-    label: "Starter",
-    summary: "Synthetic E2E starter tier.",
-    limits: {
-      credentials: 2_500,
-      annualCredentials: 25_000,
-      activeHostedCredentials: 25_000,
-      workspaces: null,
-      members: null,
-      templates: null,
+    starter: {
+      label: "Starter",
+      summary: "Synthetic E2E starter tier.",
+      visibility: "public",
+      sortOrder: 10,
+      prices: {
+        monthly: {
+          stripePriceId: "price_e2e_default_starter_mo",
+          priceLabel: "$49 / mo",
+          interval: "month",
+        },
+      },
+      quotas: {
+        monthlyIssued: 2_500,
+        annualIssued: 25_000,
+        activeHosted: 25_000,
+        designs: null,
+        workspaces: null,
+        members: null,
+        customDomains: 3,
+      },
+      overage: { mode: "hard_block" },
     },
-  },
-  GROWTH: {
-    label: "Growth",
-    summary: "Synthetic E2E growth tier.",
-    limits: {
-      credentials: 15_000,
-      annualCredentials: 150_000,
-      activeHostedCredentials: 150_000,
-      workspaces: null,
-      members: null,
-      templates: null,
+    growth: {
+      label: "Growth",
+      summary: "Synthetic E2E growth tier.",
+      visibility: "public",
+      sortOrder: 20,
+      prices: {
+        monthly: {
+          stripePriceId: "price_e2e_default_growth_mo",
+          priceLabel: "$149 / mo",
+          interval: "month",
+        },
+      },
+      quotas: {
+        monthlyIssued: 15_000,
+        annualIssued: 150_000,
+        activeHosted: 150_000,
+        designs: null,
+        workspaces: null,
+        members: null,
+        customDomains: 10,
+      },
+      overage: { mode: "hard_block" },
     },
-  },
-  SCALE: {
-    label: "Scale",
-    summary: "Synthetic E2E scale tier.",
-    limits: {
-      credentials: 100_000,
-      annualCredentials: 1_000_000,
-      activeHostedCredentials: 1_000_000,
-      workspaces: null,
-      members: null,
-      templates: null,
+    scale: {
+      label: "Scale",
+      summary: "Synthetic E2E scale tier.",
+      visibility: "public",
+      sortOrder: 30,
+      prices: {
+        monthly: {
+          stripePriceId: "price_e2e_default_scale_mo",
+          priceLabel: "$499 / mo",
+          interval: "month",
+        },
+      },
+      quotas: {
+        monthlyIssued: 100_000,
+        annualIssued: 1_000_000,
+        activeHosted: 1_000_000,
+        designs: null,
+        workspaces: null,
+        members: null,
+        customDomains: null,
+      },
+      overage: { mode: "hard_block" },
     },
   },
 });

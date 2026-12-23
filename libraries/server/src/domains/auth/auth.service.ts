@@ -561,6 +561,10 @@ export class AuthService {
       return;
     }
 
+    if (typeof this.billingService.assertEntitlement === "function") {
+      await this.billingService.assertEntitlement(targetOrg.id, "sso");
+    }
+
     const configuredRole = process.env.GENERIC_OIDC_DEFAULT_ROLE?.trim();
     const roleKey = configuredRole === "VIEWER" ? "VIEWER" : "MEMBER";
     const role = await this.rolesService.getRequiredRoleByKey(roleKey);

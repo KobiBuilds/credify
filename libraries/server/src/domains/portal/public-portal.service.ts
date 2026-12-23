@@ -18,6 +18,7 @@ import {
   type OrganizationPortalRecord,
 } from "../../database/repositories/organization.repository.js";
 import { WalletProviderManager } from "../../providers/wallets/wallet-provider.manager.js";
+import { BillingService } from "../billing/billing.service.js";
 import { CredentialsService } from "../credentials/credentials.service.js";
 import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "../keys/domain-resolver.port.js";
 import { DidService } from "../keys/did.service.js";
@@ -92,6 +93,8 @@ export class PublicPortalService {
     @Optional()
     @Inject(DOMAIN_RESOLVER_PORT)
     private readonly domainResolver?: DomainResolverPort,
+    @Optional()
+    private readonly billingService?: BillingService,
   ) {}
 
   /**
@@ -144,6 +147,12 @@ export class PublicPortalService {
       requestHost ?? undefined,
     );
 
+    const entitlements = this.billingService
+      ? await this.billingService.getEffectiveEntitlements(org.id)
+      : { hideCredifyBranding: true };
+    const effectiveHideCredifyBranding =
+      org.hideCredifyBranding && entitlements.hideCredifyBranding;
+
     const safeColor =
       org.brandPrimaryColor && BRAND_HEX_COLOR_REGEX.test(org.brandPrimaryColor.trim())
         ? org.brandPrimaryColor.trim()
@@ -156,7 +165,7 @@ export class PublicPortalService {
       logoUrl: sanitizePublicHref(org.logoUrl),
       brandPrimaryColor: safeColor,
       faviconUrl: sanitizePublicHref(org.faviconUrl),
-      hideCredifyBranding: org.hideCredifyBranding,
+      hideCredifyBranding: effectiveHideCredifyBranding,
       issuerWebsiteUrl: sanitizePublicHref(org.issuerWebsiteUrl),
       portalSupportEmail: org.portalSupportEmail,
       portalFooterText: org.portalFooterText,
@@ -329,6 +338,10 @@ export class PublicPortalService {
       jsonLdUrl: `${apiBase}/public/credentials/${encodedId}?format=jsonld&download=1`,
     };
 
+    const entitlements = this.billingService
+      ? await this.billingService.getEffectiveEntitlements(org.id)
+      : { walletPasses: true };
+
     const shareActions = await this.walletProviderManager.getShareActions({
       organizationId: org.id,
       credentialId: row.id,
@@ -349,6 +362,7 @@ export class PublicPortalService {
       suspendedAt: row.suspendedAt,
       suspensionReason: row.suspensionReason,
       portalUrl: canonicalPortalUrl,
+      walletPassesEnabled: entitlements.walletPasses,
     });
 
     return {

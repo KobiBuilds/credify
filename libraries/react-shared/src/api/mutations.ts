@@ -10,7 +10,6 @@ import type {
   InspectOrgInviteResultDto,
   OrgMemberDto,
   OrganizationDto,
-  PaidPlanTierKey,
   SystemRoleKey,
   WorkspaceDto,
   WorkspaceMemberDto,
@@ -251,10 +250,23 @@ export function removeWorkspaceMember(
 
 export function createBillingCheckout(
   orgId: string,
-  input: { planTier: PaidPlanTierKey; successPath?: string; cancelPath?: string },
+  input: { planKey: string; priceKey?: string; successPath?: string; cancelPath?: string },
   baseUrl?: string,
 ): Promise<BillingCheckoutResponseDto> {
   return apiFetch<BillingCheckoutResponseDto>("/orgs/current/billing/checkout", {
+    method: "POST",
+    orgId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function createCreditPackCheckout(
+  orgId: string,
+  input: { creditPackKey: string; successPath?: string; cancelPath?: string },
+  baseUrl?: string,
+): Promise<BillingCheckoutResponseDto> {
+  return apiFetch<BillingCheckoutResponseDto>("/orgs/current/billing/credit-packs/checkout", {
     method: "POST",
     orgId,
     body: input,
@@ -1002,7 +1014,7 @@ export function deleteOrgDomain(
 
 export function updateOrgBranding(
   orgId: string,
-  input: Partial<import("./types.js").OrganizationBrandingDto>,
+  input: Partial<Omit<import("./types.js").OrganizationBrandingDto, "canHideCredifyBranding">>,
   baseUrl?: string,
 ): Promise<{ branding: import("./types.js").OrganizationBrandingDto }> {
   return apiFetch<{ branding: import("./types.js").OrganizationBrandingDto }>(

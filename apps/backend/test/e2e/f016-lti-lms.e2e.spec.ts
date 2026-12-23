@@ -597,7 +597,7 @@ describe("F016 Live E2E: Native LTI 1.3 OIDC, Deep Linking 2.0, AGS Grade Gate, 
       await prisma.organization.update({
         where: { id: currentOrgId },
         data: {
-          planTier: "FREE",
+          planKey: "free",
           periodCredentialsIssued: 1000,
           annualCredentialsIssued: 1000,
           annualPeriodStart: new Date(Date.now() - 86_400_000),

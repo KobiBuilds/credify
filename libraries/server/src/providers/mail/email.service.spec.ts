@@ -345,4 +345,38 @@ describe("EmailService", () => {
       }),
     );
   });
+
+  it("falls back to platform default sender when customEmail entitlement is disabled (F034)", async () => {
+    const findInternalByOrganizationId = vi.fn().mockResolvedValue({
+      activeMode: "CUSTOM_SMTP",
+      verificationStatus: "VERIFIED",
+      fromName: "Acme Custom",
+      fromAddress: "certs@acme.edu",
+      smtpHost: "smtp.acme.edu",
+      smtpPort: 587,
+      smtpSecure: false,
+    });
+    const gatedEmailService = new EmailService(
+      new EmailProviderManager(consoleProvider, nodemailerProvider, resendProvider, sesProvider),
+      { findInternalByOrganizationId } as never,
+      undefined,
+      nodemailerProvider,
+      sesProvider,
+      undefined,
+      {
+        isBillingEnabled: vi.fn().mockReturnValue(true),
+        getEffectiveEntitlements: vi.fn().mockResolvedValue({ customEmail: false }),
+      },
+    );
+
+    const res = await gatedEmailService.sendForOrganization("org-downgraded", {
+      to: "learner@acme.edu",
+      subject: "Downgraded Sender Test",
+      html: "<p>Hello</p>",
+      text: "Hello",
+    });
+
+    expect(res.provider).toBe("console");
+    expect(findInternalByOrganizationId).not.toHaveBeenCalled();
+  });
 });

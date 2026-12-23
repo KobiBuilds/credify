@@ -789,22 +789,20 @@ export class CredentialsService {
     );
 
     let created!: IssuedCredentialIssuerRecord;
-    let meterQueued = false;
+    let reservation: Awaited<ReturnType<BillingService["reserveCredentialsQuota"]>> | null = null;
     const MAX_PUBLIC_CODE_ATTEMPTS = 4; // Initial attempt + up to 3 collision retries (F031 §3.2)
 
     for (let attempt = 0; attempt < MAX_PUBLIC_CODE_ATTEMPTS; attempt += 1) {
       const publicCode = generatePublicCode(12);
-      meterQueued = false;
+      reservation = null;
       try {
         created = await this.prisma.$transaction(async (tx) => {
           if (!isTest && !options?.skipQuotaReservation) {
-            meterQueued = Boolean(
-              await this.billingService.reserveCredentialsQuota(
-                tx,
-                organizationId,
-                1,
-                `issue:${credentialId}`,
-              ),
+            reservation = await this.billingService.reserveCredentialsQuota(
+              tx,
+              organizationId,
+              1,
+              `issue:${credentialId}`,
             );
           }
 
@@ -1003,8 +1001,15 @@ export class CredentialsService {
       }
     }
 
-    if (meterQueued && typeof this.billingService.triggerMeterFlushBestEffort === "function") {
-      this.billingService.triggerMeterFlushBestEffort();
+    if (reservation) {
+      if (typeof this.billingService.flushPostCommitReservationEffects === "function") {
+        await this.billingService.flushPostCommitReservationEffects(reservation);
+      } else if (
+        (reservation as { meterQueued?: boolean }).meterQueued &&
+        typeof this.billingService.triggerMeterFlushBestEffort === "function"
+      ) {
+        this.billingService.triggerMeterFlushBestEffort();
+      }
     }
 
     this.metricsService?.recordCredentialIssued(created.standardType, isTest);

@@ -339,16 +339,14 @@ export class EndorsementsService {
     const trimmedComment = rawDto.endorsementComment?.trim() || null;
     const trimmedExternalId = rawDto.externalId?.trim() || null;
 
-    let meterQueued = false;
+    let reservation: Awaited<ReturnType<BillingService["reserveCredentialsQuota"]>> | null = null;
     const created = await this.prisma.$transaction(async (tx) => {
       if (!isTest) {
-        meterQueued = Boolean(
-          await this.billingService.reserveCredentialsQuota(
-            tx,
-            organizationId,
-            1,
-            `endorsement:${endorsementId}`,
-          ),
+        reservation = await this.billingService.reserveCredentialsQuota(
+          tx,
+          organizationId,
+          1,
+          `endorsement:${endorsementId}`,
         );
       }
 
@@ -406,8 +404,15 @@ export class EndorsementsService {
       );
     });
 
-    if (meterQueued && typeof this.billingService.triggerMeterFlushBestEffort === "function") {
-      this.billingService.triggerMeterFlushBestEffort();
+    if (reservation) {
+      if (typeof this.billingService.flushPostCommitReservationEffects === "function") {
+        await this.billingService.flushPostCommitReservationEffects(reservation);
+      } else if (
+        (reservation as { meterQueued?: boolean }).meterQueued &&
+        typeof this.billingService.triggerMeterFlushBestEffort === "function"
+      ) {
+        this.billingService.triggerMeterFlushBestEffort();
+      }
     }
 
     await this.auditLogService?.recordBestEffort({

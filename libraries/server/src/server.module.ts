@@ -71,6 +71,7 @@ import { RolesService } from "./domains/rbac/roles.service.js";
 import { JwtTokenService } from "./domains/auth/jwt.service.js";
 import { RateLimiterService } from "./domains/auth/rate-limiter.service.js";
 import { BillingService } from "./domains/billing/billing.service.js";
+import { BILLING_EMAIL_PORT } from "./domains/billing/billing.tokens.js";
 import { OrgInvitesService } from "./domains/organizations/org-invites.service.js";
 import { OrganizationsService } from "./domains/organizations/organizations.service.js";
 import { WorkspacesService } from "./domains/workspaces/workspaces.service.js";
@@ -265,6 +266,10 @@ const SERVICES = [
   HealthProbeService,
   RuntimeFlagsService,
   BillingService,
+  {
+    provide: BILLING_EMAIL_PORT,
+    useExisting: BillingService,
+  },
   DomainsResolverAdapter,
   {
     provide: DOMAIN_RESOLVER_PORT,

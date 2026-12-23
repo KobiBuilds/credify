@@ -39,6 +39,7 @@ export interface OrganizationBrandingDto {
   brandPrimaryColor: string | null;
   faviconUrl: string | null;
   hideCredifyBranding: boolean;
+  canHideCredifyBranding?: boolean;
   issuerWebsiteUrl: string | null;
   portalSupportEmail: string | null;
   portalFooterText: string | null;

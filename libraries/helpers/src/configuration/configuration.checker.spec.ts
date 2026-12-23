@@ -52,58 +52,77 @@ describe("ConfigurationChecker", () => {
   });
 
   const TEST_BILLING_PLANS_JSON = JSON.stringify({
-    FREE: {
-      label: "Free",
-      summary: "Free test plan.",
-      limits: {
-        credentials: 100,
-        annualCredentials: 500,
-        activeHostedCredentials: 500,
-        workspaces: 2,
-        members: 5,
-        templates: 5,
+    schemaVersion: 2,
+    defaultPlanKey: "free",
+    plans: {
+      free: {
+        label: "Free",
+        summary: "Free test plan.",
+        visibility: "public",
+        sortOrder: 0,
+        quotas: {
+          monthlyIssued: 100,
+          activeHosted: 500,
+          workspaces: 2,
+          members: 5,
+          designs: 5,
+          customDomains: 0,
+        },
+        entitlements: {
+          hideCredifyBranding: false,
+        },
+      },
+      pro: {
+        label: "Pro",
+        summary: "Pro test plan.",
+        visibility: "public",
+        sortOrder: 10,
+        badge: "Most Popular",
+        trialDays: 14,
+        allowPromoCodes: true,
+        prices: {
+          monthly: {
+            stripePriceId: "price_pro_monthly",
+            priceLabel: "Test Monthly",
+            interval: "month",
+          },
+          annual: {
+            stripePriceId: "price_pro_annual",
+            priceLabel: "Test Annual",
+            interval: "year",
+          },
+        },
+        quotas: {
+          monthlyIssued: 1_000,
+          customDomains: 2,
+        },
+        overage: {
+          mode: "grace_buffer",
+          gracePercent: 10,
+        },
+      },
+      enterprise: {
+        label: "Enterprise",
+        summary: "Custom enterprise volume.",
+        visibility: "contact_sales",
+        sortOrder: 30,
+        contactUrl: "https://example.com/contact",
       },
     },
-    STARTER: {
-      label: "Tier A",
-      summary: "Starter test plan.",
-      priceLabel: "Test Plan A",
-      limits: {
-        credentials: 1_000,
-        annualCredentials: 10_000,
-        activeHostedCredentials: 10_000,
-        workspaces: null,
-        members: null,
-        templates: null,
-      },
-    },
-    GROWTH: {
-      label: "Tier B",
-      summary: "Growth test plan.",
-      limits: {
-        credentials: 5_000,
-        annualCredentials: 50_000,
-        activeHostedCredentials: 50_000,
-        workspaces: null,
-        members: null,
-        templates: null,
-      },
-    },
-    SCALE: {
-      label: "Tier C",
-      summary: "Scale test plan.",
-      limits: {
-        credentials: 25_000,
-        annualCredentials: 250_000,
-        activeHostedCredentials: 250_000,
-        workspaces: null,
-        members: null,
-        templates: null,
+    creditPacks: {
+      pack_500: {
+        label: "500 Credits",
+        summary: "One-time issuance top-up.",
+        credits: 500,
+        priceLabel: "Test Pack",
+        stripePriceId: "price_pack_500",
+        visibility: "public",
+        sortOrder: 1,
       },
     },
   });
 
-  it("requires Stripe keys, runtime billing catalog, and distinct price IDs only when BILLING_ENABLED=true", () => {
+  it("requires Stripe keys and valid BillingCatalogV2 only when BILLING_ENABLED=true (F034 AC-2)", () => {
     const checker = new ConfigurationChecker({
       ...VALID_SELFHOST_ENV,
       BILLING_ENABLED: "true",
@@ -115,22 +134,37 @@ describe("ConfigurationChecker", () => {
     expect(keys).toContain("STRIPE_SECRET_KEY");
     expect(keys).toContain("STRIPE_WEBHOOK_SECRET");
     expect(keys).toContain("BILLING_PLANS_JSON");
-    expect(keys).toContain("STRIPE_PRICE_STARTER");
-    expect(keys).toContain("STRIPE_PRICE_GROWTH");
-    expect(keys).toContain("STRIPE_PRICE_SCALE");
+    expect(keys).not.toContain("STRIPE_PRICE_STARTER");
+    expect(keys).not.toContain("STRIPE_PRICE_GROWTH");
+    expect(keys).not.toContain("STRIPE_PRICE_SCALE");
 
-    const dupChecker = new ConfigurationChecker({
+    // Valid v2 catalog passes with zero legacy STRIPE_PRICE_* env vars
+    const validV2 = new ConfigurationChecker({
       ...VALID_SELFHOST_ENV,
       BILLING_ENABLED: "true",
       BILLING_PLANS_JSON: TEST_BILLING_PLANS_JSON,
       STRIPE_SECRET_KEY: "stripe-unit-secret-key",
       STRIPE_WEBHOOK_SECRET: "stripe-unit-webhook-secret",
-      STRIPE_PRICE_STARTER: "price_same",
-      STRIPE_PRICE_GROWTH: "price_same",
-      STRIPE_PRICE_SCALE: "price_scale",
+    });
+    expect(validV2.check()).toEqual([]);
+
+    // Reject duplicate stripePriceId across plans and credit packs
+    const dupCatalog = JSON.parse(TEST_BILLING_PLANS_JSON) as {
+      creditPacks: Record<string, { stripePriceId: string }>;
+    };
+    dupCatalog.creditPacks.pack_500!.stripePriceId = "price_pro_monthly";
+    const dupChecker = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      BILLING_ENABLED: "true",
+      BILLING_PLANS_JSON: JSON.stringify(dupCatalog),
+      STRIPE_SECRET_KEY: "stripe-unit-secret-key",
+      STRIPE_WEBHOOK_SECRET: "stripe-unit-webhook-secret",
     });
     dupChecker.check();
     expect(dupChecker.hasErrors()).toBe(true);
+    expect(dupChecker.getIssues().some((i) => i.message.includes("Duplicate stripePriceId"))).toBe(
+      true,
+    );
 
     // Reject both BILLING_PLANS_JSON and BILLING_PLANS_FILE set simultaneously
     const bothSources = new ConfigurationChecker(
@@ -141,9 +175,6 @@ describe("ConfigurationChecker", () => {
         BILLING_PLANS_FILE: "/etc/credify/billing/plans.json",
         STRIPE_SECRET_KEY: "stripe-unit-secret-key",
         STRIPE_WEBHOOK_SECRET: "stripe-unit-webhook-secret",
-        STRIPE_PRICE_STARTER: "price_1",
-        STRIPE_PRICE_GROWTH: "price_2",
-        STRIPE_PRICE_SCALE: "price_3",
       },
       { readFileSync: () => TEST_BILLING_PLANS_JSON },
     );
@@ -151,50 +182,51 @@ describe("ConfigurationChecker", () => {
     expect(bothSources.hasErrors()).toBe(true);
     expect(bothSources.getIssues().map((i) => i.key)).toContain("BILLING_PLANS_JSON");
 
-    // Reject invalid catalog schema (missing tier & negative limit & FREE.stripePriceId)
+    // Reject invalid v2 catalog (prices on defaultPlanKey, javascript: contactUrl, bad schemaVersion)
     const invalidCatalog = new ConfigurationChecker({
       ...VALID_SELFHOST_ENV,
       BILLING_ENABLED: "true",
       BILLING_PLANS_JSON: JSON.stringify({
-        FREE: {
-          label: "Free",
-          summary: "Bad free tier",
-          stripePriceId: "price_not_allowed",
-          limits: {
-            credentials: -1,
-            annualCredentials: 1.5,
-            activeHostedCredentials: 10,
-            workspaces: 1,
-            members: 1,
-            templates: 1,
+        schemaVersion: 1,
+        defaultPlanKey: "free",
+        plans: {
+          free: {
+            label: "Free",
+            summary: "Bad free plan",
+            visibility: "public",
+            sortOrder: 0,
+            prices: {
+              monthly: {
+                stripePriceId: "price_not_allowed",
+                priceLabel: "Free",
+                interval: "month",
+              },
+            },
+            quotas: { monthlyIssued: -1 },
+          },
+          sales: {
+            label: "Enterprise",
+            summary: "Bad contact URL",
+            visibility: "contact_sales",
+            sortOrder: 10,
+            contactUrl: "javascript:alert(1)",
           },
         },
       }),
       STRIPE_SECRET_KEY: "stripe-unit-secret-key",
       STRIPE_WEBHOOK_SECRET: "stripe-unit-webhook-secret",
-      STRIPE_PRICE_STARTER: "price_1",
-      STRIPE_PRICE_GROWTH: "price_2",
-      STRIPE_PRICE_SCALE: "price_3",
     });
     invalidCatalog.check();
     expect(invalidCatalog.hasErrors()).toBe(true);
-    expect(
-      invalidCatalog
-        .getIssues()
-        .some((i) => i.message.includes("FREE must not specify stripePriceId")),
-    ).toBe(true);
-    expect(
-      invalidCatalog.getIssues().some((i) => i.message.includes('missing required tier "STARTER"')),
-    ).toBe(true);
+    const invalidMsgs = invalidCatalog
+      .getIssues()
+      .map((i) => i.message)
+      .join("\n");
+    expect(invalidMsgs).toContain("schemaVersion must equal 2");
+    expect(invalidMsgs).toContain("must not define prices");
+    expect(invalidMsgs).toContain("contactUrl must be a valid https:// URL");
 
-    // Accept BILLING_PLANS_FILE with per-tier stripePriceId when readFileSync is supplied
-    const parsedFixture = JSON.parse(TEST_BILLING_PLANS_JSON) as Record<
-      string,
-      Record<string, unknown>
-    >;
-    parsedFixture.STARTER!.stripePriceId = "price_file_starter";
-    parsedFixture.GROWTH!.stripePriceId = "price_file_growth";
-    parsedFixture.SCALE!.stripePriceId = "price_file_scale";
+    // Accept BILLING_PLANS_FILE when readFileSync is supplied
     const fileChecker = new ConfigurationChecker(
       {
         ...VALID_SELFHOST_ENV,
@@ -203,7 +235,7 @@ describe("ConfigurationChecker", () => {
         STRIPE_SECRET_KEY: "stripe-unit-secret-key",
         STRIPE_WEBHOOK_SECRET: "stripe-unit-webhook-secret",
       },
-      { readFileSync: () => JSON.stringify(parsedFixture) },
+      { readFileSync: () => TEST_BILLING_PLANS_JSON },
     );
     expect(fileChecker.check()).toEqual([]);
 
@@ -214,38 +246,19 @@ describe("ConfigurationChecker", () => {
       BILLING_PLANS_FILE: "/etc/credify/billing/plans.json",
       STRIPE_SECRET_KEY: "stripe-unit-secret-key",
       STRIPE_WEBHOOK_SECRET: "stripe-unit-webhook-secret",
-      STRIPE_PRICE_STARTER: "price_1",
-      STRIPE_PRICE_GROWTH: "price_2",
-      STRIPE_PRICE_SCALE: "price_3",
     });
     noReaderChecker.check();
     expect(noReaderChecker.hasErrors()).toBe(true);
     expect(noReaderChecker.getIssues().map((i) => i.key)).toContain("BILLING_PLANS_FILE");
 
-    // Detect duplicate prices even when only 2 of 3 paid tiers are configured
-    const partialDup = new ConfigurationChecker({
-      ...VALID_SELFHOST_ENV,
-      BILLING_ENABLED: "true",
-      BILLING_PLANS_JSON: TEST_BILLING_PLANS_JSON,
-      STRIPE_SECRET_KEY: "stripe-unit-secret-key",
-      STRIPE_WEBHOOK_SECRET: "stripe-unit-webhook-secret",
-      STRIPE_PRICE_STARTER: "price_dup",
-      STRIPE_PRICE_GROWTH: "price_dup",
-    });
-    partialDup.check();
-    expect(partialDup.getIssues().some((i) => i.message.includes("must be distinct"))).toBe(true);
-
-    // Reject prototype-pollution keys, FREE.stripePriceId: null, and length limit overflows
-    const boundaryRaw = `{"__proto__":{},"constructor":{},"FREE":{"label":"${"A".repeat(65)}","summary":"${"B".repeat(281)}","priceLabel":"${"C".repeat(41)}","stripePriceId":null,"limits":{"credentials":0,"annualCredentials":0,"activeHostedCredentials":0,"workspaces":1,"members":1,"templates":1}},"STARTER":{"label":"S","summary":"S","stripePriceId":"${"p".repeat(129)}","limits":{"credentials":1,"annualCredentials":1,"activeHostedCredentials":1,"workspaces":null,"members":null,"templates":null}},"GROWTH":{"label":"G","summary":"G","limits":{"credentials":2,"annualCredentials":2,"activeHostedCredentials":2,"workspaces":null,"members":null,"templates":null}},"SCALE":{"label":"X","summary":"X","limits":{"credentials":3,"annualCredentials":3,"activeHostedCredentials":3,"workspaces":null,"members":null,"templates":null}}}`;
+    // Reject prototype-pollution keys and length limit overflows
+    const boundaryRaw = `{"schemaVersion":2,"defaultPlanKey":"free","__proto__":{},"plans":{"constructor":{},"free":{"label":"${"A".repeat(65)}","summary":"${"B".repeat(281)}","visibility":"public","sortOrder":0},"pro":{"label":"Pro","summary":"Pro","visibility":"public","sortOrder":1,"prices":{"monthly":{"stripePriceId":"${"p".repeat(129)}","priceLabel":"${"C".repeat(41)}","interval":"month"}}}}}`;
     const boundaryChecker = new ConfigurationChecker({
       ...VALID_SELFHOST_ENV,
       BILLING_ENABLED: "true",
       BILLING_PLANS_JSON: boundaryRaw,
       STRIPE_SECRET_KEY: "stripe-unit-secret-key",
       STRIPE_WEBHOOK_SECRET: "stripe-unit-webhook-secret",
-      STRIPE_PRICE_STARTER: "price_1",
-      STRIPE_PRICE_GROWTH: "price_2",
-      STRIPE_PRICE_SCALE: "price_3",
     });
     boundaryChecker.check();
     expect(boundaryChecker.hasErrors()).toBe(true);
@@ -253,9 +266,7 @@ describe("ConfigurationChecker", () => {
       .getIssues()
       .map((i) => i.message)
       .join("\n");
-    expect(messages).toContain('unsupported plan tier key "__proto__"');
-    expect(messages).toContain('unsupported plan tier key "constructor"');
-    expect(messages).toContain("FREE must not specify stripePriceId");
+    expect(messages).toContain("constructor");
     expect(messages).toContain("at most 64 characters");
     expect(messages).toContain("at most 280 characters");
     expect(messages).toContain("at most 40 characters");
@@ -657,16 +668,30 @@ describe("ConfigurationChecker", () => {
     expect(unsafeAsk.hasErrors()).toBe(true);
     expect(unsafeAsk.getIssues().map((i) => i.key)).toContain("CADDY_ASK_SECRET");
 
+    const meteredPlansCatalog = JSON.stringify({
+      schemaVersion: 2,
+      defaultPlanKey: "free",
+      plans: {
+        free: { label: "Free", summary: "Free", visibility: "public", sortOrder: 0 },
+        scale: {
+          label: "Scale",
+          summary: "Metered plan",
+          visibility: "public",
+          sortOrder: 10,
+          prices: {
+            monthly: { stripePriceId: "price_scale_m", priceLabel: "Scale", interval: "month" },
+          },
+          overage: { mode: "stripe_metered" },
+        },
+      },
+    });
+
     const missingIssuedMeter = new ConfigurationChecker({
       ...VALID_SELFHOST_ENV,
       BILLING_ENABLED: "true",
-      BILLING_PLANS_JSON: TEST_BILLING_PLANS_JSON,
+      BILLING_PLANS_JSON: meteredPlansCatalog,
       STRIPE_SECRET_KEY: "stripe-unit-secret-key",
       STRIPE_WEBHOOK_SECRET: "stripe-unit-webhook-secret",
-      STRIPE_PRICE_STARTER: "price_1",
-      STRIPE_PRICE_GROWTH: "price_2",
-      STRIPE_PRICE_SCALE: "price_3",
-      STRIPE_METER_OVERAGE_ENABLED: "true",
     });
     missingIssuedMeter.check();
     expect(missingIssuedMeter.hasErrors()).toBe(true);
@@ -675,13 +700,9 @@ describe("ConfigurationChecker", () => {
     const validMeterConfig = new ConfigurationChecker({
       ...VALID_SELFHOST_ENV,
       BILLING_ENABLED: "true",
-      BILLING_PLANS_JSON: TEST_BILLING_PLANS_JSON,
+      BILLING_PLANS_JSON: meteredPlansCatalog,
       STRIPE_SECRET_KEY: "stripe-unit-secret-key",
       STRIPE_WEBHOOK_SECRET: "stripe-unit-webhook-secret",
-      STRIPE_PRICE_STARTER: "price_1",
-      STRIPE_PRICE_GROWTH: "price_2",
-      STRIPE_PRICE_SCALE: "price_3",
-      STRIPE_METER_OVERAGE_ENABLED: "true",
       STRIPE_METER_EVENT_ISSUED: "credify.credentials_issued",
       STRIPE_METER_EVENT_ACTIVE_HOSTED: "credify.active_hosted_credentials",
       CADDY_ASK_SECRET: "Safe_Url-Token.1234567890",
@@ -937,9 +958,6 @@ describe("ConfigurationChecker", () => {
         BILLING_ENABLED: "true",
         BILLING_PLANS_JSON: TEST_BILLING_PLANS_JSON,
         STRIPE_SECRET_KEY: "stripe-unit-secret-key",
-        STRIPE_PRICE_STARTER: "price_1",
-        STRIPE_PRICE_GROWTH: "price_2",
-        STRIPE_PRICE_SCALE: "price_3",
       },
       { serviceRole: "orchestrator" },
     );

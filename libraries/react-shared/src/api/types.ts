@@ -1,7 +1,10 @@
 import type {
+  BillingCreditPackDto,
+  BillingInterval,
+  BillingOverageConfig,
   BillingPlanCatalogItemDto,
-  PlanLimitsMap,
-  PlanTierKey,
+  CloudEntitlementsMap,
+  PlanQuotasMap,
   PlanUsageMap,
 } from "@credify/helpers";
 
@@ -205,12 +208,18 @@ export {
   type P256PublicJwk,
   type SelectiveDisclosureVerificationSummary,
   type SigningKeyAlgorithm,
+  type BillingCreditPackDto,
+  type BillingInterval,
+  type BillingOverageConfig,
   type BillingPlanCatalogItemDto,
-  type PaidPlanTierKey,
-  type PlanLimitKey,
-  type PlanLimitsMap,
-  type PlanTierKey,
+  type BillingPlanPriceDto,
+  type CloudEntitlementKey,
+  type CloudEntitlementsMap,
+  type OverageMode,
+  type PlanQuotaKey,
+  type PlanQuotasMap,
   type PlanUsageMap,
+  type PlanVisibility,
 } from "@credify/helpers";
 
 export type SystemRoleKey = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
@@ -381,19 +390,28 @@ export interface WorkspaceMemberDto {
 
 export interface BillingSummaryDto {
   billingEnabled: boolean;
-  meteredOverageEnabled?: boolean;
+  meteredOverageEnabled: boolean;
   mode: "self-hosted" | "cloud";
-  planTier: PlanTierKey;
+  planKey: string;
+  planLabel: string;
+  isHiddenPlan: boolean;
+  billingInterval: BillingInterval | null;
+  hasHadSubscription: boolean;
+  trialEndsAt: string | null;
+  overage: BillingOverageConfig;
+  inGraceBuffer: boolean;
   extraCredits: number;
   hasBillingCustomer: boolean;
   hasActiveSubscription: boolean;
   billingPeriodStart: string | null;
   billingPeriodEnd: string | null;
-  annualPeriodStart?: string | null;
-  annualPeriodEnd?: string | null;
-  limits: PlanLimitsMap;
+  annualPeriodStart: string | null;
+  annualPeriodEnd: string | null;
+  quotas: PlanQuotasMap;
   usage: PlanUsageMap;
+  entitlements: CloudEntitlementsMap;
   availablePlans: BillingPlanCatalogItemDto[];
+  availableCreditPacks: BillingCreditPackDto[];
 }
 
 export interface BillingCheckoutResponseDto {

@@ -1,6 +1,7 @@
-import { Injectable, Optional } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import { trimTrailingDots } from "@credify/helpers";
 import { OrgEmailConfigRepository } from "../../database/repositories/org-email-config.repository.js";
+import { BILLING_EMAIL_PORT, type BillingEmailPort } from "../../domains/billing/billing.tokens.js";
 import { buildOrgSmtpAad } from "../../domains/domains/org-email.service.js";
 import { MetricsService } from "../../observability/metrics.service.js";
 import { EncryptionService } from "../encryption/encryption.service.js";
@@ -62,6 +63,9 @@ export class EmailService implements AuthMailerPort {
     private readonly awsSesV2DkimProvider?: AwsSesV2DkimProvider,
     @Optional()
     private readonly metricsService?: MetricsService,
+    @Optional()
+    @Inject(BILLING_EMAIL_PORT)
+    private readonly billingService?: BillingEmailPort,
   ) {}
 
   private buildResolvedMessage(
@@ -135,6 +139,13 @@ export class EmailService implements AuthMailerPort {
   ): Promise<EmailDeliveryResult> {
     if (!this.orgEmailConfigRepository) {
       return this.send(input);
+    }
+
+    if (this.billingService) {
+      const entitlements = await this.billingService.getEffectiveEntitlements(organizationId);
+      if (!entitlements.customEmail) {
+        return this.send(input);
+      }
     }
 
     const config = await this.orgEmailConfigRepository.findInternalByOrganizationId(organizationId);

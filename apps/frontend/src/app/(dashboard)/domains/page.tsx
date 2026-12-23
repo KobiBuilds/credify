@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   ApiError,
@@ -79,6 +80,7 @@ export default function DomainsPage() {
   const domainsQuery = useOrgDomains(orgId, Boolean(orgId));
   const brandingQuery = useOrgBranding(orgId, Boolean(orgId));
   const emailQuery = useOrgEmailConfig(orgId, Boolean(orgId && canReadEmail));
+  const canHideCredifyBranding = brandingQuery.data?.branding?.canHideCredifyBranding ?? true;
 
   // --- Custom Domains State ---
   const [newHostname, setNewHostname] = useState("");
@@ -286,7 +288,7 @@ export default function DomainsPage() {
           portalSupportEmail: portalSupportEmail.trim() || null,
           portalFooterText: portalFooterText.trim() || null,
           linkedinOrganizationId: linkedinOrganizationId.trim() || null,
-          hideCredifyBranding,
+          ...(canHideCredifyBranding ? { hideCredifyBranding } : {}),
         },
         apiBaseUrl,
       );
@@ -583,8 +585,7 @@ export default function DomainsPage() {
       <div>
         <h1 className="text-2xl font-semibold text-fg">Domains &amp; White-Label Delivery</h1>
         <p className="mt-1 text-sm text-muted">
-          Configure custom CNAME domains, portal branding, and custom email sending with zero
-          white-label paywalls.
+          Configure custom CNAME domains, portal branding, and custom email sending.
         </p>
       </div>
 
@@ -751,16 +752,32 @@ export default function DomainsPage() {
             />
           </div>
 
-          <label className="flex items-center gap-2 text-sm text-fg">
-            <input
-              type="checkbox"
-              checked={hideCredifyBranding}
-              onChange={(e) => setHideCredifyBranding(e.target.checked)}
-              disabled={!isOrgAdmin}
-              className="h-4 w-4 rounded border-border"
-            />
-            Hide &ldquo;Powered by Credify&rdquo; badge on recipient portals
-          </label>
+          <div className="space-y-1.5">
+            <label
+              className={`flex items-center gap-2 text-sm ${
+                canHideCredifyBranding ? "text-fg" : "text-muted"
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={canHideCredifyBranding ? hideCredifyBranding : false}
+                onChange={(e) => setHideCredifyBranding(e.target.checked)}
+                disabled={!isOrgAdmin || !canHideCredifyBranding}
+                className="h-4 w-4 rounded border-border"
+              />
+              <span>Hide &ldquo;Powered by Credify&rdquo; badge on recipient portals</span>
+              {!canHideCredifyBranding ? <Badge variant="neutral">Upgrade Required</Badge> : null}
+            </label>
+            {!canHideCredifyBranding ? (
+              <p className="pl-6 text-xs text-muted">
+                Your current Cloud plan includes Credify attribution on portals and emails.{" "}
+                <Link href="/billing" className="font-medium text-brand underline">
+                  Upgrade on Billing
+                </Link>{" "}
+                to remove Credify branding.
+              </p>
+            ) : null}
+          </div>
 
           {isOrgAdmin ? (
             <div>

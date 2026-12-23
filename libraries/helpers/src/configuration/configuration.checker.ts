@@ -1,8 +1,7 @@
 import {
-  findDuplicateEffectiveStripePriceIds,
+  findCatalogStripeMeteredPlans,
   parseBillingPlansJson,
-  resolveEffectiveStripePriceIds,
-  type BillingPlanCatalogMap,
+  type BillingCatalogV2,
 } from "../contracts/billing.contracts.js";
 import { SLUG_REGEX } from "../contracts/credentials.contracts.js";
 import { DOMAIN_HOSTNAME_REGEX } from "../contracts/domains.contracts.js";
@@ -756,7 +755,7 @@ export class ConfigurationChecker {
 
     const plansJson = this.get("BILLING_PLANS_JSON");
     const plansFile = this.get("BILLING_PLANS_FILE");
-    let parsedCatalog: BillingPlanCatalogMap | null = null;
+    let parsedCatalog: BillingCatalogV2 | null = null;
 
     if (plansJson && plansFile) {
       this.addIssue(
@@ -814,52 +813,16 @@ export class ConfigurationChecker {
       }
     }
 
-    const effectivePrices = resolveEffectiveStripePriceIds(parsedCatalog, this.env);
-    const starter = effectivePrices.STARTER;
-    const growth = effectivePrices.GROWTH;
-    const scale = effectivePrices.SCALE;
-
-    if (!starter) {
-      this.addIssue(
-        "STRIPE_PRICE_STARTER",
-        "error",
-        "STRIPE_PRICE_STARTER (or STARTER.stripePriceId in billing plans catalog) is required when BILLING_ENABLED=true.",
-      );
-    }
-    if (!growth) {
-      this.addIssue(
-        "STRIPE_PRICE_GROWTH",
-        "error",
-        "STRIPE_PRICE_GROWTH (or GROWTH.stripePriceId in billing plans catalog) is required when BILLING_ENABLED=true.",
-      );
-    }
-    if (!scale) {
-      this.addIssue(
-        "STRIPE_PRICE_SCALE",
-        "error",
-        "STRIPE_PRICE_SCALE (or SCALE.stripePriceId in billing plans catalog) is required when BILLING_ENABLED=true.",
-      );
-    }
-
-    if (findDuplicateEffectiveStripePriceIds(effectivePrices).length > 0) {
-      this.addIssue(
-        "STRIPE_PRICE_STARTER",
-        "error",
-        "Stripe price IDs for STARTER, GROWTH, and SCALE must be distinct.",
-      );
-    }
-
-    this.checkEnum("STRIPE_METER_OVERAGE_ENABLED", VALID_BOOLEAN_STRINGS, false);
-    const overageEnabled = this.get("STRIPE_METER_OVERAGE_ENABLED") === "true";
+    const meteredPlans = parsedCatalog ? findCatalogStripeMeteredPlans(parsedCatalog) : [];
     const issuedEvent = this.get("STRIPE_METER_EVENT_ISSUED");
     const activeHostedEvent = this.get("STRIPE_METER_EVENT_ACTIVE_HOSTED");
     const meterEventRegex = /^[a-zA-Z0-9._-]{1,100}$/;
 
-    if (overageEnabled && !issuedEvent) {
+    if (meteredPlans.length > 0 && !issuedEvent) {
       this.addIssue(
         "STRIPE_METER_EVENT_ISSUED",
         "error",
-        "STRIPE_METER_EVENT_ISSUED is required when BILLING_ENABLED=true and STRIPE_METER_OVERAGE_ENABLED=true.",
+        `STRIPE_METER_EVENT_ISSUED is required when BILLING_ENABLED=true and plan(s) [${meteredPlans.join(", ")}] configure overage.mode="stripe_metered".`,
       );
     }
     if (issuedEvent && !meterEventRegex.test(issuedEvent)) {

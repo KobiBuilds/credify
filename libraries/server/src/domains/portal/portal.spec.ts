@@ -235,4 +235,105 @@ describe("F011 WalletProvider, PortalUrlService & PublicPortalService", () => {
       NotFoundException,
     );
   });
+
+  it("forces hideCredifyBranding=false on custom domain host context and omits configured Apple/Google wallet actions when entitlements are disabled (F034)", async () => {
+    const domainResolver = {
+      resolveOrganizationSlugByHost: vi.fn(),
+      resolveOrganizationByHost: vi.fn().mockResolvedValue({
+        organizationId: "org-acme",
+        organizationSlug: "acme",
+        hostname: "certs.acme.edu",
+      }),
+      resolvePrimaryDomainByOrganizationId: vi.fn().mockResolvedValue("certs.acme.edu"),
+      invalidateDomainCache: vi.fn(),
+    };
+    const orgRepo = {
+      findPortalProfileById: vi.fn().mockResolvedValue({
+        id: "org-acme",
+        name: "Acme Academy",
+        slug: "acme",
+        logoUrl: null,
+        brandPrimaryColor: "#1d4ed8",
+        faviconUrl: null,
+        hideCredifyBranding: true,
+        issuerWebsiteUrl: "https://acme.edu",
+        portalSupportEmail: "help@acme.edu",
+        portalFooterText: "Acme Portal",
+        linkedinOrganizationId: "9999",
+      }),
+    };
+    const billingService = {
+      getEffectiveEntitlements: vi.fn().mockResolvedValue({
+        hideCredifyBranding: false,
+        walletPasses: false,
+      }),
+    };
+
+    const portalService = new PublicPortalService(
+      orgRepo as never,
+      {} as never,
+      {} as never,
+      { resolveActiveIssuerDid: vi.fn().mockResolvedValue("did:web:certs.acme.edu") } as never,
+      {} as never,
+      new PortalUrlService(domainResolver),
+      new WalletProviderManager(new LinkedInDeepLinkProvider()),
+      domainResolver,
+      billingService as never,
+    );
+
+    const hostCtx = await portalService.resolveHostContext("certs.acme.edu");
+    expect(hostCtx.issuer?.hideCredifyBranding).toBe(false);
+
+    // Configured Apple & Google wallet providers honor walletPassesEnabled=false while LinkedIn stays enabled
+    process.env.APPLE_WALLET_PASS_TYPE_ID = "pass.com.credify.test";
+    process.env.APPLE_WALLET_TEAM_ID = "TEAM123456";
+    process.env.APPLE_WALLET_SIGNER_CERT_PEM = "CERT";
+    process.env.APPLE_WALLET_SIGNER_KEY_PEM = "KEY";
+    process.env.APPLE_WALLET_WWDR_CERT_PEM = "WWDR";
+    process.env.GOOGLE_WALLET_ISSUER_ID = "3388000000000000000";
+    process.env.GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL = "wallet@test.iam.gserviceaccount.com";
+    process.env.GOOGLE_WALLET_PRIVATE_KEY_PEM = "KEY";
+
+    const { ApplePassKitProvider } =
+      await import("../../providers/wallets/apple-passkit.provider.js");
+    const { GoogleWalletProvider } =
+      await import("../../providers/wallets/google-wallet.provider.js");
+
+    const manager = new WalletProviderManager(
+      new LinkedInDeepLinkProvider(),
+      new ApplePassKitProvider({} as never),
+      new GoogleWalletProvider(),
+    );
+
+    const baseInput = {
+      organizationId: "org-acme",
+      credentialId: "crd_123",
+      recipientName: "Ada",
+      achievementName: "CS101",
+      issuerName: "Acme Academy",
+      apiBaseUrl: "https://api.credify.io/api",
+      status: "ACTIVE" as const,
+      effectiveStatus: "ACTIVE" as const,
+      isTest: false,
+      issuedAt: new Date("2026-01-01T00:00:00Z"),
+      expiresAt: null,
+      portalUrl: "https://certs.acme.edu/c/crd_123",
+    };
+
+    const enabledActions = await manager.getShareActions({
+      ...baseInput,
+      walletPassesEnabled: true,
+    });
+    expect(enabledActions.map((a) => a.provider)).toEqual([
+      "linkedin",
+      "apple_wallet",
+      "google_wallet",
+    ]);
+
+    const disabledActions = await manager.getShareActions({
+      ...baseInput,
+      walletPassesEnabled: false,
+    });
+    expect(disabledActions.map((a) => a.provider)).toEqual(["linkedin"]);
+  });
 });

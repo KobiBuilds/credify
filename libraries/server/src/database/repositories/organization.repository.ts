@@ -2,7 +2,6 @@ import { Injectable } from "@nestjs/common";
 import { generatePrefixedId } from "@credify/helpers";
 import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
-import type { PlanTierKey } from "../../providers/billing/billing-provider.interface.js";
 import { ROLE_PUBLIC_SELECT, type RoleRecord } from "./role.repository.js";
 
 export const ORGANIZATION_PUBLIC_SELECT = {
@@ -24,13 +23,18 @@ export const ORGANIZATION_ENDORSEMENTS_SELECT = {
 export const ORGANIZATION_BILLING_SELECT = {
   id: true,
   name: true,
-  planTier: true,
+  planKey: true,
+  billingInterval: true,
+  hasHadSubscription: true,
+  trialEndsAt: true,
+  planOverridesJson: true,
+  quotaGraceAlertedAt: true,
   extraCredits: true,
   periodCredentialsIssued: true,
   annualCredentialsIssued: true,
   annualPeriodStart: true,
   annualPeriodEnd: true,
-  activeTemplatesCount: true,
+  activeDesignsCount: true,
   billingPeriodStart: true,
   billingPeriodEnd: true,
   stripeCustomerId: true,
@@ -109,13 +113,18 @@ export interface OrganizationEndorsementsRecord {
 export interface OrganizationBillingRecord {
   id: string;
   name: string;
-  planTier: PlanTierKey;
+  planKey: string;
+  billingInterval: string | null;
+  hasHadSubscription: boolean;
+  trialEndsAt: Date | null;
+  planOverridesJson: Prisma.JsonValue | null;
+  quotaGraceAlertedAt: Date | null;
   extraCredits: number;
   periodCredentialsIssued: number;
   annualCredentialsIssued: number;
   annualPeriodStart: Date | null;
   annualPeriodEnd: Date | null;
-  activeTemplatesCount: number;
+  activeDesignsCount: number;
   billingPeriodStart: Date | null;
   billingPeriodEnd: Date | null;
   stripeCustomerId: string | null;
@@ -226,6 +235,31 @@ export class OrganizationRepository {
       where: { stripeSubscriptionId, deletedAt: null },
       select: ORGANIZATION_BILLING_SELECT,
     });
+  }
+
+  async findActiveOwnerEmails(
+    organizationId: string,
+  ): Promise<Array<{ email: string; name: string }>> {
+    const owners = await this.prisma.orgMember.findMany({
+      where: {
+        organizationId,
+        role: { key: "OWNER" },
+        user: { deletedAt: null },
+      },
+      select: {
+        user: {
+          select: {
+            email: true,
+            name: true,
+          },
+        },
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    return owners.map((m) => ({
+      email: m.user.email,
+      name: m.user.name,
+    }));
   }
 
   async findActiveBySlug(slug: string): Promise<OrganizationRecord | null> {

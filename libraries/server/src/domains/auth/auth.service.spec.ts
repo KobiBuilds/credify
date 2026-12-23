@@ -651,4 +651,54 @@ describe("AuthService", () => {
     await expect(service.refresh("concurrent-raw-token")).rejects.toThrow(UnauthorizedException);
     expect(refreshTokenRepo.revokeFamily).toHaveBeenCalledWith("fam-race");
   });
+
+  it("rejects generic-oidc JIT organization join with 402 when sso entitlement is disabled (F034)", async () => {
+    const makeTxCookie = (state: string) =>
+      encryptOAuthTx(
+        {
+          provider: "generic-oidc",
+          state,
+          codeVerifier: "verifier-jit-1234567890",
+          nonce: "nc-sso-1",
+          returnTo: "/dashboard",
+        },
+        jwtSecret,
+      );
+
+    vi.mocked(oidcProviderMock.exchangeCallback!).mockResolvedValueOnce({
+      provider: "generic-oidc",
+      providerAccountId: "oidc-sub-sso-1",
+      email: "sso.user@example.edu",
+      emailVerified: true,
+      name: "SSO Learner",
+    });
+    oauthIdentityRepo.findByProviderAccount.mockResolvedValueOnce(null);
+    userRepo.findPublicByEmail.mockResolvedValueOnce(null);
+    userRepo.createUser.mockResolvedValueOnce({
+      ...baseUser,
+      id: "user-sso-1",
+      email: "sso.user@example.edu",
+      emailVerifiedAt: now,
+    });
+    orgRepo.findSoleActive.mockResolvedValueOnce({
+      id: "org-sso-1",
+      name: "Acme",
+      slug: "acme",
+    });
+    orgMemberRepo.findMembership.mockResolvedValueOnce(null);
+
+    const ssoError = Object.assign(new Error("SSO entitlement required"), { status: 402 });
+    (
+      billingService as unknown as { assertEntitlement: ReturnType<typeof vi.fn> }
+    ).assertEntitlement = vi.fn().mockRejectedValueOnce(ssoError);
+
+    await expect(
+      service.completeOAuthCallback(
+        "generic-oidc",
+        new URL("http://localhost:4000/api/auth/oauth/generic-oidc/callback?code=c&state=st-sso"),
+        makeTxCookie("st-sso"),
+      ),
+    ).rejects.toBe(ssoError);
+    expect(orgMemberRepo.create).not.toHaveBeenCalled();
+  });
 });

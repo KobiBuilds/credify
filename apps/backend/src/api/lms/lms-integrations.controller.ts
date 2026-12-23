@@ -30,8 +30,10 @@ import {
   GetWorkspaceId,
   RequireWorkspacePermissions,
 } from "../../common/decorators/auth.decorators.js";
+import { RequiresEntitlement } from "../../common/decorators/plan-limit.decorator.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
+import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
 import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
@@ -52,7 +54,9 @@ export class LmsIntegrationsController {
 
   @Post("registrations")
   @HttpCode(HttpStatus.CREATED)
+  @UseGuards(PlanGateGuard)
   @RequireWorkspacePermissions("workspace:integrations:manage")
+  @RequiresEntitlement("lms")
   async createRegistration(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
@@ -62,7 +66,9 @@ export class LmsIntegrationsController {
   }
 
   @Patch("registrations/:id")
+  @UseGuards(PlanGateGuard)
   @RequireWorkspacePermissions("workspace:integrations:manage")
+  @RequiresEntitlement("lms")
   async updateRegistration(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
@@ -94,7 +100,9 @@ export class LmsIntegrationsController {
 
   @Post("rules")
   @HttpCode(HttpStatus.CREATED)
+  @UseGuards(PlanGateGuard)
   @RequireWorkspacePermissions("workspace:integrations:manage")
+  @RequiresEntitlement("lms")
   async createRule(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
@@ -104,7 +112,9 @@ export class LmsIntegrationsController {
   }
 
   @Patch("rules/:id")
+  @UseGuards(PlanGateGuard)
   @RequireWorkspacePermissions("workspace:integrations:manage")
+  @RequiresEntitlement("lms")
   async updateRule(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
@@ -116,7 +126,9 @@ export class LmsIntegrationsController {
 
   @Post("rules/:id/rotate-secret")
   @HttpCode(HttpStatus.OK)
+  @UseGuards(PlanGateGuard)
   @RequireWorkspacePermissions("workspace:integrations:manage")
+  @RequiresEntitlement("lms")
   async rotateRuleSecret(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,

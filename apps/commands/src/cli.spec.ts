@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NestFactory } from "@nestjs/core";
 import {
+  BillingService,
   MaintenanceCleanupService,
   QaSeedService,
   RuntimeFlagsService,
@@ -9,6 +10,9 @@ import {
   TemporalClientService,
 } from "@credify/server";
 import {
+  parseBillingOrgGrantCreditsArgs,
+  parseBillingOrgSetPlanArgs,
+  parseBillingOrgSetTrialArgs,
   parseMaintenanceCleanupArgs,
   parseQaSeedArgs,
   runCli,
@@ -226,5 +230,101 @@ describe("apps/commands CLI", () => {
     expect(runSeed).toHaveBeenCalledWith(expect.objectContaining({ orgSlug: "demo-qa" }));
     expect(logSpy).toHaveBeenCalledWith(JSON.stringify(seedResult, null, 2));
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("parses and executes all 5 F034 billing:org:* operator CLI commands via ServerModule (AC-7)", async () => {
+    expect(parseBillingOrgSetPlanArgs(["org_1", "pro_v2", "--force"])).toEqual({
+      orgId: "org_1",
+      planKey: "pro_v2",
+      force: true,
+    });
+    expect(parseBillingOrgSetPlanArgs(["org_1"]).error).toBeDefined();
+    expect(
+      parseBillingOrgGrantCreditsArgs(["org_1", "-50", "--reason", "Pilot correction"]),
+    ).toEqual({
+      orgId: "org_1",
+      delta: -50,
+      reason: "Pilot correction",
+    });
+    expect(parseBillingOrgGrantCreditsArgs(["org_1", "0", "--reason", "Zero"]).error).toBeDefined();
+    expect(parseBillingOrgSetTrialArgs(["org_1", "pro_v2", "--days=14"])).toEqual({
+      orgId: "org_1",
+      planKey: "pro_v2",
+      days: 14,
+    });
+    expect(parseBillingOrgSetTrialArgs(["org_1", "pro_v2", "--days", "0"]).error).toBeDefined();
+
+    const snapshot = { organizationId: "org_1", planKey: "pro_v2", extraCredits: 250 };
+    const billingMock = {
+      adminShowOrganizationBilling: vi.fn().mockResolvedValue(snapshot),
+      adminSetOrganizationPlan: vi.fn().mockResolvedValue(snapshot),
+      adminSetOrganizationOverrides: vi.fn().mockResolvedValue(snapshot),
+      adminGrantOrganizationCredits: vi.fn().mockResolvedValue(snapshot),
+      adminSetOrganizationTrial: vi.fn().mockResolvedValue(snapshot),
+    };
+    const close = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(NestFactory, "createApplicationContext").mockResolvedValue({
+      get: (token: unknown) => {
+        expect(token).toBe(BillingService);
+        return billingMock;
+      },
+      close,
+    } as never);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    expect(await runCli(["node", "cli.js", "billing:org:show", "org_1"])).toBe(0);
+    expect(billingMock.adminShowOrganizationBilling).toHaveBeenCalledWith("org_1");
+
+    expect(
+      await runCli(["node", "cli.js", "billing:org:set-plan", "org_1", "pro_v2", "--force"]),
+    ).toBe(0);
+    expect(billingMock.adminSetOrganizationPlan).toHaveBeenCalledWith("org_1", "pro_v2", true);
+
+    expect(
+      await runCli([
+        "node",
+        "cli.js",
+        "billing:org:set-overrides",
+        "org_1",
+        '{"quotas":{"designs":25}}',
+      ]),
+    ).toBe(0);
+    expect(billingMock.adminSetOrganizationOverrides).toHaveBeenCalledWith("org_1", {
+      quotas: { designs: 25 },
+    });
+
+    expect(await runCli(["node", "cli.js", "billing:org:set-overrides", "org_1", "clear"])).toBe(0);
+    expect(billingMock.adminSetOrganizationOverrides).toHaveBeenCalledWith("org_1", null);
+
+    expect(
+      await runCli(["node", "cli.js", "billing:org:set-overrides", "org_1", "{bad-json"]),
+    ).toBe(1);
+    expect(errorSpy).toHaveBeenCalled();
+
+    expect(
+      await runCli([
+        "node",
+        "cli.js",
+        "billing:org:grant-credits",
+        "org_1",
+        "250",
+        "--reason",
+        "University pilot",
+      ]),
+    ).toBe(0);
+    expect(billingMock.adminGrantOrganizationCredits).toHaveBeenCalledWith(
+      "org_1",
+      250,
+      "University pilot",
+    );
+
+    expect(
+      await runCli(["node", "cli.js", "billing:org:set-trial", "org_1", "pro_v2", "--days", "30"]),
+    ).toBe(0);
+    expect(billingMock.adminSetOrganizationTrial).toHaveBeenCalledWith("org_1", "pro_v2", 30);
+
+    expect(logSpy).toHaveBeenCalledWith(JSON.stringify(snapshot, null, 2));
+    expect(close).toHaveBeenCalledTimes(6);
   });
 });

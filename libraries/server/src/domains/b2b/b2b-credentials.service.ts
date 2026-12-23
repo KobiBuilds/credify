@@ -970,16 +970,14 @@ export class B2bCredentialsService {
     RequestContextStore.patch({ batchId });
     const itemsStorageKey = `batches/${organizationId}/${batchId}/items.json`;
 
-    let v1MeterQueued = false;
+    let v1Reservation: Awaited<ReturnType<BillingService["reserveCredentialsQuota"]>> | null = null;
     await this.prisma.$transaction(async (tx) => {
       if (!isTest && netNewCount > 0) {
-        v1MeterQueued = Boolean(
-          await this.billingService.reserveCredentialsQuota(
-            tx,
-            organizationId,
-            netNewCount,
-            `batch:${batchId}`,
-          ),
+        v1Reservation = await this.billingService.reserveCredentialsQuota(
+          tx,
+          organizationId,
+          netNewCount,
+          `batch:${batchId}`,
         );
       }
 
@@ -1000,8 +998,15 @@ export class B2bCredentialsService {
       );
     });
 
-    if (v1MeterQueued && typeof this.billingService.triggerMeterFlushBestEffort === "function") {
-      this.billingService.triggerMeterFlushBestEffort();
+    if (v1Reservation) {
+      if (typeof this.billingService.flushPostCommitReservationEffects === "function") {
+        await this.billingService.flushPostCommitReservationEffects(v1Reservation);
+      } else if (
+        (v1Reservation as { meterQueued?: boolean }).meterQueued &&
+        typeof this.billingService.triggerMeterFlushBestEffort === "function"
+      ) {
+        this.billingService.triggerMeterFlushBestEffort();
+      }
     }
 
     await this.storageService.upload({
@@ -1123,7 +1128,7 @@ export class B2bCredentialsService {
       contentType: "application/json",
     });
 
-    let v2MeterQueued = false;
+    let v2Reservation: Awaited<ReturnType<BillingService["reserveCredentialsQuota"]>> | null = null;
     try {
       await this.prisma.$transaction(async (tx) => {
         if (input.beforeCommitTx) {
@@ -1131,13 +1136,11 @@ export class B2bCredentialsService {
         }
 
         if (!input.isTest) {
-          v2MeterQueued = Boolean(
-            await this.billingService.reserveCredentialsQuota(
-              tx,
-              input.organizationId,
-              input.items.length,
-              `batch:${batchId}`,
-            ),
+          v2Reservation = await this.billingService.reserveCredentialsQuota(
+            tx,
+            input.organizationId,
+            input.items.length,
+            `batch:${batchId}`,
           );
         }
 
@@ -1167,8 +1170,15 @@ export class B2bCredentialsService {
       throw err;
     }
 
-    if (v2MeterQueued && typeof this.billingService.triggerMeterFlushBestEffort === "function") {
-      this.billingService.triggerMeterFlushBestEffort();
+    if (v2Reservation) {
+      if (typeof this.billingService.flushPostCommitReservationEffects === "function") {
+        await this.billingService.flushPostCommitReservationEffects(v2Reservation);
+      } else if (
+        (v2Reservation as { meterQueued?: boolean }).meterQueued &&
+        typeof this.billingService.triggerMeterFlushBestEffort === "function"
+      ) {
+        this.billingService.triggerMeterFlushBestEffort();
+      }
     }
 
     let preparedJobId: string | null = null;
@@ -1878,6 +1888,13 @@ export class B2bCredentialsService {
       ? `<p style="margin:12px 0;color:#334155;">${escapeHtml(achievement.emailIntroText.trim())}</p>`
       : "";
 
+    const entitlements =
+      typeof this.billingService.getEffectiveEntitlements === "function"
+        ? await this.billingService.getEffectiveEntitlements(input.organizationId)
+        : { hideCredifyBranding: true };
+    const effectiveHideCredifyBranding =
+      org.hideCredifyBranding && entitlements.hideCredifyBranding;
+
     const footerParts: string[] = [];
     if (org.portalFooterText) {
       footerParts.push(escapeHtml(org.portalFooterText));
@@ -1885,7 +1902,7 @@ export class B2bCredentialsService {
     if (org.portalSupportEmail) {
       footerParts.push(`Support: ${escapeHtml(org.portalSupportEmail)}`);
     }
-    if (!org.hideCredifyBranding) {
+    if (!effectiveHideCredifyBranding) {
       footerParts.push("Powered by Credify");
     }
     const footerHtml =

@@ -228,7 +228,7 @@ describe("WorkspacesController (Workspace Headers, Isolation & RBAC)", () => {
     billingServiceMock.assertPlanLimit.mockRejectedValueOnce(
       new PlanLimitExceededException({
         metric: "workspaces",
-        planTier: "FREE",
+        planKey: "free",
         currentUsage: 2,
         requestedDelta: 1,
         effectiveLimit: 2,

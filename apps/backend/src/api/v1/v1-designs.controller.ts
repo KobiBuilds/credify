@@ -128,7 +128,7 @@ export class V1DesignsController {
   @UseGuards(CombinedAuthGuard, ScopesGuard, IdempotencyGuard, PlanGateGuard)
   @UseInterceptors(IdempotencyInterceptor)
   @RequireScopes("designs:manage")
-  @RequiresPlanLimit("templates", () => 1)
+  @RequiresPlanLimit("designs", () => 1)
   @ApiHeader({
     name: "Idempotency-Key",
     required: false,

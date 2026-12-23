@@ -273,4 +273,139 @@ describe("McpOAuthService (F013)", () => {
     );
     expect(repo.revokeFamily).not.toHaveBeenCalled();
   });
+
+  it("enforces mcp entitlement across authorize, authorization_code, and refresh_token without revoking the refresh family (F034)", async () => {
+    const verifier = "verifier-1234567890123456789012345678901234567890";
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    const revokeFamily = vi.fn().mockResolvedValue(1);
+    const revokePrincipalSessions = vi.fn().mockResolvedValue(undefined);
+    const createAuthorizationCode = vi.fn();
+
+    const repo = {
+      findActiveClientPublicByClientId: vi.fn().mockResolvedValue({
+        clientId: "mcp_cid_1",
+        clientName: "Claude",
+        redirectUris: ["https://claude.ai/cb"],
+      }),
+      findActiveClientForAuthByClientId: vi.fn().mockResolvedValue({
+        clientId: "mcp_cid_1",
+        tokenEndpointAuthMethod: "none",
+        clientSecretHash: null,
+      }),
+      findAuthorizationCodeByHash: vi.fn().mockResolvedValue({
+        id: "code-mcp-1",
+        clientId: "mcp_cid_1",
+        userId: "user-1",
+        organizationId: "org-1",
+        workspaceId: "ws-1",
+        mode: "LIVE",
+        scopes: ["credentials:read"],
+        redirectUri: "https://claude.ai/cb",
+        codeChallenge: challenge,
+        codeChallengeMethod: "S256",
+        usedAt: null,
+        tokenFamilyId: null,
+        expiresAt: new Date(Date.now() + 60_000),
+      }),
+      findTokenByRefreshHash: vi.fn().mockResolvedValue({
+        id: "tok-mcp-1",
+        familyId: "fam-mcp-downgrade",
+        clientId: "mcp_cid_1",
+        userId: "user-1",
+        organizationId: "org-1",
+        workspaceId: "ws-1",
+        mode: "LIVE",
+        scopes: ["credentials:read"],
+        refreshExpiresAt: new Date(Date.now() + 86400_000),
+        revokedAt: null,
+        replacedByTokenId: null,
+      }),
+      createAuthorizationCode,
+      revokeFamily,
+    };
+
+    const userRepo = {
+      findPublicById: vi.fn().mockResolvedValue({ id: "user-1", email: "user@example.edu" }),
+    };
+    const orgsService = {
+      getOrganizationContext: vi.fn().mockResolvedValue({
+        organization: { id: "org-1", name: "Acme", slug: "acme" },
+        role: { key: "OWNER" },
+        permissions: ["workspace:credentials:read"],
+      }),
+    };
+    const wsService = {
+      resolveWorkspaceContext: vi.fn().mockResolvedValue({
+        workspace: { id: "ws-1", name: "Default", slug: "default" },
+        permissions: ["workspace:credentials:read"],
+      }),
+    };
+    const billingError = Object.assign(new Error("MCP entitlement required"), { status: 402 });
+    const billingService = {
+      assertEntitlement: vi.fn().mockRejectedValue(billingError),
+      getEffectiveEntitlements: vi.fn().mockResolvedValue({ mcp: false }),
+    };
+
+    const svc = new McpOAuthService(
+      {} as never,
+      repo as never,
+      userRepo as never,
+      orgsService as never,
+      wsService as never,
+      { revokePrincipalSessions } as never,
+      billingService as never,
+    );
+
+    // 1) submitAuthorizeDecision rejects with 402
+    await expect(
+      svc.submitAuthorizeDecision("user-1", {
+        decision: "approve",
+        clientId: "mcp_cid_1",
+        redirectUri: "https://claude.ai/cb",
+        codeChallenge: challenge,
+        codeChallengeMethod: "S256",
+        organizationId: "org-1",
+        workspaceId: "ws-1",
+        mode: "LIVE",
+        scopes: ["credentials:read"],
+      }),
+    ).rejects.toBe(billingError);
+    expect(createAuthorizationCode).not.toHaveBeenCalled();
+
+    // 2) exchangeToken(authorization_code) returns 402 access_denied
+    try {
+      await svc.exchangeToken({
+        grant_type: "authorization_code",
+        client_id: "mcp_cid_1",
+        code: "mcp_code_valid",
+        redirect_uri: "https://claude.ai/cb",
+        code_verifier: verifier,
+      });
+      expect.unreachable("Expected McpOAuthProtocolException");
+    } catch (err) {
+      expect(err).toBeInstanceOf(McpOAuthProtocolException);
+      expect((err as McpOAuthProtocolException).getStatus()).toBe(402);
+      expect((err as McpOAuthProtocolException).getResponse()).toMatchObject({
+        error: "access_denied",
+      });
+    }
+
+    // 3) exchangeToken(refresh_token) returns 402 access_denied WITHOUT revoking family!
+    try {
+      await svc.exchangeToken({
+        grant_type: "refresh_token",
+        client_id: "mcp_cid_1",
+        refresh_token: "cred_mcp_rt_downgraded",
+      });
+      expect.unreachable("Expected McpOAuthProtocolException");
+    } catch (err) {
+      expect(err).toBeInstanceOf(McpOAuthProtocolException);
+      expect((err as McpOAuthProtocolException).getStatus()).toBe(402);
+      expect((err as McpOAuthProtocolException).getResponse()).toMatchObject({
+        error: "access_denied",
+      });
+    }
+    expect(revokeFamily).not.toHaveBeenCalled();
+    expect(revokePrincipalSessions).not.toHaveBeenCalled();
+  });
 });

@@ -16,10 +16,12 @@ import {
   GetOrgId,
   RequireOrgPermissions,
 } from "../../common/decorators/auth.decorators.js";
+import { RequiresPlanLimit } from "../../common/decorators/plan-limit.decorator.js";
 import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { OrgRolesGuard } from "../../common/guards/org-roles.guard.js";
+import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 
 @Controller("orgs/current/domains")
@@ -35,7 +37,9 @@ export class DomainsController {
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
+  @UseGuards(PlanGateGuard)
   @RequireOrgPermissions("org:domains:manage")
+  @RequiresPlanLimit("customDomains")
   async createDomain(@GetOrgId() organizationId: string, @Body() dto: CreateCustomDomainDto) {
     return this.domainsService.createDomain(organizationId, dto);
   }
