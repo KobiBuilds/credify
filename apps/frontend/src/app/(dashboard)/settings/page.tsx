@@ -89,7 +89,9 @@ export default function SettingsPage() {
   }, [activeWorkspace]);
 
   const allowLoopbackHttp = isLoopbackOriginUrl(mainUrl) || isLoopbackOriginUrl(apiBaseUrl);
-  const safeLogoPreviewUrl = sanitizeExternalUrl(orgLogoUrl, {
+  const persistedLogoUrl =
+    brandingQuery.data !== undefined ? brandingQuery.data.branding.logoUrl : activeOrg.logoUrl;
+  const safeLogoPreviewUrl = sanitizeExternalUrl(persistedLogoUrl, {
     allowRelativePaths: ["/api/public/", "/api/storage/public/"],
     allowLoopbackHttp,
   });
