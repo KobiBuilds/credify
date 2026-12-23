@@ -62,7 +62,8 @@ describe("F024 QaSeedService Idempotency & Production Guard (Live E2E)", () => {
     expect(first.orgSlug).toBe("qa-e2e-showcase");
     expect(first.createdAdminUser).toBe(true);
     expect(first.generatedPassword).toBeTruthy();
-    expect(first.templatesCount).toBe(4);
+    expect(first.designsCount).toBe(5);
+    expect(first.achievementsCount).toBe(4);
     expect(first.credentialsCount).toBe(4);
     expect(first.batchesCount).toBe(2);
     expect(first.asyncJobsCount).toBe(2);
@@ -79,7 +80,7 @@ describe("F024 QaSeedService Idempotency & Production Guard (Live E2E)", () => {
     });
     expect(loginRes.status).toBe(200);
 
-    // Second run is strictly idempotent (zero duplicate credentials/templates/batches/jobs)
+    // Second run is strictly idempotent (zero duplicate credentials/designs/achievements/batches/jobs)
     const second = await qaSeedService.runSeed({
       orgSlug: "qa-e2e-showcase",
       env: { NODE_ENV: "test" },
@@ -89,13 +90,17 @@ describe("F024 QaSeedService Idempotency & Production Guard (Live E2E)", () => {
     expect(second.generatedPassword).toBeNull();
     expect(second.credentialsCount).toBe(4);
 
-    const templateCount = await prisma.credentialTemplate.count({
+    const designCount = await prisma.designTemplate.count({
+      where: { organizationId: first.organizationId },
+    });
+    const achievementCount = await prisma.achievement.count({
       where: { organizationId: first.organizationId },
     });
     const batchCount = await prisma.issuanceBatch.count({
       where: { organizationId: first.organizationId },
     });
-    expect(templateCount).toBe(4);
+    expect(designCount).toBe(5);
+    expect(achievementCount).toBe(4);
     expect(batchCount).toBe(2);
   });
 });

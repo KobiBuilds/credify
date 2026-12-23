@@ -60,13 +60,22 @@ test.describe("F004 Frontend App Shell Browser E2E", () => {
     const wsSelect = page.getByLabel("Active workspace");
     await expect(wsSelect.locator("option:checked")).toHaveText("Engineering");
 
-    // Verify live /templates and /domains surfaces
-    await page.getByRole("link", { name: "Templates" }).click();
-    await expect(page).toHaveURL(/\/templates$/);
+    // Verify live /designs, /credentials, /issued, and /domains surfaces
+    await page.getByRole("link", { name: "Designs", exact: true }).click();
+    await expect(page).toHaveURL(/\/designs$/);
+    await expect(page.getByRole("heading", { name: "Designs", exact: true })).toBeVisible();
+
+    await page.getByRole("link", { name: "Credentials", exact: true }).click();
+    await expect(page).toHaveURL(/\/credentials$/);
+    await expect(page.getByRole("heading", { name: "Credentials", exact: true })).toBeVisible();
+
+    await page.getByRole("link", { name: "Issued", exact: true }).click();
+    await expect(page).toHaveURL(/\/issued$/);
     await expect(
-      page.getByRole("heading", { name: "Credential Templates", exact: true }),
+      page.getByRole("heading", { name: "Issued Credentials", exact: true }),
     ).toBeVisible();
-    await page.getByRole("link", { name: "Domains" }).click();
+
+    await page.getByRole("link", { name: "Domains", exact: true }).click();
     await expect(page).toHaveURL(/\/domains$/);
     await expect(
       page.getByRole("heading", { name: "Domains & White-Label Delivery", exact: true }),

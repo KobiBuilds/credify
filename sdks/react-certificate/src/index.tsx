@@ -7,12 +7,30 @@ import {
   type ReactNode,
 } from "react";
 
-export type CertificateFormat =
-  | "CERTIFICATE_A4_LANDSCAPE"
-  | "CERTIFICATE_LETTER_LANDSCAPE"
+export type DesignKind = "CERTIFICATE" | "BADGE";
+
+export type DesignPreset =
+  | "A4_LANDSCAPE"
+  | "A4_PORTRAIT"
+  | "LETTER_LANDSCAPE"
+  | "LETTER_PORTRAIT"
   | "BADGE_SQUARE"
-  | "CUSTOM_SVG"
-  | "CUSTOM_PNG";
+  | "CUSTOM";
+
+export type DesignTintMode = "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
+
+export const ALL_DESIGN_STARTER_KEYS = [
+  "cert_classic_academic",
+  "cert_modern_minimal",
+  "cert_executive_dark",
+  "cert_portrait_diploma",
+  "badge_tech_hex",
+  "badge_academic_seal",
+  "badge_crest_shield",
+  "badge_ribbon_medallion",
+] as const;
+
+export type DesignStarterKey = (typeof ALL_DESIGN_STARTER_KEYS)[number];
 
 export type CertificateFontFamily =
   "NotoSans" | "NotoSansGeorgian" | "NotoSansArabic" | "NotoSansCJK";
@@ -21,12 +39,14 @@ export type CertificateTextAlign = "left" | "center" | "right";
 export type CertificateTextDirection = "ltr" | "rtl" | "auto";
 export type CertificateFontWeight = 400 | 500 | 600 | 700;
 
-export const CERTIFICATE_FORMAT_PRESETS: Record<
-  "CERTIFICATE_A4_LANDSCAPE" | "CERTIFICATE_LETTER_LANDSCAPE" | "BADGE_SQUARE",
+export const DESIGN_PRESETS: Record<
+  Exclude<DesignPreset, "CUSTOM">,
   { widthPx: number; heightPx: number }
 > = {
-  CERTIFICATE_A4_LANDSCAPE: { widthPx: 1684, heightPx: 1191 },
-  CERTIFICATE_LETTER_LANDSCAPE: { widthPx: 1584, heightPx: 1224 },
+  A4_LANDSCAPE: { widthPx: 1684, heightPx: 1191 },
+  A4_PORTRAIT: { widthPx: 1191, heightPx: 1684 },
+  LETTER_LANDSCAPE: { widthPx: 1584, heightPx: 1224 },
+  LETTER_PORTRAIT: { widthPx: 1224, heightPx: 1584 },
   BADGE_SQUARE: { widthPx: 1024, heightPx: 1024 },
 };
 
@@ -69,38 +89,58 @@ export interface CompiledImageElement {
   objectFit?: "contain" | "cover";
 }
 
-export type CompiledOverlayElement = CompiledTextElement | CompiledQrElement | CompiledImageElement;
+export interface CompiledLogoElement {
+  id: string;
+  type: "logo";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  objectFit?: "contain" | "cover";
+}
 
-export interface CompiledCertificateTemplate {
+export type CompiledOverlayElement =
+  CompiledTextElement | CompiledQrElement | CompiledImageElement | CompiledLogoElement;
+
+export interface CompiledDesignTemplate {
   name: string;
   description?: string;
-  format: CertificateFormat;
+  kind: DesignKind;
+  preset: DesignPreset;
   widthPx: number;
   heightPx: number;
+  transparentBg: boolean;
+  starterKey?: DesignStarterKey;
+  tintMode?: DesignTintMode;
+  accentColorHex?: string;
   backgroundSvg?: string;
   backgroundPngBase64?: string;
   backgroundStorageKey?: string;
   elements: CompiledOverlayElement[];
-  defaultAchievementName: string;
-  defaultAchievementDescription: string;
-  defaultCriteriaNarrative?: string;
 }
 
-export interface CertificateProps {
+export type CompiledCertificateTemplate = CompiledDesignTemplate & { kind: "CERTIFICATE" };
+export type CompiledBadgeTemplate = CompiledDesignTemplate & { kind: "BADGE" };
+
+export interface BaseDesignProps {
   name: string;
   description?: string;
-  format?: CertificateFormat;
+  preset?: DesignPreset;
   width?: number;
   height?: number;
+  transparentBg?: boolean;
+  starterKey?: DesignStarterKey;
+  tintMode?: DesignTintMode;
+  accentColorHex?: string;
   backgroundSvg?: string;
   backgroundPngBase64?: string;
   backgroundStorageKey?: string;
-  defaultAchievementName: string;
-  defaultAchievementDescription: string;
-  defaultCriteriaNarrative?: string;
   sampleData?: Record<string, string | number | boolean>;
   children?: ReactNode;
 }
+
+export type CertificateProps = BaseDesignProps;
+export type BadgeProps = BaseDesignProps;
 
 export interface TextFieldProps {
   id: string;
@@ -157,6 +197,16 @@ export interface ImageLayerProps {
   objectFit?: "contain" | "cover";
 }
 
+export interface OrgLogoSlotProps {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  objectFit?: "contain" | "cover";
+  previewSrc?: string;
+}
+
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
 
 const DOT_TO_SNAKE_BINDINGS: Record<string, string> = {
@@ -196,7 +246,6 @@ export function normalizeTemplateBinding(binding?: string, text?: string): strin
     throw new Error("Text element requires either a non-empty `binding` or `text` prop.");
   }
 
-  // If the string already contains {{...}} placeholders, normalize each token inside braces.
   if (raw.includes("{{") && raw.includes("}}")) {
     return raw.replace(/\{\{([^{}]+)\}\}/g, (match, inner: string) => {
       const trimmed = inner.trim();
@@ -204,29 +253,22 @@ export function normalizeTemplateBinding(binding?: string, text?: string): strin
     });
   }
 
-  // If caller passed a known dot/snake/custom shorthand via `binding`, wrap in {{...}}.
   if (binding !== undefined) {
     const normalized = normalizeTokenName(raw);
-    if (normalized in DOT_TO_SNAKE_BINDINGS || normalized.startsWith("custom.")) {
-      return `{{${normalized}}}`;
-    }
     return `{{${normalized}}}`;
   }
 
   return raw;
 }
 
-function resolveDefaultDimensions(format: CertificateFormat): {
-  widthPx: number;
-  heightPx: number;
-} {
-  if (format === "CERTIFICATE_LETTER_LANDSCAPE") {
-    return CERTIFICATE_FORMAT_PRESETS.CERTIFICATE_LETTER_LANDSCAPE;
+function resolveDefaultDimensions(
+  kind: DesignKind,
+  preset: DesignPreset,
+): { widthPx: number; heightPx: number } {
+  if (preset !== "CUSTOM") {
+    return DESIGN_PRESETS[preset];
   }
-  if (format === "BADGE_SQUARE") {
-    return CERTIFICATE_FORMAT_PRESETS.BADGE_SQUARE;
-  }
-  return CERTIFICATE_FORMAT_PRESETS.CERTIFICATE_A4_LANDSCAPE;
+  return kind === "BADGE" ? DESIGN_PRESETS.BADGE_SQUARE : DESIGN_PRESETS.A4_LANDSCAPE;
 }
 
 function assertHexColor(value: string, field: string, elementId: string): void {
@@ -388,26 +430,68 @@ export function ImageLayer({
 }
 ImageLayer.displayName = "CredifyImageLayer";
 
-export function Certificate({
-  name,
-  format = "CERTIFICATE_A4_LANDSCAPE",
+export function OrgLogoSlot({
+  id,
+  x,
+  y,
   width,
   height,
+  objectFit = "contain",
+  previewSrc,
+}: OrgLogoSlotProps) {
+  return (
+    <div
+      data-credify-element={id}
+      data-credify-kind="logo"
+      style={{
+        position: "absolute",
+        left: `${x}px`,
+        top: `${y}px`,
+        width: `${width}px`,
+        height: `${height}px`,
+        overflow: "hidden",
+        border: "1px dashed #94a3b8",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        fontSize: "12px",
+        fontWeight: 600,
+        color: "#64748b",
+      }}
+    >
+      {previewSrc ? (
+        <img src={previewSrc} alt={id} style={{ width: "100%", height: "100%", objectFit }} />
+      ) : (
+        "ORG LOGO"
+      )}
+    </div>
+  );
+}
+OrgLogoSlot.displayName = "CredifyOrgLogoSlot";
+
+export function Certificate({
+  name,
+  preset = "A4_LANDSCAPE",
+  width,
+  height,
+  transparentBg = false,
   children,
 }: CertificateProps) {
-  const defaults = resolveDefaultDimensions(format);
+  const defaults = resolveDefaultDimensions("CERTIFICATE", preset);
   const widthPx = width ?? defaults.widthPx;
   const heightPx = height ?? defaults.heightPx;
   return (
     <div
+      data-credify-design={name}
       data-credify-certificate={name}
-      data-credify-format={format}
+      data-credify-kind="CERTIFICATE"
+      data-credify-preset={preset}
       style={{
         position: "relative",
         width: `${widthPx}px`,
         height: `${heightPx}px`,
         overflow: "hidden",
-        backgroundColor: "#ffffff",
+        backgroundColor: transparentBg ? "transparent" : "#ffffff",
       }}
     >
       {children}
@@ -415,6 +499,37 @@ export function Certificate({
   );
 }
 Certificate.displayName = "CredifyCertificate";
+
+export function Badge({
+  name,
+  preset = "BADGE_SQUARE",
+  width,
+  height,
+  transparentBg = true,
+  children,
+}: BadgeProps) {
+  const defaults = resolveDefaultDimensions("BADGE", preset);
+  const widthPx = width ?? defaults.widthPx;
+  const heightPx = height ?? defaults.heightPx;
+  return (
+    <div
+      data-credify-design={name}
+      data-credify-badge={name}
+      data-credify-kind="BADGE"
+      data-credify-preset={preset}
+      style={{
+        position: "relative",
+        width: `${widthPx}px`,
+        height: `${heightPx}px`,
+        overflow: "hidden",
+        backgroundColor: transparentBg ? "transparent" : "#ffffff",
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+Badge.displayName = "CredifyBadge";
 
 function matchesComponent(type: unknown, component: unknown, displayName: string): boolean {
   if (type === component) {
@@ -425,11 +540,23 @@ function matchesComponent(type: unknown, component: unknown, displayName: string
   );
 }
 
-function unwrapRootCertificate(element: ReactElement): ReactElement<CertificateProps> {
+function unwrapRootDesign(
+  element: ReactElement,
+  expectedKind?: DesignKind,
+): { kind: DesignKind; root: ReactElement<BaseDesignProps> } {
   let current: ReactElement = element;
   for (let depth = 0; depth < 10; depth += 1) {
     if (matchesComponent(current.type, Certificate, "CredifyCertificate")) {
-      return current as ReactElement<CertificateProps>;
+      if (expectedKind && expectedKind !== "CERTIFICATE") {
+        throw new Error(`Expected root <Badge> element, got <Certificate>.`);
+      }
+      return { kind: "CERTIFICATE", root: current as ReactElement<BaseDesignProps> };
+    }
+    if (matchesComponent(current.type, Badge, "CredifyBadge")) {
+      if (expectedKind && expectedKind !== "BADGE") {
+        throw new Error(`Expected root <Certificate> element, got <Badge>.`);
+      }
+      return { kind: "BADGE", root: current as ReactElement<BaseDesignProps> };
     }
     if (typeof current.type === "function") {
       const renderFn = current.type as (props: Record<string, unknown>) => ReactNode;
@@ -441,8 +568,14 @@ function unwrapRootCertificate(element: ReactElement): ReactElement<CertificateP
     }
     break;
   }
+  const target =
+    expectedKind === "CERTIFICATE"
+      ? "<Certificate>"
+      : expectedKind === "BADGE"
+        ? "<Badge>"
+        : "<Certificate> or <Badge>";
   throw new Error(
-    "compileCertificateTemplate() requires a root <Certificate> element (or a functional component returning <Certificate>).",
+    `Design compiler requires a root ${target} element (or a functional component returning ${target}).`,
   );
 }
 
@@ -556,15 +689,31 @@ function collectElements(
       validateCommonBounds(p.id, p.x, p.y, widthPx, heightPx, seenIds);
       assertBoxBounds(p.id, p.width, p.height);
       const key = (p.storageKey ?? "").trim();
-      if (!key.startsWith("public/templates/")) {
+      if (!key.startsWith("public/designs/")) {
         throw new Error(
-          `ImageLayer "${p.id}" storageKey must start with "public/templates/" (got "${key}").`,
+          `ImageLayer "${p.id}" storageKey must start with "public/designs/" (got "${key}").`,
         );
       }
       out.push({
         id: p.id,
         type: "image",
         storageKey: key,
+        x: p.x,
+        y: p.y,
+        width: p.width,
+        height: p.height,
+        objectFit: p.objectFit ?? "contain",
+      });
+      return;
+    }
+
+    if (matchesComponent(child.type, OrgLogoSlot, "CredifyOrgLogoSlot")) {
+      const p = child.props as OrgLogoSlotProps;
+      validateCommonBounds(p.id, p.x, p.y, widthPx, heightPx, seenIds);
+      assertBoxBounds(p.id, p.width, p.height);
+      out.push({
+        id: p.id,
+        type: "logo",
         x: p.x,
         y: p.y,
         width: p.width,
@@ -597,10 +746,10 @@ function validateCommonBounds(
   seenIds: Set<string>,
 ): void {
   if (typeof id !== "string" || id.trim().length === 0 || id.length > 100) {
-    throw new Error("Every template element must have a non-empty string id (1–100 chars).");
+    throw new Error("Every design element must have a non-empty string id (1–100 chars).");
   }
   if (seenIds.has(id)) {
-    throw new Error(`Duplicate template element id "${id}".`);
+    throw new Error(`Duplicate design element id "${id}".`);
   }
   seenIds.add(id);
 
@@ -635,27 +784,41 @@ function assertFontBounds(id: string, minFontSize: number, maxFontSize: number):
   }
 }
 
-export function compileCertificateTemplate(element: ReactElement): CompiledCertificateTemplate {
-  const root = unwrapRootCertificate(element);
+function compileInternal(element: ReactElement, expectedKind?: DesignKind): CompiledDesignTemplate {
+  const { kind, root } = unwrapRootDesign(element, expectedKind);
   const props = root.props;
+  const tagName = kind === "BADGE" ? "<Badge>" : "<Certificate>";
 
   if (!props.name || props.name.trim().length === 0) {
-    throw new Error("<Certificate> requires a non-empty `name` prop.");
-  }
-  if (!props.defaultAchievementName || props.defaultAchievementName.trim().length === 0) {
-    throw new Error("<Certificate> requires a non-empty `defaultAchievementName` prop.");
-  }
-  if (
-    !props.defaultAchievementDescription ||
-    props.defaultAchievementDescription.trim().length === 0
-  ) {
-    throw new Error("<Certificate> requires a non-empty `defaultAchievementDescription` prop.");
+    throw new Error(`${tagName} requires a non-empty \`name\` prop.`);
   }
 
-  const format: CertificateFormat = props.format ?? "CERTIFICATE_A4_LANDSCAPE";
-  const defaults = resolveDefaultDimensions(format);
+  const backgroundSources = [
+    props.starterKey,
+    props.backgroundSvg,
+    props.backgroundPngBase64,
+    props.backgroundStorageKey,
+  ].filter((v) => typeof v === "string" && v.trim().length > 0);
+  if (backgroundSources.length > 1) {
+    throw new Error(
+      `${tagName} accepts at most one background source (starterKey, backgroundSvg, backgroundPngBase64, or backgroundStorageKey).`,
+    );
+  }
+
+  if (props.accentColorHex && !HEX_COLOR_REGEX.test(props.accentColorHex)) {
+    throw new Error(
+      `${tagName} accentColorHex must be a 6-digit #RRGGBB hex color (got "${props.accentColorHex}").`,
+    );
+  }
+  if (props.tintMode === "CUSTOM" && !props.accentColorHex) {
+    throw new Error(`${tagName} requires accentColorHex when tintMode="CUSTOM".`);
+  }
+
+  const preset: DesignPreset = props.preset ?? (kind === "BADGE" ? "BADGE_SQUARE" : "A4_LANDSCAPE");
+  const defaults = resolveDefaultDimensions(kind, preset);
   const widthPx = props.width ?? defaults.widthPx;
   const heightPx = props.height ?? defaults.heightPx;
+  const transparentBg = props.transparentBg ?? kind === "BADGE";
 
   if (
     !Number.isInteger(widthPx) ||
@@ -666,7 +829,7 @@ export function compileCertificateTemplate(element: ReactElement): CompiledCerti
     heightPx > 4096
   ) {
     throw new Error(
-      `<Certificate> dimensions (${widthPx}x${heightPx}) must be integers between 256 and 4096.`,
+      `${tagName} dimensions (${widthPx}x${heightPx}) must be integers between 256 and 4096.`,
     );
   }
 
@@ -674,26 +837,48 @@ export function compileCertificateTemplate(element: ReactElement): CompiledCerti
   const seenIds = new Set<string>();
   collectElements(props.children, elements, widthPx, heightPx, seenIds);
 
-  if (elements.length < 1 || elements.length > 50) {
+  const minElements = kind === "BADGE" ? 0 : 1;
+  if (elements.length < minElements || elements.length > 50) {
     throw new Error(
-      `<Certificate> must contain between 1 and 50 overlay elements (found ${elements.length}).`,
+      `${tagName} must contain between ${minElements} and 50 overlay elements (found ${elements.length}).`,
     );
+  }
+
+  let resolvedStarterKey: DesignStarterKey | undefined;
+  if (props.starterKey !== undefined) {
+    const trimmed = props.starterKey.trim() as DesignStarterKey;
+    if (!(ALL_DESIGN_STARTER_KEYS as readonly string[]).includes(trimmed)) {
+      throw new Error(`${tagName} starterKey "${props.starterKey}" is not a valid starter key.`);
+    }
+    resolvedStarterKey = trimmed;
   }
 
   return {
     name: props.name.trim(),
     ...(props.description ? { description: props.description.trim() } : {}),
-    format,
+    kind,
+    preset,
     widthPx,
     heightPx,
+    transparentBg,
+    ...(resolvedStarterKey ? { starterKey: resolvedStarterKey } : {}),
+    ...(props.tintMode ? { tintMode: props.tintMode } : {}),
+    ...(props.accentColorHex ? { accentColorHex: props.accentColorHex } : {}),
     ...(props.backgroundSvg ? { backgroundSvg: props.backgroundSvg } : {}),
     ...(props.backgroundPngBase64 ? { backgroundPngBase64: props.backgroundPngBase64 } : {}),
     ...(props.backgroundStorageKey ? { backgroundStorageKey: props.backgroundStorageKey } : {}),
     elements,
-    defaultAchievementName: props.defaultAchievementName.trim(),
-    defaultAchievementDescription: props.defaultAchievementDescription.trim(),
-    ...(props.defaultCriteriaNarrative
-      ? { defaultCriteriaNarrative: props.defaultCriteriaNarrative.trim() }
-      : {}),
   };
+}
+
+export function compileDesignTemplate(element: ReactElement): CompiledDesignTemplate {
+  return compileInternal(element);
+}
+
+export function compileCertificateTemplate(element: ReactElement): CompiledCertificateTemplate {
+  return compileInternal(element, "CERTIFICATE") as CompiledCertificateTemplate;
+}
+
+export function compileBadgeTemplate(element: ReactElement): CompiledBadgeTemplate {
+  return compileInternal(element, "BADGE") as CompiledBadgeTemplate;
 }

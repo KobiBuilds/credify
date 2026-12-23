@@ -26,7 +26,7 @@ import {
   type PaginatedLmsIssuanceEventsDto,
 } from "@credify/helpers";
 import { Prisma } from "../../database/generated/prisma/client.js";
-import { CredentialTemplateRepository } from "../../database/repositories/credential-template.repository.js";
+import { AchievementRepository } from "../../database/repositories/achievement.repository.js";
 import {
   LmsRepository,
   type LmsCourseRulePublicRecord,
@@ -197,7 +197,7 @@ export class LmsConnectorService implements OnModuleDestroy {
 
   constructor(
     private readonly lmsRepository: LmsRepository,
-    private readonly templateRepository: CredentialTemplateRepository,
+    private readonly achievementRepository: AchievementRepository,
     private readonly lmsProviderManager: LmsProviderManager,
     private readonly encryptionService: EncryptionService,
     private readonly b2bCredentialsService: B2bCredentialsService,
@@ -509,7 +509,7 @@ export class LmsConnectorService implements OnModuleDestroy {
       organizationId: row.organizationId,
       workspaceId: row.workspaceId,
       registrationId: row.registrationId,
-      templateId: row.templateId,
+      achievementId: row.achievementId,
       contextId: row.contextId,
       contextTitle: row.contextTitle,
       resourceLinkId: row.resourceLinkId,
@@ -744,13 +744,13 @@ export class LmsConnectorService implements OnModuleDestroy {
       throw new NotFoundException("LMS registration not found in this workspace.");
     }
 
-    const template = await this.templateRepository.findActiveByIdInWorkspace(
+    const achievement = await this.achievementRepository.findActiveByIdInWorkspace(
       organizationId,
       workspaceId,
-      dto.templateId,
+      dto.achievementId,
     );
-    if (!template) {
-      throw new NotFoundException("Credential template not found in this workspace.");
+    if (!achievement) {
+      throw new NotFoundException("Credential achievement definition not found in this workspace.");
     }
 
     const agsLineItemUrl = dto.agsLineItemUrl?.trim()
@@ -769,7 +769,7 @@ export class LmsConnectorService implements OnModuleDestroy {
       organizationId,
       workspaceId,
       registrationId: reg.id,
-      templateId: template.id,
+      achievementId: achievement.id,
       contextId: dto.contextId.trim(),
       contextTitle: dto.contextTitle?.trim() || null,
       resourceLinkId: dto.resourceLinkId?.trim() || null,
@@ -803,19 +803,21 @@ export class LmsConnectorService implements OnModuleDestroy {
       throw new NotFoundException("LMS course rule not found.");
     }
 
-    if (dto.templateId !== undefined) {
-      const template = await this.templateRepository.findActiveByIdInWorkspace(
+    if (dto.achievementId !== undefined) {
+      const achievement = await this.achievementRepository.findActiveByIdInWorkspace(
         organizationId,
         workspaceId,
-        dto.templateId,
+        dto.achievementId,
       );
-      if (!template) {
-        throw new NotFoundException("Credential template not found in this workspace.");
+      if (!achievement) {
+        throw new NotFoundException(
+          "Credential achievement definition not found in this workspace.",
+        );
       }
     }
 
     const updated = await this.lmsRepository.updateRule(existing.id, {
-      ...(dto.templateId !== undefined ? { templateId: dto.templateId } : {}),
+      ...(dto.achievementId !== undefined ? { achievementId: dto.achievementId } : {}),
       ...(dto.contextTitle !== undefined ? { contextTitle: dto.contextTitle?.trim() || null } : {}),
       ...(dto.resourceLinkId !== undefined
         ? { resourceLinkId: dto.resourceLinkId?.trim() || null }
@@ -1462,8 +1464,8 @@ export class LmsConnectorService implements OnModuleDestroy {
     }
     this.assertTrustedDeepLinkReturnUrl(claims.deepLinkReturnUrl, registration);
 
-    const [templates, existingRules] = await Promise.all([
-      this.templateRepository.listInWorkspace(claims.organizationId, claims.workspaceId),
+    const [achievements, existingRules] = await Promise.all([
+      this.achievementRepository.listInWorkspace(claims.organizationId, claims.workspaceId),
       this.lmsRepository.listRulesInWorkspace(
         claims.organizationId,
         claims.workspaceId,
@@ -1479,11 +1481,13 @@ export class LmsConnectorService implements OnModuleDestroy {
       contextId: claims.contextId,
       contextTitle: claims.contextTitle,
       deepLinkReturnUrl: claims.deepLinkReturnUrl,
-      templates: templates.map((t) => ({
-        id: t.id,
-        name: t.name,
-        description: t.description,
-        defaultAchievementName: t.defaultAchievementName,
+      achievements: achievements.map((a) => ({
+        id: a.id,
+        name: a.name,
+        description: a.description,
+        achievementType: a.achievementType ?? null,
+        hasCertificate: Boolean(a.certificateDesign && a.certificateDesign.deletedAt === null),
+        hasBadge: Boolean(a.badgeDesign && a.badgeDesign.deletedAt === null),
       })),
       existingRules: existingRules
         .filter((r) => r.contextId === claims.contextId)
@@ -1506,13 +1510,13 @@ export class LmsConnectorService implements OnModuleDestroy {
 
     this.assertTrustedDeepLinkReturnUrl(claims.deepLinkReturnUrl, registration);
 
-    const template = await this.templateRepository.findActiveByIdInWorkspace(
+    const achievement = await this.achievementRepository.findActiveByIdInWorkspace(
       claims.organizationId,
       claims.workspaceId,
-      dto.templateId,
+      dto.achievementId,
     );
-    if (!template) {
-      throw new NotFoundException("Credential template not found in this workspace.");
+    if (!achievement) {
+      throw new NotFoundException("Credential achievement definition not found in this workspace.");
     }
 
     const jtiClaimed = await this.consumeDeepLinkJti(registration.id, claims.jti);
@@ -1522,7 +1526,7 @@ export class LmsConnectorService implements OnModuleDestroy {
 
     const createdRuleRes = await this.createCourseRule(claims.organizationId, claims.workspaceId, {
       registrationId: registration.id,
-      templateId: template.id,
+      achievementId: achievement.id,
       contextId: claims.contextId,
       contextTitle: claims.contextTitle,
       resourceLinkId: claims.resourceLinkId,
@@ -1550,7 +1554,7 @@ export class LmsConnectorService implements OnModuleDestroy {
       contentItems: [
         {
           type: "ltiResourceLink",
-          title: dto.title?.trim() || `${template.defaultAchievementName} — Claim Credential`,
+          title: dto.title?.trim() || `${achievement.name} — Claim Credential`,
           url: `${apiBase}/lti/launch`,
           custom: {
             credify_rule_id: createdRuleRes.rule.id,
@@ -1891,32 +1895,32 @@ export class LmsConnectorService implements OnModuleDestroy {
     workspaceId: string;
     rule: Pick<
       LmsCourseRulePublicRecord,
-      "id" | "templateId" | "contextTitle" | "isTest" | "sendRecipientEmail"
+      "id" | "achievementId" | "contextTitle" | "isTest" | "sendRecipientEmail"
     >;
     lmsUserSub: string;
     recipientName: string;
     recipientEmail: string;
   }): Promise<{ id: string; portalUrl: string }> {
-    const template = await this.templateRepository.findActiveByIdInWorkspace(
+    const achievement = await this.achievementRepository.findActiveByIdInWorkspace(
       params.organizationId,
       params.workspaceId,
-      params.rule.templateId,
+      params.rule.achievementId,
     );
-    if (!template) {
-      throw new ForbiddenException("Configured credential template is no longer active.");
+    if (!achievement) {
+      throw new ForbiddenException("Configured credential achievement is no longer active.");
     }
 
     const issued = await this.b2bCredentialsService.issueCredentialV1(
       params.organizationId,
       params.workspaceId,
       {
-        templateId: template.id,
+        achievementId: achievement.id,
         recipientName: params.recipientName,
         recipientEmail: params.recipientEmail,
-        achievementName: template.defaultAchievementName,
-        achievementDescription: template.defaultAchievementDescription,
-        ...(template.defaultCriteriaNarrative
-          ? { achievementCriteriaNarrative: template.defaultCriteriaNarrative }
+        achievementName: achievement.name,
+        achievementDescription: achievement.description,
+        ...(achievement.criteriaNarrative
+          ? { achievementCriteriaNarrative: achievement.criteriaNarrative }
           : {}),
         isTest: params.rule.isTest,
         sendRecipientEmail: params.rule.sendRecipientEmail,

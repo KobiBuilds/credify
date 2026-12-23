@@ -150,7 +150,7 @@ describe("F013 OAuth 2.1 Consent & Connected AI Agents UI", () => {
               userId: "user-1",
               userEmail: "owner@acme.edu",
               mode: "TEST",
-              scopes: ["credentials:read", "templates:read"],
+              scopes: ["credentials:read", "designs:read"],
               accessTokenPrefix: "cred_mcp_test_1234",
               lastUsedAt: null,
               accessExpiresAt: "2026-12-01T00:00:00.000Z",

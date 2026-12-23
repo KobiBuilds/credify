@@ -356,24 +356,31 @@ describe("F023 Enterprise Governance — Immutable AuditLog & GDPR DSAR Export /
       achievementDescription: "Must remain untouched when Org A erases",
     });
 
-    // Attach rendered artifact blobs & engagement timestamps on activeCred
-    const pdfKey = `private/credentials/${orgA.orgId}/${activeCred.id}/certificate.pdf`;
-    const pngKey = `private/credentials/${orgA.orgId}/${activeCred.id}/certificate.png`;
+    // Attach rendered certificate & badge artifact blobs & engagement timestamps on activeCred
+    const certificatePdfKey = `private/credentials/${orgA.orgId}/${activeCred.id}/certificate.pdf`;
+    const certificatePngKey = `private/credentials/${orgA.orgId}/${activeCred.id}/certificate.png`;
+    const badgePngKey = `private/credentials/${orgA.orgId}/${activeCred.id}/badge.png`;
     await storageService.upload({
-      key: pdfKey,
+      key: certificatePdfKey,
       body: Buffer.from("%PDF-1.7 dummy"),
       contentType: "application/pdf",
     });
     await storageService.upload({
-      key: pngKey,
+      key: certificatePngKey,
       body: Buffer.from("png-bytes"),
+      contentType: "image/png",
+    });
+    await storageService.upload({
+      key: badgePngKey,
+      body: Buffer.from("badge-png-bytes"),
       contentType: "image/png",
     });
     await prisma.issuedCredential.update({
       where: { id: activeCred.id },
       data: {
-        pdfKey,
-        pngKey,
+        certificatePdfKey,
+        certificatePngKey,
+        badgePngKey,
         firstViewedAt: new Date("2026-11-10T10:00:00.000Z"),
         claimedAt: new Date("2026-11-11T10:00:00.000Z"),
       },
@@ -496,11 +503,12 @@ describe("F023 Enterprise Governance — Immutable AuditLog & GDPR DSAR Export /
     expect(eraseBody.erasedCredentialsCount).toBe(2);
     expect(eraseBody.scrubbedOrgInvitesCount).toBe(1);
     expect(eraseBody.scrubbedBatchErrorsCount).toBe(1);
-    expect(eraseBody.deletedArtifactsCount).toBe(2);
+    expect(eraseBody.deletedArtifactsCount).toBe(3);
 
     // Rendered artifacts deleted post-commit
-    await expect(storageService.get(pdfKey)).rejects.toThrow();
-    await expect(storageService.get(pngKey)).rejects.toThrow();
+    await expect(storageService.get(certificatePdfKey)).rejects.toThrow();
+    await expect(storageService.get(certificatePngKey)).rejects.toThrow();
+    await expect(storageService.get(badgePngKey)).rejects.toThrow();
 
     // OrgInvite & IssuanceBatch.errorsJson scrubbed
     const scrubbedInvite = await prisma.orgInvite.findUnique({

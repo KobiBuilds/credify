@@ -105,7 +105,7 @@ function validateLearnerProfileUrl(field: string, raw: string): string {
 function sanitizePublicProfileUrl(raw: string | null | undefined): string | null {
   if (!raw || !raw.trim()) return null;
   const trimmed = raw.trim();
-  if (trimmed.startsWith("/api/storage/public/")) {
+  if (trimmed.startsWith("/api/storage/public/") || trimmed.startsWith("/api/public/orgs/")) {
     return trimmed;
   }
   const allowHttp = process.env.ALLOW_HTTP_DID_WEB?.trim() === "true";
@@ -118,6 +118,56 @@ function sanitizePublicProfileUrl(raw: string | null | undefined): string | null
   } catch {
     return null;
   }
+}
+
+function buildLearnerCardDeliverables(input: {
+  id: string;
+  revision: number;
+  isRevoked: boolean;
+  certificatePngKey: string | null;
+  badgePngKey: string | null;
+  certificateDesign: { widthPx: number; heightPx: number } | null;
+  apiBase: string;
+}): {
+  previewImageUrl: string | null;
+  hasCertificate: boolean;
+  hasBadge: boolean;
+  certificatePreviewUrl: string | null;
+  badgePreviewUrl: string | null;
+  primaryAspect: "landscape" | "portrait" | "square";
+} {
+  const hasCertificate = Boolean(input.certificatePngKey);
+  const hasBadge = Boolean(input.badgePngKey);
+  const encodedId = encodeURIComponent(input.id);
+
+  const certificatePreviewUrl =
+    !input.isRevoked && hasCertificate
+      ? `${input.apiBase}/public/credentials/${encodedId}/preview?artifact=certificate&v=${input.revision}`
+      : null;
+  const badgePreviewUrl =
+    !input.isRevoked && hasBadge
+      ? `${input.apiBase}/public/credentials/${encodedId}/preview?artifact=badge&v=${input.revision}`
+      : null;
+
+  let primaryAspect: "landscape" | "portrait" | "square" = "landscape";
+  if (!hasCertificate && hasBadge) {
+    primaryAspect = "square";
+  } else if (input.certificateDesign) {
+    if (input.certificateDesign.heightPx > input.certificateDesign.widthPx) {
+      primaryAspect = "portrait";
+    } else if (input.certificateDesign.widthPx === input.certificateDesign.heightPx) {
+      primaryAspect = "square";
+    }
+  }
+
+  return {
+    previewImageUrl: certificatePreviewUrl ?? badgePreviewUrl,
+    hasCertificate,
+    hasBadge,
+    certificatePreviewUrl,
+    badgePreviewUrl,
+    primaryAspect,
+  };
 }
 
 function isPrismaUniqueError(err: unknown): boolean {
@@ -356,6 +406,16 @@ export class LearnerBackpackService {
       const disclosablePointers =
         canDeriveSelectiveDisclosure && signedDoc ? listDisclosablePointers(signedDoc) : [];
 
+      const deliverables = buildLearnerCardDeliverables({
+        id: cred.id,
+        revision: cred.revision,
+        isRevoked: status === "REVOKED",
+        certificatePngKey: cred.certificatePngKey,
+        badgePngKey: cred.badgePngKey,
+        certificateDesign: cred.certificateDesign,
+        apiBase,
+      });
+
       return {
         id: cred.id,
         organizationId: cred.organizationId,
@@ -371,10 +431,7 @@ export class LearnerBackpackService {
         issuedAt: cred.issuedAt.toISOString(),
         expiresAt: cred.expiresAt ? cred.expiresAt.toISOString() : null,
         portalUrl: this.portalUrlService.formatCredentialPortalUrl(portalOrigin, cred.id),
-        previewImageUrl:
-          status !== "REVOKED" && cred.pngKey
-            ? `${apiBase}/public/credentials/${encodeURIComponent(cred.id)}/preview?v=${cred.revision}`
-            : null,
+        ...deliverables,
         isVisible: vis?.isVisible ?? false,
         sortOrder: vis?.sortOrder ?? 0,
       };
@@ -738,6 +795,16 @@ export class LearnerBackpackService {
         originByOrgId.get(credential.organizationId) ??
         this.portalUrlService.getPlatformFrontendOrigin();
 
+      const deliverables = buildLearnerCardDeliverables({
+        id: credential.id,
+        revision: credential.revision,
+        isRevoked: false,
+        certificatePngKey: credential.certificatePngKey,
+        badgePngKey: credential.badgePngKey,
+        certificateDesign: credential.certificateDesign,
+        apiBase,
+      });
+
       return {
         id: credential.id,
         organizationId: credential.organizationId,
@@ -749,9 +816,7 @@ export class LearnerBackpackService {
         issuedAt: credential.issuedAt.toISOString(),
         expiresAt: credential.expiresAt ? credential.expiresAt.toISOString() : null,
         portalUrl: this.portalUrlService.formatCredentialPortalUrl(portalOrigin, credential.id),
-        previewImageUrl: credential.pngKey
-          ? `${apiBase}/public/credentials/${encodeURIComponent(credential.id)}/preview?v=${credential.revision}`
-          : null,
+        ...deliverables,
       };
     });
 

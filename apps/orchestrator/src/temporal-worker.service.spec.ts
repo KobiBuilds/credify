@@ -70,6 +70,7 @@ describe("TemporalWorkerService", () => {
     signSingleBatchItemV1: vi.fn(),
     loadBatchSliceV2: vi.fn(),
     signSingleBatchItemV2: vi.fn(),
+    signSingleBatchItemV3: vi.fn(),
     recordBatchProgressV1: vi.fn(),
     finalizeBatchV1: vi.fn(),
     markBatchCancelledV1: vi.fn(),
@@ -81,6 +82,7 @@ describe("TemporalWorkerService", () => {
   const renderActs = {
     probeRenderQueue: vi.fn(),
     renderAndBakeCredentialV1: vi.fn(),
+    renderAndBakeCredentialV2: vi.fn(),
   } as unknown as RenderQueueActivities;
   const emailActs = {
     probeEmailQueue: vi.fn(),

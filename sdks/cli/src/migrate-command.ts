@@ -24,7 +24,7 @@ export interface MigrateCommandOptions {
   certifierBaseUrl?: string;
   apiKey?: string;
   baseUrl?: string;
-  templateId?: string;
+  achievementId?: string;
   dryRun?: boolean;
   offlineOnly?: boolean;
   sendEmails?: boolean;
@@ -220,7 +220,7 @@ export async function runMigrateCommand(
         if (seenClasses.has(assertion.achievementName)) continue;
         seenClasses.add(assertion.achievementName);
         await client.credentials.dryRun({
-          ...(options.templateId ? { templateId: options.templateId } : {}),
+          ...(options.achievementId ? { achievementId: options.achievementId } : {}),
           recipientName: assertion.recipientName,
           recipientEmail: assertion.recipientEmail,
           achievementName: assertion.achievementName,
@@ -309,7 +309,7 @@ export async function runMigrateCommand(
   for (let i = 0; i < pending.length; i += batchSize) {
     const chunk = pending.slice(i, i + batchSize);
     const enqueued = await client.credentials.issueBatch({
-      ...(options.templateId ? { templateId: options.templateId } : {}),
+      ...(options.achievementId ? { achievementId: options.achievementId } : {}),
       sendRecipientEmail,
       items: chunk.map((a) => ({
         recipientName: a.recipientName,

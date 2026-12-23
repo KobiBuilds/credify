@@ -59,8 +59,8 @@ export class CreateRosterPreflightDto {
 
   @IsOptional()
   @Transform(({ value }) => (typeof value === "string" && value.trim() === "" ? undefined : value))
-  @IsUUID("4", { message: "templateId must be a valid UUID." })
-  templateId?: string;
+  @IsUUID("4", { message: "achievementId must be a valid UUID." })
+  achievementId?: string;
 
   @IsOptional()
   @Transform(parseStrictBoolean)
@@ -86,8 +86,9 @@ export class CreateRosterPreflightDto {
 export class UpdateRosterMappingDto {
   @IsOptional()
   @Transform(({ value }) => (typeof value === "string" && value.trim() === "" ? null : value))
-  @IsUUID("4", { message: "templateId must be a valid UUID or null." })
-  templateId?: string | null;
+  @ValidateIf((_obj, value) => value !== null && value !== undefined)
+  @IsUUID("4", { message: "achievementId must be a valid UUID or null." })
+  achievementId?: string | null;
 
   @IsOptional()
   @IsBoolean({ message: "isTest must be a boolean." })

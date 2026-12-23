@@ -12,7 +12,7 @@ import {
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const mockUseAnalyticsOverview = vi.fn();
-const mockUseTemplates = vi.fn();
+const mockUseAchievements = vi.fn();
 const mockUseLearnerBackpack = vi.fn();
 const mockRequestLearnerMagicLink = vi.fn();
 const mockSetLearnerCredentialVisibility = vi.fn();
@@ -54,7 +54,7 @@ vi.mock("@credify/react-shared", async () => {
   return {
     ...actual,
     useAnalyticsOverview: (...args: unknown[]) => mockUseAnalyticsOverview(...args),
-    useTemplates: (...args: unknown[]) => mockUseTemplates(...args),
+    useAchievements: (...args: unknown[]) => mockUseAchievements(...args),
     useLearnerBackpack: (...args: unknown[]) => mockUseLearnerBackpack(...args),
     requestLearnerMagicLink: (...args: unknown[]) => mockRequestLearnerMagicLink(...args),
     setLearnerCredentialVisibility: (...args: unknown[]) =>
@@ -72,7 +72,7 @@ describe("F012 Analytics & Learner Backpack UI", () => {
 
   beforeEach(() => {
     mockHeaders.mockResolvedValue(new Headers({ host: "app.credify.io" }));
-    mockUseTemplates.mockReturnValue({ data: { items: [] }, isLoading: false });
+    mockUseAchievements.mockReturnValue({ data: { items: [] }, isLoading: false });
     mockRequestLearnerMagicLink.mockReset();
     mockSetLearnerCredentialVisibility.mockReset();
     mockFetchPublicLearnerProfile.mockReset();
@@ -118,7 +118,7 @@ describe("F012 Analytics & Learner Backpack UI", () => {
     const overview: WorkspaceAnalyticsOverviewDto = {
       from: "2026-11-23",
       to: "2026-11-29",
-      templateId: null,
+      achievementId: null,
       kpis: {
         totalIssued: 20,
         totalClaimed: 15,
@@ -239,6 +239,11 @@ describe("F012 Analytics & Learner Backpack UI", () => {
           expiresAt: null,
           portalUrl: "https://app.credify.io/c/cred-1",
           previewImageUrl: null,
+          hasCertificate: true,
+          hasBadge: false,
+          certificatePreviewUrl: null,
+          badgePreviewUrl: null,
+          primaryAspect: "landscape",
           isVisible: false,
           sortOrder: 0,
         },
@@ -275,7 +280,7 @@ describe("F012 Analytics & Learner Backpack UI", () => {
     );
   });
 
-  it("renders SSR /p/[username] public learner portfolio without email (AC-7)", async () => {
+  it("renders SSR /p/[username] public learner portfolio without email and supports Certificate/Badge filters (AC-7, F030)", async () => {
     const publicProfile: PublicLearnerProfileDto = {
       username: "ada-lovelace",
       displayName: "Ada Lovelace",
@@ -312,6 +317,29 @@ describe("F012 Analytics & Learner Backpack UI", () => {
           expiresAt: null,
           portalUrl: "https://certs.acme.edu/c/cred-1",
           previewImageUrl: null,
+          hasCertificate: true,
+          hasBadge: false,
+          certificatePreviewUrl: null,
+          badgePreviewUrl: null,
+          primaryAspect: "landscape",
+        },
+        {
+          id: "cred-2",
+          organizationId: "org-1",
+          issuerName: "Acme Academy",
+          issuerLogoUrl: null,
+          achievementName: "Cloud Security Badge",
+          achievementDescription: "Earned security badge.",
+          effectiveStatus: "ACTIVE",
+          issuedAt: "2026-11-30T00:00:00.000Z",
+          expiresAt: null,
+          portalUrl: "https://certs.acme.edu/c/cred-2",
+          previewImageUrl: null,
+          hasCertificate: false,
+          hasBadge: true,
+          certificatePreviewUrl: null,
+          badgePreviewUrl: null,
+          primaryAspect: "square",
         },
       ],
     };
@@ -353,7 +381,19 @@ describe("F012 Analytics & Learner Backpack UI", () => {
       expect(el.textContent).toContain("@ada-lovelace");
       expect(el.textContent).toContain("Showing verified credentials issued by Acme Academy");
       expect(el.textContent).toContain("Distributed Systems");
+      expect(el.textContent).toContain("Cloud Security Badge");
       expect(el.textContent).not.toContain("ada@example.com");
+
+      // Filter down to Badges only
+      const badgesFilterBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+        b.textContent?.startsWith("Badges"),
+      );
+      expect(badgesFilterBtn).toBeDefined();
+      await act(async () => {
+        badgesFilterBtn?.click();
+      });
+      expect(el.textContent).toContain("Cloud Security Badge");
+      expect(el.textContent).not.toContain("Distributed Systems");
     } finally {
       if (prevTrustProxy === undefined) {
         delete process.env.TRUST_PROXY;

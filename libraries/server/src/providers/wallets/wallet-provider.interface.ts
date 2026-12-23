@@ -9,6 +9,7 @@ export interface WalletShareInput {
   linkedinOrganizationId?: string | null;
   brandPrimaryColor?: string | null;
   issuerLogoUrl?: string | null;
+  badgeImageUrl?: string | null;
   apiBaseUrl: string;
   status: CredentialStatusKey;
   isTest: boolean;
@@ -26,6 +27,8 @@ export interface WalletPassRenderInput {
   issuerName: string;
   brandPrimaryColor?: string | null;
   issuerLogoUrl?: string | null;
+  badgeImageUrl?: string | null;
+  badgeImageBuffer?: Buffer | null;
   apiBaseUrl: string;
   canonicalPortalUrl: string;
   status: CredentialStatusKey;

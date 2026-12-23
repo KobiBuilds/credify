@@ -50,7 +50,7 @@ export class TemporalCredentialAssetLifecycleAdapter implements CredentialAssetL
     }
 
     try {
-      const { workflowId } = await this.temporalClient.startReRenderCredentialWorkflow({
+      const { workflowId } = await this.temporalClient.startReRenderCredentialWorkflowV2({
         organizationId: input.organizationId,
         workspaceId: input.workspaceId,
         credentialId: input.credentialId,
@@ -61,7 +61,7 @@ export class TemporalCredentialAssetLifecycleAdapter implements CredentialAssetL
       }
     } catch (err) {
       this.logger.warn(
-        `Failed to dispatch reRenderCredentialWorkflowV1 for credential ${input.credentialId}: ${err instanceof Error ? err.message : String(err)}`,
+        `Failed to dispatch reRenderCredentialWorkflowV2 for credential ${input.credentialId}: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }

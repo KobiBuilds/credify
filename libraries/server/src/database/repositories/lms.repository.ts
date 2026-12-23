@@ -34,7 +34,7 @@ export const LMS_COURSE_RULE_PUBLIC_SELECT = {
   organizationId: true,
   workspaceId: true,
   registrationId: true,
-  templateId: true,
+  achievementId: true,
   contextId: true,
   contextTitle: true,
   resourceLinkId: true,
@@ -362,7 +362,7 @@ export class LmsRepository {
     organizationId: string;
     workspaceId: string;
     registrationId: string;
-    templateId: string;
+    achievementId: string;
     contextId: string;
     contextTitle: string | null;
     resourceLinkId: string | null;
@@ -381,7 +381,7 @@ export class LmsRepository {
   async updateRule(
     id: string,
     data: {
-      templateId?: string;
+      achievementId?: string;
       contextTitle?: string | null;
       resourceLinkId?: string | null;
       minimumScorePct?: number | null;

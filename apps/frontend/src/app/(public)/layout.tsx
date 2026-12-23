@@ -38,7 +38,7 @@ export default async function PublicLayout({ children }: { children: ReactNode }
   const hostContext = hostResult.data;
   const issuer = hostContext.isCustomDomain ? hostContext.issuer : null;
   const safeIssuerLogoUrl = sanitizeExternalUrl(issuer?.logoUrl, {
-    allowRelativePaths: ["/api/storage/public/"],
+    allowRelativePaths: ["/api/public/", "/api/storage/public/"],
   });
 
   const brandColor =

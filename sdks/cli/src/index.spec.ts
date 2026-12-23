@@ -12,14 +12,14 @@ import {
   escapeVercelSourcePath,
   fetchCertifierFromApi,
   isDirectCliExecution,
-  loadCompiledTemplateFile,
+  loadCompiledDesignFile,
   normalizeLegacyRedirectPath,
   parseBadgrExport,
   parseCertifierCsv,
   parseCredlyCsv,
   runCli,
+  runDesignPreview,
   runMigrateCommand,
-  runTemplatePreview,
   type RedirectEntry,
 } from "./index.js";
 
@@ -27,7 +27,7 @@ function makeTempDir(): string {
   return mkdtempSync(path.join(os.tmpdir(), "credify-cli-test-"));
 }
 
-describe("@credify/cli F015 unit suite", () => {
+describe("@credify/cli F015/F030 unit suite", () => {
   const tempDirs: string[] = [];
 
   afterEach(() => {
@@ -56,12 +56,12 @@ describe("@credify/cli F015 unit suite", () => {
     }
   });
 
-  it("rejects template push when --base-url and CREDIFY_BASE_URL are unset", async () => {
+  it("rejects design push when --base-url and CREDIFY_BASE_URL are unset", async () => {
     const prevBase = process.env.CREDIFY_BASE_URL;
     delete process.env.CREDIFY_BASE_URL;
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const code = await runCli(["template", "push", "demo.tsx", "--api-key", "cred_test_123"]);
+      const code = await runCli(["design", "push", "demo.tsx", "--api-key", "cred_test_123"]);
       expect(code).toBe(1);
       expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("--base-url"));
     } finally {
@@ -70,7 +70,7 @@ describe("@credify/cli F015 unit suite", () => {
     }
   });
 
-  it("runs offline template preview even when CREDIFY_API_KEY is set without CREDIFY_BASE_URL", async () => {
+  it("runs offline design preview even when CREDIFY_API_KEY is set without CREDIFY_BASE_URL", async () => {
     const dir = makeTempDir();
     tempDirs.push(dir);
     const tsxPath = path.join(dir, "offline.tsx");
@@ -78,17 +78,13 @@ describe("@credify/cli F015 unit suite", () => {
       tsxPath,
       [
         `import React from "react";`,
-        `import { Certificate, TextField } from "@credify/react-certificate";`,
-        `export default function OfflineCert() {`,
+        `import { Badge, OrgLogoSlot, TextField } from "@credify/react-certificate";`,
+        `export default function OfflineBadge() {`,
         `  return (`,
-        `    <Certificate`,
-        `      name="Offline Cert"`,
-        `      format="BADGE_SQUARE"`,
-        `      defaultAchievementName="Offline Badge"`,
-        `      defaultAchievementDescription="Compiled without server calls"`,
-        `    >`,
+        `    <Badge name="Offline Badge" starterKey="badge_tech_hex">`,
+        `      <OrgLogoSlot id="logo" x={360} y={180} width={280} height={120} />`,
         `      <TextField id="title" text="Offline" x={40} y={40} width={400} height={60} />`,
-        `    </Certificate>`,
+        `    </Badge>`,
         `  );`,
         `}`,
       ].join("\n"),
@@ -101,9 +97,9 @@ describe("@credify/cli F015 unit suite", () => {
     delete process.env.CREDIFY_BASE_URL;
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
-      const code = await runCli(["template", "preview", tsxPath]);
+      const code = await runCli(["design", "preview", tsxPath]);
       expect(code).toBe(0);
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("Offline Cert"));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("Offline Badge"));
     } finally {
       logSpy.mockRestore();
       if (prevKey === undefined) delete process.env.CREDIFY_API_KEY;
@@ -113,7 +109,7 @@ describe("@credify/cli F015 unit suite", () => {
     }
   });
 
-  it("AC-1: transpiles .tsx templates via sucrase and cleans up --push-temp even when preview fails", async () => {
+  it("AC-1: transpiles .tsx designs via sucrase and cleans up --push-temp even when preview fails", async () => {
     const dir = makeTempDir();
     tempDirs.push(dir);
     const tsxPath = path.join(dir, "cert.tsx");
@@ -124,12 +120,7 @@ describe("@credify/cli F015 unit suite", () => {
         `import { Certificate, AutoShrinkText, TextField, QrCodeSlot } from "@credify/react-certificate";`,
         `export default function DemoCert() {`,
         `  return (`,
-        `    <Certificate`,
-        `      name="CLI Demo Cert"`,
-        `      format="CERTIFICATE_LETTER_LANDSCAPE"`,
-        `      defaultAchievementName="CLI Track"`,
-        `      defaultAchievementDescription="Completed CLI Track"`,
-        `    >`,
+        `    <Certificate name="CLI Demo Cert" preset="LETTER_LANDSCAPE">`,
         `      <AutoShrinkText id="recipient" binding="{{recipient_name}}" x={120} y={240} width={960} height={80} />`,
         `      <TextField id="title" binding="{{achievement_name}}" x={120} y={360} width={960} height={60} />`,
         `      <QrCodeSlot id="qr" x={1250} y={840} size={180} />`,
@@ -140,37 +131,42 @@ describe("@credify/cli F015 unit suite", () => {
       "utf8",
     );
 
-    const compiled = await loadCompiledTemplateFile(tsxPath);
+    const compiled = await loadCompiledDesignFile(tsxPath);
     expect(compiled.name).toBe("CLI Demo Cert");
+    expect(compiled.kind).toBe("CERTIFICATE");
+    expect(compiled.preset).toBe("LETTER_LANDSCAPE");
     expect(compiled.widthPx).toBe(1584);
     expect(compiled.heightPx).toBe(1224);
     expect(compiled.elements.length).toBe(3);
 
-    // Verify --push-temp deletes the temporary template in finally even if preview throws
+    // Verify --push-temp deletes the temporary design in finally even if preview throws
     const deletedIds: string[] = [];
     const fetchMock: typeof globalThis.fetch = vi.fn(async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
       const method = (init?.method ?? "GET").toUpperCase();
-      if (url.endsWith("/api/v1/templates") && method === "POST") {
+      if (url.endsWith("/api/v1/designs") && method === "POST") {
         return new Response(
           JSON.stringify({
-            id: "tmpl-temp-1",
+            id: "des-temp-1",
             name: "[tmp-preview] CLI Demo Cert",
+            kind: "CERTIFICATE",
+            preset: "LETTER_LANDSCAPE",
             widthPx: 1584,
             heightPx: 1224,
+            transparentBg: false,
             elements: compiled.elements,
           }),
           { status: 201, headers: { "Content-Type": "application/json" } },
         );
       }
-      if (url.includes("/api/v1/templates/tmpl-temp-1/preview") && method === "POST") {
+      if (url.includes("/api/v1/designs/des-temp-1/preview") && method === "POST") {
         return new Response(JSON.stringify({ message: "Simulated preview failure" }), {
           status: 500,
           headers: { "Content-Type": "application/json" },
         });
       }
-      if (url.endsWith("/api/v1/templates/tmpl-temp-1") && method === "DELETE") {
-        deletedIds.push("tmpl-temp-1");
+      if (url.endsWith("/api/v1/designs/des-temp-1") && method === "DELETE") {
+        deletedIds.push("des-temp-1");
         return new Response(JSON.stringify({ deleted: true }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
@@ -180,7 +176,7 @@ describe("@credify/cli F015 unit suite", () => {
     });
 
     await expect(
-      runTemplatePreview({
+      runDesignPreview({
         inputPath: tsxPath,
         apiKey: "ck_test_123",
         baseUrl: "https://api.example.test/api/v1",
@@ -189,7 +185,7 @@ describe("@credify/cli F015 unit suite", () => {
       }),
     ).rejects.toThrow(/Simulated preview failure/i);
 
-    expect(deletedIds).toEqual(["tmpl-temp-1"]);
+    expect(deletedIds).toEqual(["des-temp-1"]);
   });
 
   it("AC-3: parses Badgr JSON & ZIP exports, resolves sha256$ hashes (lowercase & case-preserved), flags unmatched hashes, and rejects ZIP path traversal", () => {
@@ -560,29 +556,30 @@ describe("@credify/cli F015 unit suite", () => {
     const dir = makeTempDir();
     tempDirs.push(dir);
 
-    const jsonTemplatePath = path.join(dir, "safe.json");
+    const jsonDesignPath = path.join(dir, "safe.json");
     writeFileSync(
-      jsonTemplatePath,
+      jsonDesignPath,
       JSON.stringify({
-        name: "Safe JSON Template",
-        widthPx: 1200,
-        heightPx: 900,
+        name: "Safe JSON Design",
+        kind: "BADGE",
+        widthPx: 1024,
+        heightPx: 1024,
         elements: [],
       }),
       "utf8",
     );
 
-    const tsxTemplatePath = path.join(dir, "exec.tsx");
+    const tsxDesignPath = path.join(dir, "exec.tsx");
     writeFileSync(
-      tsxTemplatePath,
+      tsxDesignPath,
       [
         `import React from "react";`,
-        `import { Certificate, TextField } from "@credify/react-certificate";`,
-        `export default function ExecCert() {`,
+        `import { Badge, TextField } from "@credify/react-certificate";`,
+        `export default function ExecBadge() {`,
         `  return (`,
-        `    <Certificate name="Exec Cert" format="BADGE_SQUARE" defaultAchievementName="A" defaultAchievementDescription="B">`,
+        `    <Badge name="Exec Badge">`,
         `      <TextField id="t" text="Hi" x={10} y={10} width={100} height={40} />`,
-        `    </Certificate>`,
+        `    </Badge>`,
         `  );`,
         `}`,
       ].join("\n"),
@@ -608,20 +605,20 @@ describe("@credify/cli F015 unit suite", () => {
       expect(bothStdinCode).toBe(1);
       expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("Cannot use --api-key-stdin"));
 
-      // 2. --api-key-stdin reads secret cleanly on .json template without argv or code-exec warnings
+      // 2. --api-key-stdin reads secret cleanly on .json design without argv or code-exec warnings
       errSpy.mockClear();
-      const jsonCode = await runCli(["template", "preview", jsonTemplatePath, "--api-key-stdin"], {
+      const jsonCode = await runCli(["design", "preview", jsonDesignPath, "--api-key-stdin"], {
         readStdin: async () => "  cred_test_from_stdin\n",
       });
       expect(jsonCode).toBe(0);
       expect(errSpy).not.toHaveBeenCalled();
 
-      // 3. --api-key argv flag AND .tsx template both emit clear stderr security notices
+      // 3. --api-key argv flag AND .tsx design both emit clear stderr security notices
       errSpy.mockClear();
       const tsxCode = await runCli([
-        "template",
+        "design",
         "preview",
-        tsxTemplatePath,
+        tsxDesignPath,
         "--api-key",
         "cred_test_argv",
       ]);

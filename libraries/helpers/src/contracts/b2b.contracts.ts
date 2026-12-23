@@ -1,4 +1,4 @@
-import type { RenderWarningDto } from "./templates.contracts.js";
+import type { RenderWarningDto } from "./designs.contracts.js";
 
 export const CREDIFY_API_VERSION = "2026-11-01" as const;
 
@@ -10,8 +10,10 @@ export type ApiKeyScope =
   | "credentials:read"
   | "credentials:write"
   | "credentials:revoke"
-  | "templates:read"
-  | "templates:manage"
+  | "designs:read"
+  | "designs:manage"
+  | "achievements:read"
+  | "achievements:manage"
   | "rosters:write"
   | "webhooks:read"
   | "webhooks:manage"
@@ -24,8 +26,10 @@ export const ALL_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   "credentials:read",
   "credentials:write",
   "credentials:revoke",
-  "templates:read",
-  "templates:manage",
+  "designs:read",
+  "designs:manage",
+  "achievements:read",
+  "achievements:manage",
   "rosters:write",
   "webhooks:read",
   "webhooks:manage",
@@ -131,7 +135,9 @@ export interface IssuanceBatchDto {
   id: string;
   organizationId: string;
   workspaceId: string;
-  templateId: string | null;
+  achievementId: string | null;
+  certificateDesignId: string | null;
+  badgeDesignId: string | null;
   status: BatchStatusValue;
   isTest: boolean;
   sourceFileName?: string | null;
@@ -158,7 +164,9 @@ export interface DryRunCredentialResponseDto {
   standardType: "OBV3";
   cryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
   issuerDid: string;
-  templateId: string | null;
+  achievementId: string | null;
+  certificateDesignId: string | null;
+  badgeDesignId: string | null;
   warnings: RenderWarningDto[];
   previewPayloadJson: Record<string, unknown>;
 }

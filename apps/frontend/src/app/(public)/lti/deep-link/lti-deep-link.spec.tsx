@@ -26,7 +26,7 @@ describe("F016 /lti/deep-link picker page (AC-3, AC-6)", () => {
     vi.restoreAllMocks();
   });
 
-  it("strips #session fragment, loads templates without cookie refresh, and renders uppercase name=JWT return form", async () => {
+  it("strips #session fragment, loads achievements without cookie refresh, and renders uppercase name=JWT return form", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.endsWith("/lti/deep-link/session")) {
@@ -40,12 +40,14 @@ describe("F016 /lti/deep-link picker page (AC-3, AC-6)", () => {
             contextId: "course-101",
             contextTitle: "Distributed Systems",
             deepLinkReturnUrl: "https://lms.acme.edu/deep_link/return",
-            templates: [
+            achievements: [
               {
-                id: "tpl-1",
-                name: "Systems Certificate",
-                description: null,
-                defaultAchievementName: "Distributed Systems",
+                id: "ach-1",
+                name: "Distributed Systems",
+                description: "Mastery of distributed consensus.",
+                achievementType: "Certificate",
+                hasCertificate: true,
+                hasBadge: true,
               },
             ],
             existingRules: [],
@@ -54,6 +56,8 @@ describe("F016 /lti/deep-link picker page (AC-3, AC-6)", () => {
         );
       }
       if (url.endsWith("/lti/deep-link/complete")) {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        expect(body.achievementId).toBe("ach-1");
         return new Response(
           JSON.stringify({
             rule: { id: "rule-1" },

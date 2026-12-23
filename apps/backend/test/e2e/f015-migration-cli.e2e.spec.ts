@@ -11,7 +11,7 @@ import {
   TemporalClientService,
   WebhooksService,
 } from "@credify/server";
-import { runMigrateCommand, runTemplatePreview, runTemplatePush } from "@credify/cli";
+import { runDesignPreview, runDesignPush, runMigrateCommand } from "@credify/cli";
 import {
   createLiveBackendApp,
   flushE2eRedis,
@@ -149,8 +149,10 @@ describe("F015 Live E2E: Migration CLI, Historical/Pre-Revoked Import, Cloud Quo
           "credentials:read",
           "credentials:write",
           "credentials:revoke",
-          "templates:read",
-          "templates:manage",
+          "designs:read",
+          "designs:manage",
+          "achievements:read",
+          "achievements:manage",
         ],
       }),
     });
@@ -187,8 +189,8 @@ describe("F015 Live E2E: Migration CLI, Historical/Pre-Revoked Import, Cloud Quo
     await resetDbAndRedis();
   });
 
-  it("AC-1..AC-6: template push/preview --push-temp, Badgr ZIP + Certifier API migrations, historical OBv3 validFrom, pre-revoked Law #5 portal 200, 0 emails/webhooks, stateless Cloud 0-quota re-run & byte-identical 5-format redirects", async () => {
-    const { orgId, workspaceId, apiKey } = await bootstrapWorkspace();
+  it("AC-1..AC-6: design push/preview --push-temp, Badgr ZIP + Certifier API migrations, historical OBv3 validFrom, pre-revoked Law #5 portal 200, 0 emails/webhooks, stateless Cloud 0-quota re-run & byte-identical 5-format redirects", async () => {
+    const { token, orgId, workspaceId, apiKey } = await bootstrapWorkspace();
     const dir = mkdtempSync(path.join(os.tmpdir(), "credify-f015-e2e-"));
     tempDirs.push(dir);
     const v1BaseUrl = `${live.baseUrl}/api/v1`;
@@ -205,15 +207,15 @@ describe("F015 Live E2E: Migration CLI, Historical/Pre-Revoked Import, Cloud Quo
       return origEnqueue(params);
     });
 
-    vi.spyOn(temporalClient, "startIssueCredentialWorkflow").mockImplementation(async (input) => {
+    vi.spyOn(temporalClient, "startIssueCredentialWorkflowV2").mockImplementation(async (input) => {
       childWorkflowCalls.push({
         credentialId: input.credentialId,
         sendRecipientEmail: Boolean(input.sendRecipientEmail),
       });
-      return { workflowId: `mock-child-${input.credentialId}` };
+      return { workflowId: `mock-child-v2-${input.credentialId}` };
     });
 
-    vi.spyOn(temporalClient, "startIssueBatchWorkflowV4").mockImplementation(async (input) => {
+    vi.spyOn(temporalClient, "startIssueBatchWorkflowV5").mockImplementation(async (input) => {
       void (async () => {
         const { totalCount } = await b2bService.markBatchProcessing(input.batchId);
         let processed = 0;
@@ -223,11 +225,13 @@ describe("F015 Live E2E: Migration CLI, Historical/Pre-Revoked Import, Cloud Quo
           const slice = await b2bService.loadBatchSliceV2(input.itemsStorageKey, offset, 25);
           for (const item of slice) {
             try {
-              const signed = await b2bService.signSingleBatchItemV2({
+              const signed = await b2bService.signSingleBatchItemV3({
                 organizationId: input.organizationId,
                 workspaceId: input.workspaceId,
                 batchId: input.batchId,
-                templateId: input.templateId,
+                achievementId: input.achievementId,
+                certificateDesignId: input.certificateDesignId,
+                badgeDesignId: input.badgeDesignId,
                 isTest: input.isTest,
                 item,
               });
@@ -263,11 +267,11 @@ describe("F015 Live E2E: Migration CLI, Historical/Pre-Revoked Import, Cloud Quo
           errors,
         });
       })();
-      return { workflowId: `mock-batch-v3-${input.batchId}` };
+      return { workflowId: `mock-batch-v5-${input.batchId}` };
     });
 
-    // 1. AC-1: credify template push + credify template preview --push-temp cleanup
-    const tsxPath = path.join(dir, "migration-template.tsx");
+    // 1. AC-1: credify design push + credify design preview --push-temp cleanup
+    const tsxPath = path.join(dir, "migration-design.tsx");
     writeFileSync(
       tsxPath,
       [
@@ -275,12 +279,7 @@ describe("F015 Live E2E: Migration CLI, Historical/Pre-Revoked Import, Cloud Quo
         `import { Certificate, AutoShrinkText, TextField } from "@credify/react-certificate";`,
         `export default function MigrationCert() {`,
         `  return (`,
-        `    <Certificate`,
-        `      name="Migration Official Cert"`,
-        `      format="CERTIFICATE_LETTER_LANDSCAPE"`,
-        `      defaultAchievementName="Migration Track"`,
-        `      defaultAchievementDescription="Imported achievement"`,
-        `    >`,
+        `    <Certificate name="Migration Official Cert" preset="LETTER_LANDSCAPE">`,
         `      <AutoShrinkText id="recipient" binding="{{recipient_name}}" x={120} y={240} width={960} height={80} />`,
         `      <TextField id="title" binding="{{achievement_name}}" x={120} y={360} width={960} height={60} />`,
         `    </Certificate>`,
@@ -290,16 +289,16 @@ describe("F015 Live E2E: Migration CLI, Historical/Pre-Revoked Import, Cloud Quo
       "utf8",
     );
 
-    const pushed = await runTemplatePush({
+    const pushed = await runDesignPush({
       inputPath: tsxPath,
       apiKey,
       baseUrl: v1BaseUrl,
     });
     expect(pushed.action).toBe("created");
-    expect(pushed.template.name).toBe("Migration Official Cert");
+    expect(pushed.design.name).toBe("Migration Official Cert");
 
     const previewOut = path.join(dir, "preview.svg");
-    const previewRes = await runTemplatePreview({
+    const previewRes = await runDesignPreview({
       inputPath: tsxPath,
       apiKey,
       baseUrl: v1BaseUrl,
@@ -310,13 +309,31 @@ describe("F015 Live E2E: Migration CLI, Historical/Pre-Revoked Import, Cloud Quo
     expect(existsSync(previewOut)).toBe(true);
     expect(previewRes.preview?.contentType).toBe("image/svg+xml");
 
-    // Verify 0 temporary templates remain in workspace
-    const activeTemplates = await prisma.credentialTemplate.findMany({
+    // Verify 0 temporary designs remain in workspace
+    const activeDesigns = await prisma.designTemplate.findMany({
       where: { workspaceId, deletedAt: null },
       select: { id: true, name: true },
     });
-    expect(activeTemplates).toHaveLength(1);
-    expect(activeTemplates[0]?.id).toBe(pushed.template.id);
+    expect(activeDesigns).toHaveLength(1);
+    expect(activeDesigns[0]?.id).toBe(pushed.design.id);
+
+    // Create an Achievement linked to the pushed Certificate Design
+    const achCreateRes = await fetch(`${live.baseUrl}/api/achievements`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+        "x-credify-org": orgId,
+        "x-credify-workspace": workspaceId,
+      },
+      body: JSON.stringify({
+        name: "Migration Track",
+        description: "Imported achievement",
+        certificateDesignId: pushed.design.id,
+      }),
+    });
+    expect(achCreateRes.status).toBe(201);
+    const migrationAchievement = (await achCreateRes.json()) as { id: string };
 
     // 2. AC-2/AC-3: Badgr .zip with 2 active + 1 pre-revoked assertion (sha256$ hashed recipients)
     const salt = "badgr-e2e-salt";
@@ -399,7 +416,7 @@ describe("F015 Live E2E: Migration CLI, Historical/Pre-Revoked Import, Cloud Quo
       rosterPath,
       apiKey,
       baseUrl: v1BaseUrl,
-      templateId: pushed.template.id,
+      achievementId: migrationAchievement.id,
       dryRun: true,
     });
     expect(dryRunRes.dryRun).toBe(true);
@@ -417,7 +434,7 @@ describe("F015 Live E2E: Migration CLI, Historical/Pre-Revoked Import, Cloud Quo
       rosterPath,
       apiKey,
       baseUrl: v1BaseUrl,
-      templateId: pushed.template.id,
+      achievementId: migrationAchievement.id,
       stateFile,
       redirectsOutDir: redirectsRun1,
       pollIntervalMs: 50,
@@ -489,7 +506,7 @@ describe("F015 Live E2E: Migration CLI, Historical/Pre-Revoked Import, Cloud Quo
       rosterPath,
       apiKey,
       baseUrl: v1BaseUrl,
-      templateId: pushed.template.id,
+      achievementId: migrationAchievement.id,
       stateFile,
       redirectsOutDir: redirectsRun2,
       pollIntervalMs: 50,

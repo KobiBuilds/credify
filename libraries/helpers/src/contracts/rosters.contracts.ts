@@ -1,5 +1,5 @@
 import type { IssuanceBatchDto } from "./b2b.contracts.js";
-import type { RenderWarningDto } from "./templates.contracts.js";
+import type { RenderWarningDto } from "./designs.contracts.js";
 
 export const ROSTER_MAX_ROWS = 5000;
 export const ROSTER_MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -110,7 +110,7 @@ export interface RosterPreflightDto {
   id: string;
   organizationId: string;
   workspaceId: string;
-  templateId: string | null;
+  achievementId: string | null;
   status: RosterPreflightStatusValue;
   isTest: boolean;
   fileName: string;

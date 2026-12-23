@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HealthProbeService } from "./health-probe.service.js";
 import type { SystemMetaRepository } from "../../database/repositories/system-meta.repository.js";
 import type { RateLimiterService } from "../auth/rate-limiter.service.js";
@@ -7,6 +7,14 @@ import type { EncryptionService } from "../../providers/encryption/encryption.se
 import type { StorageService } from "../../providers/storage/storage.service.js";
 
 describe("HealthProbeService (F019 §4.2)", () => {
+  beforeEach(() => {
+    vi.stubEnv("SHUTDOWN_GRACE_MS", "0");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   function createProbe(overrides?: {
     dbPing?: () => Promise<void>;
     redisCheck?: () => Promise<{

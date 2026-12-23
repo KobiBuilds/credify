@@ -158,7 +158,7 @@ describe("F008 Idempotent B2B API (/api/v1/*), Scoped Keys, Batch Quota Guard, W
           "credentials:read",
           "credentials:write",
           "credentials:revoke",
-          "templates:read",
+          "designs:read",
           "webhooks:read",
           "webhooks:manage",
         ],
@@ -467,7 +467,7 @@ describe("F008 Idempotent B2B API (/api/v1/*), Scoped Keys, Batch Quota Guard, W
     });
     expect(revokeKeyRes.status).toBe(200);
 
-    const afterRevokeRes = await fetch(`${live.baseUrl}/api/v1/templates`, {
+    const afterRevokeRes = await fetch(`${live.baseUrl}/api/v1/designs`, {
       headers: { Authorization: `Bearer ${liveKey.rawKey}` },
     });
     expect(afterRevokeRes.status).toBe(401);

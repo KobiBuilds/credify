@@ -24,6 +24,7 @@ describe("OrganizationsService & OrgInvitesService", () => {
     countActive: ReturnType<typeof vi.fn>;
     findActiveById: ReturnType<typeof vi.fn>;
     findAnyBySlug: ReturnType<typeof vi.fn>;
+    findBrandingInternalById: ReturnType<typeof vi.fn>;
     listActiveForUser: ReturnType<typeof vi.fn>;
     createWithDefaultWorkspaceAndOwner: ReturnType<typeof vi.fn>;
     updateActive: ReturnType<typeof vi.fn>;
@@ -92,6 +93,7 @@ describe("OrganizationsService & OrgInvitesService", () => {
       countActive: vi.fn(),
       findActiveById: vi.fn(),
       findAnyBySlug: vi.fn(),
+      findBrandingInternalById: vi.fn().mockResolvedValue(null),
       listActiveForUser: vi.fn(),
       createWithDefaultWorkspaceAndOwner: vi.fn(),
       updateActive: vi.fn(),

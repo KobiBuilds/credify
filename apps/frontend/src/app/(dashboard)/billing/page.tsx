@@ -35,7 +35,7 @@ const METRIC_LABELS: ReadonlyArray<{
   { key: "credentials", label: "Credentials (This Period)" },
   { key: "workspaces", label: "Active Workspaces" },
   { key: "members", label: "Members & Pending Invites" },
-  { key: "templates", label: "Active Templates" },
+  { key: "templates", label: "Active Designs" },
 ];
 
 function formatLimitQuotaPart(value: number | null, suffix: string): string {

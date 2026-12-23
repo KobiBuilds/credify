@@ -1,7 +1,7 @@
 import type {
+  DesignOverlayElement,
   RosterColumnMappingDto,
   RosterTargetField,
-  TemplateOverlayElement,
 } from "@credify/helpers";
 
 const CANONICAL_SYNONYMS: Record<
@@ -118,8 +118,8 @@ export function levenshteinDistance(a: string, b: string): number {
   return prev[n];
 }
 
-export function extractTemplateCustomFieldKeys(
-  elements: readonly TemplateOverlayElement[] | null | undefined,
+export function extractDesignCustomFieldKeys(
+  elements: readonly DesignOverlayElement[] | null | undefined,
 ): string[] {
   if (!elements || !Array.isArray(elements)) {
     return [];
@@ -138,6 +138,8 @@ export function extractTemplateCustomFieldKeys(
   return Array.from(keys);
 }
 
+export const extractTemplateCustomFieldKeys = extractDesignCustomFieldKeys;
+
 interface CandidateScore {
   columnIndex: number;
   targetField: Exclude<RosterTargetField, null>;
@@ -149,9 +151,10 @@ export class RosterHeaderMapper {
   suggestMappings(input: {
     headers: string[];
     rows: string[][];
-    templateElements?: readonly TemplateOverlayElement[] | null;
+    designElements?: readonly DesignOverlayElement[] | null;
+    templateElements?: readonly DesignOverlayElement[] | null;
   }): RosterColumnMappingDto[] {
-    const customKeys = extractTemplateCustomFieldKeys(input.templateElements);
+    const customKeys = extractDesignCustomFieldKeys(input.designElements ?? input.templateElements);
 
     // Build lookup candidates
     const canonicalLabels: Array<{

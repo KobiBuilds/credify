@@ -9,14 +9,16 @@ import {
   IsOptional,
   IsString,
   IsUrl,
+  IsUUID,
   Matches,
   MaxLength,
   MinLength,
   Validate,
+  ValidateIf,
   ValidateNested,
 } from "class-validator";
 import type { CredentialCryptosuiteKey, CredentialStandardKey } from "@credify/helpers";
-import { RFC6901_POINTER_PATTERN } from "../templates/create-template.dto.js";
+import { RFC6901_POINTER_PATTERN } from "../achievements/create-achievement.dto.js";
 import {
   AchievementMetadataInputDto,
   AchievementSubjectMetadataInputDto,
@@ -63,6 +65,18 @@ export class CreateCredentialDto {
   })
   mandatoryPointers?: string[];
 
+  @IsOptional()
+  @IsUUID()
+  achievementId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  certificateDesignId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  badgeDesignId?: string;
+
   @IsString()
   @MinLength(1)
   @MaxLength(200)
@@ -72,15 +86,17 @@ export class CreateCredentialDto {
   @MaxLength(320)
   recipientEmail!: string;
 
+  @IsOptional()
   @IsString()
   @MinLength(1)
   @MaxLength(200)
-  achievementName!: string;
+  achievementName?: string;
 
+  @IsOptional()
   @IsString()
   @MinLength(1)
   @MaxLength(4000)
-  achievementDescription!: string;
+  achievementDescription?: string;
 
   @IsOptional()
   @IsString()
@@ -110,8 +126,9 @@ export class CreateCredentialDto {
   subjectMetadata?: AchievementSubjectMetadataInputDto;
 
   @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined)
   @IsISO8601({}, { message: "expiresAt must be a valid ISO-8601 timestamp." })
-  expiresAt?: string;
+  expiresAt?: string | null;
 
   @IsOptional()
   @IsObject()

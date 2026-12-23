@@ -178,9 +178,11 @@ describe("PrivacyDsarService (F023)", () => {
             },
             issuedAt: new Date("2026-10-01T00:00:00.000Z"),
             expiresAt: null,
-            pdfKey: "private/cred-1.pdf",
-            pngKey: "private/cred-1.png",
-            svgKey: "private/cred-1.svg",
+            certificatePdfKey: "private/cred-1.pdf",
+            certificatePngKey: "private/cred-1.png",
+            certificateSvgKey: "private/cred-1.svg",
+            badgePngKey: "private/cred-1-badge.png",
+            badgeSvgKey: "private/cred-1-badge.svg",
             ogImageKey: "private/cred-1-og.png",
           },
         ]),
@@ -307,9 +309,11 @@ describe("PrivacyDsarService (F023)", () => {
     });
 
     expect(res.erasedCredentialsCount).toBe(1);
-    expect(res.deletedArtifactsCount).toBe(4);
+    expect(res.deletedArtifactsCount).toBe(6);
     expect(events.indexOf("tx.commit")).toBeLessThan(
       events.indexOf("storage.delete:private/cred-1.pdf"),
     );
+    expect(events).toContain("storage.delete:private/cred-1-badge.png");
+    expect(events).toContain("storage.delete:private/cred-1-badge.svg");
   });
 });

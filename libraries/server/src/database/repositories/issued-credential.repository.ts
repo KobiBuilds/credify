@@ -36,11 +36,15 @@ export const ISSUED_CREDENTIAL_ISSUER_SELECT = {
   expiresAt: true,
   revokedAt: true,
   revocationReason: true,
-  pdfKey: true,
-  pngKey: true,
-  svgKey: true,
+  certificatePdfKey: true,
+  certificatePngKey: true,
+  certificateSvgKey: true,
+  badgePngKey: true,
+  badgeSvgKey: true,
   ogImageKey: true,
-  templateId: true,
+  achievementId: true,
+  certificateDesignId: true,
+  badgeDesignId: true,
   batchId: true,
   externalId: true,
   isTest: true,
@@ -83,10 +87,15 @@ export const ISSUED_CREDENTIAL_PUBLIC_SELECT = {
   expiresAt: true,
   revokedAt: true,
   revocationReason: true,
-  pdfKey: true,
-  pngKey: true,
-  svgKey: true,
+  certificatePdfKey: true,
+  certificatePngKey: true,
+  certificateSvgKey: true,
+  badgePngKey: true,
+  badgeSvgKey: true,
   ogImageKey: true,
+  achievementId: true,
+  certificateDesignId: true,
+  badgeDesignId: true,
   isTest: true,
   erasedAt: true,
   createdAt: true,
@@ -109,6 +118,9 @@ const ISSUED_CREDENTIAL_CLAIM_EMAIL_SELECT = {
   recipientName: true,
   recipientEmail: true,
   achievementName: true,
+  achievementId: true,
+  certificatePngKey: true,
+  badgePngKey: true,
   identitySalt: true,
   isTest: true,
   sendRecipientEmail: true,
@@ -118,7 +130,7 @@ const ISSUED_CREDENTIAL_ANALYTICS_INTERNAL_SELECT = {
   id: true,
   organizationId: true,
   workspaceId: true,
-  templateId: true,
+  achievementId: true,
   identitySalt: true,
   status: true,
   isTest: true,
@@ -142,7 +154,14 @@ export const ISSUED_CREDENTIAL_LEARNER_SELECT = {
   issuedAt: true,
   expiresAt: true,
   updatedAt: true,
-  pngKey: true,
+  certificatePngKey: true,
+  badgePngKey: true,
+  certificateDesign: {
+    select: {
+      widthPx: true,
+      heightPx: true,
+    },
+  },
   isTest: true,
   organization: {
     select: {
@@ -160,6 +179,9 @@ export interface IssuedCredentialClaimEmailRecord {
   recipientName: string;
   recipientEmail: string;
   achievementName: string;
+  achievementId: string | null;
+  certificatePngKey: string | null;
+  badgePngKey: string | null;
   identitySalt: string;
   isTest: boolean;
   sendRecipientEmail: boolean;
@@ -169,7 +191,7 @@ export interface IssuedCredentialAnalyticsInternalRecord {
   id: string;
   organizationId: string;
   workspaceId: string;
-  templateId: string | null;
+  achievementId: string | null;
   identitySalt: string;
   status: CredentialStatus;
   isTest: boolean;
@@ -193,7 +215,12 @@ export interface IssuedCredentialLearnerRecord {
   issuedAt: Date;
   expiresAt: Date | null;
   updatedAt: Date;
-  pngKey: string | null;
+  certificatePngKey: string | null;
+  badgePngKey: string | null;
+  certificateDesign: {
+    widthPx: number;
+    heightPx: number;
+  } | null;
   isTest: boolean;
   organization: {
     id: string;
@@ -232,11 +259,15 @@ export interface IssuedCredentialIssuerRecord {
   expiresAt: Date | null;
   revokedAt: Date | null;
   revocationReason: string | null;
-  pdfKey: string | null;
-  pngKey: string | null;
-  svgKey: string | null;
+  certificatePdfKey: string | null;
+  certificatePngKey: string | null;
+  certificateSvgKey: string | null;
+  badgePngKey: string | null;
+  badgeSvgKey: string | null;
   ogImageKey: string | null;
-  templateId: string | null;
+  achievementId: string | null;
+  certificateDesignId: string | null;
+  badgeDesignId: string | null;
   batchId: string | null;
   externalId: string | null;
   isTest: boolean;
@@ -275,10 +306,15 @@ export interface IssuedCredentialPublicRecord {
   expiresAt: Date | null;
   revokedAt: Date | null;
   revocationReason: string | null;
-  pdfKey: string | null;
-  pngKey: string | null;
-  svgKey: string | null;
+  certificatePdfKey: string | null;
+  certificatePngKey: string | null;
+  certificateSvgKey: string | null;
+  badgePngKey: string | null;
+  badgeSvgKey: string | null;
   ogImageKey: string | null;
+  achievementId: string | null;
+  certificateDesignId: string | null;
+  badgeDesignId: string | null;
   isTest: boolean;
   erasedAt: Date | null;
   createdAt: Date;
@@ -327,7 +363,9 @@ export class IssuedCredentialRepository {
       expiresAt: Date | null;
       revokedAt?: Date | null;
       revocationReason?: string | null;
-      templateId?: string | null;
+      achievementId?: string | null;
+      certificateDesignId?: string | null;
+      badgeDesignId?: string | null;
       batchId?: string | null;
       externalId?: string | null;
       isTest?: boolean;
@@ -442,12 +480,54 @@ export class IssuedCredentialRepository {
     });
   }
 
-  async hasAnyActiveForTemplate(templateId: string, db: DbClient = this.prisma): Promise<boolean> {
+  async hasAnyActiveForAchievement(
+    achievementId: string,
+    db: DbClient = this.prisma,
+  ): Promise<boolean> {
     const row = await db.issuedCredential.findFirst({
-      where: { templateId, deletedAt: null },
+      where: { achievementId, deletedAt: null },
       select: { id: true },
     });
     return Boolean(row);
+  }
+
+  async hasAnyActiveForBadgeDesign(
+    badgeDesignId: string,
+    db: DbClient = this.prisma,
+  ): Promise<boolean> {
+    const row = await db.issuedCredential.findFirst({
+      where: { badgeDesignId, deletedAt: null },
+      select: { id: true },
+    });
+    return Boolean(row);
+  }
+
+  async countIssuedByAchievementIds(
+    organizationId: string,
+    workspaceId: string,
+    achievementIds: string[],
+    db: DbClient = this.prisma,
+  ): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    if (achievementIds.length === 0) {
+      return counts;
+    }
+    const grouped = await db.issuedCredential.groupBy({
+      by: ["achievementId"],
+      where: {
+        organizationId,
+        workspaceId,
+        deletedAt: null,
+        achievementId: { in: achievementIds },
+      },
+      _count: { id: true },
+    });
+    for (const row of grouped) {
+      if (row.achievementId) {
+        counts.set(row.achievementId, row._count.id);
+      }
+    }
+    return counts;
   }
 
   async listInWorkspace(
@@ -459,6 +539,7 @@ export class IssuedCredentialRepository {
       status?: CredentialStatus;
       q?: string;
       isTest?: boolean;
+      achievementId?: string;
       batchId?: string;
       externalId?: string;
       hasExternalId?: boolean;
@@ -472,6 +553,7 @@ export class IssuedCredentialRepository {
         workspaceId: input.workspaceId,
         deletedAt: null,
         ...(input.isTest !== undefined ? { isTest: input.isTest } : {}),
+        ...(input.achievementId ? { achievementId: input.achievementId } : {}),
         ...(input.batchId ? { batchId: input.batchId } : {}),
         ...(input.externalId ? { externalId: input.externalId } : {}),
         ...(input.hasExternalId === true
@@ -580,9 +662,11 @@ export class IssuedCredentialRepository {
   async updateArtifactKeys(
     id: string,
     keys: {
-      pdfKey?: string | null;
-      pngKey?: string | null;
-      svgKey?: string | null;
+      certificatePdfKey?: string | null;
+      certificatePngKey?: string | null;
+      certificateSvgKey?: string | null;
+      badgePngKey?: string | null;
+      badgeSvgKey?: string | null;
       ogImageKey?: string | null;
     },
     db: DbClient = this.prisma,
@@ -660,7 +744,7 @@ export class IssuedCredentialRepository {
   async countCohortInWorkspace(input: {
     organizationId: string;
     workspaceId: string;
-    templateId?: string | null;
+    achievementId?: string | null;
     fromUtc: Date;
     toUtc: Date;
   }): Promise<{ totalIssued: number; totalClaimed: number }> {
@@ -673,7 +757,7 @@ export class IssuedCredentialRepository {
         gte: input.fromUtc,
         lte: input.toUtc,
       },
-      ...(input.templateId ? { templateId: input.templateId } : {}),
+      ...(input.achievementId ? { achievementId: input.achievementId } : {}),
     };
 
     const [totalIssued, totalClaimed] = await Promise.all([

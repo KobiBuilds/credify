@@ -2,17 +2,17 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Injectable, OnModuleInit } from "@nestjs/common";
-import type { TemplateFontFamily } from "@credify/helpers";
+import type { DesignFontFamily } from "@credify/helpers";
 
 export interface LoadedSatoriFont {
-  name: TemplateFontFamily;
+  name: DesignFontFamily;
   data: Buffer;
   weight: 400 | 700;
   style: "normal";
 }
 
 const FONT_SPECS: ReadonlyArray<{
-  name: TemplateFontFamily;
+  name: DesignFontFamily;
   fileName: string;
   weight: 400 | 700;
 }> = [
@@ -83,9 +83,9 @@ export class FontRegistryService implements OnModuleInit {
 
   detectTypographyForText(
     text: string,
-    preferredFamily: TemplateFontFamily = "NotoSans",
+    preferredFamily: DesignFontFamily = "NotoSans",
     configuredDirection: "ltr" | "rtl" | "auto" = "auto",
-  ): { fontFamily: TemplateFontFamily; direction: "ltr" | "rtl"; isWideScript: boolean } {
+  ): { fontFamily: DesignFontFamily; direction: "ltr" | "rtl"; isWideScript: boolean } {
     if (ARABIC_REGEX.test(text)) {
       return {
         fontFamily: "NotoSansArabic",

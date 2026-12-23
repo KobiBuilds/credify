@@ -12,6 +12,7 @@ import { AppleWalletRegistrationRepository } from "../../database/repositories/a
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
+import { StorageService } from "../../providers/storage/storage.service.js";
 import { ApplePassKitProvider } from "../../providers/wallets/apple-passkit.provider.js";
 import { GoogleWalletProvider } from "../../providers/wallets/google-wallet.provider.js";
 import type { WalletPassRenderInput } from "../../providers/wallets/wallet-provider.interface.js";
@@ -90,7 +91,20 @@ export class WalletPassService {
     private readonly encryptionService: EncryptionService,
     private readonly analyticsService: AnalyticsService,
     @Optional() private readonly runtimeFlagsService?: RuntimeFlagsService,
+    @Optional() private readonly storageService?: StorageService,
   ) {}
+
+  private async loadOptionalBadgeBuffer(badgePngKey: string | null): Promise<Buffer | null> {
+    if (!badgePngKey || !this.storageService) {
+      return null;
+    }
+    try {
+      const obj = await this.storageService.get(badgePngKey);
+      return obj.body;
+    } catch {
+      return null;
+    }
+  }
 
   private assertApplePassTypeMatch(passTypeIdentifier: string): void {
     const config = this.applePassKitProvider.getConfig();
@@ -173,6 +187,12 @@ export class WalletPassService {
       row.id,
     );
 
+    const apiBaseUrl = getConfiguredApiBaseUrl();
+    const badgeImageUrl = row.badgePngKey
+      ? `${apiBaseUrl}/public/credentials/${encodeURIComponent(row.id)}/preview?artifact=badge&v=${row.revision}`
+      : null;
+    const badgeImageBuffer = await this.loadOptionalBadgeBuffer(row.badgePngKey);
+
     return {
       updatedAt: row.updatedAt,
       renderInput: {
@@ -184,7 +204,9 @@ export class WalletPassService {
         issuerName: org.name,
         brandPrimaryColor: org.brandPrimaryColor,
         issuerLogoUrl: org.logoUrl,
-        apiBaseUrl: getConfiguredApiBaseUrl(),
+        badgeImageUrl,
+        badgeImageBuffer,
+        apiBaseUrl,
         canonicalPortalUrl,
         status: row.status as CredentialStatusKey,
         effectiveStatus: "ACTIVE",
@@ -386,6 +408,14 @@ export class WalletPassService {
           ? "EXPIRED"
           : (row.status as CredentialStatusKey);
 
+    const apiBaseUrl = getConfiguredApiBaseUrl();
+    const badgeImageUrl =
+      row.status !== "REVOKED" && row.badgePngKey
+        ? `${apiBaseUrl}/public/credentials/${encodeURIComponent(row.id)}/preview?artifact=badge&v=${row.revision}`
+        : null;
+    const badgeImageBuffer =
+      row.status !== "REVOKED" ? await this.loadOptionalBadgeBuffer(row.badgePngKey) : null;
+
     const buffer = await this.applePassKitProvider.generatePkpassBuffer({
       organizationId: org.id,
       credentialId: row.id,
@@ -395,7 +425,9 @@ export class WalletPassService {
       issuerName: org.name,
       brandPrimaryColor: org.brandPrimaryColor,
       issuerLogoUrl: org.logoUrl,
-      apiBaseUrl: getConfiguredApiBaseUrl(),
+      badgeImageUrl,
+      badgeImageBuffer,
+      apiBaseUrl,
       canonicalPortalUrl,
       status: row.status as CredentialStatusKey,
       effectiveStatus,

@@ -40,17 +40,30 @@ export {
 } from "./contracts/credentials.contracts.js";
 
 export {
-  type CredentialTemplateDto,
+  ALL_DESIGN_KINDS,
+  ALL_DESIGN_PRESETS,
+  ALL_DESIGN_STARTER_KEYS,
+  ALL_DESIGN_TINT_MODES,
+  DESIGN_PRESET_DIMENSIONS,
+  type DesignElementAlign,
+  type DesignFontFamily,
+  type DesignImageElement,
+  type DesignKindValue,
+  type DesignLogoElement,
+  type DesignOverlayElement,
+  type DesignPresetValue,
+  type DesignPreviewResponseDto,
+  type DesignQrElement,
+  type DesignStarterCatalogItemDto,
+  type DesignStarterKey,
+  type DesignSummaryDto,
+  type DesignTemplateDto,
+  type DesignTextElement,
+  type DesignTintModeValue,
   type RenderWarningDto,
-  type TemplateElementAlign,
-  type TemplateFontFamily,
-  type TemplateFormatValue,
-  type TemplateImageElement,
-  type TemplateOverlayElement,
-  type TemplatePreviewResponseDto,
-  type TemplateQrElement,
-  type TemplateTextElement,
-} from "./contracts/templates.contracts.js";
+} from "./contracts/designs.contracts.js";
+
+export { type AchievementDto } from "./contracts/achievements.contracts.js";
 
 export {
   ALL_API_KEY_SCOPES,
@@ -126,6 +139,7 @@ export {
   type PortalHostContextDto,
   type PublicIssuerProfileDto,
   type PublicPortalCredentialDto,
+  type PublicPortalDeliverablesDto,
   type PublicPortalDownloadsDto,
   type WalletProviderId,
   type WalletShareActionDto,
@@ -143,6 +157,7 @@ export {
   type AnalyticsSummaryKpisDto,
   type AnalyticsTopCredentialDto,
   type CredentialAnalyticsDetailDto,
+  type CredentialCardAspect,
   type LearnerBackpackCredentialDto,
   type LearnerBackpackResponseDto,
   type LearnerProfileSelfDto,
@@ -172,8 +187,8 @@ export {
   type LmsProviderId,
   type LmsRegistrationDto,
   type LmsTriggerSourceValue,
+  type LtiDeepLinkAchievementSummaryDto,
   type LtiDeepLinkSessionDto,
-  type LtiDeepLinkTemplateSummaryDto,
   type PaginatedLmsIssuanceEventsDto,
 } from "./contracts/lms.contracts.js";
 

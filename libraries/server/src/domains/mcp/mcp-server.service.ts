@@ -22,15 +22,16 @@ import {
   CreateRosterPreflightDto,
   DispatchRosterDto,
 } from "../../dtos/rosters/roster-preflight.dto.js";
+import { AchievementsService } from "../achievements/achievements.service.js";
 import { AnalyticsService } from "../analytics/analytics.service.js";
 import { B2bCredentialsService } from "../b2b/b2b-credentials.service.js";
 import { IdempotencyService, hashCanonicalRequestBody } from "../b2b/idempotency.service.js";
 import { WebhooksService } from "../b2b/webhooks.service.js";
+import { DesignsService } from "../designs/designs.service.js";
 import { EndorsementsService } from "../endorsements/endorsements.service.js";
 import { AsyncJobsService } from "../jobs/async-jobs.service.js";
 import { DidService } from "../keys/did.service.js";
 import { RosterPreflightService } from "../rosters/roster-preflight.service.js";
-import { TemplatesService } from "../templates/templates.service.js";
 import { VerifierService } from "../verifier/verifier.service.js";
 import type { AuthenticatedMcpPrincipal } from "./mcp-oauth.service.js";
 
@@ -90,23 +91,51 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
-    name: "list_templates",
+    name: "list_designs",
     description:
-      "List active credential templates in the bound workspace, including {{snake_case}} merge-tag overlay elements.",
-    requiredAnyScopes: ["templates:read"],
+      "List active Certificate and Digital Badge visual designs in the bound workspace, including {{snake_case}} merge-tag overlays and starter tint settings.",
+    requiredAnyScopes: ["designs:read"],
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["CERTIFICATE", "BADGE"] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_design",
+    description: "Fetch a single Certificate or Badge design in the bound workspace by UUID.",
+    requiredAnyScopes: ["designs:read"],
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      required: ["designId"],
+      properties: {
+        designId: { type: "string", format: "uuid" },
+      },
+    },
+  },
+  {
+    name: "list_achievements",
+    description:
+      "List active credential definitions (OB 3.0 Achievements) in the bound workspace, including linked Certificate and Badge designs, skills metadata, and delivery settings.",
+    requiredAnyScopes: ["achievements:read"],
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
-    name: "get_template",
-    description: "Fetch a single credential template in the bound workspace by UUID.",
-    requiredAnyScopes: ["templates:read"],
+    name: "get_achievement",
+    description:
+      "Fetch a single credential definition (Achievement) in the bound workspace by UUID.",
+    requiredAnyScopes: ["achievements:read"],
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: "object",
-      required: ["templateId"],
+      required: ["achievementId"],
       properties: {
-        templateId: { type: "string", format: "uuid" },
+        achievementId: { type: "string", format: "uuid" },
       },
     },
   },
@@ -125,6 +154,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "string",
           enum: ["PENDING", "PROCESSING", "ACTIVE", "REVOKED", "EXPIRED", "FAILED"],
         },
+        achievementId: { type: "string", format: "uuid" },
         search: { type: "string" },
       },
     },
@@ -145,7 +175,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "issue_credential",
     description:
-      "Issue a cryptographically signed OBv3 credential (or run a zero-write preview when dryRun=true). Supports rich OB 3.0 achievementMetadata, subjectMetadata, and idempotencyKey.",
+      "Issue a cryptographically signed OBv3 credential (or run a zero-write preview when dryRun=true) using an achievementId or headless ad-hoc metadata with optional certificateDesignId/badgeDesignId.",
     requiredAnyScopes: ["credentials:write"],
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     inputSchema: {
@@ -154,7 +184,9 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       properties: {
         dryRun: { type: "boolean" },
         idempotencyKey: { type: "string" },
-        templateId: { type: "string", format: "uuid" },
+        achievementId: { type: "string", format: "uuid" },
+        certificateDesignId: { type: "string", format: "uuid" },
+        badgeDesignId: { type: "string", format: "uuid" },
         recipientName: { type: "string" },
         recipientEmail: { type: "string", format: "email" },
         achievementName: { type: "string" },
@@ -273,7 +305,9 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["items"],
       properties: {
-        templateId: { type: "string", format: "uuid" },
+        achievementId: { type: "string", format: "uuid" },
+        certificateDesignId: { type: "string", format: "uuid" },
+        badgeDesignId: { type: "string", format: "uuid" },
         sendRecipientEmail: { type: "boolean" },
         idempotencyKey: { type: "string" },
         items: { type: "array", minItems: 1, maxItems: 100 },
@@ -304,7 +338,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       required: ["csvText"],
       properties: {
         csvText: { type: "string" },
-        templateId: { type: "string", format: "uuid" },
+        achievementId: { type: "string", format: "uuid" },
         fileName: { type: "string" },
       },
     },
@@ -351,7 +385,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       properties: {
         from: { type: "string" },
         to: { type: "string" },
-        templateId: { type: "string", format: "uuid" },
+        achievementId: { type: "string", format: "uuid" },
       },
     },
   },
@@ -468,18 +502,30 @@ const MCP_RESOURCES = [
     mimeType: "application/json",
   },
   {
-    uri: "credify://templates",
-    name: "Workspace Templates",
-    description: "Active credential templates in the bound workspace.",
+    uri: "credify://designs",
+    name: "Workspace Designs",
+    description: "Active Certificate and Digital Badge visual designs in the bound workspace.",
+    mimeType: "application/json",
+  },
+  {
+    uri: "credify://achievements",
+    name: "Workspace Credentials (Achievements)",
+    description: "Active OB 3.0 credential definitions in the bound workspace.",
     mimeType: "application/json",
   },
 ];
 
 const MCP_RESOURCE_TEMPLATES = [
   {
-    uriTemplate: "credify://templates/{templateId}",
-    name: "Credential Template",
-    description: "Fetch a specific workspace credential template by UUID.",
+    uriTemplate: "credify://designs/{designId}",
+    name: "Design Template",
+    description: "Fetch a specific workspace Certificate or Badge design by UUID.",
+    mimeType: "application/json",
+  },
+  {
+    uriTemplate: "credify://achievements/{achievementId}",
+    name: "Credential Definition (Achievement)",
+    description: "Fetch a specific workspace credential definition (Achievement) by UUID.",
     mimeType: "application/json",
   },
   {
@@ -494,7 +540,7 @@ const MCP_PROMPTS = [
   {
     name: "issue-cohort-safely",
     description:
-      "Step-by-step safe issuance workflow using list_templates, preflight_roster_csv, and dryRun verification before live issuance.",
+      "Step-by-step safe issuance workflow using list_achievements, list_designs, preflight_roster_csv, and dryRun verification before live issuance.",
     arguments: [
       {
         name: "cohortName",
@@ -599,7 +645,8 @@ function validateMcpDto<T extends object>(
 export class McpServerService {
   constructor(
     private readonly didService: DidService,
-    private readonly templatesService: TemplatesService,
+    private readonly designsService: DesignsService,
+    private readonly achievementsService: AchievementsService,
     private readonly b2bCredentialsService: B2bCredentialsService,
     private readonly rosterPreflightService: RosterPreflightService,
     private readonly verifierService: VerifierService,
@@ -1004,17 +1051,39 @@ export class McpServerService {
           });
         }
 
-        case "list_templates": {
-          const data = await this.templatesService.listTemplates(orgId, workspaceId);
+        case "list_designs": {
+          const data = await this.designsService.listDesigns(
+            orgId,
+            workspaceId,
+            asString(args.kind),
+          );
           return formatToolSuccess(data);
         }
 
-        case "get_template": {
-          const templateId = asString(args.templateId);
-          if (!templateId) {
-            return formatToolError("INVALID_ARGUMENTS", "templateId is required.", 400);
+        case "get_design": {
+          const designId = asString(args.designId);
+          if (!designId) {
+            return formatToolError("INVALID_ARGUMENTS", "designId is required.", 400);
           }
-          const data = await this.templatesService.getTemplate(orgId, workspaceId, templateId);
+          const data = await this.designsService.getDesign(orgId, workspaceId, designId);
+          return formatToolSuccess(data);
+        }
+
+        case "list_achievements": {
+          const data = await this.achievementsService.listAchievements(orgId, workspaceId);
+          return formatToolSuccess(data);
+        }
+
+        case "get_achievement": {
+          const achievementId = asString(args.achievementId);
+          if (!achievementId) {
+            return formatToolError("INVALID_ARGUMENTS", "achievementId is required.", 400);
+          }
+          const data = await this.achievementsService.getAchievement(
+            orgId,
+            workspaceId,
+            achievementId,
+          );
           return formatToolSuccess(data);
         }
 
@@ -1027,6 +1096,9 @@ export class McpServerService {
             page: page !== undefined ? Math.max(1, Math.floor(page)) : 1,
             limit,
             ...(asString(args.status) ? { status: asString(args.status) } : {}),
+            ...(asString(args.achievementId)
+              ? { achievementId: asString(args.achievementId) }
+              : {}),
             ...(asString(args.search) ? { q: asString(args.search) } : {}),
           };
           const validatedQuery = validateMcpDto(ListCredentialsQueryDto, queryRaw);
@@ -1070,7 +1142,9 @@ export class McpServerService {
           }
 
           const rawDto: Record<string, unknown> = {
-            templateId: asString(args.templateId),
+            achievementId: asString(args.achievementId),
+            certificateDesignId: asString(args.certificateDesignId),
+            badgeDesignId: asString(args.badgeDesignId),
             recipientName,
             recipientEmail,
             achievementName: asString(args.achievementName),
@@ -1296,7 +1370,9 @@ export class McpServerService {
             );
           }
           const validatedBatch = validateMcpDto(BatchIssueCredentialsDto, {
-            templateId: asString(args.templateId),
+            achievementId: asString(args.achievementId),
+            certificateDesignId: asString(args.certificateDesignId),
+            badgeDesignId: asString(args.badgeDesignId),
             isTest: mode === "TEST",
             sendRecipientEmail: asBoolean(args.sendRecipientEmail),
             items,
@@ -1338,7 +1414,7 @@ export class McpServerService {
           const validated = validateMcpDto(CreateRosterPreflightDto, {
             csvText,
             fileName: asString(args.fileName) ?? "roster.csv",
-            templateId: asString(args.templateId),
+            achievementId: asString(args.achievementId),
             isTest: mode === "TEST",
           });
           if (!validated.ok) {
@@ -1413,7 +1489,7 @@ export class McpServerService {
           const validated = validateMcpDto(AnalyticsDateRangeQueryDto, {
             from: asString(args.from),
             to: asString(args.to),
-            templateId: asString(args.templateId),
+            achievementId: asString(args.achievementId),
           });
           if (!validated.ok) {
             return formatToolError("INVALID_ARGUMENTS", validated.message, 400);
@@ -1600,19 +1676,34 @@ export class McpServerService {
       };
     }
 
-    if (uri === "credify://templates") {
-      if (!this.hasAnyRequiredScope(principal, ["templates:read"])) {
-        throw new ForbiddenException("Missing required scope: templates:read.");
+    if (uri === "credify://designs") {
+      if (!this.hasAnyRequiredScope(principal, ["designs:read"])) {
+        throw new ForbiddenException("Missing required scope: designs:read.");
       }
-      return this.templatesService.listTemplates(orgId, workspaceId);
+      return this.designsService.listDesigns(orgId, workspaceId);
     }
 
-    const templateMatch = uri.match(/^credify:\/\/templates\/([0-9a-f-]{36})$/i);
-    if (templateMatch) {
-      if (!this.hasAnyRequiredScope(principal, ["templates:read"])) {
-        throw new ForbiddenException("Missing required scope: templates:read.");
+    const designMatch = uri.match(/^credify:\/\/designs\/([0-9a-f-]{36})$/i);
+    if (designMatch) {
+      if (!this.hasAnyRequiredScope(principal, ["designs:read"])) {
+        throw new ForbiddenException("Missing required scope: designs:read.");
       }
-      return this.templatesService.getTemplate(orgId, workspaceId, templateMatch[1]);
+      return this.designsService.getDesign(orgId, workspaceId, designMatch[1]);
+    }
+
+    if (uri === "credify://achievements") {
+      if (!this.hasAnyRequiredScope(principal, ["achievements:read"])) {
+        throw new ForbiddenException("Missing required scope: achievements:read.");
+      }
+      return this.achievementsService.listAchievements(orgId, workspaceId);
+    }
+
+    const achievementMatch = uri.match(/^credify:\/\/achievements\/([0-9a-f-]{36})$/i);
+    if (achievementMatch) {
+      if (!this.hasAnyRequiredScope(principal, ["achievements:read"])) {
+        throw new ForbiddenException("Missing required scope: achievements:read.");
+      }
+      return this.achievementsService.getAchievement(orgId, workspaceId, achievementMatch[1]);
     }
 
     const credentialMatch = uri.match(/^credify:\/\/credentials\/([0-9a-f-]{36})$/i);
@@ -1647,7 +1738,7 @@ export class McpServerService {
             role: "user",
             content: {
               type: "text",
-              text: `Safely issue credentials for ${cohort}: 1) Call get_workspace_context to confirm whether you are in TEST or LIVE mode. 2) Call list_templates to inspect available template merge tags. 3) Run preflight_roster_csv (or issue_credential with dryRun=true) to check validation and overflow warnings before dispatching with an idempotencyKey.`,
+              text: `Safely issue credentials for ${cohort}: 1) Call get_workspace_context to confirm whether you are in TEST or LIVE mode. 2) Call list_achievements and list_designs to inspect credential definitions and design merge tags. 3) Run preflight_roster_csv (or issue_credential with dryRun=true) to check validation and overflow warnings before dispatching with an idempotencyKey.`,
             },
           },
         ],
@@ -1663,7 +1754,7 @@ export class McpServerService {
             role: "user",
             content: {
               type: "text",
-              text: `Audit credential ${credentialId}: 1) Call get_credential to inspect status, revision, issuer DID, and portalUrl. 2) Call verify_credential to verify the Ed25519 Data Integrity signature and W3C Bitstring Status List revocation check. 3) Summarize every verification check clearly.`,
+              text: `Audit credential ${credentialId}: 1) Call get_credential to inspect status, revision, issuer DID, deliverables, and portalUrl. 2) Call verify_credential to verify the Ed25519 Data Integrity signature and W3C Bitstring Status List revocation check. 3) Summarize every verification check clearly.`,
             },
           },
         ],

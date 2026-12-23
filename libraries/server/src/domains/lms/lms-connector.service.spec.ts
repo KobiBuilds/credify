@@ -146,13 +146,13 @@ describe("LmsConnectorService (SEC-L3 deep-link jti, origin pinning & error sani
     await expect(service.getDeepLinkSession(token)).resolves.toMatchObject({
       registrationId: "reg-1",
     });
-    const completed = await service.completeDeepLink(token, { templateId: "tpl-1" });
+    const completed = await service.completeDeepLink(token, { achievementId: "ach-1" });
     expect(completed.jwt).toBe("signed.dl.jwt");
 
     // Replaying completeDeepLink OR re-reading getDeepLinkSession must fail with 401
-    await expect(service.completeDeepLink(token, { templateId: "tpl-1" })).rejects.toBeInstanceOf(
-      UnauthorizedException,
-    );
+    await expect(
+      service.completeDeepLink(token, { achievementId: "ach-1" }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
     await expect(service.getDeepLinkSession(token)).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
@@ -172,7 +172,7 @@ describe("LmsConnectorService (SEC-L3 deep-link jti, origin pinning & error sani
 
     await expect(service.getDeepLinkSession(evilToken)).rejects.toBeInstanceOf(BadRequestException);
     await expect(
-      service.completeDeepLink(evilToken, { templateId: "tpl-1" }),
+      service.completeDeepLink(evilToken, { achievementId: "ach-1" }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(lmsRepository.createRule).not.toHaveBeenCalled();
   });

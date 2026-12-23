@@ -68,7 +68,7 @@ describe("F008 Temporal Issuance, Re-Render, Batch & Signed Webhook Workflows Li
     }
   });
 
-  it("executes issueCredentialWorkflowV1 and issueBatchWorkflowV1 end-to-end across render, email, and signed webhook queues", async () => {
+  it("executes issueCredentialWorkflowV2 and issueBatchWorkflowV5 end-to-end across render, email, and signed webhook queues", async () => {
     const received: Array<{ event: string; sig: string; body: string }> = [];
     const receiver = http.createServer((req, res) => {
       const chunks: Buffer[] = [];
@@ -109,7 +109,7 @@ describe("F008 Temporal Issuance, Re-Render, Batch & Signed Webhook Workflows Li
         events: ["credential.issued", "credential.rendered", "batch.completed"],
       });
 
-      // 1. Issue single credential via B2bCredentialsService -> dispatches issueCredentialWorkflowV1
+      // 1. Issue single credential via B2bCredentialsService -> dispatches issueCredentialWorkflowV2
       const issued = await b2bService.issueCredentialV1(orgId, workspaceId, {
         recipientName: "Grace Hopper",
         recipientEmail: "grace@example.org",
@@ -135,9 +135,9 @@ describe("F008 Temporal Issuance, Re-Render, Batch & Signed Webhook Workflows Li
         workspaceId,
         issued.id,
       );
-      expect(reloaded?.pdfKey).toBeTruthy();
-      expect(reloaded?.pngKey).toBeTruthy();
-      expect(reloaded?.svgKey).toBeTruthy();
+      expect(reloaded?.certificatePdfKey).toBeTruthy();
+      expect(reloaded?.certificatePngKey).toBeTruthy();
+      expect(reloaded?.certificateSvgKey).toBeTruthy();
       expect(reloaded?.ogImageKey).toBeTruthy();
 
       // Wait briefly for asynchronously started deliverWebhookWorkflowV1 child to deliver credential.issued
@@ -161,7 +161,7 @@ describe("F008 Temporal Issuance, Re-Render, Batch & Signed Webhook Workflows Li
         .digest("hex");
       expect(sigMatch![2]).toBe(expectedMac);
 
-      // 2. Enqueue 2-item sandbox batch -> issueBatchWorkflowV1 completes with status COMPLETED
+      // 2. Enqueue 2-item sandbox batch -> issueBatchWorkflowV5 completes with status COMPLETED
       const batchResp = await b2bService.issueBatchV1(orgId, workspaceId, reg.user.id, {
         isTest: true,
         items: [
@@ -180,7 +180,7 @@ describe("F008 Temporal Issuance, Re-Render, Batch & Signed Webhook Workflows Li
         ],
       });
 
-      const batchHandle = client.workflow.getHandle(`issue-batch-v4:${batchResp.batchId}`);
+      const batchHandle = client.workflow.getHandle(`issue-batch-v5:${batchResp.batchId}`);
       const batchOutcome = (await batchHandle.result()) as {
         status: string;
         processedCount: number;
@@ -197,12 +197,12 @@ describe("F008 Temporal Issuance, Re-Render, Batch & Signed Webhook Workflows Li
       expect(batchRow?.processedCount).toBe(2);
       expect(await waitForEvent("batch.completed")).toBeDefined();
 
-      // 3. F010/F022: Enqueue prepared batch via enqueuePreparedBatchV2 -> issueBatchWorkflowV4 completes with recordBatchProgressV1
+      // 3. F010/F022/F030: Enqueue prepared batch via enqueuePreparedBatchV2 -> issueBatchWorkflowV5 completes with recordBatchProgressV1
       const v2Batch = await b2bService.enqueuePreparedBatchV2({
         organizationId: orgId,
         workspaceId,
         createdByUserId: reg.user.id,
-        templateId: null,
+        achievementId: null,
         sourceFileName: "live-v2.csv",
         isTest: true,
         items: [
@@ -235,7 +235,7 @@ describe("F008 Temporal Issuance, Re-Render, Batch & Signed Webhook Workflows Li
       expect(v2Batch.status).toBe("QUEUED");
       expect(v2Batch.totalCount).toBe(3);
 
-      const v2Handle = client.workflow.getHandle(`issue-batch-v4:${v2Batch.batchId}`);
+      const v2Handle = client.workflow.getHandle(`issue-batch-v5:${v2Batch.batchId}`);
       const v2Outcome = (await v2Handle.result()) as {
         status: string;
         processedCount: number;

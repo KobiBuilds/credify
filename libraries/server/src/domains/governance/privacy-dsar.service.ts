@@ -451,7 +451,7 @@ export class PrivacyDsarService {
             cryptosuite: true,
             mandatoryPointersJson: true,
             revision: true,
-            templateId: true,
+            achievementId: true,
             statusListId: true,
             statusListIndex: true,
             achievementName: true,
@@ -463,9 +463,11 @@ export class PrivacyDsarService {
             signedPayloadJson: true,
             issuedAt: true,
             expiresAt: true,
-            pdfKey: true,
-            pngKey: true,
-            svgKey: true,
+            certificatePdfKey: true,
+            certificatePngKey: true,
+            certificateSvgKey: true,
+            badgePngKey: true,
+            badgeSvgKey: true,
             ogImageKey: true,
           },
         });
@@ -473,9 +475,11 @@ export class PrivacyDsarService {
         const erasedCredIds: string[] = [];
 
         for (const cred of credentials) {
-          if (cred.pdfKey) oldArtifactKeys.push(cred.pdfKey);
-          if (cred.pngKey) oldArtifactKeys.push(cred.pngKey);
-          if (cred.svgKey) oldArtifactKeys.push(cred.svgKey);
+          if (cred.certificatePdfKey) oldArtifactKeys.push(cred.certificatePdfKey);
+          if (cred.certificatePngKey) oldArtifactKeys.push(cred.certificatePngKey);
+          if (cred.certificateSvgKey) oldArtifactKeys.push(cred.certificateSvgKey);
+          if (cred.badgePngKey) oldArtifactKeys.push(cred.badgePngKey);
+          if (cred.badgeSvgKey) oldArtifactKeys.push(cred.badgeSvgKey);
           if (cred.ogImageKey) oldArtifactKeys.push(cred.ogImageKey);
 
           const nextIdentitySalt = randomBytes(16).toString("hex");
@@ -541,8 +545,8 @@ export class PrivacyDsarService {
               : typeof achievementMetadata?.externalAchievementId === "string" &&
                   achievementMetadata.externalAchievementId.trim().length > 0
                 ? achievementMetadata.externalAchievementId.trim()
-                : cred.templateId
-                  ? `${baseOrigin}/api/public/achievements/${encodeURIComponent(cred.templateId)}`
+                : cred.achievementId
+                  ? `${baseOrigin}/api/public/achievements/${encodeURIComponent(cred.achievementId)}`
                   : `${baseOrigin}/api/public/credentials/${encodeURIComponent(cred.id)}/achievement`;
 
           const envelope = await provider.sign({
@@ -597,7 +601,7 @@ export class PrivacyDsarService {
           });
 
           // Law #5: NEVER touch status, statusListId, statusListIndex, revokedAt, revocationReason, or deletedAt!
-          // F027 §4.2 / F028 §4.2: Scrub recipient PII while regenerating ecdsa-sd-2023 hmacKey & publicSignedPayloadJson.
+          // F027 §4.2 / F028 §4.2 / F030 §5: Scrub recipient PII & all 6 artifact keys.
           await tx.issuedCredential.update({
             where: { id: cred.id },
             data: {
@@ -620,9 +624,11 @@ export class PrivacyDsarService {
               proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
               revision: cred.revision + 1,
               erasedAt: now,
-              pdfKey: null,
-              pngKey: null,
-              svgKey: null,
+              certificatePdfKey: null,
+              certificatePngKey: null,
+              certificateSvgKey: null,
+              badgePngKey: null,
+              badgeSvgKey: null,
               ogImageKey: null,
             },
             select: { id: true },

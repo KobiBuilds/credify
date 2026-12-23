@@ -371,6 +371,42 @@ export class ApplePassKitProvider implements WalletProvider {
       { name: "pass.json", data: passJsonBuf },
     ];
 
+    if (passInput.badgeImageBuffer && passInput.badgeImageBuffer.length > 0) {
+      const badgeDataUri = `data:image/png;base64,${passInput.badgeImageBuffer.toString("base64")}`;
+      const makeThumbNode = (size: number) => ({
+        type: "div",
+        props: {
+          style: {
+            width: `${size}px`,
+            height: `${size}px`,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: "transparent",
+          },
+          children: [
+            {
+              type: "img",
+              props: {
+                src: badgeDataUri,
+                width: size,
+                height: size,
+                style: { width: `${size}px`, height: `${size}px`, objectFit: "contain" },
+              },
+            },
+          ],
+        },
+      });
+      const [thumb1x, thumb2x] = await Promise.all([
+        this.renderPngAsset(90, 90, makeThumbNode(90)),
+        this.renderPngAsset(180, 180, makeThumbNode(180)),
+      ]);
+      rawFiles.push(
+        { name: "thumbnail.png", data: thumb1x },
+        { name: "thumbnail@2x.png", data: thumb2x },
+      );
+    }
+
     const manifestObj: Record<string, string> = {};
     for (const file of [...rawFiles].sort((a, b) => a.name.localeCompare(b.name))) {
       // Apple PassKit Package Format Reference requires lowercase SHA-1 hex digests in manifest.json

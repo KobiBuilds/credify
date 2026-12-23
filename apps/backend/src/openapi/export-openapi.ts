@@ -6,30 +6,32 @@ import { fileURLToPath } from "node:url";
 import { Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import {
+  AchievementsService,
   ApiKeysService,
   AsyncJobsService,
   AuditLogService,
   B2bCredentialsService,
   BillingService,
+  DesignsService,
   EndorsementsService,
   IdempotencyService,
   JwtTokenService,
   OrganizationsService,
   RateLimiterService,
   RosterPreflightService,
-  TemplatesService,
   UserRepository,
   WebhooksService,
   WorkspacesService,
 } from "@credify/server";
+import { V1AchievementsController } from "../api/v1/v1-achievements.controller.js";
 import { V1AuditLogsController } from "../api/v1/v1-audit-logs.controller.js";
 import { V1BatchesController } from "../api/v1/v1-batches.controller.js";
 import { V1CredentialsController } from "../api/v1/v1-credentials.controller.js";
+import { V1DesignsController } from "../api/v1/v1-designs.controller.js";
 import { V1EndorsementsController } from "../api/v1/v1-endorsements.controller.js";
 import { V1JobsController } from "../api/v1/v1-jobs.controller.js";
 import { V1OpenApiController } from "../api/v1/v1-openapi.controller.js";
 import { V1RostersController } from "../api/v1/v1-rosters.controller.js";
-import { V1TemplatesController } from "../api/v1/v1-templates.controller.js";
 import { V1WebhooksController } from "../api/v1/v1-webhooks.controller.js";
 import { configureBackendApp } from "../app.bootstrap.js";
 import { AuthRateLimitGuard } from "../common/guards/auth-rate-limit.guard.js";
@@ -46,12 +48,13 @@ import { buildV1OpenApiDocument } from "./v1-openapi.builder.js";
 
 @Module({
   controllers: [
+    V1AchievementsController,
     V1AuditLogsController,
     V1CredentialsController,
+    V1DesignsController,
     V1EndorsementsController,
     V1BatchesController,
     V1JobsController,
-    V1TemplatesController,
     V1WebhooksController,
     V1RostersController,
     V1OpenApiController,
@@ -67,6 +70,7 @@ import { buildV1OpenApiDocument } from "./v1-openapi.builder.js";
     PlanGateGuard,
     IdempotencyInterceptor,
     CredifyVersionInterceptor,
+    { provide: AchievementsService, useValue: {} },
     { provide: ApiKeysService, useValue: {} },
     { provide: AsyncJobsService, useValue: {} },
     { provide: AuditLogService, useValue: {} },
@@ -77,8 +81,8 @@ import { buildV1OpenApiDocument } from "./v1-openapi.builder.js";
     { provide: IdempotencyService, useValue: {} },
     { provide: BillingService, useValue: {} },
     { provide: B2bCredentialsService, useValue: {} },
+    { provide: DesignsService, useValue: {} },
     { provide: EndorsementsService, useValue: {} },
-    { provide: TemplatesService, useValue: {} },
     { provide: WebhooksService, useValue: {} },
     { provide: RateLimiterService, useValue: {} },
     { provide: RosterPreflightService, useValue: {} },

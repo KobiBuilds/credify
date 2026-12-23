@@ -1,528 +1,859 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { Suspense, type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Award, Ban, ExternalLink, Eye, Pencil, Plus } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  Award,
+  Check,
+  FileSpreadsheet,
+  FileText,
+  Layers,
+  Plus,
+  Send,
+  Settings2,
+  Sparkles,
+  Upload,
+} from "lucide-react";
 import {
   ApiError,
   Badge,
   Button,
-  DataTable,
   Dialog,
   EmptyState,
   Input,
   Select,
-  dryRunV1Credential,
-  issueV1Credential,
-  patchCredential,
-  revokeCredential,
-  useCredentials,
-  useTemplates,
+  createAchievement,
+  createCredential,
+  createDesign,
+  useAchievements,
+  useDesignStarters,
+  useDesigns,
   useToast,
   useVariables,
-  type CredentialStatusKey,
-  type DataTableColumn,
-  type DryRunCredentialResponseDto,
-  type IssuedCredentialDto,
+  type AchievementDto,
+  type DesignStarterKey,
 } from "@credify/react-shared";
+import { StarterPreviewImage } from "../../../components/starter-preview-image";
 import { useTenant } from "../../../context/tenant-context";
-import { sanitizeExternalUrl } from "../../../lib/navigation";
+import { isLoopbackOriginUrl, sanitizeExternalUrl } from "../../../lib/navigation";
 
-function statusVariant(status: CredentialStatusKey): "success" | "danger" | "warning" | "neutral" {
-  if (status === "ACTIVE") return "success";
-  if (status === "REVOKED" || status === "FAILED") return "danger";
-  if (status === "EXPIRED") return "warning";
-  return "neutral";
+type DeliverableMode = "BOTH" | "CERTIFICATE" | "BADGE";
+type DesignSlotSource = "EXISTING" | "STARTER" | "UPLOAD";
+
+function readPngAsBase64(file: File): Promise<string> {
+  return file.arrayBuffer().then((buf) => {
+    const bytes = new Uint8Array(buf);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 1) {
+      binary += String.fromCharCode(bytes[i]!);
+    }
+    return btoa(binary);
+  });
 }
 
-export default function CredentialsPage() {
-  const { apiBaseUrl } = useVariables();
+function CredentialsHubContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const { apiBaseUrl, mainUrl } = useVariables();
   const { toast } = useToast();
   const { activeOrg, activeWorkspace } = useTenant();
 
-  const canWrite =
-    activeOrg.role === "OWNER" ||
-    activeOrg.role === "ADMIN" ||
-    activeWorkspace.role === "OWNER" ||
-    activeWorkspace.role === "ADMIN" ||
-    activeWorkspace.role === "MEMBER";
+  const orgId = activeOrg?.id;
+  const workspaceId = activeWorkspace?.id;
+  const canManage =
+    activeOrg?.role === "OWNER" ||
+    activeOrg?.role === "ADMIN" ||
+    activeWorkspace?.role === "OWNER" ||
+    activeWorkspace?.role === "ADMIN" ||
+    activeWorkspace?.role === "MEMBER";
 
-  const [page, setPage] = useState(1);
-  const [statusFilter, setStatusFilter] = useState<CredentialStatusKey | "">("");
-  const [modeFilter, setModeFilter] = useState<"all" | "live" | "test">("all");
-  const [searchQuery, setSearchQuery] = useState("");
+  const achievementsQuery = useAchievements(orgId, workspaceId);
+  const designsQuery = useDesigns(orgId, workspaceId);
+  const startersQuery = useDesignStarters(orgId, workspaceId);
 
-  const { data, isLoading, error, mutate } = useCredentials(activeOrg.id, activeWorkspace.id, {
-    page,
-    limit: 20,
-    status: statusFilter,
-    isTest: modeFilter,
-    q: searchQuery,
-  });
+  const achievements = achievementsQuery.data?.items ?? [];
+  const designs = useMemo(() => designsQuery.data?.items ?? [], [designsQuery.data?.items]);
+  const starters = useMemo(() => startersQuery.data?.items ?? [], [startersQuery.data?.items]);
 
-  const templatesQuery = useTemplates(activeOrg.id, activeWorkspace.id, canWrite);
-  const templates = templatesQuery.data?.items ?? [];
+  const certDesigns = useMemo(() => designs.filter((d) => d.kind === "CERTIFICATE"), [designs]);
+  const badgeDesigns = useMemo(() => designs.filter((d) => d.kind === "BADGE"), [designs]);
+  const certStarters = useMemo(() => starters.filter((s) => s.kind === "CERTIFICATE"), [starters]);
+  const badgeStarters = useMemo(() => starters.filter((s) => s.kind === "BADGE"), [starters]);
 
-  // Issue dialog
-  const [issueOpen, setIssueOpen] = useState(false);
-  const [selectedTemplateId, setSelectedTemplateId] = useState("");
+  // + New Credential Dialog state
+  const [createOpen, setCreateOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [criteriaNarrative, setCriteriaNarrative] = useState("");
+  const [defaultExpiresDays, setDefaultExpiresDays] = useState("");
+  const [deliverableMode, setDeliverableMode] = useState<DeliverableMode>("BOTH");
+
+  // Certificate slot inline picker (zero dead ends)
+  const [certSource, setCertSource] = useState<DesignSlotSource>("STARTER");
+  const [certDesignId, setCertDesignId] = useState("");
+  const [certStarterKey, setCertStarterKey] = useState<DesignStarterKey>("cert_classic_academic");
+  const [certUploadName, setCertUploadName] = useState<string | null>(null);
+  const [certUploadSvg, setCertUploadSvg] = useState<string | undefined>(undefined);
+  const [certUploadPng, setCertUploadPng] = useState<string | undefined>(undefined);
+
+  // Badge slot inline picker (zero dead ends)
+  const [badgeSource, setBadgeSource] = useState<DesignSlotSource>("STARTER");
+  const [badgeDesignId, setBadgeDesignId] = useState("");
+  const [badgeStarterKey, setBadgeStarterKey] = useState<DesignStarterKey>("badge_tech_hex");
+  const [badgeUploadName, setBadgeUploadName] = useState<string | null>(null);
+  const [badgeUploadSvg, setBadgeUploadSvg] = useState<string | undefined>(undefined);
+  const [badgeUploadPng, setBadgeUploadPng] = useState<string | undefined>(undefined);
+
+  const [creating, setCreating] = useState(false);
+
+  // Quick Issue modal state
+  const [issueTarget, setIssueTarget] = useState<AchievementDto | null>(null);
   const [recipientName, setRecipientName] = useState("");
   const [recipientEmail, setRecipientEmail] = useState("");
-  const [achievementName, setAchievementName] = useState("");
-  const [achievementDescription, setAchievementDescription] = useState("");
-  const [expiresAt, setExpiresAt] = useState("");
-  const [isTestMode, setIsTestMode] = useState(false);
   const [issuing, setIssuing] = useState(false);
-  const [dryRunning, setDryRunning] = useState(false);
-  const [dryRunResult, setDryRunResult] = useState<DryRunCredentialResponseDto | null>(null);
 
-  // Inspect dialog
-  const [inspectTarget, setInspectTarget] = useState<IssuedCredentialDto | null>(null);
+  const allowLoopbackHttp = isLoopbackOriginUrl(mainUrl) || isLoopbackOriginUrl(apiBaseUrl);
+  const urlOptions = {
+    allowRelativePaths: ["/api/public/", "/api/storage/public/"],
+    allowLoopbackHttp,
+  } as const;
 
-  // Edit (PATCH) dialog
-  const [editTarget, setEditTarget] = useState<IssuedCredentialDto | null>(null);
-  const [editRecipientName, setEditRecipientName] = useState("");
-  const [editRecipientEmail, setEditRecipientEmail] = useState("");
-  const [editAchievementName, setEditAchievementName] = useState("");
-  const [editAchievementDescription, setEditAchievementDescription] = useState("");
-  const [savingEdit, setSavingEdit] = useState(false);
+  // Support deep-linking from Design Studio ("Use in New Credential")
+  useEffect(() => {
+    if (searchParams?.get("new") !== "1") return;
+    const preCert = searchParams.get("certificateDesignId") ?? "";
+    const preBadge = searchParams.get("badgeDesignId") ?? "";
+    if (preCert && preBadge) {
+      setDeliverableMode("BOTH");
+      setCertSource("EXISTING");
+      setCertDesignId(preCert);
+      setBadgeSource("EXISTING");
+      setBadgeDesignId(preBadge);
+    } else if (preCert) {
+      setDeliverableMode("CERTIFICATE");
+      setCertSource("EXISTING");
+      setCertDesignId(preCert);
+    } else if (preBadge) {
+      setDeliverableMode("BADGE");
+      setBadgeSource("EXISTING");
+      setBadgeDesignId(preBadge);
+    }
+    setCreateOpen(true);
+  }, [searchParams]);
 
-  // Revoke dialog
-  const [revokeTarget, setRevokeTarget] = useState<IssuedCredentialDto | null>(null);
-  const [revokeReason, setRevokeReason] = useState("");
-  const [revoking, setRevoking] = useState(false);
-
-  function openEditDialog(row: IssuedCredentialDto) {
-    setEditTarget(row);
-    setEditRecipientName(row.recipientName);
-    setEditRecipientEmail(row.recipientEmail);
-    setEditAchievementName(row.achievementName);
-    setEditAchievementDescription(row.achievementDescription);
+  function openNewCredentialModal() {
+    setName("");
+    setDescription("");
+    setCriteriaNarrative("");
+    setDefaultExpiresDays("");
+    setDeliverableMode("BOTH");
+    if (certDesigns.length > 0) {
+      setCertSource("EXISTING");
+      setCertDesignId(certDesigns[0]!.id);
+    } else {
+      setCertSource("STARTER");
+      setCertStarterKey(certStarters[0]?.key ?? "cert_classic_academic");
+    }
+    if (badgeDesigns.length > 0) {
+      setBadgeSource("EXISTING");
+      setBadgeDesignId(badgeDesigns[0]!.id);
+    } else {
+      setBadgeSource("STARTER");
+      setBadgeStarterKey(badgeStarters[0]?.key ?? "badge_tech_hex");
+    }
+    setCertUploadName(null);
+    setCertUploadSvg(undefined);
+    setCertUploadPng(undefined);
+    setBadgeUploadName(null);
+    setBadgeUploadSvg(undefined);
+    setBadgeUploadPng(undefined);
+    setCreateOpen(true);
   }
 
-  function handleTemplateChange(templateId: string) {
-    setSelectedTemplateId(templateId);
-    const tpl = templates.find((t) => t.id === templateId);
-    if (tpl) {
-      if (!achievementName.trim()) setAchievementName(tpl.defaultAchievementName);
-      if (!achievementDescription.trim())
-        setAchievementDescription(tpl.defaultAchievementDescription);
+  async function handleInlineUpload(
+    event: ChangeEvent<HTMLInputElement>,
+    kind: "CERTIFICATE" | "BADGE",
+  ) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      toast({ variant: "error", title: "File must be 5 MB or smaller." });
+      return;
+    }
+    const isSvg = file.type === "image/svg+xml" || file.name.toLowerCase().endsWith(".svg");
+    const isPng = file.type === "image/png" || file.name.toLowerCase().endsWith(".png");
+    if (!isSvg && !isPng) {
+      toast({ variant: "error", title: "Upload an SVG or PNG artwork file." });
+      return;
+    }
+    if (kind === "CERTIFICATE") {
+      setCertUploadName(file.name);
+      if (isSvg) {
+        setCertUploadSvg(await file.text());
+        setCertUploadPng(undefined);
+      } else {
+        setCertUploadPng(await readPngAsBase64(file));
+        setCertUploadSvg(undefined);
+      }
+    } else {
+      setBadgeUploadName(file.name);
+      if (isSvg) {
+        setBadgeUploadSvg(await file.text());
+        setBadgeUploadPng(undefined);
+      } else {
+        setBadgeUploadPng(await readPngAsBase64(file));
+        setBadgeUploadSvg(undefined);
+      }
     }
   }
 
-  async function handleDryRun() {
-    setDryRunning(true);
-    setDryRunResult(null);
+  async function handleCreateCredential(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!orgId || !workspaceId) return;
+
+    const trimmedName = name.trim();
+    const trimmedDesc = description.trim();
+    if (!trimmedName || !trimmedDesc) {
+      toast({ variant: "error", title: "Name and description are required." });
+      return;
+    }
+
+    setCreating(true);
     try {
-      const res = await dryRunV1Credential(
-        activeOrg.id,
-        activeWorkspace.id,
+      let resolvedCertId: string | null = null;
+      let resolvedBadgeId: string | null = null;
+
+      if (deliverableMode === "CERTIFICATE" || deliverableMode === "BOTH") {
+        if (certSource === "EXISTING") {
+          if (!certDesignId) throw new Error("Select an existing Certificate design.");
+          resolvedCertId = certDesignId;
+        } else if (certSource === "STARTER") {
+          const starter = certStarters.find((s) => s.key === certStarterKey);
+          const createdDesign = await createDesign(
+            orgId,
+            workspaceId,
+            {
+              name: `${trimmedName} — Certificate`,
+              kind: "CERTIFICATE",
+              preset: starter?.preset ?? "A4_LANDSCAPE",
+              transparentBg: false,
+              starterKey: certStarterKey,
+              tintMode: "ORG_BRAND",
+              elements: starter?.defaultElements,
+            },
+            apiBaseUrl,
+          );
+          resolvedCertId = createdDesign.id;
+        } else {
+          if (!certUploadSvg && !certUploadPng) {
+            throw new Error("Upload an SVG or PNG file for the Certificate.");
+          }
+          const createdDesign = await createDesign(
+            orgId,
+            workspaceId,
+            {
+              name: `${trimmedName} — Certificate`,
+              kind: "CERTIFICATE",
+              preset: "A4_LANDSCAPE",
+              transparentBg: false,
+              ...(certUploadSvg ? { backgroundSvg: certUploadSvg } : {}),
+              ...(certUploadPng ? { backgroundPngBase64: certUploadPng } : {}),
+            },
+            apiBaseUrl,
+          );
+          resolvedCertId = createdDesign.id;
+        }
+      }
+
+      if (deliverableMode === "BADGE" || deliverableMode === "BOTH") {
+        if (badgeSource === "EXISTING") {
+          if (!badgeDesignId) throw new Error("Select an existing Badge design.");
+          resolvedBadgeId = badgeDesignId;
+        } else if (badgeSource === "STARTER") {
+          const starter = badgeStarters.find((s) => s.key === badgeStarterKey);
+          const createdDesign = await createDesign(
+            orgId,
+            workspaceId,
+            {
+              name: `${trimmedName} — Badge`,
+              kind: "BADGE",
+              preset: "BADGE_SQUARE",
+              transparentBg: true,
+              starterKey: badgeStarterKey,
+              tintMode: "ORG_BRAND",
+              elements: starter?.defaultElements,
+            },
+            apiBaseUrl,
+          );
+          resolvedBadgeId = createdDesign.id;
+        } else {
+          if (!badgeUploadSvg && !badgeUploadPng) {
+            throw new Error("Upload an SVG or PNG file for the Badge.");
+          }
+          const createdDesign = await createDesign(
+            orgId,
+            workspaceId,
+            {
+              name: `${trimmedName} — Badge`,
+              kind: "BADGE",
+              preset: "BADGE_SQUARE",
+              transparentBg: true,
+              elements: [],
+              ...(badgeUploadSvg ? { backgroundSvg: badgeUploadSvg } : {}),
+              ...(badgeUploadPng ? { backgroundPngBase64: badgeUploadPng } : {}),
+            },
+            apiBaseUrl,
+          );
+          resolvedBadgeId = createdDesign.id;
+        }
+      }
+
+      const parsedDays = defaultExpiresDays.trim() ? Number(defaultExpiresDays.trim()) : null;
+      const created = await createAchievement(
+        orgId,
+        workspaceId,
         {
-          ...(selectedTemplateId ? { templateId: selectedTemplateId } : {}),
-          recipientName: recipientName.trim(),
-          recipientEmail: recipientEmail.trim(),
-          ...(achievementName.trim() ? { achievementName: achievementName.trim() } : {}),
-          ...(achievementDescription.trim()
-            ? { achievementDescription: achievementDescription.trim() }
+          name: trimmedName,
+          description: trimmedDesc,
+          ...(criteriaNarrative.trim() ? { criteriaNarrative: criteriaNarrative.trim() } : {}),
+          certificateDesignId: resolvedCertId,
+          badgeDesignId: resolvedBadgeId,
+          ...(parsedDays && Number.isInteger(parsedDays) && parsedDays > 0
+            ? { defaultExpiresInDays: parsedDays }
             : {}),
-          ...(expiresAt ? { expiresAt: new Date(expiresAt).toISOString() } : {}),
-          isTest: isTestMode,
         },
         apiBaseUrl,
       );
-      setDryRunResult(res);
+
+      await Promise.all([achievementsQuery.mutate(), designsQuery.mutate()]);
+      setCreateOpen(false);
       toast({
-        title: "Dry run passed",
-        description:
-          res.warnings.length > 0
-            ? `${res.warnings.length} layout warning(s) detected.`
-            : "Zero layout warnings.",
-        variant: "info",
+        variant: "success",
+        title: `Created Credential "${created.name}"`,
+        description: "Ready to issue to recipients or upload a CSV/XLSX roster.",
       });
+      router.push(`/credentials/${created.id}`);
     } catch (err) {
       toast({
-        title: "Dry run failed",
-        description: err instanceof ApiError ? err.message : "Validation failed.",
         variant: "error",
-        referenceId: err instanceof ApiError ? err.requestId : undefined,
+        title: "Failed to create credential",
+        description:
+          err instanceof ApiError
+            ? err.message
+            : err instanceof Error
+              ? err.message
+              : "Could not create credential.",
       });
     } finally {
-      setDryRunning(false);
+      setCreating(false);
     }
   }
 
-  async function handleIssue(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  async function handleQuickIssue(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!orgId || !workspaceId || !issueTarget) return;
     setIssuing(true);
     try {
-      await issueV1Credential(
-        activeOrg.id,
-        activeWorkspace.id,
+      const issued = await createCredential(
+        orgId,
+        workspaceId,
         {
-          ...(selectedTemplateId ? { templateId: selectedTemplateId } : {}),
+          achievementId: issueTarget.id,
           recipientName: recipientName.trim(),
           recipientEmail: recipientEmail.trim(),
-          ...(achievementName.trim() ? { achievementName: achievementName.trim() } : {}),
-          ...(achievementDescription.trim()
-            ? { achievementDescription: achievementDescription.trim() }
-            : {}),
-          ...(expiresAt ? { expiresAt: new Date(expiresAt).toISOString() } : {}),
-          isTest: isTestMode,
         },
-        { baseUrl: apiBaseUrl },
+        apiBaseUrl,
       );
-      setIssueOpen(false);
-      setSelectedTemplateId("");
+      await achievementsQuery.mutate();
+      setIssueTarget(null);
       setRecipientName("");
       setRecipientEmail("");
-      setAchievementName("");
-      setAchievementDescription("");
-      setExpiresAt("");
-      setIsTestMode(false);
-      setDryRunResult(null);
-      await mutate();
       toast({
-        title: isTestMode
-          ? "Sandbox TEST credential issued"
-          : "Credential issued and signed with OBv3",
         variant: "success",
+        title: `Issued to ${issued.recipientName}`,
+        description: "Artifacts are rendering and the recipient portal is live.",
       });
     } catch (err) {
       toast({
-        title: "Failed to issue credential",
-        description: err instanceof ApiError ? err.message : "Issuance failed.",
         variant: "error",
-        referenceId: err instanceof ApiError ? err.requestId : undefined,
+        title: "Issuance failed",
+        description: err instanceof ApiError ? err.message : "Could not issue credential.",
       });
     } finally {
       setIssuing(false);
     }
   }
 
-  async function handlePatch(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (!editTarget) return;
-    setSavingEdit(true);
-    try {
-      const updated = await patchCredential(
-        activeOrg.id,
-        activeWorkspace.id,
-        editTarget.id,
-        {
-          recipientName: editRecipientName.trim(),
-          recipientEmail: editRecipientEmail.trim(),
-          achievementName: editAchievementName.trim(),
-          achievementDescription: editAchievementDescription.trim(),
-        },
-        apiBaseUrl,
-      );
-      setEditTarget(null);
-      await mutate();
-      toast({
-        title: `Updated credential to revision v${updated.revision}`,
-        variant: "success",
-      });
-    } catch (err) {
-      toast({
-        title: "Failed to update credential",
-        description: err instanceof ApiError ? err.message : "Update failed.",
-        variant: "error",
-        referenceId: err instanceof ApiError ? err.requestId : undefined,
-      });
-    } finally {
-      setSavingEdit(false);
-    }
-  }
-
-  async function handleRevoke() {
-    if (!revokeTarget) return;
-    setRevoking(true);
-    try {
-      await revokeCredential(
-        activeOrg.id,
-        activeWorkspace.id,
-        revokeTarget.id,
-        { reason: revokeReason.trim() },
-        apiBaseUrl,
-      );
-      setRevokeTarget(null);
-      setRevokeReason("");
-      await mutate();
-      toast({ title: "Credential revoked on Bitstring Status List", variant: "success" });
-    } catch (err) {
-      toast({
-        title: "Failed to revoke credential",
-        description: err instanceof ApiError ? err.message : "Revocation failed.",
-        variant: "error",
-        referenceId: err instanceof ApiError ? err.requestId : undefined,
-      });
-    } finally {
-      setRevoking(false);
-    }
-  }
-
-  const columns: DataTableColumn<IssuedCredentialDto>[] = [
-    {
-      key: "recipient",
-      header: "Recipient",
-      cell: (row) => (
-        <div className="space-y-0.5">
-          <div className="font-medium text-fg">{row.recipientName}</div>
-          <div className="text-xs text-muted">{row.recipientEmail}</div>
-        </div>
-      ),
-    },
-    {
-      key: "achievement",
-      header: "Achievement",
-      cell: (row) => (
-        <div className="space-y-0.5">
-          <div className="font-medium text-fg">{row.achievementName}</div>
-          <div className="text-xs text-muted">Rev v{row.revision}</div>
-        </div>
-      ),
-    },
-    {
-      key: "status",
-      header: "Status",
-      cell: (row) => (
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant={statusVariant(row.effectiveStatus)}>{row.effectiveStatus}</Badge>
-            {row.isTest && <Badge variant="warning">TEST</Badge>}
-          </div>
-          {row.revocationReason && <p className="text-xs text-danger">{row.revocationReason}</p>}
-        </div>
-      ),
-    },
-    {
-      key: "issuedAt",
-      header: "Issued",
-      cell: (row) => (
-        <span className="text-xs text-muted">{new Date(row.issuedAt).toLocaleDateString()}</span>
-      ),
-    },
-    {
-      key: "actions",
-      header: "Actions",
-      align: "right",
-      cell: (row) => {
-        const safePortalUrl = sanitizeExternalUrl(row.portalUrl);
-        return (
-          <div className="flex items-center justify-end gap-1.5">
-            {safePortalUrl ? (
-              <a
-                href={safePortalUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-fg hover:bg-surface-elevated"
-              >
-                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                Portal
-              </a>
-            ) : null}
-            <Button variant="secondary" size="sm" onClick={() => setInspectTarget(row)}>
-              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-              Inspect
-            </Button>
-            {canWrite && (
-              <>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={row.status === "REVOKED"}
-                  onClick={() => openEditDialog(row)}
-                >
-                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                  Edit
-                </Button>
-                <Button
-                  variant="danger"
-                  size="sm"
-                  disabled={row.status === "REVOKED"}
-                  onClick={() => {
-                    setRevokeTarget(row);
-                    setRevokeReason("");
-                  }}
-                >
-                  <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                  Revoke
-                </Button>
-              </>
-            )}
-          </div>
-        );
-      },
-    },
-  ];
-
-  const totalPages = data ? Math.max(1, Math.ceil(data.total / data.limit)) : 1;
-
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-fg">Issued Credentials</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-fg">Credentials</h1>
           <p className="mt-1 text-sm text-muted">
-            Issue, live-patch, and revoke W3C Open Badges 3.0 credentials with Bitstring Status List
-            proofs.
+            Define courses, certifications, and awards. Each Credential can issue a Certificate, a
+            Digital Badge, or both together.
           </p>
         </div>
-
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link
-            href="/verify"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-fg hover:bg-surface-elevated"
+            href="/issued"
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-surface px-3.5 text-sm font-medium text-fg hover:border-brand hover:text-brand"
           >
-            <ExternalLink className="h-4 w-4" aria-hidden="true" />
-            Public Verifier
+            View Issued Ledger
           </Link>
-          {canWrite && (
-            <Button onClick={() => setIssueOpen(true)}>
+          {canManage && (
+            <Button onClick={openNewCredentialModal} data-testid="new-credential-button">
               <Plus className="h-4 w-4" aria-hidden="true" />
-              Issue Credential
+              New Credential
             </Button>
           )}
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Input
-          label="Search"
-          value={searchQuery}
-          onChange={(e) => {
-            setSearchQuery(e.target.value);
-            setPage(1);
-          }}
-          placeholder="Recipient name, email, or achievement…"
+      {/* Achievements Grid */}
+      {achievementsQuery.isLoading ? (
+        <p className="text-sm text-muted">Loading credentials…</p>
+      ) : achievements.length === 0 ? (
+        <EmptyState
+          icon={<Award className="h-6 w-6" aria-hidden="true" />}
+          title="Create your first Credential"
+          description="Combine a Certificate, a Digital Badge, or both under one reusable OB 3.0 Credential definition — with starter designs built right in."
+          action={
+            canManage ? (
+              <Button onClick={openNewCredentialModal}>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                New Credential
+              </Button>
+            ) : undefined
+          }
         />
-        <Select
-          label="Status"
-          value={statusFilter}
-          onChange={(e) => {
-            setStatusFilter(e.target.value as CredentialStatusKey | "");
-            setPage(1);
-          }}
-          options={[
-            { value: "", label: "All statuses" },
-            { value: "ACTIVE", label: "Active" },
-            { value: "REVOKED", label: "Revoked" },
-            { value: "EXPIRED", label: "Expired" },
-            { value: "PENDING", label: "Pending" },
-          ]}
-        />
-        <Select
-          label="Mode"
-          value={modeFilter}
-          onChange={(e) => {
-            setModeFilter(e.target.value as "all" | "live" | "test");
-            setPage(1);
-          }}
-          options={[
-            { value: "all", label: "All credentials" },
-            { value: "live", label: "Live production" },
-            { value: "test", label: "Sandbox Test" },
-          ]}
-        />
-      </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+          {achievements.map((ach) => {
+            const hasCert = Boolean(ach.certificateDesignId);
+            const hasBadge = Boolean(ach.badgeDesignId);
+            const primaryDesign = ach.certificateDesign ?? ach.badgeDesign;
+            const safeBgUrl = sanitizeExternalUrl(primaryDesign?.backgroundUrl, urlOptions);
 
-      {error && (
-        <div
-          role="alert"
-          className="rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm text-danger"
-        >
-          Failed to load credentials: {error.message}
+            return (
+              <article
+                key={ach.id}
+                data-testid={`achievement-card-${ach.id}`}
+                className="flex flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-xs transition-colors hover:border-brand/60"
+              >
+                <Link
+                  href={`/credentials/${ach.id}`}
+                  className="relative flex aspect-[16/10] w-full items-center justify-center border-b border-border bg-surface-elevated/50 p-4"
+                >
+                  {primaryDesign?.starterKey ? (
+                    <StarterPreviewImage
+                      orgId={orgId}
+                      workspaceId={workspaceId}
+                      starterKey={primaryDesign.starterKey}
+                      tintMode={primaryDesign.tintMode}
+                      accentColorHex={primaryDesign.accentColorHex}
+                      transparentBg={primaryDesign.kind === "BADGE"}
+                      alt={ach.name}
+                      className={
+                        primaryDesign.kind === "BADGE"
+                          ? "h-40 w-40 rounded-lg"
+                          : "h-full w-full rounded-lg"
+                      }
+                    />
+                  ) : safeBgUrl ? (
+                    <img src={safeBgUrl} alt={ach.name} className="h-full w-full object-contain" />
+                  ) : (
+                    <Award className="h-10 w-10 text-brand/60" aria-hidden="true" />
+                  )}
+
+                  {/* Paired Badge overlay thumbnail when both Cert & Badge exist */}
+                  {hasCert && hasBadge && ach.badgeDesign?.starterKey && (
+                    <div className="absolute bottom-3 right-3 h-16 w-16 rounded-xl border border-border bg-surface/95 p-1 shadow-md">
+                      <StarterPreviewImage
+                        orgId={orgId}
+                        workspaceId={workspaceId}
+                        starterKey={ach.badgeDesign.starterKey}
+                        tintMode={ach.badgeDesign.tintMode}
+                        accentColorHex={ach.badgeDesign.accentColorHex}
+                        transparentBg={true}
+                        alt={`${ach.name} badge`}
+                        className="h-full w-full rounded-lg"
+                      />
+                    </div>
+                  )}
+                </Link>
+
+                <div className="flex flex-1 flex-col justify-between p-4 space-y-4">
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {hasCert && hasBadge ? (
+                          <Badge variant="brand">Certificate + Badge</Badge>
+                        ) : hasBadge ? (
+                          <Badge variant="brand">Badge</Badge>
+                        ) : (
+                          <Badge variant="neutral">Certificate</Badge>
+                        )}
+                      </div>
+                      <span className="text-xs font-medium text-muted">
+                        {ach.issuedCount ?? 0} issued
+                      </span>
+                    </div>
+
+                    <Link
+                      href={`/credentials/${ach.id}`}
+                      className="block text-base font-semibold text-fg hover:text-brand"
+                    >
+                      {ach.name}
+                    </Link>
+                    <p className="line-clamp-2 text-xs leading-relaxed text-muted">
+                      {ach.description}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                    <div className="flex items-center gap-1.5">
+                      {canManage && (
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            setIssueTarget(ach);
+                            setRecipientName("");
+                            setRecipientEmail("");
+                          }}
+                          data-testid={`quick-issue-${ach.id}`}
+                        >
+                          <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                          Issue
+                        </Button>
+                      )}
+                      <Link
+                        href={`/batch?achievementId=${encodeURIComponent(ach.id)}`}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-bg px-2.5 text-xs font-medium text-fg hover:border-brand hover:text-brand"
+                      >
+                        <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                        Batch
+                      </Link>
+                    </div>
+                    <Link
+                      href={`/credentials/${ach.id}`}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline"
+                    >
+                      <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Manage
+                    </Link>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
 
-      <DataTable
-        columns={columns}
-        data={data?.items ?? []}
-        rowKey={(row) => row.id}
-        loading={isLoading}
-        emptyState={
-          <EmptyState
-            icon={<Award className="h-6 w-6" aria-hidden="true" />}
-            title="No credentials issued yet"
-            description="Issue your first Open Badges 3.0 credential signed with your organization's did:web key."
-          />
-        }
-      />
-
-      {data && data.total > data.limit && (
-        <div className="flex items-center justify-between text-xs text-muted">
-          <span>
-            Showing page {data.page} of {totalPages} ({data.total} total)
-          </span>
-          <div className="flex gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-            >
-              Previous
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={page >= totalPages}
-              onClick={() => setPage((p) => p + 1)}
-            >
-              Next
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* Issue Credential Dialog */}
+      {/* + New Credential Dialog (3-Card Deliverable Picker + Zero Dead Ends) */}
       <Dialog
-        open={issueOpen}
-        onClose={() => {
-          setIssueOpen(false);
-          setDryRunResult(null);
-        }}
-        title="Issue Open Badges 3.0 Credential"
-        description="Allocates a W3C Bitstring Status List index, signs immediately with your organization's active did:web Ed25519 key, and dispatches async rendering & webhooks."
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setIssueOpen(false);
-                setDryRunResult(null);
-              }}
-            >
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="New Credential"
+        description="Define what earners receive, then choose Certificate, Digital Badge, or both together."
+        maxWidthClass="max-w-3xl"
+      >
+        <form onSubmit={handleCreateCredential} className="space-y-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Input
+              label="Credential name"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Cloud Architecture Fundamentals"
+            />
+            <Input
+              label="Default expiration in days (optional)"
+              type="number"
+              min={1}
+              max={36500}
+              value={defaultExpiresDays}
+              onChange={(e) => setDefaultExpiresDays(e.target.value)}
+              placeholder="Never expires"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="new-cred-desc" className="block text-sm font-medium text-fg">
+              Description
+            </label>
+            <textarea
+              id="new-cred-desc"
+              required
+              rows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Awarded to learners who design resilient, secure multi-region cloud systems."
+              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg focus:border-brand focus:outline-none"
+            />
+          </div>
+
+          <Input
+            label="Criteria narrative (optional)"
+            value={criteriaNarrative}
+            onChange={(e) => setCriteriaNarrative(e.target.value)}
+            placeholder="Pass the practical capstone with 85%+ score."
+          />
+
+          {/* 3-Card Deliverable Picker */}
+          <div className="space-y-2">
+            <p className="text-sm font-medium text-fg">What should earners receive?</p>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              {(
+                [
+                  {
+                    mode: "BOTH" as const,
+                    title: "Certificate + Badge",
+                    desc: "Printable PDF certificate + shareable transparent badge under 1 credential.",
+                    icon: Layers,
+                    recommended: true,
+                  },
+                  {
+                    mode: "CERTIFICATE" as const,
+                    title: "Certificate only",
+                    desc: "Formal printable PDF/PNG/SVG certificate.",
+                    icon: FileText,
+                    recommended: false,
+                  },
+                  {
+                    mode: "BADGE" as const,
+                    title: "Badge only",
+                    desc: "Lightweight transparent digital badge for LinkedIn & email signatures.",
+                    icon: Award,
+                    recommended: false,
+                  },
+                ] as const
+              ).map((opt) => {
+                const Icon = opt.icon;
+                const active = deliverableMode === opt.mode;
+                return (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    data-testid={`deliverable-mode-${opt.mode.toLowerCase()}`}
+                    onClick={() => setDeliverableMode(opt.mode)}
+                    className={`flex flex-col gap-1.5 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                      active
+                        ? "border-brand bg-brand/5 ring-1 ring-brand"
+                        : "border-border bg-surface hover:border-brand/50"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <Icon
+                        className={`h-4 w-4 ${active ? "text-brand" : "text-muted"}`}
+                        aria-hidden="true"
+                      />
+                      {opt.recommended ? (
+                        <Badge variant="brand">Recommended</Badge>
+                      ) : active ? (
+                        <Check className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
+                      ) : null}
+                    </div>
+                    <span className="text-sm font-semibold text-fg">{opt.title}</span>
+                    <span className="text-xs text-muted">{opt.desc}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Inline Certificate Design Slot */}
+          {(deliverableMode === "CERTIFICATE" || deliverableMode === "BOTH") && (
+            <div className="rounded-xl border border-border bg-surface-elevated/40 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-fg">
+                  Certificate Design
+                </span>
+                <div className="flex gap-1.5">
+                  {(["STARTER", "EXISTING", "UPLOAD"] as const).map((src) => (
+                    <button
+                      key={src}
+                      type="button"
+                      disabled={src === "EXISTING" && certDesigns.length === 0}
+                      onClick={() => setCertSource(src)}
+                      className={`rounded-md border px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-40 ${
+                        certSource === src
+                          ? "border-brand bg-brand/10 text-brand"
+                          : "border-border bg-surface text-muted"
+                      }`}
+                    >
+                      {src === "STARTER"
+                        ? "Starter"
+                        : src === "EXISTING"
+                          ? `Existing (${certDesigns.length})`
+                          : "Upload"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {certSource === "EXISTING" && (
+                <Select
+                  label="Choose Certificate design"
+                  value={certDesignId}
+                  onChange={(e) => setCertDesignId(e.target.value)}
+                  options={certDesigns.map((d) => ({ value: d.id, label: d.name }))}
+                />
+              )}
+
+              {certSource === "STARTER" && (
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  {certStarters.map((s) => (
+                    <button
+                      key={s.key}
+                      type="button"
+                      onClick={() => setCertStarterKey(s.key)}
+                      className={`rounded-lg border p-2 text-left transition-colors cursor-pointer ${
+                        certStarterKey === s.key
+                          ? "border-brand bg-brand/5 ring-1 ring-brand"
+                          : "border-border bg-surface"
+                      }`}
+                    >
+                      <StarterPreviewImage
+                        orgId={orgId}
+                        workspaceId={workspaceId}
+                        starterKey={s.key}
+                        tintMode="ORG_BRAND"
+                        alt={s.name}
+                        className="aspect-[4/3] w-full rounded"
+                      />
+                      <span className="mt-1 block truncate text-[11px] font-medium text-fg">
+                        {s.name}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {certSource === "UPLOAD" && (
+                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-surface p-4 text-xs font-medium text-fg hover:border-brand">
+                  <Upload className="h-4 w-4 text-brand" aria-hidden="true" />
+                  <span>{certUploadName ?? "Upload Certificate SVG / PNG"}</span>
+                  <input
+                    type="file"
+                    accept="image/svg+xml,image/png,.svg,.png"
+                    className="sr-only"
+                    onChange={(e) => handleInlineUpload(e, "CERTIFICATE")}
+                  />
+                </label>
+              )}
+            </div>
+          )}
+
+          {/* Inline Badge Design Slot */}
+          {(deliverableMode === "BADGE" || deliverableMode === "BOTH") && (
+            <div className="rounded-xl border border-border bg-surface-elevated/40 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-fg">
+                  Digital Badge Design
+                </span>
+                <div className="flex gap-1.5">
+                  {(["STARTER", "EXISTING", "UPLOAD"] as const).map((src) => (
+                    <button
+                      key={src}
+                      type="button"
+                      disabled={src === "EXISTING" && badgeDesigns.length === 0}
+                      onClick={() => setBadgeSource(src)}
+                      className={`rounded-md border px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-40 ${
+                        badgeSource === src
+                          ? "border-brand bg-brand/10 text-brand"
+                          : "border-border bg-surface text-muted"
+                      }`}
+                    >
+                      {src === "STARTER"
+                        ? "Starter"
+                        : src === "EXISTING"
+                          ? `Existing (${badgeDesigns.length})`
+                          : "Upload"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {badgeSource === "EXISTING" && (
+                <Select
+                  label="Choose Badge design"
+                  value={badgeDesignId}
+                  onChange={(e) => setBadgeDesignId(e.target.value)}
+                  options={badgeDesigns.map((d) => ({ value: d.id, label: d.name }))}
+                />
+              )}
+
+              {badgeSource === "STARTER" && (
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  {badgeStarters.map((s) => (
+                    <button
+                      key={s.key}
+                      type="button"
+                      onClick={() => setBadgeStarterKey(s.key)}
+                      className={`rounded-lg border p-2 text-left transition-colors cursor-pointer ${
+                        badgeStarterKey === s.key
+                          ? "border-brand bg-brand/5 ring-1 ring-brand"
+                          : "border-border bg-surface"
+                      }`}
+                    >
+                      <StarterPreviewImage
+                        orgId={orgId}
+                        workspaceId={workspaceId}
+                        starterKey={s.key}
+                        tintMode="ORG_BRAND"
+                        transparentBg={true}
+                        alt={s.name}
+                        className="aspect-square w-full rounded"
+                      />
+                      <span className="mt-1 block truncate text-[11px] font-medium text-fg">
+                        {s.name}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {badgeSource === "UPLOAD" && (
+                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-surface p-4 text-xs font-medium text-fg hover:border-brand">
+                  <Upload className="h-4 w-4 text-brand" aria-hidden="true" />
+                  <span>{badgeUploadName ?? "Upload Transparent Badge SVG / PNG"}</span>
+                  <input
+                    type="file"
+                    accept="image/svg+xml,image/png,.svg,.png"
+                    className="sr-only"
+                    onChange={(e) => handleInlineUpload(e, "BADGE")}
+                  />
+                </label>
+              )}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>
               Cancel
             </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              loading={dryRunning}
-              disabled={!recipientName.trim() || !recipientEmail.trim()}
-              onClick={handleDryRun}
-            >
-              Dry Run
+            <Button type="submit" loading={creating} data-testid="submit-new-credential-button">
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              Create Credential
             </Button>
-            <Button type="submit" form="issue-credential-form" loading={issuing}>
-              Issue &amp; Sign
-            </Button>
-          </>
-        }
+          </div>
+        </form>
+      </Dialog>
+
+      {/* Quick Issue Modal */}
+      <Dialog
+        open={Boolean(issueTarget)}
+        onClose={() => setIssueTarget(null)}
+        title={`Issue "${issueTarget?.name ?? ""}"`}
+        description="Sign an Open Badges 3.0 credential and render its linked deliverables automatically."
       >
-        <form id="issue-credential-form" onSubmit={handleIssue} className="space-y-3">
-          <Select
-            label="Template (optional)"
-            value={selectedTemplateId}
-            onChange={(e) => handleTemplateChange(e.target.value)}
-            options={[
-              { value: "", label: "Default certificate layout" },
-              ...templates.map((tpl) => ({ value: tpl.id, label: tpl.name })),
-            ]}
-          />
+        <form onSubmit={handleQuickIssue} className="space-y-4">
           <Input
-            label="Recipient name"
+            label="Recipient full name"
             required
             value={recipientName}
             onChange={(e) => setRecipientName(e.target.value)}
@@ -536,222 +867,25 @@ export default function CredentialsPage() {
             onChange={(e) => setRecipientEmail(e.target.value)}
             placeholder="ada@example.org"
           />
-          <Input
-            label="Achievement name"
-            required={!selectedTemplateId}
-            value={achievementName}
-            onChange={(e) => setAchievementName(e.target.value)}
-            placeholder="Cloud Security Architect"
-          />
-          <div className="space-y-1.5">
-            <label htmlFor="issue-achievement-desc" className="block text-sm font-medium text-fg">
-              Achievement description
-            </label>
-            <textarea
-              id="issue-achievement-desc"
-              required={!selectedTemplateId}
-              rows={3}
-              value={achievementDescription}
-              onChange={(e) => setAchievementDescription(e.target.value)}
-              placeholder="Demonstrated mastery of zero-trust cloud architecture."
-              className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm text-fg focus:border-brand focus:outline-none"
-            />
-          </div>
-          <Input
-            label="Expires at (optional)"
-            type="datetime-local"
-            value={expiresAt}
-            onChange={(e) => setExpiresAt(e.target.value)}
-          />
-          <label className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs text-fg">
-            <input
-              type="checkbox"
-              checked={isTestMode}
-              onChange={(e) => setIsTestMode(e.target.checked)}
-            />
-            <span>
-              Sandbox TEST mode (watermarked, zero Cloud quota, suppresses recipient email)
-            </span>
-          </label>
-          {dryRunResult && (
-            <div
-              role="status"
-              data-testid="dry-run-result"
-              className="rounded-xl border border-success/40 bg-success/10 p-3 text-xs text-fg space-y-1"
-            >
-              <p className="font-semibold">Dry Run Valid · Issuer {dryRunResult.issuerDid}</p>
-              <p className="text-muted">
-                {dryRunResult.warnings.length === 0
-                  ? "No AutoShrinkText layout warnings."
-                  : `${dryRunResult.warnings.length} layout warning(s): ${dryRunResult.warnings.map((w) => `${w.binding} (${w.reason})`).join(", ")}`}
-              </p>
-            </div>
-          )}
-        </form>
-      </Dialog>
-
-      {/* Inspect Dialog */}
-      <Dialog
-        open={Boolean(inspectTarget)}
-        onClose={() => setInspectTarget(null)}
-        title={inspectTarget?.achievementName ?? "Credential Details"}
-        description={
-          inspectTarget
-            ? `ID: ${inspectTarget.id} · Revision v${inspectTarget.revision} · Status: ${inspectTarget.effectiveStatus}`
-            : undefined
-        }
-        footer={
-          <>
-            {(() => {
-              const safeInspectPortalUrl = sanitizeExternalUrl(inspectTarget?.portalUrl);
-              return safeInspectPortalUrl ? (
-                <a
-                  href={safeInspectPortalUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-fg hover:bg-surface-elevated"
-                >
-                  <ExternalLink className="h-4 w-4" aria-hidden="true" />
-                  Open Portal
-                </a>
-              ) : null;
-            })()}
-            {inspectTarget && (
-              <Link
-                href={`/verify?id=${encodeURIComponent(inspectTarget.id)}`}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-fg hover:bg-surface-elevated"
-              >
-                <ExternalLink className="h-4 w-4" aria-hidden="true" />
-                Open in Verifier
-              </Link>
-            )}
-            <Button onClick={() => setInspectTarget(null)}>Close</Button>
-          </>
-        }
-      >
-        {inspectTarget && (
-          <div className="space-y-3">
-            {(() => {
-              const safeInspectPortalUrl = sanitizeExternalUrl(inspectTarget.portalUrl);
-              return safeInspectPortalUrl ? (
-                <div className="text-xs text-muted">
-                  Portal URL:{" "}
-                  <a
-                    href={safeInspectPortalUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="break-all font-mono text-brand hover:underline"
-                  >
-                    {inspectTarget.portalUrl}
-                  </a>
-                </div>
-              ) : null;
-            })()}
-            <div className="text-xs text-muted">
-              Public OBv3 URL:{" "}
-              <code className="break-all font-mono text-fg">
-                {inspectTarget.publicCredentialUrl}
-              </code>
-            </div>
-            <pre className="max-h-72 overflow-auto rounded-xl border border-border bg-bg p-3 font-mono text-[11px] text-fg">
-              {JSON.stringify(inspectTarget.signedPayloadJson, null, 2)}
-            </pre>
-          </div>
-        )}
-      </Dialog>
-
-      {/* Edit (Live PATCH) Dialog */}
-      <Dialog
-        open={Boolean(editTarget)}
-        onClose={() => setEditTarget(null)}
-        title="Edit Credential (Live PATCH)"
-        description="Updates recipient or achievement fields without revoking or breaking the credential's public URL or Bitstring index. Increments revision and re-signs immediately."
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setEditTarget(null)}>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="secondary" onClick={() => setIssueTarget(null)}>
               Cancel
             </Button>
-            <Button type="submit" form="edit-credential-form" loading={savingEdit}>
-              Save &amp; Re-Sign
+            <Button type="submit" loading={issuing} data-testid="submit-quick-issue-button">
+              <Send className="h-4 w-4" aria-hidden="true" />
+              Issue Credential
             </Button>
-          </>
-        }
-      >
-        <form id="edit-credential-form" onSubmit={handlePatch} className="space-y-3">
-          <Input
-            label="Recipient name"
-            required
-            value={editRecipientName}
-            onChange={(e) => setEditRecipientName(e.target.value)}
-          />
-          <Input
-            label="Recipient email"
-            type="email"
-            required
-            value={editRecipientEmail}
-            onChange={(e) => setEditRecipientEmail(e.target.value)}
-          />
-          <Input
-            label="Achievement name"
-            required
-            value={editAchievementName}
-            onChange={(e) => setEditAchievementName(e.target.value)}
-          />
-          <div className="space-y-1.5">
-            <label htmlFor="edit-achievement-desc" className="block text-sm font-medium text-fg">
-              Achievement description
-            </label>
-            <textarea
-              id="edit-achievement-desc"
-              required
-              rows={3}
-              value={editAchievementDescription}
-              onChange={(e) => setEditAchievementDescription(e.target.value)}
-              className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm text-fg focus:border-brand focus:outline-none"
-            />
           </div>
         </form>
-      </Dialog>
-
-      {/* Revoke Dialog */}
-      <Dialog
-        open={Boolean(revokeTarget)}
-        onClose={() => {
-          setRevokeTarget(null);
-          setRevokeReason("");
-        }}
-        title={`Revoke credential for ${revokeTarget?.recipientName ?? ""}?`}
-        description="Flips the credential's bit to 1 on the W3C Bitstring Status List. The public verification endpoint will continue returning HTTP 200 with explicit REVOKED status."
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setRevokeTarget(null);
-                setRevokeReason("");
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              loading={revoking}
-              disabled={revokeReason.trim().length === 0}
-              onClick={handleRevoke}
-            >
-              Confirm Revocation
-            </Button>
-          </>
-        }
-      >
-        <Input
-          label="Revocation reason"
-          required
-          value={revokeReason}
-          onChange={(e) => setRevokeReason(e.target.value)}
-          placeholder="Issued in error"
-        />
       </Dialog>
     </div>
+  );
+}
+
+export default function CredentialsPage() {
+  return (
+    <Suspense fallback={<p className="text-sm text-muted">Loading credentials…</p>}>
+      <CredentialsHubContent />
+    </Suspense>
   );
 }

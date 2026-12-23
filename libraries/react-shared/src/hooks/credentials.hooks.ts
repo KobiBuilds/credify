@@ -14,6 +14,7 @@ export interface UseCredentialsParams {
   limit?: number;
   status?: CredentialStatusKey | "";
   q?: string;
+  achievementId?: string;
   isTest?: "all" | "live" | "test";
 }
 
@@ -28,6 +29,7 @@ export function useCredentials(
   const limit = params.limit ?? 20;
   const status = params.status ?? "";
   const q = params.q?.trim() ?? "";
+  const achievementId = params.achievementId?.trim() ?? "";
   const isTest = params.isTest ?? "all";
 
   const search = new URLSearchParams();
@@ -38,6 +40,9 @@ export function useCredentials(
   }
   if (q) {
     search.set("q", q);
+  }
+  if (achievementId) {
+    search.set("achievementId", achievementId);
   }
   if (isTest === "live") {
     search.set("isTest", "false");

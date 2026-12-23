@@ -47,7 +47,8 @@ export default function ApiKeysPage() {
   const [scopes, setScopes] = useState<ApiKeyScope[]>([
     "credentials:read",
     "credentials:write",
-    "templates:read",
+    "designs:read",
+    "achievements:read",
   ]);
   const [creating, setCreating] = useState(false);
   const [createdRawKey, setCreatedRawKey] = useState<string | null>(null);

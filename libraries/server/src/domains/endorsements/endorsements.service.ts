@@ -24,7 +24,7 @@ import {
 } from "@credify/helpers";
 import { Prisma, type EndorsedTargetType } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
-import { CredentialTemplateRepository } from "../../database/repositories/credential-template.repository.js";
+import { AchievementRepository } from "../../database/repositories/achievement.repository.js";
 import {
   IssuedEndorsementRepository,
   type IssuedEndorsementRecord,
@@ -161,7 +161,7 @@ export class EndorsementsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly organizationRepository: OrganizationRepository,
-    private readonly templateRepository: CredentialTemplateRepository,
+    private readonly achievementRepository: AchievementRepository,
     private readonly issuedEndorsementRepository: IssuedEndorsementRepository,
     private readonly statusListService: StatusListService,
     private readonly signingKeyService: SigningKeyService,
@@ -180,9 +180,9 @@ export class EndorsementsService {
     return `${baseOrigin}/api/public/endorsements/${encodeURIComponent(endorsementId)}`;
   }
 
-  buildPublicAchievementUrl(templateId: string): string {
+  buildPublicAchievementUrl(achievementId: string): string {
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
-    return `${baseOrigin}/api/public/achievements/${encodeURIComponent(templateId)}`;
+    return `${baseOrigin}/api/public/achievements/${encodeURIComponent(achievementId)}`;
   }
 
   private getFallbackPortalOrigin(): string {
@@ -703,31 +703,31 @@ export class EndorsementsService {
     };
   }
 
-  async attachTemplateEndorsement(
+  async attachAchievementEndorsement(
     organizationId: string,
     workspaceId: string,
-    templateId: string,
+    achievementId: string,
     rawEndorsement: Record<string, unknown> | string,
   ): Promise<AttachEndorsementResponseDto> {
-    const template = await this.templateRepository.findActiveByIdInWorkspace(
+    const achievement = await this.achievementRepository.findActiveByIdInWorkspace(
       organizationId,
       workspaceId,
-      templateId,
+      achievementId,
     );
-    if (!template) {
-      throw new NotFoundException("Template not found.");
+    if (!achievement) {
+      throw new NotFoundException("Achievement not found.");
     }
 
-    const meta = (template.achievementMetadataJson as AchievementMetadataDto | null) ?? null;
+    const meta = (achievement.achievementMetadataJson as AchievementMetadataDto | null) ?? null;
     const expectedTargetId =
-      meta?.externalAchievementId?.trim() || this.buildPublicAchievementUrl(template.id);
+      meta?.externalAchievementId?.trim() || this.buildPublicAchievementUrl(achievement.id);
 
     const record = await this.verifyAndBuildAttachmentRecord(rawEndorsement, expectedTargetId);
-    const current = parseAttachedEndorsementsJson(template.attachedEndorsementsJson);
-    const { attachment, items } = this.upsertAttachment(current, record, "template");
+    const current = parseAttachedEndorsementsJson(achievement.attachedEndorsementsJson);
+    const { attachment, items } = this.upsertAttachment(current, record, "achievement");
 
-    await this.templateRepository.updateAttachedEndorsements(
-      template.id,
+    await this.achievementRepository.updateAttachedEndorsements(
+      achievement.id,
       items as unknown as Prisma.InputJsonValue,
     );
 
@@ -735,8 +735,8 @@ export class EndorsementsService {
       organizationId,
       workspaceId,
       action: AUDIT_ACTIONS.ENDORSEMENT_ATTACHED,
-      resourceType: "template",
-      resourceId: template.id,
+      resourceType: "achievement",
+      resourceId: achievement.id,
       metadata: {
         attachmentId: attachment.id,
         endorsementCredentialId: attachment.credentialId,
@@ -748,29 +748,29 @@ export class EndorsementsService {
     return { attachment, items };
   }
 
-  async detachTemplateEndorsement(
+  async detachAchievementEndorsement(
     organizationId: string,
     workspaceId: string,
-    templateId: string,
+    achievementId: string,
     attachmentId: string,
   ): Promise<DetachEndorsementResponseDto> {
-    const template = await this.templateRepository.findActiveByIdInWorkspace(
+    const achievement = await this.achievementRepository.findActiveByIdInWorkspace(
       organizationId,
       workspaceId,
-      templateId,
+      achievementId,
     );
-    if (!template) {
-      throw new NotFoundException("Template not found.");
+    if (!achievement) {
+      throw new NotFoundException("Achievement not found.");
     }
 
-    const current = parseAttachedEndorsementsJson(template.attachedEndorsementsJson);
+    const current = parseAttachedEndorsementsJson(achievement.attachedEndorsementsJson);
     const next = current.filter((item) => item.id !== attachmentId);
     if (next.length === current.length) {
-      throw new NotFoundException("Attached endorsement not found on template.");
+      throw new NotFoundException("Attached endorsement not found on achievement.");
     }
 
-    await this.templateRepository.updateAttachedEndorsements(
-      template.id,
+    await this.achievementRepository.updateAttachedEndorsements(
+      achievement.id,
       next.length > 0 ? (next as unknown as Prisma.InputJsonValue) : Prisma.JsonNull,
     );
 
@@ -778,8 +778,8 @@ export class EndorsementsService {
       organizationId,
       workspaceId,
       action: AUDIT_ACTIONS.ENDORSEMENT_DETACHED,
-      resourceType: "template",
-      resourceId: template.id,
+      resourceType: "achievement",
+      resourceId: achievement.id,
       metadata: {
         attachmentId,
       },

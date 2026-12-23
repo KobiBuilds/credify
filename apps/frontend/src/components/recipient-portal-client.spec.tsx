@@ -45,9 +45,11 @@ function makePortalFixture(
       expiresAt: null,
       revokedAt: null,
       revocationReason: null,
-      pdfKey: "credentials/org-1/cred-1/r1/certificate.pdf",
-      pngKey: "credentials/org-1/cred-1/r1/badge.png",
-      svgKey: "credentials/org-1/cred-1/r1/badge.svg",
+      certificatePdfKey: "credentials/org-1/cred-1/r1/certificate.pdf",
+      certificatePngKey: "credentials/org-1/cred-1/r1/certificate.png",
+      certificateSvgKey: "credentials/org-1/cred-1/r1/certificate.svg",
+      badgePngKey: null,
+      badgeSvgKey: null,
       ogImageKey: "credentials/org-1/cred-1/r1/og.png",
       isTest: false,
       createdAt: "2026-11-29T00:00:00.000Z",
@@ -84,13 +86,28 @@ function makePortalFixture(
       ],
     },
     canonicalPortalUrl: "https://certs.acme.edu/c/cred-1",
-    previewImageUrl: "https://api.credify.io/api/public/credentials/cred-1/preview?v=1",
+    previewImageUrl:
+      "https://api.credify.io/api/public/credentials/cred-1/preview?artifact=certificate&v=1",
     ogImageUrl: "https://api.credify.io/api/public/credentials/cred-1/og-image?v=1",
+    deliverables: {
+      hasCertificate: true,
+      hasBadge: false,
+      defaultView: "certificate",
+      certificatePreviewUrl:
+        "https://api.credify.io/api/public/credentials/cred-1/preview?artifact=certificate&v=1",
+      badgePreviewUrl: null,
+      badgeEmbedHtml: null,
+    },
     downloads: {
       enabled: true,
-      pdfUrl: "https://api.credify.io/api/public/credentials/cred-1/download?format=pdf",
-      pngUrl: "https://api.credify.io/api/public/credentials/cred-1/download?format=png",
-      svgUrl: "https://api.credify.io/api/public/credentials/cred-1/download?format=svg",
+      certificatePdfUrl:
+        "https://api.credify.io/api/public/credentials/cred-1/download?artifact=certificate&format=pdf",
+      certificatePngUrl:
+        "https://api.credify.io/api/public/credentials/cred-1/download?artifact=certificate&format=png",
+      certificateSvgUrl:
+        "https://api.credify.io/api/public/credentials/cred-1/download?artifact=certificate&format=svg",
+      badgePngUrl: null,
+      badgeSvgUrl: null,
       jsonLdUrl: "https://api.credify.io/api/public/credentials/cred-1?format=jsonld&download=1",
     },
     shareActions: [
@@ -106,7 +123,7 @@ function makePortalFixture(
   };
 }
 
-describe("F011/F012 RecipientPortalClient", () => {
+describe("F011/F012/F030 RecipientPortalClient", () => {
   let container: HTMLDivElement | null = null;
   let root: Root | null = null;
   const originalFetch = globalThis.fetch;
@@ -239,11 +256,19 @@ describe("F011/F012 RecipientPortalClient", () => {
       },
       previewImageUrl: null,
       ogImageUrl: null,
+      deliverables: {
+        ...base.deliverables,
+        certificatePreviewUrl: null,
+        badgePreviewUrl: null,
+        badgeEmbedHtml: null,
+      },
       downloads: {
         enabled: false,
-        pdfUrl: null,
-        pngUrl: null,
-        svgUrl: null,
+        certificatePdfUrl: null,
+        certificatePngUrl: null,
+        certificateSvgUrl: null,
+        badgePngUrl: null,
+        badgeSvgUrl: null,
         jsonLdUrl: base.downloads.jsonLdUrl,
       },
       shareActions: [],
@@ -331,11 +356,21 @@ describe("F011/F012 RecipientPortalClient", () => {
     const malicious = makePortalFixture({
       canonicalPortalUrl: "javascript:alert('canonical')",
       previewImageUrl: "javascript:alert('preview')",
+      deliverables: {
+        hasCertificate: true,
+        hasBadge: false,
+        defaultView: "certificate",
+        certificatePreviewUrl: "javascript:alert('preview')",
+        badgePreviewUrl: null,
+        badgeEmbedHtml: null,
+      },
       downloads: {
         enabled: true,
-        pdfUrl: "javascript:alert('pdf')",
-        pngUrl: "data:text/html,<script>1</script>",
-        svgUrl: "javascript:alert('svg')",
+        certificatePdfUrl: "javascript:alert('pdf')",
+        certificatePngUrl: "data:text/html,<script>1</script>",
+        certificateSvgUrl: "javascript:alert('svg')",
+        badgePngUrl: null,
+        badgeSvgUrl: null,
         jsonLdUrl: "javascript:alert('json')",
       },
       shareActions: [
@@ -382,5 +417,131 @@ describe("F011/F012 RecipientPortalClient", () => {
     });
     expect(openSpy).not.toHaveBeenCalled();
     openSpy.mockRestore();
+  });
+
+  it("switches between Certificate and Digital Badge views on paired credentials (F030 AC-11)", async () => {
+    const base = makePortalFixture();
+    const pairedPortal = makePortalFixture({
+      credential: {
+        ...base.credential,
+        badgePngKey: "credentials/org-1/cred-1/r1/badge.png",
+        badgeSvgKey: "credentials/org-1/cred-1/r1/badge.svg",
+      },
+      deliverables: {
+        hasCertificate: true,
+        hasBadge: true,
+        defaultView: "certificate",
+        certificatePreviewUrl:
+          "https://api.credify.io/api/public/credentials/cred-1/preview?artifact=certificate&v=1",
+        badgePreviewUrl:
+          "https://api.credify.io/api/public/credentials/cred-1/preview?artifact=badge&v=1",
+        badgeEmbedHtml:
+          '<a href="https://certs.acme.edu/c/cred-1"><img src="https://api.credify.io/api/public/credentials/cred-1/preview?artifact=badge&v=1" width="160" height="160" alt="Distributed Systems" /></a>',
+      },
+      downloads: {
+        ...base.downloads,
+        badgePngUrl:
+          "https://api.credify.io/api/public/credentials/cred-1/download?artifact=badge&format=png",
+        badgeSvgUrl:
+          "https://api.credify.io/api/public/credentials/cred-1/download?artifact=badge&format=svg",
+      },
+    });
+
+    const el = await mountPortal(<RecipientPortalClient portal={pairedPortal} />);
+    const previewImg = () =>
+      el.querySelector('img[alt*="Distributed Systems"]') as HTMLImageElement | null;
+
+    expect(previewImg()?.getAttribute("src")).toContain("artifact=certificate");
+
+    const badgeTab = Array.from(el.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Digital Badge"),
+    );
+    expect(badgeTab).toBeDefined();
+    await act(async () => {
+      badgeTab?.click();
+    });
+    expect(previewImg()?.getAttribute("src")).toContain("artifact=badge");
+    expect(el.textContent).toContain("Badge PNG");
+    expect(el.textContent).toContain("Badge SVG");
+    expect(el.textContent).toContain("PDF Certificate");
+  });
+
+  it("hides PDF Certificate on badge-only credentials and copies Email Signature HTML Embed recording embed_badge (F030 AC-11)", async () => {
+    const base = makePortalFixture();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const badgeOnlyPortal = makePortalFixture({
+      credential: {
+        ...base.credential,
+        certificatePdfKey: null,
+        certificatePngKey: null,
+        certificateSvgKey: null,
+        badgePngKey: "credentials/org-1/cred-1/r1/badge.png",
+        badgeSvgKey: "credentials/org-1/cred-1/r1/badge.svg",
+      },
+      previewImageUrl:
+        "https://api.credify.io/api/public/credentials/cred-1/preview?artifact=badge&v=1",
+      deliverables: {
+        hasCertificate: false,
+        hasBadge: true,
+        defaultView: "badge",
+        certificatePreviewUrl: null,
+        badgePreviewUrl:
+          "https://api.credify.io/api/public/credentials/cred-1/preview?artifact=badge&v=1",
+        badgeEmbedHtml:
+          '<a href="https://certs.acme.edu/c/cred-1"><img src="https://api.credify.io/api/public/credentials/cred-1/preview?artifact=badge&v=1" width="160" height="160" alt="Distributed Systems" /></a>',
+      },
+      downloads: {
+        enabled: true,
+        certificatePdfUrl: null,
+        certificatePngUrl: null,
+        certificateSvgUrl: null,
+        badgePngUrl:
+          "https://api.credify.io/api/public/credentials/cred-1/download?artifact=badge&format=png",
+        badgeSvgUrl:
+          "https://api.credify.io/api/public/credentials/cred-1/download?artifact=badge&format=svg",
+        jsonLdUrl: base.downloads.jsonLdUrl,
+      },
+    });
+
+    const el = await mountPortal(<RecipientPortalClient portal={badgeOnlyPortal} />);
+    expect(el.textContent).not.toContain("PDF Certificate");
+    expect(el.textContent).toContain("Badge PNG");
+    expect(el.textContent).toContain("Badge SVG");
+
+    const openEmbedBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Copy Email Signature / HTML Embed"),
+    );
+    expect(openEmbedBtn).toBeDefined();
+    await act(async () => {
+      openEmbedBtn?.click();
+    });
+    expect(document.body.textContent).toContain("Email Signature & HTML Badge Embed");
+
+    const copyEmbedBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Copy Embed HTML"),
+    );
+    expect(copyEmbedBtn).toBeDefined();
+    await act(async () => {
+      copyEmbedBtn?.click();
+    });
+
+    expect(writeText).toHaveBeenCalledWith(badgeOnlyPortal.deliverables.badgeEmbedHtml);
+    const payloads = vi
+      .mocked(globalThis.fetch)
+      .mock.calls.map((call) => JSON.parse(String(call[1]?.body ?? "{}")));
+    expect(payloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          credentialId: "cred-1",
+          eventType: "SHARE",
+          channel: "embed_badge",
+        }),
+      ]),
+    );
   });
 });

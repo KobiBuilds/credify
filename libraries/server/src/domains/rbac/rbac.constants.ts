@@ -25,8 +25,10 @@ export type Permission =
   | "workspace:credentials:read"
   | "workspace:credentials:write"
   | "workspace:credentials:revoke"
-  | "workspace:templates:read"
-  | "workspace:templates:manage"
+  | "workspace:designs:read"
+  | "workspace:designs:manage"
+  | "workspace:achievements:read"
+  | "workspace:achievements:manage"
   | "workspace:api-keys:read"
   | "workspace:api-keys:manage"
   | "workspace:webhooks:read"
@@ -82,8 +84,10 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "workspace:credentials:read",
       "workspace:credentials:write",
       "workspace:credentials:revoke",
-      "workspace:templates:read",
-      "workspace:templates:manage",
+      "workspace:designs:read",
+      "workspace:designs:manage",
+      "workspace:achievements:read",
+      "workspace:achievements:manage",
       "workspace:api-keys:read",
       "workspace:api-keys:manage",
       "workspace:webhooks:read",
@@ -125,8 +129,10 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "workspace:credentials:read",
       "workspace:credentials:write",
       "workspace:credentials:revoke",
-      "workspace:templates:read",
-      "workspace:templates:manage",
+      "workspace:designs:read",
+      "workspace:designs:manage",
+      "workspace:achievements:read",
+      "workspace:achievements:manage",
       "workspace:api-keys:read",
       "workspace:api-keys:manage",
       "workspace:webhooks:read",
@@ -153,8 +159,10 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "workspace:credentials:read",
       "workspace:credentials:write",
       "workspace:credentials:revoke",
-      "workspace:templates:read",
-      "workspace:templates:manage",
+      "workspace:designs:read",
+      "workspace:designs:manage",
+      "workspace:achievements:read",
+      "workspace:achievements:manage",
       "workspace:api-keys:read",
       "workspace:webhooks:read",
       "workspace:analytics:read",
@@ -173,7 +181,8 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
       "org:domains:read",
       "workspace:read",
       "workspace:credentials:read",
-      "workspace:templates:read",
+      "workspace:designs:read",
+      "workspace:achievements:read",
       "workspace:analytics:read",
       "workspace:integrations:read",
       "workspace:jobs:read",

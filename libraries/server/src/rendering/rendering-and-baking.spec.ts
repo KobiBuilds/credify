@@ -5,7 +5,7 @@ import type { StorageService } from "../providers/storage/storage.service.js";
 import { CredentialBakingService } from "./credential-baking.service.js";
 import {
   CredentialRenderService,
-  buildDefaultTemplateConfig,
+  buildDefaultDesignConfig,
   fitTextToBox,
 } from "./credential-render.service.js";
 import { FontRegistryService } from "./font-registry.service.js";
@@ -60,7 +60,7 @@ describe("F007 Zero-Chromium Renderer, SVG Importer & 3-Format OBv3 Baking", () 
     };
 
     const rendered = await renderService.renderArtifacts({
-      template: buildDefaultTemplateConfig("CERTIFICATE_A4_LANDSCAPE"),
+      design: buildDefaultDesignConfig("CERTIFICATE", "A4_LANDSCAPE"),
       data: {
         credentialId: "cred-i18n-1",
         recipientName: "გამარჯობა · مرحبا بالعالم · 张伟 · Привет",
@@ -171,6 +171,7 @@ describe("F007 Zero-Chromium Renderer, SVG Importer & 3-Format OBv3 Baking", () 
         <rect x="0" y="0" width="1200" height="800" fill="#ffffff" />
         <text x="600" y="360" font-size="48" text-anchor="middle" fill="#1e293b">{{recipient_name}}</text>
         <rect id="qr" x="960" y="560" width="160" height="160" fill="#e2e8f0" />
+        <rect id="logo" x="520" y="80" width="160" height="80" fill="#e2e8f0" />
       </svg>
     `;
     const imported = svgImporter.importSvg(Buffer.from(figmaSvg, "utf8"));
@@ -183,11 +184,12 @@ describe("F007 Zero-Chromium Renderer, SVG Importer & 3-Format OBv3 Baking", () 
       ),
     ).toBe(true);
     expect(imported.extractedElements.some((el) => el.type === "qr")).toBe(true);
+    expect(imported.extractedElements.some((el) => el.type === "logo")).toBe(true);
   });
 
   it("enforces OB 3.0 §5.3.1 PNG openbadgecredential iTXt keyword, single-chunk deduplication, legacy openbadges fallback, and bounds checks (F025 AC-1)", async () => {
-    const baseRendered = await renderService.renderArtifacts({
-      template: buildDefaultTemplateConfig("BADGE_SQUARE"),
+    const baseRendered = await renderService.renderBadgeArtifacts({
+      design: buildDefaultDesignConfig("BADGE", "BADGE_SQUARE"),
       data: {
         credentialId: "cred-png-ob3",
         recipientName: "Ada Lovelace",

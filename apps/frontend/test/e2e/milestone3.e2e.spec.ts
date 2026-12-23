@@ -126,21 +126,21 @@ test.describe("Milestone 3 (F013–F018) Full-Stack Browser E2E", () => {
     await revokeAgentDialog.getByRole("button", { name: "Revoke agent" }).click();
     await expect(revokeAgentDialog).toBeHidden();
 
-    // 3. F016: Create a credential template, then create LTI 1.3 Platform Registration + Course Rule on /integrations/lms
+    // 3. F016 & F030: Create a Credential definition, then create LTI 1.3 Platform Registration + Course Rule on /integrations/lms
     const sessionCookies = await page.context().cookies();
     expect(sessionCookies.length).toBeGreaterThan(0);
 
-    await page.goto("/templates");
-    await page.getByRole("button", { name: /New Template/i }).click();
-    const tplDialog = page.locator("dialog[open]");
-    await tplDialog.getByLabel(/Template Name/i).fill("CS101 LTI Certificate");
-    await tplDialog.getByLabel(/Default Achievement Name/i).fill("CS101 Distributed Systems");
-    await tplDialog
-      .getByLabel(/Default Achievement Description/i)
+    await page.goto("/credentials");
+    await page.getByTestId("new-credential-button").click();
+    const credDialog = page.locator("dialog[open]");
+    await expect(credDialog).toBeVisible();
+    await credDialog.getByLabel("Credential name").fill("CS101 Distributed Systems");
+    await credDialog
+      .getByLabel("Description")
       .fill("Completed CS101 distributed systems coursework.");
-    await tplDialog.getByRole("button", { name: /Create Template/i }).click();
-    await expect(tplDialog).toBeHidden();
-    await expect(page.getByText("CS101 LTI Certificate")).toBeVisible();
+    await credDialog.getByTestId("submit-new-credential-button").click();
+    await expect(page).toHaveURL(/\/credentials\/[^/]+$/);
+    await expect(page.getByRole("heading", { name: "CS101 Distributed Systems" })).toBeVisible();
 
     await page.getByRole("link", { name: "LMS (LTI 1.3)", exact: true }).click();
     await expect(page).toHaveURL(/\/integrations\/lms$/);

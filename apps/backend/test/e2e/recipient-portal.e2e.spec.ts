@@ -191,9 +191,11 @@ describe("F011 Live E2E: Login-Free White-Label Recipient Portal, Custom-Host Is
       ogImageUrl: string;
       downloads: {
         enabled: boolean;
-        pdfUrl: string;
-        pngUrl: string;
-        svgUrl: string;
+        certificatePdfUrl: string | null;
+        certificatePngUrl: string | null;
+        certificateSvgUrl: string | null;
+        badgePngUrl: string | null;
+        badgeSvgUrl: string | null;
         jsonLdUrl: string;
       };
       shareActions: Array<{ provider: string; url: string }>;
@@ -205,9 +207,11 @@ describe("F011 Live E2E: Login-Free White-Label Recipient Portal, Custom-Host Is
     expect(rawJson).not.toContain("stripeCustomerId");
     expect(portalBody.verification.valid).toBe(true);
     expect(portalBody.verification.status).toBe("VALID");
-    expect(portalBody.previewImageUrl).toContain(`/public/credentials/${acmeCred.id}/preview?v=1`);
+    expect(portalBody.previewImageUrl).toContain(`/public/credentials/${acmeCred.id}/preview`);
+    expect(portalBody.previewImageUrl).toContain("v=1");
     expect(portalBody.ogImageUrl).toContain(`/public/credentials/${acmeCred.id}/og-image?v=1`);
     expect(portalBody.downloads.enabled).toBe(true);
+    expect(portalBody.downloads.certificatePdfUrl).toContain("format=pdf");
     expect(portalBody.shareActions).toHaveLength(1);
     expect(portalBody.shareActions[0].url).toContain("organizationId=1441");
 
@@ -347,7 +351,8 @@ describe("F011 Live E2E: Login-Free White-Label Recipient Portal, Custom-Host Is
     expect(revokedPortal.body.previewImageUrl).toBeNull();
     expect(revokedPortal.body.ogImageUrl).toBeNull();
     expect(revokedPortal.body.downloads.enabled).toBe(false);
-    expect(revokedPortal.body.downloads.pdfUrl).toBeNull();
+    expect(revokedPortal.body.downloads.certificatePdfUrl).toBeNull();
+    expect(revokedPortal.body.downloads.badgePngUrl).toBeNull();
     expect(revokedPortal.body.downloads.jsonLdUrl).toContain("?format=jsonld&download=1");
     expect(revokedPortal.body.shareActions).toEqual([]);
 

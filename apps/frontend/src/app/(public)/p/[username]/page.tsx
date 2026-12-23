@@ -1,22 +1,12 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
-import { Award, ExternalLink, Globe, ShieldCheck } from "lucide-react";
+import { ExternalLink, Globe, ShieldCheck } from "lucide-react";
+import { PublicLearnerPortfolioGrid } from "../../../../components/public-learner-portfolio-grid";
 import { sanitizeExternalUrl } from "../../../../lib/navigation";
 import { fetchPublicLearnerProfile, resolveTrustedRequestHost } from "../../../../lib/portal-ssr";
 
 export const dynamic = "force-dynamic";
-
-function formatUtcDate(iso: string): string {
-  const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return iso;
-  return dt.toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
-}
 
 export async function generateMetadata({
   params,
@@ -78,7 +68,7 @@ export default async function PublicLearnerPortfolioPage({
 
   const profile = result.data;
   const safeAvatar = sanitizeExternalUrl(profile.avatarUrl, {
-    allowRelativePaths: ["/api/storage/public/"],
+    allowRelativePaths: ["/api/public/", "/api/storage/public/"],
   });
   const safeLinkedIn = sanitizeExternalUrl(profile.linkedinUrl);
   const safeWebsite = sanitizeExternalUrl(profile.websiteUrl);
@@ -156,84 +146,8 @@ export default async function PublicLearnerPortfolioPage({
         </div>
       </section>
 
-      {/* Verified Credentials Grid */}
-      <section className="space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold text-fg">
-            Verified Credentials ({profile.credentials.length})
-          </h2>
-        </div>
-
-        {profile.credentials.length === 0 ? (
-          <div className="rounded-2xl border border-border bg-surface p-10 text-center text-sm text-muted">
-            No public credentials are listed on this portfolio yet.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-            {profile.credentials.map((cred) => {
-              const safePortalHref =
-                sanitizeExternalUrl(cred.portalUrl) ?? `/c/${encodeURIComponent(cred.id)}`;
-              const safePreviewImageUrl = sanitizeExternalUrl(cred.previewImageUrl, {
-                allowRelativePaths: ["/api/public/", "/api/storage/public/"],
-              });
-              return (
-                <a
-                  key={cred.id}
-                  href={safePortalHref}
-                  className="group flex flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-sm transition-colors hover:border-brand"
-                >
-                  <div className="aspect-[16/10] w-full overflow-hidden border-b border-border bg-surface-elevated">
-                    {safePreviewImageUrl ? (
-                      <img
-                        src={safePreviewImageUrl}
-                        alt={cred.achievementName}
-                        className="h-full w-full bg-white object-contain transition-transform duration-200 group-hover:scale-[1.02]"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center">
-                        <Award className="h-10 w-10 text-brand/60" aria-hidden="true" />
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex flex-1 flex-col justify-between p-5 space-y-3">
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-xs font-medium text-muted">
-                          {cred.issuerName}
-                        </span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-                            cred.effectiveStatus === "EXPIRED"
-                              ? "bg-warning/15 text-warning"
-                              : "bg-success/15 text-success"
-                          }`}
-                        >
-                          {cred.effectiveStatus === "EXPIRED" ? "EXPIRED" : "VERIFIED"}
-                        </span>
-                      </div>
-                      <h3 className="text-base font-semibold text-fg group-hover:text-brand">
-                        {cred.achievementName}
-                      </h3>
-                      <p className="line-clamp-2 text-xs leading-relaxed text-muted">
-                        {cred.achievementDescription}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted">
-                      <span>Issued {formatUtcDate(cred.issuedAt)}</span>
-                      <span className="inline-flex items-center gap-1 font-medium text-brand">
-                        Verify
-                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                      </span>
-                    </div>
-                  </div>
-                </a>
-              );
-            })}
-          </div>
-        )}
-      </section>
+      {/* Adaptive Verified Credentials Grid (Client Component preserving SSR HTML) */}
+      <PublicLearnerPortfolioGrid credentials={profile.credentials} />
     </div>
   );
 }

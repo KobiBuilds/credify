@@ -11,23 +11,24 @@ import {
   OBV3_ALIGNMENT_TARGET_TYPES,
   OBV3_RESULT_TYPES,
   Select,
-  attachTemplateEndorsement,
-  detachTemplateEndorsement,
+  attachAchievementEndorsement,
+  detachAchievementEndorsement,
   useToast,
   useVariables,
   type AchievementMetadataDto,
   type CredentialCryptosuiteKey,
-  type CredentialTemplateDto,
+  type AchievementDto,
   type Obv3AlignmentItem,
   type Obv3ResultDescriptionItem,
 } from "@credify/react-shared";
 
 const COMPACT_JWS_PATTERN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
-export interface TemplateObv3PanelProps {
+export interface AchievementObv3PanelProps {
   orgId: string | undefined;
   workspaceId: string | undefined;
-  template: CredentialTemplateDto;
+  achievement: AchievementDto;
+  defaultExpanded?: boolean;
   canManage: boolean;
   achievementType: string;
   onAchievementTypeChange: (next: string) => void;
@@ -52,10 +53,11 @@ const ALIGNMENT_TARGET_TYPE_OPTIONS = [
 
 const RESULT_TYPE_OPTIONS = OBV3_RESULT_TYPES.map((value) => ({ value, label: value }));
 
-export function TemplateObv3Panel({
+export function AchievementObv3Panel({
   orgId,
   workspaceId,
-  template,
+  achievement,
+  defaultExpanded = true,
   canManage,
   achievementType,
   onAchievementTypeChange,
@@ -66,10 +68,10 @@ export function TemplateObv3Panel({
   defaultMandatoryPointersText,
   onDefaultMandatoryPointersTextChange,
   onEndorsementsMutated,
-}: TemplateObv3PanelProps) {
+}: AchievementObv3PanelProps) {
   const { apiBaseUrl } = useVariables();
   const { toast } = useToast();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [tagDraft, setTagDraft] = useState("");
   const [endorsementInput, setEndorsementInput] = useState("");
   const [attaching, setAttaching] = useState(false);
@@ -78,7 +80,7 @@ export function TemplateObv3Panel({
   const tags = metadata.tag ?? [];
   const alignments = metadata.alignment ?? [];
   const resultDescriptions = metadata.resultDescription ?? [];
-  const attachedEndorsements = template.attachedEndorsements ?? [];
+  const attachedEndorsements = achievement.attachedEndorsements ?? [];
 
   function patchMeta(patch: Partial<AchievementMetadataDto>) {
     const next: AchievementMetadataDto = { ...metadata, ...patch };
@@ -148,9 +150,9 @@ export function TemplateObv3Panel({
   }
 
   async function handleCopyAchievementId() {
-    if (!template.canonicalAchievementId) return;
+    if (!achievement.canonicalAchievementId) return;
     try {
-      await navigator.clipboard.writeText(template.canonicalAchievementId);
+      await navigator.clipboard.writeText(achievement.canonicalAchievementId);
       toast({
         variant: "success",
         title: "Canonical Achievement ID copied",
@@ -193,10 +195,10 @@ export function TemplateObv3Panel({
 
     setAttaching(true);
     try {
-      await attachTemplateEndorsement(
+      await attachAchievementEndorsement(
         orgId,
         workspaceId,
-        template.id,
+        achievement.id,
         { endorsement: payload },
         apiBaseUrl,
       );
@@ -218,7 +220,13 @@ export function TemplateObv3Panel({
     if (!orgId || !workspaceId) return;
     setDetachingId(attachmentId);
     try {
-      await detachTemplateEndorsement(orgId, workspaceId, template.id, attachmentId, apiBaseUrl);
+      await detachAchievementEndorsement(
+        orgId,
+        workspaceId,
+        achievement.id,
+        attachmentId,
+        apiBaseUrl,
+      );
       await onEndorsementsMutated();
       toast({ variant: "success", title: "Endorsement detached" });
     } catch (err) {
@@ -234,13 +242,13 @@ export function TemplateObv3Panel({
 
   return (
     <section
-      data-testid="template-obv3-panel"
+      data-testid="achievement-obv3-panel"
       className="rounded-2xl border border-border bg-surface p-5 space-y-4"
     >
       <button
         type="button"
         aria-expanded={expanded}
-        data-testid="template-obv3-toggle"
+        data-testid="achievement-obv3-toggle"
         onClick={() => setExpanded((prev) => !prev)}
         className="flex w-full items-center justify-between gap-3 text-left"
       >
@@ -282,7 +290,7 @@ export function TemplateObv3Panel({
             <label className="flex items-start gap-2.5 text-sm cursor-pointer">
               <input
                 type="checkbox"
-                data-testid="template-selective-disclosure-toggle"
+                data-testid="achievement-selective-disclosure-toggle"
                 disabled={!canManage}
                 checked={defaultCryptosuite === "ecdsa-sd-2023"}
                 onChange={(e) =>
@@ -304,14 +312,14 @@ export function TemplateObv3Panel({
             {defaultCryptosuite === "ecdsa-sd-2023" && (
               <div className="space-y-1.5 pt-1">
                 <label
-                  htmlFor="template-mandatory-pointers"
+                  htmlFor="achievement-mandatory-pointers"
                   className="block text-xs font-medium text-fg"
                 >
                   Extra Mandatory JSON Pointers (optional, one RFC 6901 pointer per line)
                 </label>
                 <textarea
-                  id="template-mandatory-pointers"
-                  data-testid="template-mandatory-pointers-input"
+                  id="achievement-mandatory-pointers"
+                  data-testid="achievement-mandatory-pointers-input"
                   rows={3}
                   disabled={!canManage}
                   value={defaultMandatoryPointersText}
@@ -609,13 +617,13 @@ export function TemplateObv3Panel({
             ))}
           </div>
 
-          {/* Attached Template Endorsements */}
+          {/* Attached Achievement Endorsements */}
           <div className="space-y-3 border-t border-border pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="h-4 w-4 text-brand" aria-hidden="true" />
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                  Attached Template Endorsements ({attachedEndorsements.length}/5)
+                  Attached Achievement Endorsements ({attachedEndorsements.length}/5)
                 </h3>
               </div>
             </div>
@@ -634,10 +642,10 @@ export function TemplateObv3Panel({
                 </Button>
               </div>
               <p
-                data-testid="template-canonical-achievement-id"
+                data-testid="achievement-canonical-achievement-id"
                 className="break-all font-mono text-xs text-fg"
               >
-                {template.canonicalAchievementId}
+                {achievement.canonicalAchievementId}
               </p>
               <p className="text-[11px] text-muted">
                 Third-party endorsers must set <code>credentialSubject.id</code> to this exact URL
@@ -686,13 +694,13 @@ export function TemplateObv3Panel({
             {canManage && attachedEndorsements.length < 5 && (
               <div className="space-y-2">
                 <label
-                  htmlFor="template-attach-endorsement-textarea"
+                  htmlFor="achievement-attach-endorsement-textarea"
                   className="block text-xs font-medium text-fg"
                 >
                   Paste signed EndorsementCredential (VC 2.0 JSON-LD or VC-JWT)
                 </label>
                 <textarea
-                  id="template-attach-endorsement-textarea"
+                  id="achievement-attach-endorsement-textarea"
                   rows={4}
                   value={endorsementInput}
                   onChange={(e) => setEndorsementInput(e.target.value)}

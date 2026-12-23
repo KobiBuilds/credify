@@ -20,6 +20,12 @@ export interface SsrfSafeHttpResponse {
   body: string;
 }
 
+export interface SsrfSafeBinaryHttpResponse {
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: Buffer;
+}
+
 const DEFAULT_TIMEOUT_MS = 5_000;
 const DEFAULT_MAX_BYTES = 2_097_152; // 2 MB
 
@@ -258,10 +264,10 @@ export class SsrfSafeHttpClient {
     };
   }
 
-  async requestText(
+  async requestBuffer(
     rawUrl: string,
     options: SsrfSafeFetchOptions = {},
-  ): Promise<SsrfSafeHttpResponse> {
+  ): Promise<SsrfSafeBinaryHttpResponse> {
     const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const deadlineAt = Date.now() + timeoutMs;
 
@@ -297,11 +303,11 @@ export class SsrfSafeHttpClient {
     const clientModule = parsedUrl.protocol === "https:" ? https : http;
     const strippedHostname = parsedUrl.hostname.replace(/^\[|\]$/g, "");
 
-    return new Promise<SsrfSafeHttpResponse>((resolve, reject) => {
+    return new Promise<SsrfSafeBinaryHttpResponse>((resolve, reject) => {
       let settled = false;
       let wallClockTimer: ReturnType<typeof setTimeout> | undefined;
       let activeRes: http.IncomingMessage | null = null;
-      const finish = (err?: Error, res?: SsrfSafeHttpResponse) => {
+      const finish = (err?: Error, res?: SsrfSafeBinaryHttpResponse) => {
         if (settled) return;
         settled = true;
         if (wallClockTimer) {
@@ -323,8 +329,7 @@ export class SsrfSafeHttpClient {
           path: `${parsedUrl.pathname}${parsedUrl.search}`,
           method,
           headers: {
-            Accept:
-              "application/did+json, application/vc+ld+json, application/ld+json, application/json",
+            Accept: "image/png, image/jpeg, image/webp, image/svg+xml",
             ...options.headers,
           },
           timeout: remainingMs,
@@ -384,7 +389,7 @@ export class SsrfSafeHttpClient {
             finish(undefined, {
               status,
               headers: res.headers,
-              body: Buffer.concat(chunks).toString("utf8"),
+              body: Buffer.concat(chunks),
             });
           });
 
@@ -419,6 +424,25 @@ export class SsrfSafeHttpClient {
         finish(err instanceof Error ? err : new Error(String(err)));
       }
     });
+  }
+
+  async requestText(
+    rawUrl: string,
+    options: SsrfSafeFetchOptions = {},
+  ): Promise<SsrfSafeHttpResponse> {
+    const binary = await this.requestBuffer(rawUrl, {
+      ...options,
+      headers: {
+        Accept:
+          "application/did+json, application/vc+ld+json, application/ld+json, application/json",
+        ...options.headers,
+      },
+    });
+    return {
+      status: binary.status,
+      headers: binary.headers,
+      body: binary.body.toString("utf8"),
+    };
   }
 
   async fetchJson(

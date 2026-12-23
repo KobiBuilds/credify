@@ -1,9 +1,15 @@
 import { IsBoolean, IsIn, IsObject, IsOptional } from "class-validator";
 
-export class PreviewTemplateDto {
+export class PreviewDesignDto {
   @IsOptional()
   @IsObject()
-  sampleData?: Record<string, unknown>;
+  sampleData?: {
+    recipientName?: string;
+    achievementName?: string;
+    achievementDescription?: string;
+    issuerName?: string;
+    customFields?: Record<string, string | number | boolean>;
+  };
 
   @IsOptional()
   @IsIn(["png", "svg", "pdf"])

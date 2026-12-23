@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BadRequestException } from "@nestjs/common";
 import { Prisma } from "../../database/generated/prisma/client.js";
 import type { PrismaService } from "../../database/prisma.service.js";
-import type { CredentialTemplateRepository } from "../../database/repositories/credential-template.repository.js";
+import type { AchievementRepository } from "../../database/repositories/achievement.repository.js";
 import type { DataSubjectRequestRepository } from "../../database/repositories/data-subject-request.repository.js";
 import type { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import type { IssuedEndorsementRepository } from "../../database/repositories/issued-endorsement.repository.js";
@@ -490,7 +490,7 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
     });
 
     let storedAttachments: unknown = [];
-    const templateRepo = {
+    const achievementRepo = {
       findActiveByIdInWorkspace: vi.fn(async () => ({
         id: "tpl-1",
         organizationId: "org-1",
@@ -501,7 +501,7 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
       updateAttachedEndorsements: vi.fn(async (_id: string, next: unknown) => {
         storedAttachments = next;
       }),
-    } as unknown as CredentialTemplateRepository;
+    } as unknown as AchievementRepository;
     const orgRepo = {
       findAttachedEndorsementsById: vi.fn(async () => ({
         id: "org-1",
@@ -517,7 +517,7 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
     const endorsementsService = new EndorsementsService(
       {} as PrismaService,
       orgRepo,
-      templateRepo,
+      achievementRepo,
       {} as IssuedEndorsementRepository,
       {} as StatusListService,
       {} as SigningKeyService,
@@ -528,7 +528,7 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
     );
 
     await expect(
-      endorsementsService.attachTemplateEndorsement(
+      endorsementsService.attachAchievementEndorsement(
         "org-1",
         "ws-1",
         "tpl-1",
@@ -557,7 +557,7 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
       { id: OBV3_ENDORSEMENT_SCHEMA_URL, type: "1EdTechJsonSchemaValidator2019" },
     ]);
 
-    const attached = await endorsementsService.attachTemplateEndorsement(
+    const attached = await endorsementsService.attachAchievementEndorsement(
       "org-1",
       "ws-1",
       "tpl-1",
@@ -587,7 +587,7 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
     const credentialRow = {
       id: "cred-gdpr-1",
       workspaceId: "ws-1",
-      templateId: "tpl-gdpr",
+      achievementId: "tpl-gdpr",
       standardType: "OBV3",
       status: "ACTIVE",
       revision: 1,
@@ -624,9 +624,11 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
       firstViewedAt: null,
       claimedAt: null,
       erasedAt: null,
-      pdfKey: null,
-      pngKey: null,
-      svgKey: null,
+      certificatePdfKey: null,
+      certificatePngKey: null,
+      certificateSvgKey: null,
+      badgePngKey: null,
+      badgeSvgKey: null,
       ogImageKey: null,
     };
 

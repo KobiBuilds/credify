@@ -182,49 +182,57 @@ describe("@credify/sdk", () => {
       if (url.endsWith("/credentials/cred-certifier/revoke")) {
         return jsonResponse({ id: "cred-certifier", status: "REVOKED" }, 200);
       }
-      if (url.endsWith("/templates")) {
-        return jsonResponse({ items: [{ id: "tpl-1", name: "Diploma" }] }, 200);
+      if (url.endsWith("/designs")) {
+        return jsonResponse(
+          { items: [{ id: "des-1", name: "Diploma", kind: "CERTIFICATE" }] },
+          200,
+        );
       }
-      return jsonResponse({ id: "tpl-1", name: "Diploma" }, 200);
+      return jsonResponse({ id: "des-1", name: "Diploma", kind: "CERTIFICATE" }, 200);
     });
 
     const compat = new CertifierCompatClient({
       apiKey: "cred_live_test",
       baseUrl: "https://api.example.edu/api/v1",
-      defaultTemplateId: "tpl-default",
+      defaultDesignId: "des-default",
       fetch: mockFetch as typeof globalThis.fetch,
     });
 
     await compat.credentials.create({
       recipient: { name: "Ada", email: "ada@example.edu" },
-      designId: "tpl-design",
+      designId: "des-custom",
+      achievementName: "Diploma",
+      achievementDescription: "Completed track",
       customAttributes: { cohort: "2026" },
     });
     expect(requests[0]!.body).toMatchObject({
       recipientName: "Ada",
       recipientEmail: "ada@example.edu",
-      templateId: "tpl-design",
+      certificateDesignId: "des-custom",
       sendRecipientEmail: false,
       customFields: { cohort: "2026" },
     });
 
     await compat.credentials.createAndIssue({
       recipient: { name: "Grace", email: "grace@example.edu" },
+      groupId: "ach-group-1",
+      designId: "ignored-when-group-set",
       expiryDate: "2030-01-01T00:00:00.000Z",
     });
     expect(requests[1]!.body).toMatchObject({
-      templateId: "tpl-default",
+      achievementId: "ach-group-1",
       sendRecipientEmail: true,
       expiresAt: "2030-01-01T00:00:00.000Z",
     });
+    expect(requests[1]!.body).not.toHaveProperty("certificateDesignId");
 
     await compat.credentials.revoke("cred-certifier");
     expect(requests[2]!.body).toEqual({ reason: "Revoked via CertifierCompatClient" });
 
     const designs = await compat.designs.list();
     expect(designs.items).toHaveLength(1);
-    const design = await compat.designs.retrieve("tpl-1");
-    expect(design.id).toBe("tpl-1");
+    const design = await compat.designs.retrieve("des-1");
+    expect(design.id).toBe("des-1");
   });
 
   it("verifies X-Credify-Signature webhooks via WebCrypto and rejects tampered bodies or stale timestamps", async () => {
@@ -277,11 +285,15 @@ describe("@credify/sdk", () => {
       expect(generated).toContain(`"${routePath}"`);
     }
     for (const schemaName of [
-      "CreateTemplateDto",
-      "UpdateTemplateDto",
-      "PreviewTemplateDto",
-      "CredentialTemplateDto",
-      "TemplatePreviewResponseDto",
+      "CreateDesignDto",
+      "UpdateDesignDto",
+      "PreviewDesignDto",
+      "DesignTemplateDto",
+      "DesignStarterCatalogItemDto",
+      "DesignPreviewResponseDto",
+      "CreateAchievementDto",
+      "UpdateAchievementDto",
+      "AchievementDto",
       "IssuedCredentialDto",
       "PaginatedCredentialsDto",
       "DryRunCredentialResponseDto",
@@ -426,7 +438,7 @@ describe("@credify/sdk", () => {
     expect(requestedUrls[0]).toContain("actorType=USER");
   });
 
-  it("supports client.endorsements CRUD/revoke and template attach/detach endorsements (F027)", async () => {
+  it("supports client.endorsements CRUD/revoke, client.designs starters/CRUD, and client.achievements attach/detach endorsements (F027, F030)", async () => {
     const calls: Array<{ url: string; method?: string; headers?: Record<string, string> }> = [];
     const mockFetch = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
       const url = String(input);
@@ -435,10 +447,19 @@ describe("@credify/sdk", () => {
         method: init.method,
         headers: init.headers as Record<string, string> | undefined,
       });
-      if (url.endsWith("/templates/tpl-1/endorsements") && init.method === "POST") {
+      if (url.endsWith("/designs/starters?kind=BADGE") && init.method === "GET") {
+        return jsonResponse({ items: [{ key: "badge_tech_hex", kind: "BADGE" }] });
+      }
+      if (url.endsWith("/designs") && init.method === "POST") {
+        return jsonResponse({ id: "des-1", kind: "BADGE", name: "Tech Hex" }, 201);
+      }
+      if (url.endsWith("/achievements") && init.method === "POST") {
+        return jsonResponse({ id: "ach-1", name: "Cloud Security" }, 201);
+      }
+      if (url.endsWith("/achievements/ach-1/endorsements") && init.method === "POST") {
         return jsonResponse({ attachment: { id: "att-1" }, items: [{ id: "att-1" }] }, 201);
       }
-      if (url.endsWith("/templates/tpl-1/endorsements/att-1") && init.method === "DELETE") {
+      if (url.endsWith("/achievements/ach-1/endorsements/att-1") && init.method === "DELETE") {
         return jsonResponse({ deleted: true, items: [] });
       }
       if (url.includes("/endorsements?") && init.method === "GET") {
@@ -471,7 +492,7 @@ describe("@credify/sdk", () => {
     const created = await client.endorsements.create(
       {
         name: "Board Seal",
-        endorsedTargetId: "https://issuer.example.edu/api/public/achievements/tpl-1",
+        endorsedTargetId: "https://issuer.example.edu/api/public/achievements/ach-1",
         endorsedTargetType: "ACHIEVEMENT",
       },
       { idempotencyKey: "end-idem-1" },
@@ -492,12 +513,29 @@ describe("@credify/sdk", () => {
     expect(revoked.status).toBe("REVOKED");
     expect(calls[3]?.headers?.["Idempotency-Key"]).toBe("end-rev-1");
 
-    const attached = await client.templates.attachEndorsement("tpl-1", {
+    const starters = await client.designs.listStarters({ kind: "BADGE" });
+    expect(starters.items[0]?.key).toBe("badge_tech_hex");
+
+    const design = await client.designs.create({
+      name: "Tech Hex",
+      kind: "BADGE",
+      starterKey: "badge_tech_hex",
+    });
+    expect(design.id).toBe("des-1");
+
+    const achievement = await client.achievements.create({
+      name: "Cloud Security",
+      description: "Completed security lab.",
+      badgeDesignId: design.id,
+    });
+    expect(achievement.id).toBe("ach-1");
+
+    const attached = await client.achievements.attachEndorsement("ach-1", {
       endorsement: { id: "https://endorser.example.edu/end-1" },
     });
     expect(attached.attachment.id).toBe("att-1");
 
-    const detached = await client.templates.detachEndorsement("tpl-1", "att-1");
+    const detached = await client.achievements.detachEndorsement("ach-1", "att-1");
     expect(detached.deleted).toBe(true);
   });
 

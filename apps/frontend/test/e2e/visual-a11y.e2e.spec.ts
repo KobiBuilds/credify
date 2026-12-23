@@ -21,12 +21,26 @@ async function assertRouteAccessibleAndFitsViewport(
   await expect(page.locator("h1, main").first()).toBeVisible({ timeout: 15_000 });
 
   // Wait for SWR-hydrated domain controls so axe scans real UI instead of loading skeletons
-  if (path === "/templates") {
-    await expect(page.getByRole("link", { name: "Open Studio" }).first()).toBeVisible({
+  if (path === "/designs") {
+    await expect(
+      page.getByRole("link", { name: /Open (Certificate|Badge) Studio/ }).first(),
+    ).toBeVisible({
       timeout: 15_000,
     });
-  } else if (path.startsWith("/templates/")) {
-    await expect(page.getByRole("button", { name: "Remove selected element" })).toBeVisible({
+  } else if (path.startsWith("/designs/")) {
+    await expect(page.getByTestId("design-overlay-canvas")).toBeVisible({
+      timeout: 15_000,
+    });
+  } else if (path === "/credentials") {
+    await expect(page.getByTestId("new-credential-button")).toBeVisible({
+      timeout: 15_000,
+    });
+  } else if (path.startsWith("/credentials/")) {
+    await expect(page.getByTestId("save-achievement-button")).toBeVisible({
+      timeout: 15_000,
+    });
+  } else if (path === "/issued") {
+    await expect(page.getByTestId("issue-credential-button")).toBeVisible({
       timeout: 15_000,
     });
   } else if (path === "/billing") {
@@ -80,7 +94,7 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
     await resetFrontendE2eState();
   });
 
-  test("scans auth, public verifier, public /c/[id], dashboard /, /templates, /templates/[id], /billing, /jobs, and /audit-logs across desktop, mobile & themes", async ({
+  test("scans auth, public verifier, public /c/[id], dashboard /, /designs, /designs/[id], /credentials, /credentials/[id], /issued, /billing, /jobs, and /audit-logs across desktop, mobile & themes", async ({
     page,
   }) => {
     test.slow();
@@ -121,7 +135,7 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("heading", { name: /Welcome back, A11y Auditor/i })).toBeVisible();
 
-    // Retrieve org & workspace via authenticated session cookies and create a template + credential
+    // Retrieve org & workspace via authenticated session cookies and create Certificate + Badge designs, Achievement & Credential
     const meRes = await page.request.get(`${API_BASE}/auth/me`);
     expect(meRes.status()).toBe(200);
     const meBody = (await meRes.json()) as {
@@ -137,26 +151,54 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
       "x-credify-workspace": workspaceId!,
     };
 
-    const templateRes = await page.request.post(`${API_BASE}/templates`, {
+    const certDesignRes = await page.request.post(`${API_BASE}/designs`, {
       headers: tenantHeaders,
       data: {
         name: "WCAG Regression Certificate",
-        format: "CERTIFICATE_A4_LANDSCAPE",
-        defaultAchievementName: "WCAG 2.1 AA Excellence",
-        defaultAchievementDescription: "Template used for automated WCAG 2.1 AA regression scans.",
+        kind: "CERTIFICATE",
+        preset: "A4_LANDSCAPE",
+        starterKey: "cert_classic_academic",
+        tintMode: "ORG_BRAND",
       },
     });
-    expect(templateRes.status()).toBe(201);
-    const createdTemplate = (await templateRes.json()) as { id: string };
-    expect(createdTemplate.id).toBeTruthy();
+    expect(certDesignRes.status()).toBe(201);
+    const certDesign = (await certDesignRes.json()) as { id: string };
+    expect(certDesign.id).toBeTruthy();
+
+    const badgeDesignRes = await page.request.post(`${API_BASE}/designs`, {
+      headers: tenantHeaders,
+      data: {
+        name: "WCAG Regression Badge",
+        kind: "BADGE",
+        preset: "BADGE_SQUARE",
+        transparentBg: true,
+        starterKey: "badge_tech_hex",
+        tintMode: "ORG_BRAND",
+      },
+    });
+    expect(badgeDesignRes.status()).toBe(201);
+    const badgeDesign = (await badgeDesignRes.json()) as { id: string };
+    expect(badgeDesign.id).toBeTruthy();
+
+    const achievementRes = await page.request.post(`${API_BASE}/achievements`, {
+      headers: tenantHeaders,
+      data: {
+        name: "WCAG 2.1 AA Excellence",
+        description: "Credential used for automated WCAG 2.1 AA regression scans.",
+        certificateDesignId: certDesign.id,
+        badgeDesignId: badgeDesign.id,
+      },
+    });
+    expect(achievementRes.status()).toBe(201);
+    const createdAchievement = (await achievementRes.json()) as { id: string };
+    expect(createdAchievement.id).toBeTruthy();
 
     const issueRes = await page.request.post(`${API_BASE}/credentials`, {
       headers: tenantHeaders,
       data: {
+        achievementId: createdAchievement.id,
         recipientName: "Accessible Learner",
         recipientEmail: "learner-a11y@acme.edu",
-        achievementName: "WCAG 2.1 AA Excellence",
-        achievementDescription: "Verified digital credential rendered for accessibility audit.",
       },
     });
     expect(issueRes.status()).toBe(201);
@@ -170,7 +212,7 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
         fileName: "a11y-roster.csv",
         csvText:
           "Full Name,Email Address,Course Title,Description\nA11y Row,a11y-row@acme.edu,WCAG 2.1 AA Excellence,Async job row for a11y scan",
-        templateId: createdTemplate.id,
+        achievementId: createdAchievement.id,
         isTest: true,
       },
     });
@@ -185,8 +227,12 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
     // 3. Scan authenticated + public credential routes in Light mode across Desktop & Mobile
     const postAuthRoutes = [
       "/",
-      "/templates",
-      `/templates/${createdTemplate.id}`,
+      "/designs",
+      `/designs/${certDesign.id}`,
+      `/designs/${badgeDesign.id}`,
+      "/credentials",
+      `/credentials/${createdAchievement.id}`,
+      "/issued",
       "/billing",
       "/jobs",
       "/audit-logs",
@@ -221,8 +267,12 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
 
     for (const route of [
       "/",
-      "/templates",
-      `/templates/${createdTemplate.id}`,
+      "/designs",
+      `/designs/${certDesign.id}`,
+      `/designs/${badgeDesign.id}`,
+      "/credentials",
+      `/credentials/${createdAchievement.id}`,
+      "/issued",
       "/billing",
       "/jobs",
       "/audit-logs",

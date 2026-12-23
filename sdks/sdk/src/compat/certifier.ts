@@ -1,13 +1,14 @@
 import {
   CredifyClient,
   type CredifyClientOptions,
-  type CredentialTemplate,
+  type DesignTemplate,
   type IssuedCredential,
   type PaginatedCredentials,
 } from "../client.js";
 
 export interface CertifierCompatClientOptions extends CredifyClientOptions {
-  defaultTemplateId?: string;
+  defaultAchievementId?: string;
+  defaultDesignId?: string;
 }
 
 export interface CertifierRecipientInput {
@@ -17,9 +18,8 @@ export interface CertifierRecipientInput {
 
 export interface CertifierCreateCredentialInput {
   recipient: CertifierRecipientInput;
-  templateId?: string;
-  designId?: string;
   groupId?: string;
+  designId?: string;
   achievementName?: string;
   achievementDescription?: string;
   expiryDate?: string;
@@ -31,11 +31,13 @@ export interface CertifierListCredentialsInput {
   limit?: number;
   page?: number;
   q?: string;
+  groupId?: string;
 }
 
 export class CertifierCompatClient {
   public readonly client: CredifyClient;
-  private readonly defaultTemplateId?: string;
+  private readonly defaultAchievementId?: string;
+  private readonly defaultDesignId?: string;
 
   public readonly credentials: {
     create: (input: CertifierCreateCredentialInput) => Promise<IssuedCredential>;
@@ -46,23 +48,29 @@ export class CertifierCompatClient {
   };
 
   public readonly designs: {
-    list: () => Promise<{ items: CredentialTemplate[] }>;
-    retrieve: (id: string) => Promise<CredentialTemplate>;
+    list: () => Promise<{ items: DesignTemplate[] }>;
+    retrieve: (id: string) => Promise<DesignTemplate>;
   };
 
   constructor(options: CertifierCompatClientOptions) {
     this.client = new CredifyClient(options);
-    this.defaultTemplateId = options.defaultTemplateId;
+    this.defaultAchievementId = options.defaultAchievementId;
+    this.defaultDesignId = options.defaultDesignId;
 
     const mapAndIssue = (input: CertifierCreateCredentialInput, sendRecipientEmail: boolean) => {
-      const resolvedTemplateId =
-        input.templateId ?? input.designId ?? input.groupId ?? this.defaultTemplateId;
+      const resolvedAchievementId = input.groupId ?? this.defaultAchievementId;
+      const resolvedCertificateDesignId = !resolvedAchievementId
+        ? (input.designId ?? this.defaultDesignId)
+        : undefined;
 
       return this.client.credentials.issue(
         {
           recipientName: input.recipient.name,
           recipientEmail: input.recipient.email,
-          ...(resolvedTemplateId ? { templateId: resolvedTemplateId } : {}),
+          ...(resolvedAchievementId ? { achievementId: resolvedAchievementId } : {}),
+          ...(resolvedCertificateDesignId
+            ? { certificateDesignId: resolvedCertificateDesignId }
+            : {}),
           ...(input.achievementName ? { achievementName: input.achievementName } : {}),
           ...(input.achievementDescription
             ? { achievementDescription: input.achievementDescription }
@@ -79,14 +87,24 @@ export class CertifierCompatClient {
       create: (input) => mapAndIssue(input, false),
       createAndIssue: (input) => mapAndIssue(input, true),
       retrieve: (id) => this.client.credentials.get(id),
-      list: (query) => this.client.credentials.list(query),
+      list: (query) =>
+        this.client.credentials.list(
+          query
+            ? {
+                limit: query.limit,
+                page: query.page,
+                q: query.q,
+                ...(query.groupId ? { achievementId: query.groupId } : {}),
+              }
+            : undefined,
+        ),
       revoke: (id, reason = "Revoked via CertifierCompatClient") =>
         this.client.credentials.revoke(id, { reason }),
     };
 
     this.designs = {
-      list: () => this.client.templates.list(),
-      retrieve: (id) => this.client.templates.get(id),
+      list: () => this.client.designs.list(),
+      retrieve: (id) => this.client.designs.get(id),
     };
   }
 }

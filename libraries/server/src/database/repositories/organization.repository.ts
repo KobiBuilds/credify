@@ -47,11 +47,17 @@ export const ORGANIZATION_BRANDING_SELECT = {
   linkedinOrganizationId: true,
 } as const;
 
+export const ORGANIZATION_BRANDING_INTERNAL_SELECT = {
+  ...ORGANIZATION_BRANDING_SELECT,
+  logoStorageKey: true,
+} as const;
+
 export const ORGANIZATION_PORTAL_SELECT = {
   id: true,
   name: true,
   slug: true,
   logoUrl: true,
+  logoStorageKey: true,
   brandPrimaryColor: true,
   faviconUrl: true,
   hideCredifyBranding: true,
@@ -72,10 +78,15 @@ export interface OrganizationBrandingRecord {
   linkedinOrganizationId: string | null;
 }
 
+export interface OrganizationBrandingInternalRecord extends OrganizationBrandingRecord {
+  logoStorageKey: string | null;
+}
+
 export interface OrganizationPortalRecord extends OrganizationBrandingRecord {
   id: string;
   name: string;
   slug: string;
+  logoStorageKey: string | null;
 }
 
 export interface OrganizationRecord {
@@ -164,9 +175,25 @@ export class OrganizationRepository {
     });
   }
 
+  async findBrandingInternalById(id: string): Promise<OrganizationBrandingInternalRecord | null> {
+    return this.prisma.organization.findFirst({
+      where: { id, deletedAt: null },
+      select: ORGANIZATION_BRANDING_INTERNAL_SELECT,
+    });
+  }
+
+  async findPublicLogoById(
+    id: string,
+  ): Promise<{ id: string; logoStorageKey: string | null } | null> {
+    return this.prisma.organization.findFirst({
+      where: { id, deletedAt: null },
+      select: { id: true, logoStorageKey: true },
+    });
+  }
+
   async updateBranding(
     organizationId: string,
-    data: Partial<OrganizationBrandingRecord>,
+    data: Partial<OrganizationBrandingInternalRecord>,
   ): Promise<OrganizationBrandingRecord> {
     return this.prisma.organization.update({
       where: { id: organizationId },
@@ -292,7 +319,7 @@ export class OrganizationRepository {
 
   async updateActive(
     organizationId: string,
-    data: { name?: string; slug?: string; logoUrl?: string | null },
+    data: { name?: string; slug?: string; logoUrl?: string | null; logoStorageKey?: string | null },
   ): Promise<OrganizationRecord> {
     return this.prisma.organization.update({
       where: { id: organizationId },

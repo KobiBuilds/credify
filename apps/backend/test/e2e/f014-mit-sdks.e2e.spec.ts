@@ -25,7 +25,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../../../..");
 
-describe("F014 MIT SDKs, /api/v1/templates CRUD & Cookie-Free Embed CORS Live E2E", () => {
+describe("F014/F030 MIT SDKs, /api/v1/designs CRUD & Cookie-Free Embed CORS Live E2E", () => {
   let live: LiveBackendApp;
   let prisma: PrismaService;
   let rolesService: RolesService;
@@ -68,7 +68,7 @@ describe("F014 MIT SDKs, /api/v1/templates CRUD & Cookie-Free Embed CORS Live E2
     }
   });
 
-  it("compiles JSX template, runs /api/v1/templates CRUD + preview, issues via CertifierCompatClient, checks CORS + revocation + webhook HMAC, and verifies SDK bundle budgets", async () => {
+  it("compiles JSX design, runs /api/v1/designs CRUD + preview, issues via CertifierCompatClient, checks CORS + revocation + webhook HMAC, and verifies SDK bundle budgets", async () => {
     // Verify compiled MIT SDK dist bundles strictly stay < 40 KB raw and < 15 KB gzipped
     for (const pkgRel of [
       "sdks/sdk/dist/index.js",
@@ -80,7 +80,7 @@ describe("F014 MIT SDKs, /api/v1/templates CRUD & Cookie-Free Embed CORS Live E2
       expect(gzipSync(buf).byteLength).toBeLessThan(15 * 1024);
     }
 
-    // Bootstrap owner + org + live API key with templates:manage
+    // Bootstrap owner + org + live API key with designs:manage & achievements:manage
     const reg = await fetch(`${live.baseUrl}/api/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -122,8 +122,10 @@ describe("F014 MIT SDKs, /api/v1/templates CRUD & Cookie-Free Embed CORS Live E2
           "credentials:read",
           "credentials:write",
           "credentials:revoke",
-          "templates:read",
-          "templates:manage",
+          "designs:read",
+          "designs:manage",
+          "achievements:read",
+          "achievements:manage",
           "webhooks:read",
           "webhooks:manage",
         ],
@@ -138,14 +140,12 @@ describe("F014 MIT SDKs, /api/v1/templates CRUD & Cookie-Free Embed CORS Live E2
       baseUrl: `${live.baseUrl}/api/v1`,
     });
 
-    // 1. Compile JSX <Certificate> with dot-notation bindings -> create & preview via /api/v1/templates
+    // 1. Compile JSX <Certificate> with dot-notation bindings -> create & preview via /api/v1/designs
     const compiled = compileCertificateTemplate(
       createElement(
         Certificate,
         {
           name: "MIT SDK Certificate",
-          defaultAchievementName: "Open Badges Engineer",
-          defaultAchievementDescription: "Mastered Open Badges 3.0 & Credify MIT SDKs.",
         },
         createElement(AutoShrinkText, {
           id: "recipient",
@@ -168,23 +168,24 @@ describe("F014 MIT SDKs, /api/v1/templates CRUD & Cookie-Free Embed CORS Live E2
       ),
     );
 
-    const createdTpl = await sdk.templates.create(compiled, { idempotencyKey: "tpl-create-1" });
-    expect(createdTpl.widthPx).toBe(1684);
-    expect(createdTpl.heightPx).toBe(1191);
+    const createdDesign = await sdk.designs.create(compiled, { idempotencyKey: "des-create-1" });
+    expect(createdDesign.kind).toBe("CERTIFICATE");
+    expect(createdDesign.widthPx).toBe(1684);
+    expect(createdDesign.heightPx).toBe(1191);
 
-    // Idempotent replay returns exact same template id
-    const replayedTpl = await sdk.templates.create(compiled, { idempotencyKey: "tpl-create-1" });
-    expect(replayedTpl.id).toBe(createdTpl.id);
+    // Idempotent replay returns exact same design id
+    const replayedDesign = await sdk.designs.create(compiled, { idempotencyKey: "des-create-1" });
+    expect(replayedDesign.id).toBe(createdDesign.id);
 
-    const fetchedTpl = await sdk.templates.get(createdTpl.id);
-    expect(fetchedTpl.name).toBe("MIT SDK Certificate");
+    const fetchedDesign = await sdk.designs.get(createdDesign.id);
+    expect(fetchedDesign.name).toBe("MIT SDK Certificate");
 
-    const updatedTpl = await sdk.templates.update(createdTpl.id, {
+    const updatedDesign = await sdk.designs.update(createdDesign.id, {
       name: "MIT SDK Certificate v2",
     });
-    expect(updatedTpl.name).toBe("MIT SDK Certificate v2");
+    expect(updatedDesign.name).toBe("MIT SDK Certificate v2");
 
-    const preview = await sdk.templates.preview(createdTpl.id, {
+    const preview = await sdk.designs.preview(createdDesign.id, {
       format: "svg",
       sampleData: { recipientName: "Katherine Johnson" },
     });
@@ -199,10 +200,12 @@ describe("F014 MIT SDKs, /api/v1/templates CRUD & Cookie-Free Embed CORS Live E2
     });
     const issued = await compat.credentials.createAndIssue({
       recipient: { name: "Katherine Johnson", email: "katherine@example.edu" },
-      designId: createdTpl.id,
+      designId: createdDesign.id,
+      achievementName: "Open Badges Engineer",
+      achievementDescription: "Mastered Open Badges 3.0 & Credify MIT SDKs.",
     });
     expect(issued.status).toBe("ACTIVE");
-    expect(issued.templateId).toBe(createdTpl.id);
+    expect(issued.certificateDesignId).toBe(createdDesign.id);
 
     const verified = await sdk.verify.json(issued.signedPayloadJson);
     expect(verified.valid).toBe(true);
@@ -270,9 +273,9 @@ describe("F014 MIT SDKs, /api/v1/templates CRUD & Cookie-Free Embed CORS Live E2
       await new Promise<void>((resolve) => receiver.close(() => resolve()));
     }
 
-    // 4. Delete template via /api/v1/templates/:id
-    const del = await sdk.templates.delete(createdTpl.id);
+    // 4. Delete design via /api/v1/designs/:id
+    const del = await sdk.designs.delete(createdDesign.id);
     expect(del).toEqual({ deleted: true });
-    await expect(sdk.templates.get(createdTpl.id)).rejects.toThrow();
+    await expect(sdk.designs.get(createdDesign.id)).rejects.toThrow();
   });
 });

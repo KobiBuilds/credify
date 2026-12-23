@@ -22,7 +22,7 @@ test.describe("Milestone 5 (F025–F028) OB 3.0 Host OAuth & ecdsa-sd-2023 Brows
     await resetFrontendE2eState();
   });
 
-  test("P-256 key rotation, Template Studio ecdsa-sd-2023 toggle, OB 3.0 OAuth consent + returnTo, Backpack Share Redacted Copy & /verify derived proof badge", async ({
+  test("P-256 key rotation, Credential Hub ecdsa-sd-2023 toggle, OB 3.0 OAuth consent + returnTo, Backpack Share Redacted Copy & /verify derived proof badge", async ({
     browser,
     page,
   }) => {
@@ -52,28 +52,21 @@ test.describe("Milestone 5 (F025–F028) OB 3.0 Host OAuth & ecdsa-sd-2023 Brows
     await expect(rotateDialog).toBeHidden();
     await expect(page.getByText("P-256 (ecdsa-sd-2023)")).toBeVisible();
 
-    // 3. Create a template and enable ecdsa-sd-2023 in Template Studio
-    await page.goto("/templates");
-    await page.getByRole("button", { name: /New Template/i }).click();
-    const createTplDialog = page.locator("dialog[open]");
-    await expect(createTplDialog).toBeVisible();
-    await createTplDialog.getByLabel("Template name").fill("Privacy Micro-Credential");
-    await createTplDialog.getByLabel("Default achievement name").fill("Privacy Micro-Credential");
-    await createTplDialog
-      .getByLabel("Default achievement description")
+    // 3. Create a Credential and enable ecdsa-sd-2023 on the Credential Hub OB 3.0 & Privacy tab
+    await page.goto("/credentials");
+    await page.getByTestId("new-credential-button").click();
+    const createCredDialog = page.locator("dialog[open]");
+    await expect(createCredDialog).toBeVisible();
+    await createCredDialog.getByLabel("Credential name").fill("Privacy Micro-Credential");
+    await createCredDialog
+      .getByLabel("Description")
       .fill("Selective disclosure achievement credential.");
-    await createTplDialog.getByRole("button", { name: "Create Template" }).click();
-    await expect(createTplDialog).toBeHidden();
-
-    await page
-      .getByRole("link", { name: /Open Studio/i })
-      .first()
-      .click();
-    await expect(page).toHaveURL(/\/templates\/[0-9a-f-]+$/);
-    await page.getByTestId("template-obv3-toggle").click();
-    await page.getByTestId("template-selective-disclosure-toggle").check();
-    await page.getByRole("button", { name: /Save/i }).first().click();
-    await expect(page.getByText("Template saved").first()).toBeVisible();
+    await createCredDialog.getByTestId("submit-new-credential-button").click();
+    await expect(page).toHaveURL(/\/credentials\/[0-9a-f-]+$/);
+    await page.getByTestId("credential-hub-tab-obv3").click();
+    await page.getByTestId("achievement-selective-disclosure-toggle").check();
+    await page.getByTestId("save-achievement-button").click();
+    await expect(page.getByText("Credential settings saved").first()).toBeVisible();
 
     // 4. Issue an ecdsa-sd-2023 credential for learner@m5.test via backend API
     const orgRow = await withTestDb(async (client) => {

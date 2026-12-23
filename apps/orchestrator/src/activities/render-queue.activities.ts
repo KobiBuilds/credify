@@ -5,6 +5,8 @@ import {
   type QueueProbeReport,
   type RenderCredentialInput,
   type RenderCredentialOutput,
+  type RenderCredentialV2Input,
+  type RenderCredentialV2Output,
 } from "@credify/server";
 
 @Injectable()
@@ -27,5 +29,11 @@ export class RenderQueueActivities {
 
   async renderAndBakeCredentialV1(input: RenderCredentialInput): Promise<RenderCredentialOutput> {
     return this.credentialArtifactService.renderAndBakeAndStore(input);
+  }
+
+  async renderAndBakeCredentialV2(
+    input: RenderCredentialV2Input,
+  ): Promise<RenderCredentialV2Output> {
+    return this.credentialArtifactService.renderAndBakeAndStoreV2(input);
   }
 }

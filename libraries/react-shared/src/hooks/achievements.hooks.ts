@@ -3,18 +3,18 @@
 import useSWR, { type SWRResponse } from "swr";
 import { useVariables } from "../context/variable-context.js";
 import { apiFetch, type ApiError } from "../api/api-client.js";
-import type { CredentialTemplateDto } from "../api/types.js";
+import type { AchievementDto } from "../api/types.js";
 
-export function useTemplates(
+export function useAchievements(
   orgId: string | null | undefined,
   workspaceId: string | null | undefined,
   enabled = true,
-): SWRResponse<{ items: CredentialTemplateDto[] }, ApiError> {
+): SWRResponse<{ items: AchievementDto[] }, ApiError> {
   const { apiBaseUrl } = useVariables();
-  return useSWR<{ items: CredentialTemplateDto[] }, ApiError>(
-    orgId && workspaceId && enabled ? ["/templates", orgId, workspaceId, apiBaseUrl] : null,
+  return useSWR<{ items: AchievementDto[] }, ApiError>(
+    orgId && workspaceId && enabled ? ["/achievements", orgId, workspaceId, apiBaseUrl] : null,
     ([reqPath, activeOrgId, activeWsId, baseUrl]: [string, string, string, string]) =>
-      apiFetch<{ items: CredentialTemplateDto[] }>(reqPath, {
+      apiFetch<{ items: AchievementDto[] }>(reqPath, {
         orgId: activeOrgId,
         workspaceId: activeWsId,
         baseUrl,
@@ -25,19 +25,19 @@ export function useTemplates(
   );
 }
 
-export function useTemplate(
+export function useAchievement(
   orgId: string | null | undefined,
   workspaceId: string | null | undefined,
-  templateId: string | null | undefined,
+  achievementId: string | null | undefined,
   enabled = true,
-): SWRResponse<CredentialTemplateDto, ApiError> {
+): SWRResponse<AchievementDto, ApiError> {
   const { apiBaseUrl } = useVariables();
-  return useSWR<CredentialTemplateDto, ApiError>(
-    orgId && workspaceId && templateId && enabled
-      ? [`/templates/${encodeURIComponent(templateId)}`, orgId, workspaceId, apiBaseUrl]
+  return useSWR<AchievementDto, ApiError>(
+    orgId && workspaceId && achievementId && enabled
+      ? [`/achievements/${encodeURIComponent(achievementId)}`, orgId, workspaceId, apiBaseUrl]
       : null,
     ([reqPath, activeOrgId, activeWsId, baseUrl]: [string, string, string, string]) =>
-      apiFetch<CredentialTemplateDto>(reqPath, {
+      apiFetch<AchievementDto>(reqPath, {
         orgId: activeOrgId,
         workspaceId: activeWsId,
         baseUrl,

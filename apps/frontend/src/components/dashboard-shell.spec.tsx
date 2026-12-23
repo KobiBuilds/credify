@@ -151,4 +151,13 @@ describe("DashboardShell support link (F029 AC-6)", () => {
     );
     expect(links).toHaveLength(0);
   });
+
+  it("renders F030 Credentials, Designs, and Issued sidebar routes without legacy /templates", async () => {
+    const el = await renderShell();
+    const hrefs = Array.from(el.querySelectorAll("a")).map((a) => a.getAttribute("href"));
+    expect(hrefs).toContain("/credentials");
+    expect(hrefs).toContain("/designs");
+    expect(hrefs).toContain("/issued");
+    expect(hrefs).not.toContain("/templates");
+  });
 });
