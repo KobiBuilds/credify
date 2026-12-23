@@ -91,11 +91,34 @@ export class GoogleWalletProvider implements WalletProvider {
     const classId = `${config.issuerId}.credify_${sanitizeGoogleIdSegment(passInput.organizationId)}`;
     const objectId = `${config.issuerId}.cred_${sanitizeGoogleIdSegment(passInput.credentialId)}`;
 
+    const safeBadgeImg =
+      passInput.badgeImageUrl && /^https:\/\//i.test(passInput.badgeImageUrl.trim())
+        ? passInput.badgeImageUrl.trim()
+        : null;
+    const safeIssuerLogo =
+      passInput.issuerLogoUrl && /^https:\/\//i.test(passInput.issuerLogoUrl.trim())
+        ? passInput.issuerLogoUrl.trim()
+        : null;
+    const passLogoUri = safeBadgeImg ?? safeIssuerLogo;
+
     const genericObject: Record<string, unknown> = {
       id: objectId,
       classId,
       state: "ACTIVE",
       hexBackgroundColor: hexBg,
+      ...(passLogoUri
+        ? {
+            logo: {
+              sourceUri: { uri: passLogoUri },
+              contentDescription: {
+                defaultValue: {
+                  language: "en-US",
+                  value: `${passInput.achievementName.slice(0, 60)} badge`,
+                },
+              },
+            },
+          }
+        : {}),
       cardTitle: {
         defaultValue: {
           language: "en-US",

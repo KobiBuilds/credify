@@ -13,7 +13,7 @@ export class RosterPreflightRepository {
       id: string;
       organizationId: string;
       workspaceId: string;
-      templateId: string | null;
+      achievementId: string | null;
       createdByUserId: string | null;
       isTest: boolean;
       fileName: string;
@@ -62,7 +62,7 @@ export class RosterPreflightRepository {
   async updateEvaluation(
     id: string,
     data: {
-      templateId?: string | null;
+      achievementId?: string | null;
       isTest?: boolean;
       mappingJson?: Prisma.InputJsonValue;
       rowOverridesJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;

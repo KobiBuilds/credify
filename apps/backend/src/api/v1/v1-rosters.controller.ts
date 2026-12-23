@@ -22,12 +22,12 @@ import { ApiBearerAuth, ApiConsumes, ApiHeader, ApiOperation, ApiTags } from "@n
 import type { Response } from "express";
 import {
   ROSTER_MAX_FILE_BYTES,
+  type DesignPreviewResponseDto,
   type DispatchRosterResponseDto,
   type PaginatedRosterRowsDto,
   type RosterNormalizedRowDto,
   type RosterPreflightDto,
   type RosterPreflightSummaryDto,
-  type TemplatePreviewResponseDto,
 } from "@credify/helpers";
 import {
   CreateRosterPreflightDto,
@@ -128,7 +128,7 @@ export class V1RostersController {
   @Patch(":id/mapping")
   @RequireScopes(["rosters:write", "credentials:write"])
   @ApiOperation({
-    summary: "Override column mappings or template selection and re-evaluate staged roster",
+    summary: "Override column mappings or achievement selection and re-evaluate staged roster",
   })
   async updateMapping(
     @GetOrgId() orgId: string,
@@ -181,7 +181,7 @@ export class V1RostersController {
     @Param("rowIndex", ParseIntPipe) rowIndex: number,
     @Query("format") format: string | undefined,
     @Req() req: AuthenticatedRequest,
-  ): Promise<TemplatePreviewResponseDto> {
+  ): Promise<DesignPreviewResponseDto> {
     if (rowIndex < 0) {
       throw new BadRequestException("rowIndex must be a non-negative integer.");
     }
@@ -227,7 +227,7 @@ export class V1RostersController {
   @ApiHeader({ name: "Idempotency-Key", required: false })
   @ApiOperation({
     summary:
-      "Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV2",
+      "Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV5",
   })
   async dispatch(
     @GetOrgId() orgId: string,

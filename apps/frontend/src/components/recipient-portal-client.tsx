@@ -7,6 +7,7 @@ import {
   Award,
   Bookmark,
   CheckCircle2,
+  Code2,
   Copy,
   Download,
   ExternalLink,
@@ -72,12 +73,16 @@ export function RecipientPortalClient({
   const { apiBaseUrl, frontendUrl, mainUrl } = useVariables();
   const { toast } = useToast();
   const [proofDrawerOpen, setProofDrawerOpen] = useState(false);
+  const [embedDialogOpen, setEmbedDialogOpen] = useState(false);
+  const [activeArtifact, setActiveArtifact] = useState<"certificate" | "badge">(
+    portal.deliverables.defaultView,
+  );
   const [verification, setVerification] = useState<VerificationResultDto>(portal.verification);
   const [reVerifying, setReVerifying] = useState(false);
   const [claimedBanner, setClaimedBanner] = useState(false);
   const didFireMountBeacons = useRef(false);
 
-  const { credential, issuer, downloads, shareActions, canonicalPortalUrl } = portal;
+  const { credential, issuer, deliverables, downloads, shareActions, canonicalPortalUrl } = portal;
   const isRevoked = credential.status === "REVOKED" || verification.status === "REVOKED";
   const isExpired =
     !isRevoked && (credential.effectiveStatus === "EXPIRED" || verification.status === "EXPIRED");
@@ -91,15 +96,34 @@ export function RecipientPortalClient({
 
   const safeWebsiteUrl = sanitizeExternalUrl(issuer.issuerWebsiteUrl, portalUrlOptions);
   const safeLogoUrl = sanitizeExternalUrl(issuer.logoUrl, portalUrlOptions);
-  const safePreviewImageUrl = sanitizeExternalUrl(portal.previewImageUrl, portalUrlOptions);
+  const safeCertPreviewUrl = sanitizeExternalUrl(
+    deliverables.certificatePreviewUrl,
+    portalUrlOptions,
+  );
+  const safeBadgePreviewUrl = sanitizeExternalUrl(deliverables.badgePreviewUrl, portalUrlOptions);
+  const safeFallbackPreviewUrl = sanitizeExternalUrl(portal.previewImageUrl, portalUrlOptions);
   const safeCanonicalPortalUrl = sanitizeExternalUrl(canonicalPortalUrl, { allowLoopbackHttp });
   const safeCriteriaUrl = sanitizeExternalUrl(credential.achievementMetadata?.criteriaUrl, {
     allowLoopbackHttp: false,
   });
-  const safePdfUrl = sanitizeExternalUrl(downloads.pdfUrl, portalUrlOptions);
-  const safePngUrl = sanitizeExternalUrl(downloads.pngUrl, portalUrlOptions);
-  const safeSvgUrl = sanitizeExternalUrl(downloads.svgUrl, portalUrlOptions);
+  const safeCertPdfUrl = sanitizeExternalUrl(downloads.certificatePdfUrl, portalUrlOptions);
+  const safeCertPngUrl = sanitizeExternalUrl(downloads.certificatePngUrl, portalUrlOptions);
+  const safeCertSvgUrl = sanitizeExternalUrl(downloads.certificateSvgUrl, portalUrlOptions);
+  const safeBadgePngUrl = sanitizeExternalUrl(downloads.badgePngUrl, portalUrlOptions);
+  const safeBadgeSvgUrl = sanitizeExternalUrl(downloads.badgeSvgUrl, portalUrlOptions);
   const safeJsonLdUrl = sanitizeExternalUrl(downloads.jsonLdUrl, portalUrlOptions);
+
+  const effectiveView: "certificate" | "badge" =
+    deliverables.hasCertificate && deliverables.hasBadge
+      ? activeArtifact
+      : deliverables.hasBadge && !deliverables.hasCertificate
+        ? "badge"
+        : "certificate";
+
+  const activePreviewUrl =
+    effectiveView === "badge"
+      ? (safeBadgePreviewUrl ?? safeFallbackPreviewUrl)
+      : (safeCertPreviewUrl ?? safeFallbackPreviewUrl);
 
   const linkedInAction = shareActions.find((a) => a.provider === "linkedin") ?? null;
   const safeLinkedInUrl = sanitizeExternalUrl(linkedInAction?.url, { allowLoopbackHttp });
@@ -205,6 +229,25 @@ export function RecipientPortalClient({
       toast({
         title: "Copy failed",
         description: "Unable to copy JSON-LD to clipboard.",
+        variant: "error",
+      });
+    }
+  }
+
+  async function handleCopyBadgeEmbed() {
+    if (!deliverables.badgeEmbedHtml) return;
+    try {
+      await navigator.clipboard.writeText(deliverables.badgeEmbedHtml);
+      trackShare("embed_badge");
+      toast({
+        title: "Badge embed HTML copied",
+        description: "Paste into your email signature, resume site, or personal webpage.",
+        variant: "success",
+      });
+    } catch {
+      toast({
+        title: "Copy failed",
+        description: "Unable to write to clipboard in this browser context.",
         variant: "error",
       });
     }
@@ -329,6 +372,44 @@ export function RecipientPortalClient({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Visual Preview Column */}
         <section className="lg:col-span-7 space-y-4">
+          {/* Paired Deliverable Switcher when both Certificate & Digital Badge exist */}
+          {!isRevoked && deliverables.hasCertificate && deliverables.hasBadge ? (
+            <div
+              role="tablist"
+              aria-label="Credential deliverable view"
+              className="inline-flex rounded-xl border border-border bg-surface p-1 shadow-xs"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveView === "certificate"}
+                data-testid="portal-tab-certificate"
+                onClick={() => setActiveArtifact("certificate")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  effectiveView === "certificate"
+                    ? "bg-brand text-white"
+                    : "text-muted hover:text-fg"
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                Certificate
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveView === "badge"}
+                data-testid="portal-tab-badge"
+                onClick={() => setActiveArtifact("badge")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  effectiveView === "badge" ? "bg-brand text-white" : "text-muted hover:text-fg"
+                }`}
+              >
+                <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                Digital Badge
+              </button>
+            </div>
+          ) : null}
+
           <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
             {isRevoked ? (
               <div className="flex aspect-[16/11] flex-col items-center justify-center bg-surface-elevated p-8 text-center">
@@ -339,12 +420,25 @@ export function RecipientPortalClient({
                   {issuer.name}.
                 </p>
               </div>
-            ) : safePreviewImageUrl ? (
-              <img
-                src={safePreviewImageUrl}
-                alt={`${credential.achievementName} awarded to ${credential.recipientName}`}
-                className="w-full bg-white object-contain"
-              />
+            ) : activePreviewUrl ? (
+              effectiveView === "badge" ? (
+                <div
+                  data-testid="portal-badge-stage"
+                  className="flex min-h-[340px] flex-col items-center justify-center bg-gradient-to-b from-surface-elevated/40 to-surface p-8"
+                >
+                  <img
+                    src={activePreviewUrl}
+                    alt={`${credential.achievementName} digital badge awarded to ${credential.recipientName}`}
+                    className="h-72 w-72 max-w-full object-contain drop-shadow-md"
+                  />
+                </div>
+              ) : (
+                <img
+                  src={activePreviewUrl}
+                  alt={`${credential.achievementName} awarded to ${credential.recipientName}`}
+                  className="w-full bg-white object-contain"
+                />
+              )
             ) : (
               <div className="flex aspect-[16/11] flex-col items-center justify-center bg-surface-elevated p-8 text-center">
                 <Award className="h-12 w-12 text-brand" aria-hidden="true" />
@@ -386,6 +480,17 @@ export function RecipientPortalClient({
                 <Copy className="h-4 w-4" aria-hidden="true" />
                 Copy Link
               </Button>
+
+              {!isRevoked && deliverables.hasBadge && deliverables.badgeEmbedHtml ? (
+                <Button
+                  variant="secondary"
+                  data-testid="copy-badge-embed-button"
+                  onClick={() => setEmbedDialogOpen(true)}
+                >
+                  <Code2 className="h-4 w-4" aria-hidden="true" />
+                  Copy Email Signature / HTML Embed
+                </Button>
+              ) : null}
 
               <Button variant="secondary" onClick={() => setProofDrawerOpen(true)}>
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
@@ -466,56 +571,95 @@ export function RecipientPortalClient({
                 Downloads
               </p>
               <div className="flex flex-wrap gap-2">
-                {downloads.enabled && safePdfUrl ? (
-                  <a
-                    href={safePdfUrl}
-                    download
-                    onClick={() => onDownload?.("pdf")}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
-                  >
-                    <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                    PDF Certificate
-                  </a>
-                ) : (
-                  <Button size="sm" variant="secondary" disabled>
-                    <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                    PDF Certificate
-                  </Button>
-                )}
+                {deliverables.hasCertificate &&
+                  (downloads.enabled && safeCertPdfUrl ? (
+                    <a
+                      href={safeCertPdfUrl}
+                      download
+                      onClick={() => onDownload?.("pdf")}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                    >
+                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                      PDF Certificate
+                    </a>
+                  ) : (
+                    <Button size="sm" variant="secondary" disabled>
+                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                      PDF Certificate
+                    </Button>
+                  ))}
 
-                {downloads.enabled && safePngUrl ? (
-                  <a
-                    href={safePngUrl}
-                    download
-                    onClick={() => onDownload?.("png")}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
-                  >
-                    <FileImage className="h-3.5 w-3.5" aria-hidden="true" />
-                    Baked PNG
-                  </a>
-                ) : (
-                  <Button size="sm" variant="secondary" disabled>
-                    <FileImage className="h-3.5 w-3.5" aria-hidden="true" />
-                    Baked PNG
-                  </Button>
-                )}
+                {deliverables.hasCertificate &&
+                  (downloads.enabled && safeCertPngUrl ? (
+                    <a
+                      href={safeCertPngUrl}
+                      download
+                      onClick={() => onDownload?.("png")}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                    >
+                      <FileImage className="h-3.5 w-3.5" aria-hidden="true" />
+                      {deliverables.hasBadge ? "Certificate PNG" : "Baked PNG"}
+                    </a>
+                  ) : (
+                    <Button size="sm" variant="secondary" disabled>
+                      <FileImage className="h-3.5 w-3.5" aria-hidden="true" />
+                      {deliverables.hasBadge ? "Certificate PNG" : "Baked PNG"}
+                    </Button>
+                  ))}
 
-                {downloads.enabled && safeSvgUrl ? (
-                  <a
-                    href={safeSvgUrl}
-                    download
-                    onClick={() => onDownload?.("svg")}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
-                  >
-                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    Baked SVG
-                  </a>
-                ) : (
-                  <Button size="sm" variant="secondary" disabled>
-                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    Baked SVG
-                  </Button>
-                )}
+                {deliverables.hasCertificate &&
+                  (downloads.enabled && safeCertSvgUrl ? (
+                    <a
+                      href={safeCertSvgUrl}
+                      download
+                      onClick={() => onDownload?.("svg")}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                    >
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      {deliverables.hasBadge ? "Certificate SVG" : "Baked SVG"}
+                    </a>
+                  ) : (
+                    <Button size="sm" variant="secondary" disabled>
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      {deliverables.hasBadge ? "Certificate SVG" : "Baked SVG"}
+                    </Button>
+                  ))}
+
+                {deliverables.hasBadge &&
+                  (downloads.enabled && safeBadgePngUrl ? (
+                    <a
+                      href={safeBadgePngUrl}
+                      download
+                      onClick={() => onDownload?.("png")}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                    >
+                      <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                      Badge PNG
+                    </a>
+                  ) : (
+                    <Button size="sm" variant="secondary" disabled>
+                      <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                      Badge PNG
+                    </Button>
+                  ))}
+
+                {deliverables.hasBadge &&
+                  (downloads.enabled && safeBadgeSvgUrl ? (
+                    <a
+                      href={safeBadgeSvgUrl}
+                      download
+                      onClick={() => onDownload?.("svg")}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                    >
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      Badge SVG
+                    </a>
+                  ) : (
+                    <Button size="sm" variant="secondary" disabled>
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      Badge SVG
+                    </Button>
+                  ))}
 
                 {safeJsonLdUrl ? (
                   <a
@@ -975,6 +1119,37 @@ export function RecipientPortalClient({
               {JSON.stringify(credential.signedPayloadJson, null, 2)}
             </pre>
           </div>
+        </div>
+      </Dialog>
+
+      {/* Email Signature / HTML Embed Dialog */}
+      <Dialog
+        open={embedDialogOpen}
+        onClose={() => setEmbedDialogOpen(false)}
+        title="Email Signature & HTML Badge Embed"
+        description="Paste this HTML snippet into your website, portfolio, or email signature to display a clickable verified badge."
+      >
+        <div className="space-y-4">
+          {deliverables.badgeEmbedHtml ? (
+            <>
+              <pre className="max-h-56 overflow-auto rounded-xl border border-border bg-bg p-3.5 font-mono text-xs text-fg whitespace-pre-wrap break-all">
+                {deliverables.badgeEmbedHtml}
+              </pre>
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="secondary" onClick={() => setEmbedDialogOpen(false)}>
+                  Close
+                </Button>
+                <Button type="button" variant="primary" onClick={handleCopyBadgeEmbed}>
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  Copy Embed HTML
+                </Button>
+              </div>
+            </>
+          ) : (
+            <p className="text-sm text-muted">
+              No digital badge embed snippet is available for this credential.
+            </p>
+          )}
         </div>
       </Dialog>
     </div>

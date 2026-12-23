@@ -10,7 +10,8 @@ function makePrincipal(overrides?: Partial<AuthenticatedMcpPrincipal>): Authenti
     scopes: [
       "credentials:read",
       "credentials:write",
-      "templates:read",
+      "designs:read",
+      "achievements:read",
       "rosters:write",
       "webhooks:read",
       "webhooks:manage",
@@ -37,6 +38,7 @@ function makePrincipal(overrides?: Partial<AuthenticatedMcpPrincipal>): Authenti
 describe("McpServerService (F013)", () => {
   it("handles initialize and returns notification-only 202 for notifications/initialized", async () => {
     const svc = new McpServerService(
+      {} as never,
       {} as never,
       {} as never,
       {} as never,
@@ -81,6 +83,7 @@ describe("McpServerService (F013)", () => {
 
     const svc = new McpServerService(
       { resolveActiveIssuerDid: vi.fn().mockResolvedValue("did:web:localhost:orgs:acme") } as never,
+      {} as never,
       {} as never,
       { listCredentialsV1, dryRunCredential } as never,
       {} as never,
@@ -196,6 +199,7 @@ describe("McpServerService (F013)", () => {
     const svc = new McpServerService(
       {} as never,
       {} as never,
+      {} as never,
       { issueCredentialV1 } as never,
       {} as never,
       {} as never,
@@ -229,11 +233,12 @@ describe("McpServerService (F013)", () => {
 
   it("caps JSON-RPC batches at 20, validates tool DTOs, and sanitizes internal 5xx errors (SEC-M4)", async () => {
     const issueCredentialV1 = vi.fn().mockRejectedValue(new Error("Prisma P2025 internal schema"));
-    const getTemplate = vi.fn().mockRejectedValue(new Error("SELECT * FROM secrets failed"));
+    const getDesign = vi.fn().mockRejectedValue(new Error("SELECT * FROM secrets failed"));
 
     const svc = new McpServerService(
       {} as never,
-      { getTemplate } as never,
+      { getDesign } as never,
+      {} as never,
       { issueCredentialV1 } as never,
       {} as never,
       {} as never,
@@ -303,7 +308,7 @@ describe("McpServerService (F013)", () => {
       jsonrpc: "2.0",
       id: 12,
       method: "resources/read",
-      params: { uri: "credify://templates/11111111-1111-4111-8111-111111111111" },
+      params: { uri: "credify://designs/11111111-1111-4111-8111-111111111111" },
     });
     expect(resCrash.response).toMatchObject({
       jsonrpc: "2.0",
@@ -317,14 +322,14 @@ describe("McpServerService (F013)", () => {
       jsonrpc: "2.0",
       id: 13,
       method: "resources/read",
-      params: { uri: "credify://templates" },
+      params: { uri: "credify://designs" },
     });
     expect(forbiddenRes.response).toMatchObject({
       jsonrpc: "2.0",
       id: 13,
       error: {
         code: -32003,
-        message: "Missing required scope: templates:read.",
+        message: "Missing required scope: designs:read.",
         data: { statusCode: 403 },
       },
     });

@@ -16,11 +16,14 @@ import {
   ISSUE_BATCH_WORKFLOW_V2,
   ISSUE_BATCH_WORKFLOW_V3,
   ISSUE_BATCH_WORKFLOW_V4,
+  ISSUE_BATCH_WORKFLOW_V5,
   ISSUE_CREDENTIAL_WORKFLOW_V1,
+  ISSUE_CREDENTIAL_WORKFLOW_V2,
   MAINTENANCE_CLEANUP_SCHEDULE_ID,
   MAINTENANCE_CLEANUP_WORKFLOW_V1,
   MAX_TEMPORAL_PAYLOAD_BYTES,
   RE_RENDER_CREDENTIAL_WORKFLOW_V1,
+  RE_RENDER_CREDENTIAL_WORKFLOW_V2,
   SYSTEM_PING_WORKFLOW_V1,
   TEMPORAL_TASK_QUEUES,
   type DeliverWebhookWorkflowInput,
@@ -30,9 +33,12 @@ import {
   type IssueBatchWorkflowV2Input,
   type IssueBatchWorkflowV3Input,
   type IssueBatchWorkflowV4Input,
+  type IssueBatchWorkflowV5Input,
   type IssueCredentialWorkflowInput,
+  type IssueCredentialWorkflowV2Input,
   type MaintenanceCleanupWorkflowInput,
   type ReRenderCredentialWorkflowInput,
+  type ReRenderCredentialWorkflowV2Input,
   type SystemPingInput,
   type SystemPingResult,
   type TemporalTaskQueue,
@@ -232,6 +238,20 @@ export class TemporalClientService implements OnModuleDestroy {
     return { workflowId };
   }
 
+  async startIssueCredentialWorkflowV2(
+    input: IssueCredentialWorkflowV2Input,
+  ): Promise<{ workflowId: string }> {
+    const workflowId = `issue-credential-v2:${input.credentialId}:r${input.revision}`;
+    await this.startWorkflow<[IssueCredentialWorkflowV2Input]>({
+      workflowType: ISSUE_CREDENTIAL_WORKFLOW_V2,
+      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
+      workflowId,
+      args: [input],
+      workflowExecutionTimeout: "15m",
+    });
+    return { workflowId };
+  }
+
   async startReRenderCredentialWorkflow(
     input: ReRenderCredentialWorkflowInput,
     options?: { workflowIdSuffix?: string },
@@ -242,6 +262,24 @@ export class TemporalClientService implements OnModuleDestroy {
       : `re-render-credential:${input.credentialId}:r${input.revision}`;
     await this.startWorkflow<[ReRenderCredentialWorkflowInput]>({
       workflowType: RE_RENDER_CREDENTIAL_WORKFLOW_V1,
+      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
+      workflowId,
+      args: [input],
+      workflowExecutionTimeout: "15m",
+    });
+    return { workflowId };
+  }
+
+  async startReRenderCredentialWorkflowV2(
+    input: ReRenderCredentialWorkflowV2Input,
+    options?: { workflowIdSuffix?: string },
+  ): Promise<{ workflowId: string }> {
+    const suffix = options?.workflowIdSuffix?.trim();
+    const workflowId = suffix
+      ? `re-render-credential-v2:${input.credentialId}:r${input.revision}:${suffix}`
+      : `re-render-credential-v2:${input.credentialId}:r${input.revision}`;
+    await this.startWorkflow<[ReRenderCredentialWorkflowV2Input]>({
+      workflowType: RE_RENDER_CREDENTIAL_WORKFLOW_V2,
       taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
       workflowId,
       args: [input],
@@ -296,6 +334,20 @@ export class TemporalClientService implements OnModuleDestroy {
     const workflowId = `issue-batch-v4:${input.batchId}`;
     await this.startWorkflow<[IssueBatchWorkflowV4Input]>({
       workflowType: ISSUE_BATCH_WORKFLOW_V4,
+      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
+      workflowId,
+      args: [input],
+      workflowExecutionTimeout: "4h",
+    });
+    return { workflowId };
+  }
+
+  async startIssueBatchWorkflowV5(
+    input: IssueBatchWorkflowV5Input,
+  ): Promise<{ workflowId: string }> {
+    const workflowId = `issue-batch-v5:${input.batchId}`;
+    await this.startWorkflow<[IssueBatchWorkflowV5Input]>({
+      workflowType: ISSUE_BATCH_WORKFLOW_V5,
       taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
       workflowId,
       args: [input],

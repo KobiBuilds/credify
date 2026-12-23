@@ -37,7 +37,7 @@ export class MaintenanceCleanupService {
    * (+ staged objects), aged webhook payloads, and terminal AsyncJob rows (F022 §4.3).
    *
    * Strict Law #5 Data Safety Invariant: NEVER deletes or modifies IssuedCredential,
-   * StatusList, OrganizationKey, CredentialTemplate, Organization, Workspace, or AuditLog rows!
+   * StatusList, OrganizationKey, DesignTemplate, Achievement, Organization, Workspace, or AuditLog rows!
    */
   async runCleanup(options?: {
     dryRun?: boolean;

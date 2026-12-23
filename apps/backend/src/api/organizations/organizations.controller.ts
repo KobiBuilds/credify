@@ -27,6 +27,7 @@ import {
   UpdateOrgBrandingDto,
   UpdateOrgMemberRoleDto,
   UpdateOrganizationDto,
+  UploadOrgLogoDto,
   type OrganizationContext,
   type PublicUser,
 } from "@credify/server";
@@ -97,6 +98,17 @@ export class OrganizationsController {
     @Body() dto: UpdateOrgBrandingDto,
   ) {
     return this.organizationsService.updateBranding(organizationId, dto);
+  }
+
+  @Post("current/branding/logo")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
+  @RequireOrgPermissions("org:update")
+  async uploadCurrentOrganizationBrandingLogo(
+    @GetOrgId() organizationId: string,
+    @Body() dto: UploadOrgLogoDto,
+  ) {
+    return this.organizationsService.uploadBrandingLogo(organizationId, dto);
   }
 
   @Get("current/endorsements")

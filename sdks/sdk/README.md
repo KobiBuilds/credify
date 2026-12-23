@@ -5,7 +5,7 @@ Official **MIT-licensed** TypeScript SDK for [Credify](https://github.com/KobiBu
 - Zero runtime dependencies (uses native `fetch` and WebCrypto `crypto.subtle`)
 - Works in Node.js `>= 20`, browsers, Cloudflare Workers, and Deno/Bun
 - Automatic `Idempotency-Key` generation & `429`/`503` retry with `Retry-After`
-- Typed OpenAPI v1 models (`credentials`, `batches`, `templates`, `rosters`, `webhooks`, `jobs`, `auditLogs`, `endorsements`, `verify`)
+- Typed OpenAPI v1 models (`credentials`, `batches`, `designs`, `achievements`, `rosters`, `webhooks`, `jobs`, `auditLogs`, `endorsements`, `verify`)
 - Constant-time HMAC-SHA256 webhook signature verification (`verifyWebhookSignature`)
 - Drop-in `CertifierCompatClient` migration shim
 
@@ -27,13 +27,11 @@ const credify = new CredifyClient({
   baseUrl: "https://your-credify.example.com/api/v1",
 });
 
-// Issue a verifiable Open Badges 3.0 credential
+// Issue a verifiable Open Badges 3.0 credential from a saved Credential (Achievement)
 const credential = await credify.credentials.issue({
-  templateId: "tpl_123",
+  achievementId: "ach_123",
   recipientName: "Ada Lovelace",
   recipientEmail: "ada@example.edu",
-  achievementName: "Distributed Systems Architecture",
-  achievementDescription: "Completed the capstone systems project.",
 });
 
 console.log(credential.id, credential.portalUrl);
@@ -59,7 +57,7 @@ import { CertifierCompatClient } from "@credify/sdk";
 const client = new CertifierCompatClient({
   apiKey: process.env.CREDIFY_API_KEY!,
   baseUrl: "https://your-credify.example.com/api/v1",
-  defaultTemplateId: "tpl_123",
+  defaultAchievementId: "ach_123",
 });
 
 await client.credentials.createAndIssue({

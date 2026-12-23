@@ -19,7 +19,7 @@ export default async function PortalHomePage() {
 
   const issuer = hostResult.data.issuer;
   const safeLogoUrl = sanitizeExternalUrl(issuer.logoUrl, {
-    allowRelativePaths: ["/api/storage/public/"],
+    allowRelativePaths: ["/api/public/", "/api/storage/public/"],
   });
   const safeWebsiteUrl = sanitizeExternalUrl(issuer.issuerWebsiteUrl);
 

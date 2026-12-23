@@ -23,7 +23,8 @@ import {
 } from "@credify/helpers";
 import { Prisma } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
-import { CredentialTemplateRepository } from "../../database/repositories/credential-template.repository.js";
+import { AchievementRepository } from "../../database/repositories/achievement.repository.js";
+import { DesignTemplateRepository } from "../../database/repositories/design-template.repository.js";
 import {
   IssuedCredentialRepository,
   type IssuedCredentialIssuerRecord,
@@ -139,7 +140,9 @@ export class CredentialsService {
     @Optional()
     private readonly auditLogService?: AuditLogService,
     @Optional()
-    private readonly templateRepository?: CredentialTemplateRepository,
+    private readonly achievementRepository?: AchievementRepository,
+    @Optional()
+    private readonly designRepository?: DesignTemplateRepository,
   ) {}
 
   buildPublicCredentialUrl(credentialId: string): string {
@@ -149,7 +152,7 @@ export class CredentialsService {
 
   resolveCanonicalAchievementId(input: {
     credentialId: string;
-    templateId?: string | null;
+    achievementId?: string | null;
     achievementMetadata?: AchievementMetadataDto | null;
   }): string {
     const externalId = input.achievementMetadata?.externalAchievementId?.trim();
@@ -157,8 +160,8 @@ export class CredentialsService {
       return externalId;
     }
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
-    if (input.templateId) {
-      return `${baseOrigin}/api/public/achievements/${encodeURIComponent(input.templateId)}`;
+    if (input.achievementId) {
+      return `${baseOrigin}/api/public/achievements/${encodeURIComponent(input.achievementId)}`;
     }
     return `${baseOrigin}/api/public/credentials/${encodeURIComponent(input.credentialId)}/achievement`;
   }
@@ -220,11 +223,15 @@ export class CredentialsService {
       expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
       revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
       revocationReason: row.revocationReason,
-      pdfKey: row.pdfKey,
-      pngKey: row.pngKey,
-      svgKey: row.svgKey,
+      certificatePdfKey: row.certificatePdfKey,
+      certificatePngKey: row.certificatePngKey,
+      certificateSvgKey: row.certificateSvgKey,
+      badgePngKey: row.badgePngKey,
+      badgeSvgKey: row.badgeSvgKey,
       ogImageKey: row.ogImageKey,
-      templateId: row.templateId,
+      achievementId: row.achievementId,
+      certificateDesignId: row.certificateDesignId,
+      badgeDesignId: row.badgeDesignId,
       batchId: row.batchId,
       externalId: row.externalId,
       isTest: row.isTest,
@@ -281,11 +288,16 @@ export class CredentialsService {
       expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
       revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
       revocationReason: row.revocationReason,
-      pdfKey: row.pdfKey,
-      pngKey: row.pngKey,
-      svgKey: row.svgKey,
-      // Never leak ogImageKey (including legacy pre-F011 public/ keys) once REVOKED (F011 §4.1)
+      certificatePdfKey: row.certificatePdfKey,
+      certificatePngKey: row.certificatePngKey,
+      certificateSvgKey: row.certificateSvgKey,
+      badgePngKey: row.badgePngKey,
+      badgeSvgKey: row.badgeSvgKey,
+      // Never leak ogImageKey once REVOKED (F011 §4.1)
       ogImageKey: status === "REVOKED" ? null : row.ogImageKey,
+      achievementId: row.achievementId,
+      certificateDesignId: row.certificateDesignId,
+      badgeDesignId: row.badgeDesignId,
       isTest: row.isTest,
       erasedAt: row.erasedAt ? row.erasedAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
@@ -296,7 +308,7 @@ export class CredentialsService {
   parseHistoricalImportFields(input: {
     externalId?: string;
     issuedAt?: string;
-    expiresAt?: string;
+    expiresAt?: string | null;
     revokedAt?: string;
     revocationReason?: string;
     now?: Date;
@@ -332,7 +344,7 @@ export class CredentialsService {
     }
 
     let expiresAt: Date | null = null;
-    if (input.expiresAt !== undefined) {
+    if (input.expiresAt !== undefined && input.expiresAt !== null) {
       const parsed = new Date(input.expiresAt);
       if (Number.isNaN(parsed.getTime())) {
         throw new BadRequestException("expiresAt must be a valid ISO-8601 date.");
@@ -382,7 +394,9 @@ export class CredentialsService {
     workspaceId: string,
     dto: CreateCredentialDto,
     options?: {
-      templateId?: string | null;
+      achievementId?: string | null;
+      certificateDesignId?: string | null;
+      badgeDesignId?: string | null;
       batchId?: string | null;
       externalId?: string;
       issuedAt?: string;
@@ -407,7 +421,9 @@ export class CredentialsService {
     workspaceId: string,
     dto: CreateCredentialDto,
     options?: {
-      templateId?: string | null;
+      achievementId?: string | null;
+      certificateDesignId?: string | null;
+      badgeDesignId?: string | null;
       batchId?: string | null;
       externalId?: string;
       issuedAt?: string;
@@ -462,49 +478,143 @@ export class CredentialsService {
       }
     }
 
-    // Load org endorsements & optional template defaults outside prisma.$transaction
-    const [orgEndorsementsRow, templateRow] = await Promise.all([
-      typeof this.organizationRepository.findAttachedEndorsementsById === "function"
-        ? this.organizationRepository.findAttachedEndorsementsById(organizationId)
-        : Promise.resolve(null),
-      options?.templateId && this.templateRepository
-        ? this.templateRepository.findActiveByIdInWorkspace(
-            organizationId,
-            workspaceId,
-            options.templateId,
-          )
-        : Promise.resolve(null),
-    ]);
+    const requestedAchievementId =
+      options?.achievementId !== undefined ? options.achievementId : (dto.achievementId ?? null);
+    const requestedCertDesignId =
+      options?.certificateDesignId !== undefined
+        ? options.certificateDesignId
+        : (dto.certificateDesignId ?? null);
+    const requestedBadgeDesignId =
+      options?.badgeDesignId !== undefined ? options.badgeDesignId : (dto.badgeDesignId ?? null);
 
-    const templateAchievementMeta =
-      (templateRow?.achievementMetadataJson as AchievementMetadataDto | null) ?? null;
+    // Load org endorsements, optional Achievement, and optional ad-hoc designs outside prisma.$transaction
+    const [orgEndorsementsRow, achievementRow, explicitCertDesign, explicitBadgeDesign] =
+      await Promise.all([
+        typeof this.organizationRepository.findAttachedEndorsementsById === "function"
+          ? this.organizationRepository.findAttachedEndorsementsById(organizationId)
+          : Promise.resolve(null),
+        requestedAchievementId && this.achievementRepository
+          ? this.achievementRepository.findActiveByIdInWorkspace(
+              organizationId,
+              workspaceId,
+              requestedAchievementId,
+            )
+          : Promise.resolve(null),
+        requestedCertDesignId && this.designRepository
+          ? this.designRepository.findActiveByIdInWorkspace(
+              organizationId,
+              workspaceId,
+              requestedCertDesignId,
+            )
+          : Promise.resolve(null),
+        requestedBadgeDesignId && this.designRepository
+          ? this.designRepository.findActiveByIdInWorkspace(
+              organizationId,
+              workspaceId,
+              requestedBadgeDesignId,
+            )
+          : Promise.resolve(null),
+      ]);
+
+    if (requestedAchievementId && this.achievementRepository && !achievementRow) {
+      throw new NotFoundException(
+        `Achievement "${requestedAchievementId}" not found in workspace.`,
+      );
+    }
+    if (requestedCertDesignId && this.designRepository) {
+      if (!explicitCertDesign) {
+        throw new NotFoundException(
+          `Certificate design "${requestedCertDesignId}" not found in workspace.`,
+        );
+      }
+      if (explicitCertDesign.kind !== "CERTIFICATE") {
+        throw new BadRequestException(
+          `Design "${explicitCertDesign.name}" has kind "${explicitCertDesign.kind}" but "CERTIFICATE" is required.`,
+        );
+      }
+    }
+    if (requestedBadgeDesignId && this.designRepository) {
+      if (!explicitBadgeDesign) {
+        throw new NotFoundException(
+          `Badge design "${requestedBadgeDesignId}" not found in workspace.`,
+        );
+      }
+      if (explicitBadgeDesign.kind !== "BADGE") {
+        throw new BadRequestException(
+          `Design "${explicitBadgeDesign.name}" has kind "${explicitBadgeDesign.kind}" but "BADGE" is required.`,
+        );
+      }
+    }
+
+    const resolvedAchievementName = dto.achievementName?.trim() || achievementRow?.name;
+    const resolvedAchievementDescription =
+      dto.achievementDescription?.trim() || achievementRow?.description;
+    if (!resolvedAchievementName || !resolvedAchievementDescription) {
+      throw new BadRequestException(
+        "achievementName and achievementDescription are required when achievementId is not provided.",
+      );
+    }
+
+    const resolvedCriteriaNarrative =
+      dto.achievementCriteriaNarrative?.trim() || achievementRow?.criteriaNarrative || null;
+
+    const resolvedCertDesignId =
+      requestedCertDesignId ??
+      (achievementRow?.certificateDesign && achievementRow.certificateDesign.deletedAt === null
+        ? achievementRow.certificateDesignId
+        : null);
+    const resolvedBadgeDesignId =
+      requestedBadgeDesignId ??
+      (achievementRow?.badgeDesign && achievementRow.badgeDesign.deletedAt === null
+        ? achievementRow.badgeDesignId
+        : null);
+
+    // Uniform defaultExpiresInDays rule (F030 §4.2.4):
+    // - undefined + defaultExpiresInDays !== null => auto-compute
+    // - explicit null => honor non-expiring
+    // - explicit ISO string => use parsed historical.expiresAt
+    let effectiveExpiresAt = historical.expiresAt;
+    if (
+      dto.expiresAt === undefined &&
+      achievementRow?.defaultExpiresInDays !== null &&
+      achievementRow?.defaultExpiresInDays !== undefined
+    ) {
+      effectiveExpiresAt = new Date(
+        historical.issuedAt.getTime() + achievementRow.defaultExpiresInDays * 86_400_000,
+      );
+    }
+
+    const achievementRecordMeta =
+      (achievementRow?.achievementMetadataJson as AchievementMetadataDto | null) ?? null;
     const resolvedAchievementType =
-      dto.achievementType?.trim() || templateRow?.achievementType || null;
+      dto.achievementType?.trim() || achievementRow?.achievementType || null;
     const resolvedAchievementMeta = mergeMetadataObject<AchievementMetadataDto>(
-      templateAchievementMeta,
+      achievementRecordMeta,
       dto.achievementMetadata as AchievementMetadataDto | undefined,
     );
     const resolvedSubjectMeta =
       (dto.subjectMetadata as AchievementSubjectMetadataDto | undefined) ?? null;
 
-    const templateDefaultCryptosuite: CredentialCryptosuiteKey =
-      templateRow?.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
+    const achievementDefaultCryptosuite: CredentialCryptosuiteKey =
+      achievementRow?.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
     const resolvedCryptosuite: CredentialCryptosuiteKey =
-      dto.cryptosuite ?? templateDefaultCryptosuite;
+      dto.cryptosuite ?? achievementDefaultCryptosuite;
     const explicitPointersProvided = dto.mandatoryPointers !== undefined;
-    const templateDefaultPointers = Array.isArray(templateRow?.defaultMandatoryPointersJson)
-      ? templateRow.defaultMandatoryPointersJson.filter((p): p is string => typeof p === "string")
+    const achievementDefaultPointers = Array.isArray(achievementRow?.defaultMandatoryPointersJson)
+      ? achievementRow.defaultMandatoryPointersJson.filter(
+          (p): p is string => typeof p === "string",
+        )
       : undefined;
     const resolvedMandatoryPointers = explicitPointersProvided
       ? dto.mandatoryPointers
-      : templateDefaultPointers;
+      : achievementDefaultPointers;
     const requiredAlgorithm = resolvedCryptosuite === "ecdsa-sd-2023" ? "P-256" : "Ed25519";
 
     const rawOrgEndorsements = parseAttachedEndorsementsJson(
       orgEndorsementsRow?.attachedEndorsementsJson,
     );
-    const rawTemplateEndorsements = parseAttachedEndorsementsJson(
-      templateRow?.attachedEndorsementsJson,
+    const rawAchievementEndorsements = parseAttachedEndorsementsJson(
+      achievementRow?.attachedEndorsementsJson,
     );
 
     const standardType: CredentialStandardKey = dto.standardType ?? "OBV3";
@@ -515,9 +625,9 @@ export class CredentialsService {
       ...(options?.batchId ? { batchId: options.batchId } : {}),
     });
     const credentialUri = this.buildPublicCredentialUrl(credentialId);
-    const resolvedAchievementId = this.resolveCanonicalAchievementId({
+    const resolvedCanonicalAchievementId = this.resolveCanonicalAchievementId({
       credentialId,
-      templateId: options?.templateId ?? null,
+      achievementId: achievementRow?.id ?? requestedAchievementId ?? null,
       achievementMetadata: resolvedAchievementMeta,
     });
     const normalizedEmail = normalizeEmail(dto.recipientEmail);
@@ -528,14 +638,28 @@ export class CredentialsService {
       : (sanitizeIssuerProfileUrl(org.issuerWebsiteUrl) ??
         sanitizeIssuerProfileUrl(this.getFallbackPortalOrigin()));
     const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin);
+
+    // Auto OB 3.0 achievement.image URL persistence (F030 §4.2.4)
+    let rawEffectiveAchievementImageUrl: string | null = dto.achievementImageUrl ?? null;
+    if (!rawEffectiveAchievementImageUrl) {
+      if (
+        achievementRow &&
+        resolvedBadgeDesignId &&
+        achievementRow.badgeDesignId === resolvedBadgeDesignId
+      ) {
+        rawEffectiveAchievementImageUrl = `${baseOrigin}/api/public/achievements/${encodeURIComponent(achievementRow.id)}/image`;
+      } else if (resolvedBadgeDesignId) {
+        rawEffectiveAchievementImageUrl = `${baseOrigin}/api/public/designs/${encodeURIComponent(resolvedBadgeDesignId)}/emblem.png`;
+      }
+    }
     const achievementImageUrl = resolveAbsoluteCredentialAssetUrl(
-      dto.achievementImageUrl,
+      rawEffectiveAchievementImageUrl,
       baseOrigin,
     );
 
     const matchedAchievementEndorsements = filterAttachedEndorsementsForTarget(
-      rawTemplateEndorsements,
-      resolvedAchievementId,
+      rawAchievementEndorsements,
+      resolvedCanonicalAchievementId,
     );
 
     let created;
@@ -586,11 +710,11 @@ export class CredentialsService {
             recipientName: dto.recipientName.trim(),
             recipientEmail: normalizedEmail,
             identitySalt,
-            achievementId: resolvedAchievementId,
-            achievementName: dto.achievementName.trim(),
-            achievementDescription: dto.achievementDescription.trim(),
-            ...(dto.achievementCriteriaNarrative
-              ? { achievementCriteriaNarrative: dto.achievementCriteriaNarrative.trim() }
+            achievementId: resolvedCanonicalAchievementId,
+            achievementName: resolvedAchievementName,
+            achievementDescription: resolvedAchievementDescription,
+            ...(resolvedCriteriaNarrative
+              ? { achievementCriteriaNarrative: resolvedCriteriaNarrative }
               : {}),
             ...(achievementImageUrl ? { achievementImageUrl } : {}),
             ...(resolvedAchievementType ? { achievementType: resolvedAchievementType } : {}),
@@ -601,7 +725,7 @@ export class CredentialsService {
               : {}),
             awardedAt: historical.issuedAt,
             issuedAt: historical.issuedAt,
-            ...(historical.expiresAt ? { expiresAt: historical.expiresAt } : {}),
+            ...(effectiveExpiresAt ? { expiresAt: effectiveExpiresAt } : {}),
             statusListEntry: {
               id: `${slot.statusListUrl}#${slot.statusListIndex}`,
               statusListCredential: slot.statusListUrl,
@@ -635,10 +759,10 @@ export class CredentialsService {
             recipientName: dto.recipientName.trim(),
             recipientEmail: normalizedEmail,
             identitySalt: envelope.identitySalt,
-            achievementName: dto.achievementName.trim(),
-            achievementDescription: dto.achievementDescription.trim(),
-            achievementCriteriaNarrative: dto.achievementCriteriaNarrative?.trim() ?? null,
-            achievementImageUrl: dto.achievementImageUrl ?? null,
+            achievementName: resolvedAchievementName,
+            achievementDescription: resolvedAchievementDescription,
+            achievementCriteriaNarrative: resolvedCriteriaNarrative,
+            achievementImageUrl: achievementImageUrl ?? null,
             achievementType: resolvedAchievementType,
             achievementMetadataJson: resolvedAchievementMeta
               ? (resolvedAchievementMeta as unknown as Prisma.InputJsonValue)
@@ -650,7 +774,7 @@ export class CredentialsService {
               ? (dto.evidence as unknown as Prisma.InputJsonValue)
               : Prisma.JsonNull,
             customFieldsJson: dto.customFields
-              ? (dto.customFields as Prisma.InputJsonValue)
+              ? (dto.customFields as unknown as Prisma.InputJsonValue)
               : Prisma.JsonNull,
             signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
             publicSignedPayloadJson: envelope.publicSignedPayloadJson
@@ -660,10 +784,12 @@ export class CredentialsService {
             statusListId: slot.statusListId,
             statusListIndex: slot.statusListIndex,
             issuedAt: historical.issuedAt,
-            expiresAt: historical.expiresAt,
+            expiresAt: effectiveExpiresAt,
             revokedAt: historical.revokedAt,
             revocationReason: historical.revocationReason,
-            templateId: options?.templateId ?? null,
+            achievementId: achievementRow?.id ?? requestedAchievementId ?? null,
+            certificateDesignId: resolvedCertDesignId,
+            badgeDesignId: resolvedBadgeDesignId,
             batchId: options?.batchId ?? null,
             externalId: historical.externalId,
             isTest,
@@ -718,7 +844,9 @@ export class CredentialsService {
         standardType: created.standardType,
         isTest,
         batchId: created.batchId,
-        templateId: created.templateId,
+        achievementId: created.achievementId,
+        certificateDesignId: created.certificateDesignId,
+        badgeDesignId: created.badgeDesignId,
       },
     });
 
@@ -746,6 +874,7 @@ export class CredentialsService {
         status: query.status,
         q: query.q,
         isTest: isTestFilter,
+        achievementId: query.achievementId,
         batchId: query.batchId,
         externalId: query.externalId,
         hasExternalId,
@@ -940,20 +1069,20 @@ export class CredentialsService {
       const resolvedAchievementId = callerTouchedExternalAchievementId
         ? this.resolveCanonicalAchievementId({
             credentialId: existing.id,
-            templateId: existing.templateId,
+            achievementId: existing.achievementId,
             achievementMetadata: nextAchievementMeta,
           })
         : (existingAchievementId ??
           this.resolveCanonicalAchievementId({
             credentialId: existing.id,
-            templateId: existing.templateId,
+            achievementId: existing.achievementId,
             achievementMetadata: nextAchievementMeta,
           }));
 
-      let rawTemplateEndorsements: AttachedEndorsementRecord[] = [];
-      if (existing.templateId && this.templateRepository) {
-        const tpl = await this.templateRepository.findPublicById(existing.templateId, tx);
-        rawTemplateEndorsements = parseAttachedEndorsementsJson(tpl?.attachedEndorsementsJson);
+      let rawAchievementEndorsements: AttachedEndorsementRecord[] = [];
+      if (existing.achievementId && this.achievementRepository) {
+        const ach = await this.achievementRepository.findPublicById(existing.achievementId, tx);
+        rawAchievementEndorsements = parseAttachedEndorsementsJson(ach?.attachedEndorsementsJson);
       }
 
       const nextExpiresAt =
@@ -1011,7 +1140,7 @@ export class CredentialsService {
         signingKey.issuerDid,
       );
       const matchedAchievementEndorsements = filterAttachedEndorsementsForTarget(
-        rawTemplateEndorsements,
+        rawAchievementEndorsements,
         resolvedAchievementId,
       );
 

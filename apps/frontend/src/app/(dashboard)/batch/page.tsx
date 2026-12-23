@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Suspense,
   useEffect,
   useMemo,
   useState,
@@ -8,6 +9,7 @@ import {
   type DragEvent,
   type FormEvent,
 } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   ApiError,
   Badge,
@@ -23,20 +25,21 @@ import {
   patchRosterRow,
   updateRosterMapping,
   uploadRosterPreflight,
+  useAchievements,
   useBatches,
   useBatchStatus,
+  useDesigns,
   useRosterPreflight,
   useRosterRows,
-  useTemplates,
   useToast,
   useVariables,
   type BatchStatusValue,
   type DataTableColumn,
+  type DesignPreviewResponseDto,
   type IssuanceBatchDto,
   type RosterColumnMappingDto,
   type RosterNormalizedRowDto,
   type RosterTargetField,
-  type TemplatePreviewResponseDto,
 } from "@credify/react-shared";
 import {
   AlertTriangle,
@@ -91,7 +94,10 @@ function batchStatusBadge(status: BatchStatusValue) {
   return <Badge variant="neutral">QUEUED</Badge>;
 }
 
-export default function BatchStudioPage() {
+function BatchStudioPageContent() {
+  const searchParams = useSearchParams();
+  const initialAchievementId = searchParams.get("achievementId") ?? "";
+
   const { activeOrg, activeWorkspace } = useTenant();
   const { apiBaseUrl } = useVariables();
   const { toast } = useToast();
@@ -105,7 +111,8 @@ export default function BatchStudioPage() {
     activeWorkspace?.role === "ADMIN" ||
     activeWorkspace?.role === "MEMBER";
 
-  const templatesQuery = useTemplates(orgId, workspaceId, Boolean(orgId && workspaceId));
+  const achievementsQuery = useAchievements(orgId, workspaceId, Boolean(orgId && workspaceId));
+  const designsQuery = useDesigns(orgId, workspaceId, undefined, Boolean(orgId && workspaceId));
   const batchesQuery = useBatches(
     orgId,
     workspaceId,
@@ -115,9 +122,15 @@ export default function BatchStudioPage() {
 
   // Step 1: Upload
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [selectedTemplateId, setSelectedTemplateId] = useState("");
+  const [selectedAchievementId, setSelectedAchievementId] = useState(initialAchievementId);
   const [isTestMode, setIsTestMode] = useState(false);
   const [uploading, setUploading] = useState(false);
+
+  useEffect(() => {
+    if (initialAchievementId && !selectedAchievementId) {
+      setSelectedAchievementId(initialAchievementId);
+    }
+  }, [initialAchievementId, selectedAchievementId]);
 
   // Active preflight & steps
   const [activeStep, setActiveStep] = useState<1 | 2 | 3 | 4>(1);
@@ -156,7 +169,7 @@ export default function BatchStudioPage() {
 
   const [previewModal, setPreviewModal] = useState<{
     rowIndex: number;
-    preview: TemplatePreviewResponseDto;
+    preview: DesignPreviewResponseDto;
   } | null>(null);
   const [loadingPreviewRow, setLoadingPreviewRow] = useState<number | null>(null);
   const [downloadingErrors, setDownloadingErrors] = useState(false);
@@ -176,20 +189,30 @@ export default function BatchStudioPage() {
     1500,
   );
 
-  const templates = useMemo(() => templatesQuery.data?.items ?? [], [templatesQuery.data?.items]);
+  const achievements = useMemo(
+    () => achievementsQuery.data?.items ?? [],
+    [achievementsQuery.data?.items],
+  );
+  const designs = useMemo(() => designsQuery.data?.items ?? [], [designsQuery.data?.items]);
   const preflight = preflightQuery.data ?? null;
 
   const targetFieldOptions = useMemo(() => {
-    const selectedTpl = templates.find(
-      (t) => t.id === (preflight?.templateId ?? selectedTemplateId),
+    const selectedAch = achievements.find(
+      (a) => a.id === (preflight?.achievementId ?? selectedAchievementId),
     );
     const customKeys = new Set<string>();
-    if (selectedTpl && Array.isArray(selectedTpl.elements)) {
-      const regex = /\{\{\s*custom\.([a-zA-Z0-9_-]+)\s*\}\}/g;
-      for (const el of selectedTpl.elements) {
-        if (el.type === "text" && typeof el.binding === "string") {
-          for (const m of el.binding.matchAll(regex)) {
-            if (m[1]) customKeys.add(m[1]);
+    const attachedDesignIds = [selectedAch?.certificateDesignId, selectedAch?.badgeDesignId].filter(
+      (id): id is string => Boolean(id),
+    );
+    const regex = /\{\{\s*custom\.([a-zA-Z0-9_-]+)\s*\}\}/g;
+    for (const designId of attachedDesignIds) {
+      const design = designs.find((d) => d.id === designId);
+      if (design && Array.isArray(design.elements)) {
+        for (const el of design.elements) {
+          if (el.type === "text" && typeof el.binding === "string") {
+            for (const m of el.binding.matchAll(regex)) {
+              if (m[1]) customKeys.add(m[1]);
+            }
           }
         }
       }
@@ -201,7 +224,7 @@ export default function BatchStudioPage() {
         label: `Custom Field: ${k}`,
       })),
     ];
-  }, [templates, preflight?.templateId, selectedTemplateId]);
+  }, [achievements, designs, preflight?.achievementId, selectedAchievementId]);
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0] ?? null;
@@ -218,7 +241,7 @@ export default function BatchStudioPage() {
         workspaceId,
         {
           file: selectedFile,
-          templateId: selectedTemplateId || undefined,
+          achievementId: selectedAchievementId || undefined,
           isTest: isTestMode,
         },
         apiBaseUrl,
@@ -260,7 +283,7 @@ export default function BatchStudioPage() {
         workspaceId,
         preflight.id,
         {
-          templateId: preflight.templateId,
+          achievementId: preflight.achievementId,
           mappings: updatedMappings,
         },
         apiBaseUrl,
@@ -607,7 +630,7 @@ export default function BatchStudioPage() {
       {/* 4-Step Indicator */}
       <nav aria-label="Batch Studio steps" className="grid gap-2 sm:grid-cols-4">
         {[
-          { step: 1 as const, label: "1. Upload & Template" },
+          { step: 1 as const, label: "1. Upload & Credential" },
           { step: 2 as const, label: "2. Map Columns" },
           { step: 3 as const, label: "3. Review & Fix" },
           { step: 4 as const, label: "4. Dispatch & Progress" },
@@ -631,7 +654,7 @@ export default function BatchStudioPage() {
         })}
       </nav>
 
-      {/* Step 1: Upload & Template */}
+      {/* Step 1: Upload & Credential */}
       {activeStep === 1 ? (
         <section className="rounded-xl border border-border bg-surface p-5 space-y-4">
           <div className="flex items-center gap-2">
@@ -667,12 +690,12 @@ export default function BatchStudioPage() {
 
             <div className="grid gap-4 md:grid-cols-2">
               <Select
-                label="Credential Template (optional)"
-                value={selectedTemplateId}
-                onChange={(e) => setSelectedTemplateId(e.target.value)}
+                label="Credential (optional)"
+                value={selectedAchievementId}
+                onChange={(e) => setSelectedAchievementId(e.target.value)}
                 options={[
-                  { value: "", label: "Default Built-in Certificate Layout" },
-                  ...templates.map((t) => ({ value: t.id, label: t.name })),
+                  { value: "", label: "Ad-hoc (columns provide achievement details)" },
+                  ...achievements.map((a) => ({ value: a.id, label: a.name })),
                 ]}
                 disabled={!canWrite}
               />
@@ -1091,5 +1114,13 @@ export default function BatchStudioPage() {
         ) : null}
       </Dialog>
     </div>
+  );
+}
+
+export default function BatchStudioPage() {
+  return (
+    <Suspense fallback={<p className="text-sm text-muted">Loading Batch Studio…</p>}>
+      <BatchStudioPageContent />
+    </Suspense>
   );
 }

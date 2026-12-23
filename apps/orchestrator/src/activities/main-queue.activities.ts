@@ -87,6 +87,27 @@ export class MainQueueActivities {
     return this.b2bCredentialsService.signSingleBatchItemV2(input);
   }
 
+  async signSingleBatchItemV3(input: {
+    organizationId: string;
+    workspaceId: string;
+    batchId: string;
+    achievementId?: string | null;
+    certificateDesignId?: string | null;
+    badgeDesignId?: string | null;
+    isTest: boolean;
+    item: StoredBatchItemV2;
+  }): Promise<{
+    credentialId: string;
+    revision: number;
+    certificateDesignId: string | null;
+    badgeDesignId: string | null;
+    sendRecipientEmail: boolean;
+    skipChildWorkflow: boolean;
+    deduplicated: boolean;
+  }> {
+    return this.b2bCredentialsService.signSingleBatchItemV3(input);
+  }
+
   async recordBatchProgressV1(input: {
     batchId: string;
     processedCount: number;

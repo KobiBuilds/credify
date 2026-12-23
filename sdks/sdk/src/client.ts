@@ -15,11 +15,16 @@ export type EnqueueBatchResponse = Schemas["EnqueueBatchResponseDto"];
 export type IssuanceBatch = Schemas["IssuanceBatchDto"];
 export type PaginatedBatches = Schemas["PaginatedBatchesDto"];
 export type PatchCredentialInput = Schemas["PatchCredentialDto"];
-export type CredentialTemplate = Schemas["CredentialTemplateDto"];
-export type CreateTemplateInput = Schemas["CreateTemplateDto"];
-export type UpdateTemplateInput = Schemas["UpdateTemplateDto"];
-export type PreviewTemplateInput = Schemas["PreviewTemplateDto"];
-export type TemplatePreviewResponse = Schemas["TemplatePreviewResponseDto"];
+export type DesignTemplate = Schemas["DesignTemplateDto"];
+export type DesignSummary = Schemas["DesignSummaryDto"];
+export type DesignStarterCatalogItem = Schemas["DesignStarterCatalogItemDto"];
+export type CreateDesignInput = Schemas["CreateDesignDto"];
+export type UpdateDesignInput = Schemas["UpdateDesignDto"];
+export type PreviewDesignInput = Schemas["PreviewDesignDto"];
+export type DesignPreviewResponse = Schemas["DesignPreviewResponseDto"];
+export type Achievement = Schemas["AchievementDto"];
+export type CreateAchievementInput = Schemas["CreateAchievementDto"];
+export type UpdateAchievementInput = Schemas["UpdateAchievementDto"];
 export type RosterPreflight = Schemas["RosterPreflightDto"];
 export type CreateRosterPreflightInput = Schemas["CreateRosterPreflightDto"];
 export type UpdateRosterMappingInput = Schemas["UpdateRosterMappingDto"];
@@ -129,9 +134,14 @@ export interface ListCredentialsParams {
   status?: IssuedCredential["status"];
   q?: string;
   isTest?: boolean | "true" | "false";
+  achievementId?: string;
   batchId?: string;
   externalId?: string;
   hasExternalId?: boolean | "true" | "false";
+}
+
+export interface ListDesignsParams {
+  kind?: "CERTIFICATE" | "BADGE";
 }
 
 export interface ListEndorsementsParams {
@@ -285,16 +295,28 @@ export class CredifyClient {
     ) => Promise<IssuedEndorsement>;
   };
 
-  public readonly templates: {
-    list: () => Promise<{ items: CredentialTemplate[] }>;
-    get: (id: string) => Promise<CredentialTemplate>;
+  public readonly designs: {
+    list: (query?: ListDesignsParams) => Promise<{ items: DesignTemplate[] }>;
+    listStarters: (query?: ListDesignsParams) => Promise<{ items: DesignStarterCatalogItem[] }>;
+    get: (id: string) => Promise<DesignTemplate>;
     create: (
-      input: CreateTemplateInput,
+      input: CreateDesignInput,
       options?: { idempotencyKey?: string },
-    ) => Promise<CredentialTemplate>;
-    update: (id: string, patch: UpdateTemplateInput) => Promise<CredentialTemplate>;
+    ) => Promise<DesignTemplate>;
+    update: (id: string, patch: UpdateDesignInput) => Promise<DesignTemplate>;
     delete: (id: string) => Promise<DeletedResponse>;
-    preview: (id: string, input?: PreviewTemplateInput) => Promise<TemplatePreviewResponse>;
+    preview: (id: string, input?: PreviewDesignInput) => Promise<DesignPreviewResponse>;
+  };
+
+  public readonly achievements: {
+    list: () => Promise<{ items: Achievement[] }>;
+    get: (id: string) => Promise<Achievement>;
+    create: (
+      input: CreateAchievementInput,
+      options?: { idempotencyKey?: string },
+    ) => Promise<Achievement>;
+    update: (id: string, patch: UpdateAchievementInput) => Promise<Achievement>;
+    delete: (id: string) => Promise<DeletedResponse>;
     attachEndorsement: (
       id: string,
       input: AttachEndorsementInput,
@@ -316,7 +338,7 @@ export class CredifyClient {
       id: string,
       rowIndex: number,
       format?: "png" | "svg",
-    ) => Promise<TemplatePreviewResponse>;
+    ) => Promise<DesignPreviewResponse>;
     exportErrorsCsv: (id: string) => Promise<string>;
     dispatch: (
       id: string,
@@ -531,51 +553,87 @@ export class CredifyClient {
         }),
     };
 
-    this.templates = {
-      list: () =>
-        this.request<{ items: CredentialTemplate[] }>({
+    this.designs = {
+      list: (query) =>
+        this.request<{ items: DesignTemplate[] }>({
           method: "GET",
-          path: "/templates",
+          path: `/designs${buildQueryString(query as Record<string, unknown> | undefined)}`,
+        }),
+      listStarters: (query) =>
+        this.request<{ items: DesignStarterCatalogItem[] }>({
+          method: "GET",
+          path: `/designs/starters${buildQueryString(query as Record<string, unknown> | undefined)}`,
         }),
       get: (id) =>
-        this.request<CredentialTemplate>({
+        this.request<DesignTemplate>({
           method: "GET",
-          path: `/templates/${encodeURIComponent(id)}`,
+          path: `/designs/${encodeURIComponent(id)}`,
         }),
       create: (input, opts) =>
-        this.request<CredentialTemplate>({
+        this.request<DesignTemplate>({
           method: "POST",
-          path: "/templates",
+          path: "/designs",
           body: input,
           idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
         }),
       update: (id, patch) =>
-        this.request<CredentialTemplate>({
+        this.request<DesignTemplate>({
           method: "PATCH",
-          path: `/templates/${encodeURIComponent(id)}`,
+          path: `/designs/${encodeURIComponent(id)}`,
           body: patch,
         }),
       delete: (id) =>
         this.request<DeletedResponse>({
           method: "DELETE",
-          path: `/templates/${encodeURIComponent(id)}`,
+          path: `/designs/${encodeURIComponent(id)}`,
         }),
       preview: (id, input) =>
-        this.request<TemplatePreviewResponse>({
+        this.request<DesignPreviewResponse>({
           method: "POST",
-          path: `/templates/${encodeURIComponent(id)}/preview`,
+          path: `/designs/${encodeURIComponent(id)}/preview`,
           body: input ?? {},
+        }),
+    };
+
+    this.achievements = {
+      list: () =>
+        this.request<{ items: Achievement[] }>({
+          method: "GET",
+          path: "/achievements",
+        }),
+      get: (id) =>
+        this.request<Achievement>({
+          method: "GET",
+          path: `/achievements/${encodeURIComponent(id)}`,
+        }),
+      create: (input, opts) =>
+        this.request<Achievement>({
+          method: "POST",
+          path: "/achievements",
+          body: input,
+          idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
+        }),
+      update: (id, patch) =>
+        this.request<Achievement>({
+          method: "PATCH",
+          path: `/achievements/${encodeURIComponent(id)}`,
+          body: patch,
+        }),
+      delete: (id) =>
+        this.request<DeletedResponse>({
+          method: "DELETE",
+          path: `/achievements/${encodeURIComponent(id)}`,
         }),
       attachEndorsement: (id, input) =>
         this.request<AttachEndorsementResponse>({
           method: "POST",
-          path: `/templates/${encodeURIComponent(id)}/endorsements`,
+          path: `/achievements/${encodeURIComponent(id)}/endorsements`,
           body: input,
         }),
       detachEndorsement: (id, attachmentId) =>
         this.request<DetachEndorsementResponse>({
           method: "DELETE",
-          path: `/templates/${encodeURIComponent(id)}/endorsements/${encodeURIComponent(attachmentId)}`,
+          path: `/achievements/${encodeURIComponent(id)}/endorsements/${encodeURIComponent(attachmentId)}`,
         }),
     };
 
@@ -609,7 +667,7 @@ export class CredifyClient {
           body: patch,
         }),
       getRowPreview: (id, rowIndex, format) =>
-        this.request<TemplatePreviewResponse>({
+        this.request<DesignPreviewResponse>({
           method: "GET",
           path: `/rosters/${encodeURIComponent(id)}/rows/${rowIndex}/preview${buildQueryString({ format })}`,
         }),

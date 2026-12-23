@@ -263,7 +263,9 @@ describe("AsyncJobsService (F022)", () => {
         id: "batch-old",
         organizationId: "org-1",
         workspaceId: "ws-1",
-        templateId: "tpl-1",
+        achievementId: "ach-1",
+        certificateDesignId: "cert-design-1",
+        badgeDesignId: "badge-design-1",
         isTest: false,
         sourceFileName: "cohort.csv",
         itemsStorageKey: "batches/org-1/batch-old/items.json",
@@ -277,6 +279,8 @@ describe("AsyncJobsService (F022)", () => {
       findIssuerByIdInWorkspace: vi.fn().mockResolvedValue({
         id: "cred-1",
         achievementName: "Cloud Architect",
+        certificateDesignId: "cert-design-1",
+        badgeDesignId: null,
         isTest: false,
         revision: 3,
       }),
@@ -306,12 +310,12 @@ describe("AsyncJobsService (F022)", () => {
       upload: vi.fn().mockResolvedValue({ key: "uploaded" }),
     };
     const temporal = {
-      startIssueBatchWorkflowV4: vi
+      startIssueBatchWorkflowV5: vi
         .fn()
-        .mockResolvedValue({ workflowId: "issue-batch-v4:new-batch" }),
-      startReRenderCredentialWorkflow: vi
+        .mockResolvedValue({ workflowId: "issue-batch-v5:new-batch" }),
+      startReRenderCredentialWorkflowV2: vi
         .fn()
-        .mockResolvedValue({ workflowId: "re-render-credential:cred-1:r3:retry-xyz" }),
+        .mockResolvedValue({ workflowId: "re-render-credential-v2:cred-1:r3:retry-xyz" }),
     };
 
     const service = new AsyncJobsService(
@@ -330,7 +334,7 @@ describe("AsyncJobsService (F022)", () => {
       (storage.upload.mock.calls[0]![0] as { body: Buffer }).body.toString("utf8"),
     ) as Array<{ recipientEmail: string }>;
     expect(uploadedPayload).toHaveLength(2);
-    expect(temporal.startIssueBatchWorkflowV4).toHaveBeenCalledTimes(1);
+    expect(temporal.startIssueBatchWorkflowV5).toHaveBeenCalledTimes(1);
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({
         attemptCount: 2,
@@ -349,7 +353,7 @@ describe("AsyncJobsService (F022)", () => {
       }),
     );
     await service.retryJob(scope, "job-render-fail");
-    expect(temporal.startReRenderCredentialWorkflow).toHaveBeenCalledWith(
+    expect(temporal.startReRenderCredentialWorkflowV2).toHaveBeenCalledWith(
       expect.objectContaining({ credentialId: "cred-1", revision: 3 }),
       expect.objectContaining({ workflowIdSuffix: expect.stringMatching(/^retry-/) }),
     );

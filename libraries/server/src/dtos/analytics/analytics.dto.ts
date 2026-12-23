@@ -21,10 +21,22 @@ export class RecordAnalyticsEventDto {
   format?: AnalyticsClientDownloadFormat | string;
 
   @IsOptional()
-  @IsIn(["linkedin", "copy_link", "x", "email", "apple_wallet", "google_wallet"], {
-    message:
-      'channel must be one of "linkedin", "copy_link", "x", "email", "apple_wallet", "google_wallet".',
-  })
+  @IsIn(
+    [
+      "linkedin",
+      "copy_link",
+      "embed_badge",
+      "x",
+      "email",
+      "apple_wallet",
+      "google_wallet",
+      "other",
+    ],
+    {
+      message:
+        'channel must be one of "linkedin", "copy_link", "embed_badge", "x", "email", "apple_wallet", "google_wallet", "other".',
+    },
+  )
   channel?: AnalyticsShareChannel;
 
   @IsOptional()
@@ -45,6 +57,6 @@ export class AnalyticsDateRangeQueryDto {
   to?: string;
 
   @IsOptional()
-  @IsUUID("4", { message: "templateId must be a valid UUID." })
-  templateId?: string;
+  @IsUUID("4", { message: "achievementId must be a valid UUID." })
+  achievementId?: string;
 }

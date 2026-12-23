@@ -14,7 +14,8 @@ interface CleanupState {
   workspaceId: string;
   apiKeyIds: string[];
   webhookIds: string[];
-  templateIds: string[];
+  achievementIds: string[];
+  designIds: string[];
   activeCredentialIds: string[];
 }
 
@@ -47,7 +48,7 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
       "x-credify-workspace": cleanup.workspaceId,
     };
 
-    // Deterministic API-only teardown (Law #5: revoke active synthetic credentials, delete templates/webhooks, revoke keys)
+    // Deterministic API-only teardown (Law #5: revoke active synthetic credentials, delete achievements/designs/webhooks, revoke keys)
     for (const keyId of cleanup.apiKeyIds) {
       await request
         .delete(`${target.apiBaseUrl}/api-keys/${encodeURIComponent(keyId)}`, {
@@ -62,9 +63,16 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
         })
         .catch(() => undefined);
     }
-    for (const templateId of cleanup.templateIds) {
+    for (const achievementId of cleanup.achievementIds) {
       await request
-        .delete(`${target.apiBaseUrl}/templates/${encodeURIComponent(templateId)}`, {
+        .delete(`${target.apiBaseUrl}/achievements/${encodeURIComponent(achievementId)}`, {
+          headers: baseHeaders,
+        })
+        .catch(() => undefined);
+    }
+    for (const designId of cleanup.designIds) {
+      await request
+        .delete(`${target.apiBaseUrl}/designs/${encodeURIComponent(designId)}`, {
           headers: baseHeaders,
         })
         .catch(() => undefined);
@@ -174,7 +182,8 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
       workspaceId,
       apiKeyIds: [],
       webhookIds: [],
-      templateIds: [],
+      achievementIds: [],
+      designIds: [],
       activeCredentialIds: [],
     };
 
@@ -208,21 +217,37 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
     expect(Array.isArray(didDoc.verificationMethod)).toBe(true);
     expect(didDoc.verificationMethod!.length).toBeGreaterThanOrEqual(1);
 
-    // Journey 4: Template Creation + Deterministic Preview Render
-    const tplRes = await request.post(`${target.apiBaseUrl}/templates`, {
+    // Journey 4: Certificate Design + Badge Design + Paired Achievement + Deterministic Preview Render
+    const certDesignRes = await request.post(`${target.apiBaseUrl}/designs`, {
       headers: tenantHeaders,
       data: {
         name: `Live QA Cert ${suffix}`,
-        format: "CERTIFICATE_A4_LANDSCAPE",
-        defaultAchievementName: "Live QA Verification Honors",
-        defaultAchievementDescription: "Automated deployed-environment smoke credential.",
+        kind: "CERTIFICATE",
+        preset: "A4_LANDSCAPE",
+        starterKey: "cert_classic_academic",
+        tintMode: "ORG_BRAND",
       },
     });
-    expect(tplRes.status()).toBe(201);
-    const tpl = (await tplRes.json()) as { id: string };
-    cleanup.templateIds.push(tpl.id);
+    expect(certDesignRes.status()).toBe(201);
+    const certDesign = (await certDesignRes.json()) as { id: string };
+    cleanup.designIds.push(certDesign.id);
 
-    const previewRes = await request.post(`${target.apiBaseUrl}/templates/${tpl.id}/preview`, {
+    const badgeDesignRes = await request.post(`${target.apiBaseUrl}/designs`, {
+      headers: tenantHeaders,
+      data: {
+        name: `Live QA Badge ${suffix}`,
+        kind: "BADGE",
+        preset: "BADGE_SQUARE",
+        transparentBg: true,
+        starterKey: "badge_tech_hex",
+        tintMode: "ORG_BRAND",
+      },
+    });
+    expect(badgeDesignRes.status()).toBe(201);
+    const badgeDesign = (await badgeDesignRes.json()) as { id: string };
+    cleanup.designIds.push(badgeDesign.id);
+
+    const previewRes = await request.post(`${target.apiBaseUrl}/designs/${certDesign.id}/preview`, {
       headers: tenantHeaders,
       data: { format: "svg", sampleData: { recipientName: "Live QA Preview" } },
     });
@@ -234,19 +259,30 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
     expect(previewBody.contentType).toContain("svg");
     expect(previewBody.dataUrlOrSvg.length).toBeGreaterThan(50);
 
+    const achRes = await request.post(`${target.apiBaseUrl}/achievements`, {
+      headers: tenantHeaders,
+      data: {
+        name: "Live QA Verification Honors",
+        description: "Automated deployed-environment smoke credential.",
+        certificateDesignId: certDesign.id,
+        badgeDesignId: badgeDesign.id,
+      },
+    });
+    expect(achRes.status()).toBe(201);
+    const achievement = (await achRes.json()) as { id: string };
+    cleanup.achievementIds.push(achievement.id);
+
     // Journey 5: Active Non-Test Credential Issuance (via /v1/credentials to trigger Temporal baking) ->
     // Public /c/[id] SSR + OG + External 1EdTech vc.1ed.tech 4-target validation + Google Wallet check BEFORE revocation
     const activeRecipientEmail = `qa-recipient-${suffix}@credify.test`;
     const issueRes = await request.post(`${target.apiBaseUrl}/v1/credentials`, {
       headers: tenantHeaders,
       data: {
-        templateId: tpl.id,
+        achievementId: achievement.id,
         isTest: false,
         sendRecipientEmail: false,
         recipientName: "Live QA Recipient",
         recipientEmail: activeRecipientEmail,
-        achievementName: "Live QA Verification Honors",
-        achievementDescription: "Issued during deployed smoke verification.",
       },
     });
     expect(issueRes.status()).toBe(201);
@@ -270,13 +306,17 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
       let svgBytes: Buffer | null = null;
       while (Date.now() < deadline && (!pngBytes || !svgBytes)) {
         if (!pngBytes) {
-          const pngRes = await request.get(`${credentialApiUrl}/download?format=png`);
+          const pngRes = await request.get(
+            `${credentialApiUrl}/download?artifact=certificate&format=png`,
+          );
           if (pngRes.status() === 200) {
             pngBytes = await pngRes.body();
           }
         }
         if (!svgBytes) {
-          const svgRes = await request.get(`${credentialApiUrl}/download?format=svg`);
+          const svgRes = await request.get(
+            `${credentialApiUrl}/download?artifact=certificate&format=svg`,
+          );
           if (svgRes.status() === 200) {
             svgBytes = await svgRes.body();
           }
@@ -365,7 +405,7 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
       data: {
         fileName: "live-qa-roster.csv",
         csvText,
-        templateId: tpl.id,
+        achievementId: achievement.id,
         isTest: true,
       },
     });
@@ -398,7 +438,8 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
           "credentials:read",
           "credentials:write",
           "credentials:revoke",
-          "templates:read",
+          "designs:read",
+          "achievements:read",
           "jobs:read",
           "webhooks:read",
           "webhooks:manage",
@@ -417,7 +458,7 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
     const dryRun = await sdkClient.credentials.dryRun({
       recipientName: "SDK DryRun Learner",
       recipientEmail: `sdk-dry-${suffix}@credify.test`,
-      templateId: tpl.id,
+      achievementId: achievement.id,
       isTest: true,
     });
     expect(dryRun.dryRun).toBe(true);
@@ -428,7 +469,7 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
       {
         recipientName: "SDK Live Learner",
         recipientEmail: `sdk-live-${suffix}@credify.test`,
-        templateId: tpl.id,
+        achievementId: achievement.id,
         isTest: true,
         sendRecipientEmail: false,
       },
@@ -438,7 +479,7 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
       {
         recipientName: "SDK Live Learner",
         recipientEmail: `sdk-live-${suffix}@credify.test`,
-        templateId: tpl.id,
+        achievementId: achievement.id,
         isTest: true,
         sendRecipientEmail: false,
       },
@@ -449,10 +490,11 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
     const compat = new CertifierCompatClient({
       apiKey: createdKey.rawKey,
       baseUrl: `${target.apiBaseUrl}/v1`,
-      defaultTemplateId: tpl.id,
+      defaultAchievementId: achievement.id,
+      defaultDesignId: certDesign.id,
     });
     const designs = await compat.designs.list();
-    expect(designs.items.some((d) => d.id === tpl.id)).toBe(true);
+    expect(designs.items.some((d) => d.id === certDesign.id)).toBe(true);
 
     // Journey 9: Outbound Webhook Lifecycle
     const echoUrl = process.env.LIVE_WEBHOOK_ECHO_URL?.trim();

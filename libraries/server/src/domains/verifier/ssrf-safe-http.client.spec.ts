@@ -103,6 +103,22 @@ describe("SsrfSafeHttpClient (F006)", () => {
         allowPrivateIp: true,
       });
       expect(ok).toEqual({ ok: true });
+
+      const binOk = await client.requestBuffer(`http://127.0.0.1:${port}/ok`, {
+        allowHttp: true,
+        allowPrivateIp: true,
+        maxBytes: 1024,
+      });
+      expect(binOk.status).toBe(200);
+      expect(binOk.body.toString("utf8")).toBe('{"ok":true}');
+
+      await expect(
+        client.requestBuffer(`http://127.0.0.1:${port}/huge`, {
+          allowHttp: true,
+          allowPrivateIp: true,
+          maxBytes: 1024,
+        }),
+      ).rejects.toThrow(/maximum allowed size/i);
     } finally {
       for (const timer of timers) {
         clearInterval(timer);

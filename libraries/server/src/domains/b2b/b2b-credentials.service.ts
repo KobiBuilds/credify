@@ -21,12 +21,18 @@ import {
   type IssuanceBatchErrorItem,
   type IssuedCredentialDto,
   type PaginatedCredentialsDto,
-  type TemplateFormatValue,
-  type TemplateOverlayElement,
+  type RenderWarningDto,
 } from "@credify/helpers";
 import { Prisma, type IssuanceBatch } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
-import { CredentialTemplateRepository } from "../../database/repositories/credential-template.repository.js";
+import {
+  AchievementRepository,
+  type AchievementRecord,
+} from "../../database/repositories/achievement.repository.js";
+import {
+  DesignTemplateRepository,
+  type DesignTemplateRecord,
+} from "../../database/repositories/design-template.repository.js";
 import { IssuanceBatchRepository } from "../../database/repositories/issuance-batch.repository.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
@@ -46,10 +52,11 @@ import {
 } from "../../providers/credentials/offline-context-loader.js";
 import { EmailService } from "../../providers/mail/email.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
+import { toRenderDesignConfig } from "../../rendering/credential-artifact.service.js";
 import {
   CredentialRenderService,
-  buildDefaultTemplateConfig,
-  type RenderTemplateConfig,
+  buildDefaultDesignConfig,
+  type RenderDesignConfig,
 } from "../../rendering/credential-render.service.js";
 import { RequestContextStore } from "../../observability/request-context.store.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
@@ -67,7 +74,7 @@ import { generateCredentialClaimToken } from "../analytics/claim-token.util.js";
 import { AsyncJobsService } from "../jobs/async-jobs.service.js";
 import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 
-function mergeTemplateAndOverrideMeta(
+function mergeAchievementAndOverrideMeta(
   base: AchievementMetadataDto | null | undefined,
   override: AchievementMetadataDto | null | undefined,
 ): AchievementMetadataDto | undefined {
@@ -76,6 +83,23 @@ function mergeTemplateAndOverrideMeta(
     ...(override ? (override as Record<string, unknown>) : {}),
   };
   return Object.keys(merged).length > 0 ? (merged as AchievementMetadataDto) : undefined;
+}
+
+function interpolateEmailSubject(
+  template: string | null | undefined,
+  vars: { achievementName: string; issuerName: string; recipientName: string },
+): string {
+  const fallback = `You earned "${vars.achievementName}" from ${vars.issuerName}`;
+  if (!template || !template.trim()) {
+    return fallback.replace(/[\r\n]+/g, " ");
+  }
+  const rendered = template
+    .replace(/\{\{\s*achievement_name\s*\}\}/g, vars.achievementName)
+    .replace(/\{\{\s*issuer_name\s*\}\}/g, vars.issuerName)
+    .replace(/\{\{\s*recipient_name\s*\}\}/g, vars.recipientName)
+    .replace(/[\r\n]+/g, " ")
+    .trim();
+  return rendered.length > 0 ? rendered.slice(0, 240) : fallback.replace(/[\r\n]+/g, " ");
 }
 
 export interface StoredBatchItem {
@@ -89,7 +113,7 @@ export interface StoredBatchItem {
   achievementType?: string;
   achievementMetadata?: AchievementMetadataDto;
   subjectMetadata?: AchievementSubjectMetadataDto;
-  expiresAt?: string;
+  expiresAt?: string | null;
   customFields?: Record<string, string | number | boolean>;
   evidence?: Array<{ id?: string; name?: string; narrative?: string }>;
   sendRecipientEmail: boolean;
@@ -111,7 +135,8 @@ export class B2bCredentialsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly organizationRepository: OrganizationRepository,
-    private readonly templateRepository: CredentialTemplateRepository,
+    private readonly achievementRepository: AchievementRepository,
+    private readonly designRepository: DesignTemplateRepository,
     private readonly issuedCredentialRepository: IssuedCredentialRepository,
     private readonly batchRepository: IssuanceBatchRepository,
     private readonly credentialsService: CredentialsService,
@@ -177,7 +202,9 @@ export class B2bCredentialsService {
       id: row.id,
       organizationId: row.organizationId,
       workspaceId: row.workspaceId,
-      templateId: row.templateId,
+      achievementId: row.achievementId,
+      certificateDesignId: row.certificateDesignId,
+      badgeDesignId: row.badgeDesignId,
       status: row.status as BatchStatusValue,
       isTest: row.isTest,
       sourceFileName: row.sourceFileName ?? null,
@@ -193,11 +220,65 @@ export class B2bCredentialsService {
     };
   }
 
-  private async resolveTemplateAndAchievement(
+  private async validateOptionalAdHocDesigns(
+    organizationId: string,
+    workspaceId: string,
+    certificateDesignId?: string | null,
+    badgeDesignId?: string | null,
+  ): Promise<{
+    certificateDesign: DesignTemplateRecord | null;
+    badgeDesign: DesignTemplateRecord | null;
+  }> {
+    const [certDesign, badgeDesign] = await Promise.all([
+      certificateDesignId
+        ? this.designRepository.findActiveByIdInWorkspace(
+            organizationId,
+            workspaceId,
+            certificateDesignId,
+          )
+        : Promise.resolve(null),
+      badgeDesignId
+        ? this.designRepository.findActiveByIdInWorkspace(
+            organizationId,
+            workspaceId,
+            badgeDesignId,
+          )
+        : Promise.resolve(null),
+    ]);
+
+    if (certificateDesignId) {
+      if (!certDesign) {
+        throw new NotFoundException(
+          `Certificate design "${certificateDesignId}" not found in workspace.`,
+        );
+      }
+      if (certDesign.kind !== "CERTIFICATE") {
+        throw new BadRequestException(
+          `Design "${certDesign.name}" has kind "${certDesign.kind}" but "CERTIFICATE" is required.`,
+        );
+      }
+    }
+    if (badgeDesignId) {
+      if (!badgeDesign) {
+        throw new NotFoundException(`Badge design "${badgeDesignId}" not found in workspace.`);
+      }
+      if (badgeDesign.kind !== "BADGE") {
+        throw new BadRequestException(
+          `Design "${badgeDesign.name}" has kind "${badgeDesign.kind}" but "BADGE" is required.`,
+        );
+      }
+    }
+
+    return { certificateDesign: certDesign, badgeDesign };
+  }
+
+  private async resolveAchievementAndDesigns(
     organizationId: string,
     workspaceId: string,
     input: {
-      templateId?: string;
+      achievementId?: string;
+      certificateDesignId?: string;
+      badgeDesignId?: string;
       achievementName?: string;
       achievementDescription?: string;
       achievementCriteriaNarrative?: string;
@@ -207,8 +288,12 @@ export class B2bCredentialsService {
       mandatoryPointers?: string[];
     },
   ): Promise<{
-    templateConfig: RenderTemplateConfig;
-    templateId: string | null;
+    achievement: AchievementRecord | null;
+    achievementId: string | null;
+    certificateDesignId: string | null;
+    badgeDesignId: string | null;
+    certificateDesignConfig: RenderDesignConfig | null;
+    badgeDesignConfig: RenderDesignConfig | null;
     achievementName: string;
     achievementDescription: string;
     achievementCriteriaNarrative?: string;
@@ -217,78 +302,102 @@ export class B2bCredentialsService {
     cryptosuite: CredentialCryptosuiteKey;
     mandatoryPointers?: string[];
   }> {
-    if (input.templateId) {
-      const tpl = await this.templateRepository.findActiveByIdInWorkspace(
+    const [achievement, adHocDesigns] = await Promise.all([
+      input.achievementId
+        ? this.achievementRepository.findActiveByIdInWorkspace(
+            organizationId,
+            workspaceId,
+            input.achievementId,
+          )
+        : Promise.resolve(null),
+      this.validateOptionalAdHocDesigns(
         organizationId,
         workspaceId,
-        input.templateId,
-      );
-      if (!tpl) {
-        throw new NotFoundException(`Template "${input.templateId}" not found in workspace.`);
-      }
+        input.certificateDesignId,
+        input.badgeDesignId,
+      ),
+    ]);
 
-      const achievementName = input.achievementName?.trim() || tpl.defaultAchievementName;
-      const achievementDescription =
-        input.achievementDescription?.trim() || tpl.defaultAchievementDescription;
-      const achievementCriteriaNarrative =
-        input.achievementCriteriaNarrative?.trim() || tpl.defaultCriteriaNarrative || undefined;
-      const achievementType = input.achievementType?.trim() || tpl.achievementType || undefined;
-      const achievementMetadata = mergeTemplateAndOverrideMeta(
-        (tpl.achievementMetadataJson as AchievementMetadataDto | null) ?? null,
-        input.achievementMetadata,
-      );
-      const cryptosuite: CredentialCryptosuiteKey =
-        input.cryptosuite ??
-        (tpl.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022");
-      const templatePointers = Array.isArray(tpl.defaultMandatoryPointersJson)
-        ? tpl.defaultMandatoryPointersJson.filter((p): p is string => typeof p === "string")
-        : undefined;
-      const mandatoryPointers =
-        input.mandatoryPointers !== undefined ? input.mandatoryPointers : templatePointers;
-
-      return {
-        templateId: tpl.id,
-        templateConfig: {
-          widthPx: tpl.widthPx,
-          heightPx: tpl.heightPx,
-          format: tpl.format as TemplateFormatValue,
-          backgroundStorageKey: tpl.backgroundStorageKey,
-          backgroundContentType: tpl.backgroundContentType,
-          elements: (tpl.elementsJson as unknown as TemplateOverlayElement[]) ?? [],
-        },
-        achievementName,
-        achievementDescription,
-        achievementCriteriaNarrative,
-        achievementType,
-        achievementMetadata,
-        cryptosuite,
-        mandatoryPointers,
-      };
+    if (input.achievementId && !achievement) {
+      throw new NotFoundException(`Achievement "${input.achievementId}" not found in workspace.`);
     }
 
-    const achievementName = input.achievementName?.trim();
-    const achievementDescription = input.achievementDescription?.trim();
+    const achievementName = input.achievementName?.trim() || achievement?.name;
+    const achievementDescription = input.achievementDescription?.trim() || achievement?.description;
     if (!achievementName || !achievementDescription) {
       throw new BadRequestException(
-        "achievementName and achievementDescription are required when templateId is not provided.",
+        "achievementName and achievementDescription are required when achievementId is not provided.",
       );
     }
 
+    const resolvedCertDesignId =
+      adHocDesigns.certificateDesign?.id ??
+      (achievement?.certificateDesign && achievement.certificateDesign.deletedAt === null
+        ? achievement.certificateDesignId
+        : null);
+    const resolvedBadgeDesignId =
+      adHocDesigns.badgeDesign?.id ??
+      (achievement?.badgeDesign && achievement.badgeDesign.deletedAt === null
+        ? achievement.badgeDesignId
+        : null);
+
+    const [fullCertDesign, fullBadgeDesign] = await Promise.all([
+      adHocDesigns.certificateDesign
+        ? Promise.resolve(adHocDesigns.certificateDesign)
+        : resolvedCertDesignId
+          ? this.designRepository.findActiveByIdInWorkspace(
+              organizationId,
+              workspaceId,
+              resolvedCertDesignId,
+            )
+          : Promise.resolve(null),
+      adHocDesigns.badgeDesign
+        ? Promise.resolve(adHocDesigns.badgeDesign)
+        : resolvedBadgeDesignId
+          ? this.designRepository.findActiveByIdInWorkspace(
+              organizationId,
+              workspaceId,
+              resolvedBadgeDesignId,
+            )
+          : Promise.resolve(null),
+    ]);
+
+    const achievementCriteriaNarrative =
+      input.achievementCriteriaNarrative?.trim() || achievement?.criteriaNarrative || undefined;
+    const achievementType =
+      input.achievementType?.trim() || achievement?.achievementType || undefined;
+    const achievementMetadata = mergeAchievementAndOverrideMeta(
+      (achievement?.achievementMetadataJson as AchievementMetadataDto | null) ?? null,
+      input.achievementMetadata,
+    );
+    const cryptosuite: CredentialCryptosuiteKey =
+      input.cryptosuite ??
+      (achievement?.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022");
+    const achievementPointers = Array.isArray(achievement?.defaultMandatoryPointersJson)
+      ? achievement.defaultMandatoryPointersJson.filter((p): p is string => typeof p === "string")
+      : undefined;
+    const mandatoryPointers =
+      input.mandatoryPointers !== undefined ? input.mandatoryPointers : achievementPointers;
+
     return {
-      templateId: null,
-      templateConfig: buildDefaultTemplateConfig("CERTIFICATE_A4_LANDSCAPE"),
+      achievement,
+      achievementId: achievement?.id ?? null,
+      certificateDesignId: resolvedCertDesignId,
+      badgeDesignId: resolvedBadgeDesignId,
+      certificateDesignConfig: fullCertDesign ? toRenderDesignConfig(fullCertDesign) : null,
+      badgeDesignConfig: fullBadgeDesign ? toRenderDesignConfig(fullBadgeDesign) : null,
       achievementName,
       achievementDescription,
-      achievementCriteriaNarrative: input.achievementCriteriaNarrative?.trim() || undefined,
-      achievementType: input.achievementType?.trim() || undefined,
-      achievementMetadata: input.achievementMetadata,
-      cryptosuite: input.cryptosuite ?? "eddsa-rdfc-2022",
-      mandatoryPointers: input.mandatoryPointers,
+      achievementCriteriaNarrative,
+      achievementType,
+      achievementMetadata,
+      cryptosuite,
+      mandatoryPointers,
     };
   }
 
   /**
-   * Stateless ?dry_run=true preflight (F008 §4.5 / AC-3):
+   * Stateless ?dry_run=true preflight (F008 §4.5 / F030 §4.2):
    * Zero DB writes, zero StatusList allocation, zero Temporal workflows, zero Cloud quota consumed.
    */
   async dryRunCredential(
@@ -317,12 +426,23 @@ export class B2bCredentialsService {
       revocationReason: dto.revocationReason,
     });
 
-    const resolved = await this.resolveTemplateAndAchievement(organizationId, workspaceId, {
+    const resolved = await this.resolveAchievementAndDesigns(organizationId, workspaceId, {
       ...dto,
       achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | undefined,
     });
     const previewId = `dry-run-${randomUUID()}`;
     const issuedAt = historical.issuedAt;
+    let effectiveExpiresAt = historical.expiresAt;
+    if (
+      dto.expiresAt === undefined &&
+      resolved.achievement?.defaultExpiresInDays !== null &&
+      resolved.achievement?.defaultExpiresInDays !== undefined
+    ) {
+      effectiveExpiresAt = new Date(
+        issuedAt.getTime() + resolved.achievement.defaultExpiresInDays * 86_400_000,
+      );
+    }
+
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
     const issuerDid = await this.didService.resolveActiveIssuerDid(organizationId);
     const issuerProfileUrl = this.portalUrlService
@@ -330,15 +450,29 @@ export class B2bCredentialsService {
       : (sanitizeIssuerProfileUrl(org.issuerWebsiteUrl) ??
         sanitizeIssuerProfileUrl(process.env.FRONTEND_URL?.trim() || process.env.MAIN_URL?.trim()));
     const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin);
+
+    let rawEffectiveAchievementImageUrl: string | null = dto.achievementImageUrl ?? null;
+    if (!rawEffectiveAchievementImageUrl) {
+      if (
+        resolved.achievement &&
+        resolved.badgeDesignId &&
+        resolved.achievement.badgeDesignId === resolved.badgeDesignId
+      ) {
+        rawEffectiveAchievementImageUrl = `${baseOrigin}/api/public/achievements/${encodeURIComponent(resolved.achievement.id)}/image`;
+      } else if (resolved.badgeDesignId) {
+        rawEffectiveAchievementImageUrl = `${baseOrigin}/api/public/designs/${encodeURIComponent(resolved.badgeDesignId)}/emblem.png`;
+      }
+    }
     const achievementImageUrl = resolveAbsoluteCredentialAssetUrl(
-      dto.achievementImageUrl,
+      rawEffectiveAchievementImageUrl,
       baseOrigin,
     );
+
     const dryRunPortalUrl = this.portalUrlService
       ? await this.portalUrlService.buildCredentialPortalUrl(organizationId, previewId)
       : `${baseOrigin}/c/${encodeURIComponent(previewId)}`;
 
-    const warnings = this.renderService.evaluateLayoutWarnings(resolved.templateConfig, {
+    const renderData = {
       credentialId: previewId,
       recipientName: dto.recipientName.trim(),
       achievementName: resolved.achievementName,
@@ -347,13 +481,33 @@ export class B2bCredentialsService {
       issuedAt,
       verificationUrl: dryRunPortalUrl,
       customFields: dto.customFields ?? null,
-    });
+    };
+
+    const warnings: RenderWarningDto[] = [];
+    if (resolved.certificateDesignConfig) {
+      warnings.push(
+        ...this.renderService.evaluateLayoutWarnings(resolved.certificateDesignConfig, renderData),
+      );
+    }
+    if (resolved.badgeDesignConfig) {
+      warnings.push(
+        ...this.renderService.evaluateLayoutWarnings(resolved.badgeDesignConfig, renderData),
+      );
+    }
+    if (!resolved.certificateDesignConfig && !resolved.badgeDesignConfig) {
+      warnings.push(
+        ...this.renderService.evaluateLayoutWarnings(
+          buildDefaultDesignConfig("CERTIFICATE", "A4_LANDSCAPE"),
+          renderData,
+        ),
+      );
+    }
 
     const previewCredentialUri = `${baseOrigin}/api/public/credentials/${previewId}`;
     const previewAchievementId =
       resolved.achievementMetadata?.externalAchievementId?.trim() ||
-      (resolved.templateId
-        ? `${baseOrigin}/api/public/achievements/${encodeURIComponent(resolved.templateId)}`
+      (resolved.achievementId
+        ? `${baseOrigin}/api/public/achievements/${encodeURIComponent(resolved.achievementId)}`
         : `${baseOrigin}/api/public/credentials/${encodeURIComponent(previewId)}/achievement`);
     const previewSalt = "dry-run-preview";
     const previewIdentityHash = `sha256$${createHash("sha256")
@@ -446,7 +600,7 @@ export class B2bCredentialsService {
       },
       awardedDate: issuedAt.toISOString(),
       validFrom: issuedAt.toISOString(),
-      ...(historical.expiresAt ? { validUntil: historical.expiresAt.toISOString() } : {}),
+      ...(effectiveExpiresAt ? { validUntil: effectiveExpiresAt.toISOString() } : {}),
       credentialSchema: [
         {
           id: OBV3_ACHIEVEMENT_SCHEMA_URL,
@@ -467,14 +621,16 @@ export class B2bCredentialsService {
       standardType: "OBV3",
       cryptosuite: resolved.cryptosuite,
       issuerDid,
-      templateId: resolved.templateId,
+      achievementId: resolved.achievementId,
+      certificateDesignId: resolved.certificateDesignId,
+      badgeDesignId: resolved.badgeDesignId,
       warnings,
       previewPayloadJson,
     };
   }
 
   /**
-   * Synchronous OBv3 issuance + async Temporal pipeline dispatch (`issueCredentialWorkflowV1`).
+   * Synchronous OBv3 issuance + async Temporal pipeline dispatch (`issueCredentialWorkflowV2`).
    */
   async issueCredentialV1(
     organizationId: string,
@@ -504,7 +660,7 @@ export class B2bCredentialsService {
     });
 
     const isTest = this.resolveIsTestFlag(dto.isTest, apiKeyMode);
-    const resolved = await this.resolveTemplateAndAchievement(organizationId, workspaceId, {
+    const resolved = await this.resolveAchievementAndDesigns(organizationId, workspaceId, {
       ...dto,
       achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | undefined,
     });
@@ -534,7 +690,9 @@ export class B2bCredentialsService {
           evidence: dto.evidence,
         },
         {
-          templateId: resolved.templateId,
+          achievementId: resolved.achievementId,
+          certificateDesignId: resolved.certificateDesignId,
+          badgeDesignId: resolved.badgeDesignId,
           externalId: dto.externalId,
           issuedAt: dto.issuedAt,
           revokedAt: dto.revokedAt,
@@ -546,7 +704,7 @@ export class B2bCredentialsService {
 
     RequestContextStore.patch({ credentialId: issued.id });
 
-    // Deduplicated re-imports and historically pre-revoked imports skip issueCredentialWorkflowV1
+    // Deduplicated re-imports and historically pre-revoked imports skip issueCredentialWorkflowV2
     // completely so zero duplicate emails or false credential.issued webhooks fire (F015 §4.1).
     if (deduplicated || issued.status === "REVOKED") {
       return { credential: issued, deduplicated };
@@ -585,12 +743,13 @@ export class B2bCredentialsService {
     }
 
     try {
-      const { workflowId } = await this.temporalClient.startIssueCredentialWorkflow({
+      const { workflowId } = await this.temporalClient.startIssueCredentialWorkflowV2({
         organizationId,
         workspaceId,
         credentialId: issued.id,
         revision: issued.revision,
-        templateId: resolved.templateId,
+        certificateDesignId: issued.certificateDesignId,
+        badgeDesignId: issued.badgeDesignId,
         isTest,
         sendRecipientEmail,
       });
@@ -602,7 +761,7 @@ export class B2bCredentialsService {
       return { credential: { ...issued, temporalWorkflowId: workflowId }, deduplicated: false };
     } catch (err) {
       this.logger.warn(
-        `Credential ${issued.id} issued synchronously, but Temporal workflow dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Credential ${issued.id} issued synchronously, but Temporal V2 workflow dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
       return { credential: issued, deduplicated: false };
     }
@@ -610,7 +769,7 @@ export class B2bCredentialsService {
 
   /**
    * Atomic upfront batch quota reservation (net-new externalId-aware) + StorageService items upload
-   * (<64KB Temporal rule) + 202 dispatch via immutable issueBatchWorkflowV3 (F015 §4.1).
+   * (<64KB Temporal rule) + 202 dispatch via immutable issueBatchWorkflowV5 (F030 §4.3).
    */
   async issueBatchV1(
     organizationId: string,
@@ -625,17 +784,36 @@ export class B2bCredentialsService {
       throw new BadRequestException("Batch items must contain between 1 and 500 entries.");
     }
 
-    let tpl: Awaited<ReturnType<CredentialTemplateRepository["findActiveByIdInWorkspace"]>> = null;
-    if (dto.templateId) {
-      tpl = await this.templateRepository.findActiveByIdInWorkspace(
+    const [achievement, adHocDesigns] = await Promise.all([
+      dto.achievementId
+        ? this.achievementRepository.findActiveByIdInWorkspace(
+            organizationId,
+            workspaceId,
+            dto.achievementId,
+          )
+        : Promise.resolve(null),
+      this.validateOptionalAdHocDesigns(
         organizationId,
         workspaceId,
-        dto.templateId,
-      );
-      if (!tpl) {
-        throw new NotFoundException(`Template "${dto.templateId}" not found in workspace.`);
-      }
+        dto.certificateDesignId,
+        dto.badgeDesignId,
+      ),
+    ]);
+
+    if (dto.achievementId && !achievement) {
+      throw new NotFoundException(`Achievement "${dto.achievementId}" not found in workspace.`);
     }
+
+    const resolvedCertDesignId =
+      adHocDesigns.certificateDesign?.id ??
+      (achievement?.certificateDesign && achievement.certificateDesign.deletedAt === null
+        ? achievement.certificateDesignId
+        : null);
+    const resolvedBadgeDesignId =
+      adHocDesigns.badgeDesign?.id ??
+      (achievement?.badgeDesign && achievement.badgeDesign.deletedAt === null
+        ? achievement.badgeDesignId
+        : null);
 
     const defaultSendEmail = isTest ? false : (dto.sendRecipientEmail ?? true);
     const seenExternalIds = new Set<string>();
@@ -647,12 +825,12 @@ export class B2bCredentialsService {
           subjectMetadata: item.subjectMetadata as AchievementSubjectMetadataDto | undefined,
         });
 
-        const achievementName = item.achievementName?.trim() || tpl?.defaultAchievementName;
+        const achievementName = item.achievementName?.trim() || achievement?.name;
         const achievementDescription =
-          item.achievementDescription?.trim() || tpl?.defaultAchievementDescription;
+          item.achievementDescription?.trim() || achievement?.description;
         if (!achievementName || !achievementDescription) {
           throw new BadRequestException(
-            `Batch item at index ${index} requires achievementName and achievementDescription when no template defaults are provided.`,
+            `Batch item at index ${index} requires achievementName and achievementDescription when no achievement defaults are provided.`,
           );
         }
 
@@ -674,18 +852,29 @@ export class B2bCredentialsService {
         }
 
         const isPreRevoked = historical.revokedAt !== null;
-        const mergedAchievementMeta = mergeTemplateAndOverrideMeta(
-          (tpl?.achievementMetadataJson as AchievementMetadataDto | null) ?? null,
+        const mergedAchievementMeta = mergeAchievementAndOverrideMeta(
+          (achievement?.achievementMetadataJson as AchievementMetadataDto | null) ?? null,
           item.achievementMetadata as AchievementMetadataDto | undefined,
         );
         const itemCryptosuite: CredentialCryptosuiteKey | undefined =
           item.cryptosuite ??
-          (tpl?.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : undefined);
+          (achievement?.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : undefined);
         const itemMandatoryPointers =
           item.mandatoryPointers ??
-          (Array.isArray(tpl?.defaultMandatoryPointersJson)
-            ? tpl.defaultMandatoryPointersJson.filter((p): p is string => typeof p === "string")
+          (Array.isArray(achievement?.defaultMandatoryPointersJson)
+            ? achievement.defaultMandatoryPointersJson.filter(
+                (p): p is string => typeof p === "string",
+              )
             : undefined);
+
+        // Preserve explicit `expiresAt: null` so item-level override beats Achievement.defaultExpiresInDays
+        const itemExpiresAt: string | null | undefined =
+          item.expiresAt === null
+            ? null
+            : historical.expiresAt
+              ? historical.expiresAt.toISOString()
+              : undefined;
+
         return {
           index,
           recipientName: item.recipientName.trim(),
@@ -693,15 +882,18 @@ export class B2bCredentialsService {
           achievementName,
           achievementDescription,
           achievementCriteriaNarrative:
-            item.achievementCriteriaNarrative?.trim() || tpl?.defaultCriteriaNarrative || undefined,
+            item.achievementCriteriaNarrative?.trim() ||
+            achievement?.criteriaNarrative ||
+            undefined,
           achievementImageUrl: item.achievementImageUrl,
-          achievementType: item.achievementType?.trim() || tpl?.achievementType || undefined,
+          achievementType:
+            item.achievementType?.trim() || achievement?.achievementType || undefined,
           achievementMetadata: mergedAchievementMeta,
           subjectMetadata: item.subjectMetadata as AchievementSubjectMetadataDto | undefined,
           ...(itemCryptosuite ? { cryptosuite: itemCryptosuite } : {}),
           ...(itemMandatoryPointers ? { mandatoryPointers: itemMandatoryPointers } : {}),
           issuedAt: item.issuedAt ? historical.issuedAt.toISOString() : undefined,
-          expiresAt: historical.expiresAt ? historical.expiresAt.toISOString() : undefined,
+          ...(itemExpiresAt !== undefined ? { expiresAt: itemExpiresAt } : {}),
           externalId: historical.externalId ?? undefined,
           revokedAt: historical.revokedAt ? historical.revokedAt.toISOString() : undefined,
           revocationReason: historical.revocationReason ?? undefined,
@@ -732,7 +924,6 @@ export class B2bCredentialsService {
     RequestContextStore.patch({ batchId });
     const itemsStorageKey = `batches/${organizationId}/${batchId}/items.json`;
 
-    // 1. Atomically reserve net-new batch quota upfront ONLY when !isTest && netNewCount > 0 (F015 §4.1, F018 §4.1)
     let v1MeterQueued = false;
     await this.prisma.$transaction(async (tx) => {
       if (!isTest && netNewCount > 0) {
@@ -751,7 +942,9 @@ export class B2bCredentialsService {
           id: batchId,
           organizationId,
           workspaceId,
-          templateId: tpl?.id ?? null,
+          achievementId: achievement?.id ?? null,
+          certificateDesignId: resolvedCertDesignId,
+          badgeDesignId: resolvedBadgeDesignId,
           isTest,
           totalCount: normalizedItems.length,
           itemsStorageKey,
@@ -765,7 +958,6 @@ export class B2bCredentialsService {
       this.billingService.triggerMeterFlushBestEffort();
     }
 
-    // 2. Persist normalized batch payload to StorageService so Temporal payload stays < 1 KB
     await this.storageService.upload({
       key: itemsStorageKey,
       body: Buffer.from(JSON.stringify(normalizedItems), "utf8"),
@@ -787,7 +979,11 @@ export class B2bCredentialsService {
           progressCurrent: 0,
           progressTotal: normalizedItems.length,
           createdByUserId,
-          metadataJson: { templateId: tpl?.id ?? null },
+          metadataJson: {
+            achievementId: achievement?.id ?? null,
+            certificateDesignId: resolvedCertDesignId,
+            badgeDesignId: resolvedBadgeDesignId,
+          },
         });
         batchJobId = job.id;
         RequestContextStore.patch({ asyncJobId: batchJobId });
@@ -796,13 +992,14 @@ export class B2bCredentialsService {
       }
     }
 
-    // 3. Dispatch immutable versioned Temporal issueBatchWorkflowV4 (F022 Law #7)
     try {
-      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV4({
+      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV5({
         organizationId,
         workspaceId,
         batchId,
-        templateId: tpl?.id ?? null,
+        achievementId: achievement?.id ?? null,
+        certificateDesignId: resolvedCertDesignId,
+        badgeDesignId: resolvedBadgeDesignId,
         isTest,
         itemsStorageKey,
       });
@@ -813,7 +1010,7 @@ export class B2bCredentialsService {
       }
     } catch (err) {
       this.logger.warn(
-        `Batch ${batchId} persisted, but Temporal V4 dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Batch ${batchId} persisted, but Temporal V5 dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
 
@@ -826,7 +1023,9 @@ export class B2bCredentialsService {
       metadata: {
         totalCount: normalizedItems.length,
         isTest,
-        templateId: tpl?.id ?? null,
+        achievementId: achievement?.id ?? null,
+        certificateDesignId: resolvedCertDesignId,
+        badgeDesignId: resolvedBadgeDesignId,
       },
     });
 
@@ -840,14 +1039,14 @@ export class B2bCredentialsService {
 
   /**
    * High-scale V2 batch enqueue used by F010 RosterPreflightService (up to 5,000 items).
-   * Fast-fail quota pre-check -> Storage upload -> atomic tx (preflight claim + quota reservation + batch create)
-   * with best-effort storage cleanup on rollback -> Temporal issueBatchWorkflowV4 dispatch.
    */
   async enqueuePreparedBatchV2(input: {
     organizationId: string;
     workspaceId: string;
     createdByUserId: string | null;
-    templateId: string | null;
+    achievementId: string | null;
+    certificateDesignId?: string | null;
+    badgeDesignId?: string | null;
     isTest: boolean;
     sourceFileName: string | null;
     items: StoredBatchItem[];
@@ -860,7 +1059,6 @@ export class B2bCredentialsService {
       );
     }
 
-    // 1. Fast-fail quota check before writing to StorageService (zero orphan objects on 402)
     if (!input.isTest) {
       await this.billingService.assertPlanLimit(
         input.organizationId,
@@ -873,14 +1071,12 @@ export class B2bCredentialsService {
     RequestContextStore.patch({ batchId });
     const itemsStorageKey = `batches/${input.organizationId}/${batchId}/items.json`;
 
-    // 2. Upload items.json to StorageService before DB tx
     await this.storageService.upload({
       key: itemsStorageKey,
       body: Buffer.from(JSON.stringify(input.items), "utf8"),
       contentType: "application/json",
     });
 
-    // 3. Atomic Prisma transaction with best-effort storage cleanup on rollback
     let v2MeterQueued = false;
     try {
       await this.prisma.$transaction(async (tx) => {
@@ -904,7 +1100,9 @@ export class B2bCredentialsService {
             id: batchId,
             organizationId: input.organizationId,
             workspaceId: input.workspaceId,
-            templateId: input.templateId,
+            achievementId: input.achievementId,
+            certificateDesignId: input.certificateDesignId ?? null,
+            badgeDesignId: input.badgeDesignId ?? null,
             isTest: input.isTest,
             sourceFileName: input.sourceFileName,
             totalCount: input.items.length,
@@ -945,7 +1143,9 @@ export class B2bCredentialsService {
           progressTotal: input.items.length,
           createdByUserId: input.createdByUserId,
           metadataJson: {
-            templateId: input.templateId,
+            achievementId: input.achievementId,
+            certificateDesignId: input.certificateDesignId ?? null,
+            badgeDesignId: input.badgeDesignId ?? null,
             sourceFileName: input.sourceFileName,
           },
         });
@@ -956,13 +1156,14 @@ export class B2bCredentialsService {
       }
     }
 
-    // 4. Dispatch durable Temporal issueBatchWorkflowV4 (cooperative cancellation + AsyncJob sync)
     try {
-      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV4({
+      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV5({
         organizationId: input.organizationId,
         workspaceId: input.workspaceId,
         batchId,
-        templateId: input.templateId,
+        achievementId: input.achievementId,
+        certificateDesignId: input.certificateDesignId ?? null,
+        badgeDesignId: input.badgeDesignId ?? null,
         isTest: input.isTest,
         itemsStorageKey,
       });
@@ -973,7 +1174,7 @@ export class B2bCredentialsService {
       }
     } catch (err) {
       this.logger.warn(
-        `Batch V4 ${batchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Batch V5 ${batchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
 
@@ -986,7 +1187,7 @@ export class B2bCredentialsService {
       metadata: {
         totalCount: input.items.length,
         isTest: input.isTest,
-        templateId: input.templateId,
+        achievementId: input.achievementId,
         sourceFileName: input.sourceFileName,
       },
     });
@@ -1182,6 +1383,9 @@ export class B2bCredentialsService {
     workspaceId: string;
     batchId: string;
     templateId?: string | null;
+    achievementId?: string | null;
+    certificateDesignId?: string | null;
+    badgeDesignId?: string | null;
     isTest: boolean;
     item: StoredBatchItem;
   }): Promise<{ credentialId: string; revision: number; sendRecipientEmail: boolean }> {
@@ -1201,11 +1405,12 @@ export class B2bCredentialsService {
         evidence: input.item.evidence,
       },
       {
-        templateId: input.templateId ?? null,
+        achievementId: input.achievementId ?? input.templateId ?? null,
+        certificateDesignId: input.certificateDesignId ?? null,
+        badgeDesignId: input.badgeDesignId ?? null,
         batchId: input.batchId,
         isTest: input.isTest,
         sendRecipientEmail: input.isTest ? false : input.item.sendRecipientEmail,
-        // Quota was already reserved atomically upfront for the full batch!
         skipQuotaReservation: true,
       },
     );
@@ -1240,6 +1445,40 @@ export class B2bCredentialsService {
     sendRecipientEmail: boolean;
     skipChildWorkflow: boolean;
   }> {
+    const out = await this.signSingleBatchItemV3({
+      organizationId: input.organizationId,
+      workspaceId: input.workspaceId,
+      batchId: input.batchId,
+      achievementId: input.templateId ?? null,
+      isTest: input.isTest,
+      item: input.item,
+    });
+    return {
+      credentialId: out.credentialId,
+      revision: out.revision,
+      sendRecipientEmail: out.sendRecipientEmail,
+      skipChildWorkflow: out.skipChildWorkflow,
+    };
+  }
+
+  async signSingleBatchItemV3(input: {
+    organizationId: string;
+    workspaceId: string;
+    batchId: string;
+    achievementId?: string | null;
+    certificateDesignId?: string | null;
+    badgeDesignId?: string | null;
+    isTest: boolean;
+    item: StoredBatchItemV2;
+  }): Promise<{
+    credentialId: string;
+    revision: number;
+    certificateDesignId: string | null;
+    badgeDesignId: string | null;
+    sendRecipientEmail: boolean;
+    skipChildWorkflow: boolean;
+    deduplicated: boolean;
+  }> {
     const { credential, deduplicated } =
       await this.credentialsService.issueDirectCredentialWithMeta(
         input.organizationId,
@@ -1265,7 +1504,9 @@ export class B2bCredentialsService {
           evidence: input.item.evidence,
         },
         {
-          templateId: input.templateId ?? null,
+          achievementId: input.achievementId ?? null,
+          certificateDesignId: input.certificateDesignId ?? null,
+          badgeDesignId: input.badgeDesignId ?? null,
           batchId: input.batchId,
           externalId: input.item.externalId,
           issuedAt: input.item.issuedAt,
@@ -1281,8 +1522,11 @@ export class B2bCredentialsService {
     return {
       credentialId: credential.id,
       revision: credential.revision,
+      certificateDesignId: credential.certificateDesignId ?? null,
+      badgeDesignId: credential.badgeDesignId ?? null,
       sendRecipientEmail: skipChildWorkflow ? false : (credential.sendRecipientEmail ?? false),
       skipChildWorkflow,
+      deduplicated,
     };
   }
 
@@ -1514,6 +1758,17 @@ export class B2bCredentialsService {
       return { sent: false };
     }
 
+    const achievement =
+      credential.achievementId && this.achievementRepository
+        ? await this.achievementRepository
+            .findByIdInWorkspaceIncludingDeleted(
+              input.organizationId,
+              input.workspaceId,
+              credential.achievementId,
+            )
+            .catch(() => null)
+        : null;
+
     let emailJobId: string | null = null;
     if (this.asyncJobsService) {
       const createdJob = await this.asyncJobsService
@@ -1538,9 +1793,10 @@ export class B2bCredentialsService {
       emailJobId = createdJob?.id ?? null;
     }
 
+    const baseOrigin = this.didService.getConfiguredBaseOrigin();
     const basePortalUrl = this.portalUrlService
       ? await this.portalUrlService.buildCredentialPortalUrl(input.organizationId, credential.id)
-      : `${this.didService.getConfiguredBaseOrigin()}/c/${encodeURIComponent(credential.id)}`;
+      : `${baseOrigin}/c/${encodeURIComponent(credential.id)}`;
     const claimToken = generateCredentialClaimToken(credential.id, credential.identitySalt);
     const portalUrl = `${basePortalUrl}?claim=${encodeURIComponent(claimToken)}`;
 
@@ -1557,11 +1813,24 @@ export class B2bCredentialsService {
         ? org.brandPrimaryColor.trim()
         : "#4f46e5";
 
-    const safeLogoUrl =
-      org.logoUrl && /^https?:\/\//i.test(org.logoUrl.trim()) ? org.logoUrl.trim() : null;
+    const safeLogoUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin) ?? null;
 
     const logoBlock = safeLogoUrl
       ? `<div style="margin-bottom:16px;"><img src="${escapeHtml(safeLogoUrl)}" alt="${escapeHtml(org.name)}" style="max-height:48px;max-width:200px;object-fit:contain;" /></div>`
+      : "";
+
+    const apiBase = (process.env.API_BASE_URL?.trim() || `${baseOrigin}/api`).replace(/\/+$/, "");
+    const previewArtifact = credential.badgePngKey
+      ? "badge"
+      : credential.certificatePngKey
+        ? "certificate"
+        : null;
+    const previewImgBlock = previewArtifact
+      ? `<div style="margin:20px 0;text-align:center;"><a href="${escapeHtml(portalUrl)}" style="text-decoration:none;"><img src="${escapeHtml(`${apiBase}/public/credentials/${encodeURIComponent(credential.id)}/preview?artifact=${previewArtifact}`)}" alt="${escapeHtml(credential.achievementName)}" style="max-width:${previewArtifact === "badge" ? "180px" : "480px"};height:auto;border-radius:8px;border:0;" /></a></div>`
+      : "";
+
+    const customIntroBlock = achievement?.emailIntroText?.trim()
+      ? `<p style="margin:12px 0;color:#334155;">${escapeHtml(achievement.emailIntroText.trim())}</p>`
       : "";
 
     const footerParts: string[] = [];
@@ -1579,22 +1848,34 @@ export class B2bCredentialsService {
         ? `<p style="margin-top:24px;font-size:12px;color:#64748b;">${footerParts.join(" · ")}</p>`
         : "";
 
+    const subject = interpolateEmailSubject(achievement?.emailSubjectTemplate, {
+      achievementName: credential.achievementName,
+      issuerName: org.name,
+      recipientName: credential.recipientName,
+    });
+
     const html = [
       `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;">`,
       logoBlock,
       `<p>Hello ${escapeHtml(credential.recipientName)},</p>`,
       `<p><strong>${escapeHtml(org.name)}</strong> has issued you the digital credential <strong>${escapeHtml(credential.achievementName)}</strong>.</p>`,
+      customIntroBlock,
+      previewImgBlock,
       `<p style="margin:24px 0;"><a href="${escapeHtml(portalUrl)}" style="display:inline-block;background:${ctaColor};color:#ffffff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:600;">View &amp; Share Your Credential</a></p>`,
       `<p style="font-size:13px;color:#475569;">Direct link: <a href="${escapeHtml(portalUrl)}">${escapeHtml(portalUrl)}</a></p>`,
       footerHtml,
       `</div>`,
     ].join("");
 
+    const introTextLine = achievement?.emailIntroText?.trim()
+      ? `\n\n${achievement.emailIntroText.trim()}`
+      : "";
+
     try {
       const result = await this.emailService.sendForOrganization(input.organizationId, {
         to: credential.recipientEmail,
-        subject: `You earned "${credential.achievementName}" from ${org.name}`,
-        text: `Hello ${credential.recipientName},\n\n${org.name} has issued you the digital credential "${credential.achievementName}".\n\nView, verify, and share your credential: ${portalUrl}`,
+        subject,
+        text: `Hello ${credential.recipientName},\n\n${org.name} has issued you the digital credential "${credential.achievementName}".${introTextLine}\n\nView, verify, and share your credential: ${portalUrl}`,
         html,
       });
 

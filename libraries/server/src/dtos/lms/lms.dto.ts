@@ -104,7 +104,7 @@ export class CreateLmsCourseRuleDto {
   registrationId!: string;
 
   @IsUUID("4")
-  templateId!: string;
+  achievementId!: string;
 
   @IsString()
   @MinLength(1)
@@ -145,7 +145,7 @@ export class CreateLmsCourseRuleDto {
 export class UpdateLmsCourseRuleDto {
   @IsOptional()
   @IsUUID("4")
-  templateId?: string;
+  achievementId?: string;
 
   @IsOptional()
   @IsString()
@@ -184,7 +184,7 @@ export class UpdateLmsCourseRuleDto {
 
 export class CompleteLtiDeepLinkDto {
   @IsUUID("4")
-  templateId!: string;
+  achievementId!: string;
 
   @IsOptional()
   @Type(() => Number)

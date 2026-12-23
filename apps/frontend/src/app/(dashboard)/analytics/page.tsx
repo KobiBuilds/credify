@@ -9,8 +9,8 @@ import {
   EmptyState,
   Select,
   downloadAnalyticsCsv,
+  useAchievements,
   useAnalyticsOverview,
-  useTemplates,
   useToast,
   useVariables,
   type AnalyticsDailyPointDto,
@@ -195,32 +195,32 @@ export default function AnalyticsPage() {
   const workspaceId = activeWorkspace?.id;
 
   const [preset, setPreset] = useState<RangePreset>("30d");
-  const [templateId, setTemplateId] = useState<string>("");
+  const [achievementId, setAchievementId] = useState<string>("");
   const [exportingCsv, setExportingCsv] = useState(false);
 
   const dateRange = useMemo(() => computeUtcDateRange(preset), [preset]);
 
-  const templatesQuery = useTemplates(orgId, workspaceId, Boolean(orgId && workspaceId));
+  const achievementsQuery = useAchievements(orgId, workspaceId, Boolean(orgId && workspaceId));
   const overviewQuery = useAnalyticsOverview(
     orgId,
     workspaceId,
     {
       from: dateRange.from,
       to: dateRange.to,
-      templateId: templateId || undefined,
+      achievementId: achievementId || undefined,
     },
     Boolean(orgId && workspaceId),
   );
 
-  const templateOptions = useMemo(
+  const achievementOptions = useMemo(
     () => [
-      { value: "", label: "All Templates" },
-      ...(templatesQuery.data?.items ?? []).map((t) => ({
-        value: t.id,
-        label: t.name,
+      { value: "", label: "All Credentials" },
+      ...(achievementsQuery.data?.items ?? []).map((a) => ({
+        value: a.id,
+        label: a.name,
       })),
     ],
-    [templatesQuery.data?.items],
+    [achievementsQuery.data?.items],
   );
 
   const columns: DataTableColumn<AnalyticsTopCredentialDto>[] = useMemo(
@@ -287,7 +287,7 @@ export default function AnalyticsPage() {
         {
           from: dateRange.from,
           to: dateRange.to,
-          templateId: templateId || undefined,
+          achievementId: achievementId || undefined,
         },
         apiBaseUrl,
       );
@@ -352,10 +352,10 @@ export default function AnalyticsPage() {
 
           <div className="w-48">
             <Select
-              aria-label="Filter by template"
-              value={templateId}
-              onChange={(e) => setTemplateId(e.target.value)}
-              options={templateOptions}
+              aria-label="Filter by credential"
+              value={achievementId}
+              onChange={(e) => setAchievementId(e.target.value)}
+              options={achievementOptions}
             />
           </div>
 

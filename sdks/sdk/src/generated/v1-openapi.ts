@@ -4,6 +4,77 @@
  */
 
 export interface paths {
+    "/api/v1/achievements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List active credential definitions (Achievements) in the workspace */
+        get: operations["V1AchievementsController_list"];
+        put?: never;
+        /** Create a new credential definition (Achievement) linking Certificate and/or Badge designs */
+        post: operations["V1AchievementsController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/achievements/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fetch a single credential definition (Achievement) by ID */
+        get: operations["V1AchievementsController_getById"];
+        put?: never;
+        post?: never;
+        /** Soft-delete a credential definition (Achievement) */
+        delete: operations["V1AchievementsController_remove"];
+        options?: never;
+        head?: never;
+        /** Update an existing credential definition (Achievement) */
+        patch: operations["V1AchievementsController_update"];
+        trace?: never;
+    };
+    "/api/v1/achievements/{id}/endorsements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify and attach a signed OB 3.0 EndorsementCredential to an Achievement */
+        post: operations["V1AchievementsController_attachEndorsement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/achievements/{id}/endorsements/{attachmentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Detach an attached EndorsementCredential from an Achievement */
+        delete: operations["V1AchievementsController_detachEndorsement"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/audit-logs": {
         parameters: {
             query?: never;
@@ -119,6 +190,94 @@ export interface paths {
         put?: never;
         /** Revoke a credential via W3C Bitstring Status List and emit credential.revoked webhook */
         post: operations["V1CredentialsController_revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/designs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List active Certificate and Badge visual designs in the workspace */
+        get: operations["V1DesignsController_list"];
+        put?: never;
+        /** Create a new Certificate or Digital Badge visual design */
+        post: operations["V1DesignsController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/designs/starters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List built-in curated Certificate & Digital Badge starter designs */
+        get: operations["V1DesignsController_listStarters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/designs/starters/{key}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Render a brand-tinted PNG thumbnail of a built-in starter design */
+        get: operations["V1DesignsController_getStarterPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/designs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fetch a single visual design by ID */
+        get: operations["V1DesignsController_getById"];
+        put?: never;
+        post?: never;
+        /** Soft-delete a visual design and release workspace design quota */
+        delete: operations["V1DesignsController_remove"];
+        options?: never;
+        head?: never;
+        /** Update an existing visual design (kind is immutable) */
+        patch: operations["V1DesignsController_update"];
+        trace?: never;
+    };
+    "/api/v1/designs/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Render a deterministic zero-Chromium SVG, PNG, or PDF preview of a visual design */
+        post: operations["V1DesignsController_preview"];
         delete?: never;
         options?: never;
         head?: never;
@@ -322,7 +481,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV2 */
+        /** Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV5 */
         post: operations["V1RostersController_dispatch"];
         delete?: never;
         options?: never;
@@ -360,7 +519,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Override column mappings or template selection and re-evaluate staged roster */
+        /** Override column mappings or achievement selection and re-evaluate staged roster */
         patch: operations["V1RostersController_updateMapping"];
         trace?: never;
     };
@@ -409,94 +568,6 @@ export interface paths {
         get: operations["V1RostersController_getRowPreview"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/templates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List active credential templates in the workspace */
-        get: operations["V1TemplatesController_list"];
-        put?: never;
-        /** Create a new credential template in the workspace */
-        post: operations["V1TemplatesController_create"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/templates/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Fetch a single credential template by ID */
-        get: operations["V1TemplatesController_getById"];
-        put?: never;
-        post?: never;
-        /** Soft-delete a credential template and release template quota */
-        delete: operations["V1TemplatesController_remove"];
-        options?: never;
-        head?: never;
-        /** Update an existing credential template in the workspace */
-        patch: operations["V1TemplatesController_update"];
-        trace?: never;
-    };
-    "/api/v1/templates/{id}/endorsements": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Verify and attach a signed OB 3.0 EndorsementCredential to a template Achievement */
-        post: operations["V1TemplatesController_attachEndorsement"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/templates/{id}/endorsements/{attachmentId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Detach an attached EndorsementCredential from a template */
-        delete: operations["V1TemplatesController_detachEndorsement"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/templates/{id}/preview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Render a deterministic zero-Chromium SVG, PNG, or PDF preview of a template */
-        post: operations["V1TemplatesController_preview"];
         delete?: never;
         options?: never;
         head?: never;
@@ -577,6 +648,83 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AchievementDto: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            organizationId: string;
+            /** Format: uuid */
+            workspaceId: string;
+            name: string;
+            description: string;
+            criteriaNarrative: string | null;
+            /** Format: uuid */
+            certificateDesignId: string | null;
+            /** Format: uuid */
+            badgeDesignId: string | null;
+            certificateDesign: components["schemas"]["DesignSummaryDto"];
+            badgeDesign: components["schemas"]["DesignSummaryDto"];
+            achievementType: string | null;
+            achievementMetadata: {
+                /** Format: uri */
+                criteriaUrl?: string;
+                /** Format: uri */
+                externalAchievementId?: string;
+                creditsAvailable?: number;
+                humanCode?: string;
+                fieldOfStudy?: string;
+                specialization?: string;
+                tag?: string[];
+                version?: string;
+                inLanguage?: string;
+                alignment?: {
+                    targetName: string;
+                    /** Format: uri */
+                    targetUrl: string;
+                    targetCode?: string;
+                    targetDescription?: string;
+                    targetFramework?: string;
+                    targetType?: string;
+                }[];
+                resultDescription?: {
+                    id?: string;
+                    name: string;
+                    resultType: string;
+                    valueMin?: string;
+                    valueMax?: string;
+                    requiredValue?: string;
+                    requiredLevel?: string;
+                    allowedValue?: string[];
+                    alignment?: {
+                        targetName: string;
+                        /** Format: uri */
+                        targetUrl: string;
+                        targetCode?: string;
+                        targetDescription?: string;
+                        targetFramework?: string;
+                        targetType?: string;
+                    }[];
+                }[];
+            } | null;
+            /** @enum {string} */
+            defaultCryptosuite: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            defaultMandatoryPointers: string[] | null;
+            defaultExpiresInDays: number | null;
+            emailSubjectTemplate: string | null;
+            emailIntroText: string | null;
+            attachedEndorsements: components["schemas"]["AttachedEndorsementRecordDto"][];
+            /** Format: uri */
+            publicAchievementUrl: string;
+            /** Format: uri */
+            publicBadgeImageUrl: string | null;
+            /** Format: uri */
+            canonicalAchievementId: string;
+            issuedCount?: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         AsyncJobDetailDto: components["schemas"]["AsyncJobDto"] & {
             events: components["schemas"]["AsyncJobEventDto"][];
         };
@@ -681,7 +829,11 @@ export interface components {
         };
         BatchIssueCredentialsDto: {
             /** Format: uuid */
-            templateId?: string;
+            achievementId?: string;
+            /** Format: uuid */
+            certificateDesignId?: string;
+            /** Format: uuid */
+            badgeDesignId?: string;
             isTest?: boolean;
             sendRecipientEmail?: boolean;
             items: {
@@ -786,42 +938,14 @@ export interface components {
                 sendRecipientEmail?: boolean;
             }[];
         };
-        CreateEndorsementDto: {
+        CreateAchievementDto: {
             name: string;
-            description?: string;
-            endorsedTargetId: string;
-            /** @enum {string} */
-            endorsedTargetType: "PROFILE" | "ACHIEVEMENT" | "CREDENTIAL";
-            endorsementComment?: string;
-            /** Format: date-time */
-            expiresAt?: string;
-            isTest?: boolean;
-            externalId?: string;
-        };
-        CreateRosterPreflightDto: {
-            fileName?: string;
-            csvText?: string;
+            description: string;
+            criteriaNarrative?: string;
             /** Format: uuid */
-            templateId?: string;
-            isTest?: boolean;
-            sheetName?: string;
-            mappingJson?: string;
-            mapping?: components["schemas"]["RosterMappingEntryDto"][];
-        };
-        CreateTemplateDto: {
-            name: string;
-            description?: string;
-            /** @enum {string} */
-            format?: "CERTIFICATE_A4_LANDSCAPE" | "CERTIFICATE_LETTER_LANDSCAPE" | "BADGE_SQUARE" | "CUSTOM_SVG" | "CUSTOM_PNG";
-            widthPx?: number;
-            heightPx?: number;
-            backgroundSvg?: string;
-            backgroundPngBase64?: string;
-            backgroundStorageKey?: string;
-            elements?: components["schemas"]["TemplateOverlayElementDto"][];
-            defaultAchievementName: string;
-            defaultAchievementDescription: string;
-            defaultCriteriaNarrative?: string;
+            certificateDesignId?: string | null;
+            /** Format: uuid */
+            badgeDesignId?: string | null;
             achievementType?: string;
             achievementMetadata?: {
                 /** Format: uri */
@@ -867,6 +991,51 @@ export interface components {
             /** @enum {string} */
             defaultCryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
             defaultMandatoryPointers?: string[];
+            defaultExpiresInDays?: number | null;
+            emailSubjectTemplate?: string | null;
+            emailIntroText?: string | null;
+        };
+        CreateDesignDto: {
+            name: string;
+            description?: string;
+            /** @enum {string} */
+            kind?: "CERTIFICATE" | "BADGE";
+            /** @enum {string} */
+            preset?: "A4_LANDSCAPE" | "A4_PORTRAIT" | "LETTER_LANDSCAPE" | "LETTER_PORTRAIT" | "BADGE_SQUARE" | "CUSTOM";
+            widthPx?: number;
+            heightPx?: number;
+            transparentBg?: boolean;
+            /** @enum {string} */
+            starterKey?: "cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion";
+            /** @enum {string} */
+            tintMode?: "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
+            accentColorHex?: string;
+            backgroundSvg?: string;
+            backgroundPngBase64?: string;
+            backgroundStorageKey?: string;
+            elements?: components["schemas"]["DesignOverlayElementDto"][];
+        };
+        CreateEndorsementDto: {
+            name: string;
+            description?: string;
+            endorsedTargetId: string;
+            /** @enum {string} */
+            endorsedTargetType: "PROFILE" | "ACHIEVEMENT" | "CREDENTIAL";
+            endorsementComment?: string;
+            /** Format: date-time */
+            expiresAt?: string;
+            isTest?: boolean;
+            externalId?: string;
+        };
+        CreateRosterPreflightDto: {
+            fileName?: string;
+            csvText?: string;
+            /** Format: uuid */
+            achievementId?: string;
+            isTest?: boolean;
+            sheetName?: string;
+            mappingJson?: string;
+            mapping?: components["schemas"]["RosterMappingEntryDto"][];
         };
         CreateWebhookEndpointDto: {
             /** Format: uri */
@@ -879,7 +1048,101 @@ export interface components {
             endpoint: components["schemas"]["WebhookEndpointDto"];
             secret: string;
         };
-        CredentialTemplateDto: {
+        DeletedResponseDto: {
+            /** @enum {boolean} */
+            deleted: true;
+        };
+        DesignOverlayElementDto: {
+            id: string;
+            /** @enum {string} */
+            type: "text";
+            binding: string;
+            x: number;
+            y: number;
+            width: number;
+            height: number;
+            /** @enum {string} */
+            fontFamily: "NotoSans" | "NotoSansGeorgian" | "NotoSansArabic" | "NotoSansCJK";
+            minFontSize: number;
+            maxFontSize: number;
+            /** @enum {integer} */
+            fontWeight: 400 | 500 | 600 | 700;
+            color: string;
+            /** @enum {string} */
+            align: "left" | "center" | "right";
+            /** @enum {string} */
+            direction?: "ltr" | "rtl" | "auto";
+            maxLines?: number;
+        } | {
+            id: string;
+            /** @enum {string} */
+            type: "qr";
+            x: number;
+            y: number;
+            size: number;
+            foregroundColor?: string;
+            backgroundColor?: string;
+        } | {
+            id: string;
+            /** @enum {string} */
+            type: "logo";
+            x: number;
+            y: number;
+            width: number;
+            height: number;
+            /** @enum {string} */
+            objectFit?: "contain" | "cover";
+        } | {
+            id: string;
+            /** @enum {string} */
+            type: "image";
+            storageKey: string;
+            x: number;
+            y: number;
+            width: number;
+            height: number;
+            /** @enum {string} */
+            objectFit?: "contain" | "cover";
+        };
+        DesignPreviewResponseDto: {
+            contentType: string;
+            dataUrlOrSvg: string;
+            warnings: components["schemas"]["RenderWarningDto"][];
+        };
+        DesignStarterCatalogItemDto: {
+            /** @enum {string} */
+            key: "cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion";
+            /** @enum {string} */
+            kind: "CERTIFICATE" | "BADGE";
+            name: string;
+            description: string;
+            /** @enum {string} */
+            preset: "A4_LANDSCAPE" | "A4_PORTRAIT" | "LETTER_LANDSCAPE" | "LETTER_PORTRAIT" | "BADGE_SQUARE" | "CUSTOM";
+            widthPx: number;
+            heightPx: number;
+            transparentBg: boolean;
+            defaultAccentColorHex: string;
+            supportsBrandTint: boolean;
+            defaultElements: components["schemas"]["DesignOverlayElementDto"][];
+        };
+        DesignSummaryDto: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            kind: "CERTIFICATE" | "BADGE";
+            /** @enum {string} */
+            preset: "A4_LANDSCAPE" | "A4_PORTRAIT" | "LETTER_LANDSCAPE" | "LETTER_PORTRAIT" | "BADGE_SQUARE" | "CUSTOM";
+            widthPx: number;
+            heightPx: number;
+            /** @enum {string|null} */
+            starterKey: "cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion" | null;
+            /** @enum {string} */
+            tintMode: "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
+            accentColorHex: string | null;
+            backgroundUrl: string | null;
+        };
+        DesignTemplateDto: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
@@ -889,75 +1152,25 @@ export interface components {
             name: string;
             description: string | null;
             /** @enum {string} */
-            format: "CERTIFICATE_A4_LANDSCAPE" | "CERTIFICATE_LETTER_LANDSCAPE" | "BADGE_SQUARE" | "CUSTOM_SVG" | "CUSTOM_PNG";
+            kind: "CERTIFICATE" | "BADGE";
+            /** @enum {string} */
+            preset: "A4_LANDSCAPE" | "A4_PORTRAIT" | "LETTER_LANDSCAPE" | "LETTER_PORTRAIT" | "BADGE_SQUARE" | "CUSTOM";
             widthPx: number;
             heightPx: number;
+            transparentBg: boolean;
+            /** @enum {string|null} */
+            starterKey: "cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion" | null;
+            /** @enum {string} */
+            tintMode: "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
+            accentColorHex: string | null;
             backgroundStorageKey: string | null;
             backgroundContentType: string | null;
             backgroundUrl: string | null;
-            elements: components["schemas"]["TemplateOverlayElementDto"][];
-            defaultAchievementName: string;
-            defaultAchievementDescription: string;
-            defaultCriteriaNarrative: string | null;
-            defaultBadgeImageKey: string | null;
-            achievementType: string | null;
-            achievementMetadata: {
-                /** Format: uri */
-                criteriaUrl?: string;
-                /** Format: uri */
-                externalAchievementId?: string;
-                creditsAvailable?: number;
-                humanCode?: string;
-                fieldOfStudy?: string;
-                specialization?: string;
-                tag?: string[];
-                version?: string;
-                inLanguage?: string;
-                alignment?: {
-                    targetName: string;
-                    /** Format: uri */
-                    targetUrl: string;
-                    targetCode?: string;
-                    targetDescription?: string;
-                    targetFramework?: string;
-                    targetType?: string;
-                }[];
-                resultDescription?: {
-                    id?: string;
-                    name: string;
-                    resultType: string;
-                    valueMin?: string;
-                    valueMax?: string;
-                    requiredValue?: string;
-                    requiredLevel?: string;
-                    allowedValue?: string[];
-                    alignment?: {
-                        targetName: string;
-                        /** Format: uri */
-                        targetUrl: string;
-                        targetCode?: string;
-                        targetDescription?: string;
-                        targetFramework?: string;
-                        targetType?: string;
-                    }[];
-                }[];
-            } | null;
-            /** @enum {string} */
-            defaultCryptosuite: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
-            defaultMandatoryPointers: string[] | null;
-            attachedEndorsements: components["schemas"]["AttachedEndorsementRecordDto"][];
-            /** Format: uri */
-            publicAchievementUrl: string;
-            /** Format: uri */
-            canonicalAchievementId: string;
+            elements: components["schemas"]["DesignOverlayElementDto"][];
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
-        };
-        DeletedResponseDto: {
-            /** @enum {boolean} */
-            deleted: true;
         };
         DetachEndorsementResponseDto: {
             /** @enum {boolean} */
@@ -993,7 +1206,11 @@ export interface components {
             cryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
             issuerDid: string;
             /** Format: uuid */
-            templateId: string | null;
+            achievementId: string | null;
+            /** Format: uuid */
+            certificateDesignId: string | null;
+            /** Format: uuid */
+            badgeDesignId: string | null;
             warnings: components["schemas"]["RenderWarningDto"][];
             previewPayloadJson: {
                 [key: string]: unknown;
@@ -1015,7 +1232,11 @@ export interface components {
             /** Format: uuid */
             workspaceId: string;
             /** Format: uuid */
-            templateId: string | null;
+            achievementId: string | null;
+            /** Format: uuid */
+            certificateDesignId: string | null;
+            /** Format: uuid */
+            badgeDesignId: string | null;
             /** @enum {string} */
             status: "QUEUED" | "PROCESSING" | "COMPLETED" | "PARTIAL_FAILURE" | "FAILED" | "CANCELLED";
             isTest: boolean;
@@ -1039,7 +1260,11 @@ export interface components {
             /** @enum {string} */
             standardType?: "OBV3";
             /** Format: uuid */
-            templateId?: string;
+            achievementId?: string;
+            /** Format: uuid */
+            certificateDesignId?: string;
+            /** Format: uuid */
+            badgeDesignId?: string;
             recipientName: string;
             /** Format: email */
             recipientEmail: string;
@@ -1121,7 +1346,7 @@ export interface components {
             /** Format: date-time */
             issuedAt?: string;
             /** Format: date-time */
-            expiresAt?: string;
+            expiresAt?: string | null;
             externalId?: string;
             /** Format: date-time */
             revokedAt?: string;
@@ -1261,12 +1486,18 @@ export interface components {
             /** Format: date-time */
             revokedAt: string | null;
             revocationReason: string | null;
-            pdfKey: string | null;
-            pngKey: string | null;
-            svgKey: string | null;
+            certificatePdfKey: string | null;
+            certificatePngKey: string | null;
+            certificateSvgKey: string | null;
+            badgePngKey: string | null;
+            badgeSvgKey: string | null;
             ogImageKey: string | null;
             /** Format: uuid */
-            templateId?: string | null;
+            achievementId?: string | null;
+            /** Format: uuid */
+            certificateDesignId?: string | null;
+            /** Format: uuid */
+            badgeDesignId?: string | null;
             /** Format: uuid */
             batchId?: string | null;
             externalId?: string | null;
@@ -1318,8 +1549,14 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
-        ListTemplatesResponseDto: {
-            items: components["schemas"]["CredentialTemplateDto"][];
+        ListAchievementsResponseDto: {
+            items: components["schemas"]["AchievementDto"][];
+        };
+        ListDesignStartersResponseDto: {
+            items: components["schemas"]["DesignStarterCatalogItemDto"][];
+        };
+        ListDesignsResponseDto: {
+            items: components["schemas"]["DesignTemplateDto"][];
         };
         ListWebhookEndpointsResponseDto: {
             items: components["schemas"]["WebhookEndpointDto"][];
@@ -1478,7 +1715,7 @@ export interface components {
             row: components["schemas"]["RosterNormalizedRowDto"];
             summary: components["schemas"]["RosterPreflightSummaryDto"];
         };
-        PreviewTemplateDto: {
+        PreviewDesignDto: {
             sampleData?: {
                 [key: string]: unknown;
             };
@@ -1546,7 +1783,7 @@ export interface components {
             /** Format: uuid */
             workspaceId: string;
             /** Format: uuid */
-            templateId: string | null;
+            achievementId: string | null;
             /** @enum {string} */
             status: "STAGED" | "DISPATCHED" | "EXPIRED";
             isTest: boolean;
@@ -1584,73 +1821,14 @@ export interface components {
             message: string;
             rawValue?: string;
         };
-        TemplateOverlayElementDto: {
-            id: string;
-            /** @enum {string} */
-            type: "text";
-            binding: string;
-            x: number;
-            y: number;
-            width: number;
-            height: number;
-            /** @enum {string} */
-            fontFamily: "NotoSans" | "NotoSansGeorgian" | "NotoSansArabic" | "NotoSansCJK";
-            minFontSize: number;
-            maxFontSize: number;
-            /** @enum {integer} */
-            fontWeight: 400 | 500 | 600 | 700;
-            color: string;
-            /** @enum {string} */
-            align: "left" | "center" | "right";
-            /** @enum {string} */
-            direction?: "ltr" | "rtl" | "auto";
-            maxLines?: number;
-        } | {
-            id: string;
-            /** @enum {string} */
-            type: "qr";
-            x: number;
-            y: number;
-            size: number;
-            foregroundColor?: string;
-            backgroundColor?: string;
-        } | {
-            id: string;
-            /** @enum {string} */
-            type: "image";
-            storageKey: string;
-            x: number;
-            y: number;
-            width: number;
-            height: number;
-            /** @enum {string} */
-            objectFit?: "contain" | "cover";
-        };
-        TemplatePreviewResponseDto: {
-            contentType: string;
-            dataUrlOrSvg: string;
-            warnings: components["schemas"]["RenderWarningDto"][];
-        };
-        UpdateRosterMappingDto: {
-            /** Format: uuid */
-            templateId?: string | null;
-            isTest?: boolean;
-            mappings: components["schemas"]["RosterMappingEntryDto"][];
-        };
-        UpdateTemplateDto: {
+        UpdateAchievementDto: {
             name?: string;
-            description?: string | null;
-            /** @enum {string} */
-            format?: "CERTIFICATE_A4_LANDSCAPE" | "CERTIFICATE_LETTER_LANDSCAPE" | "BADGE_SQUARE" | "CUSTOM_SVG" | "CUSTOM_PNG";
-            widthPx?: number;
-            heightPx?: number;
-            backgroundSvg?: string;
-            backgroundPngBase64?: string;
-            backgroundStorageKey?: string | null;
-            elements?: components["schemas"]["TemplateOverlayElementDto"][];
-            defaultAchievementName?: string;
-            defaultAchievementDescription?: string;
-            defaultCriteriaNarrative?: string | null;
+            description?: string;
+            criteriaNarrative?: string | null;
+            /** Format: uuid */
+            certificateDesignId?: string | null;
+            /** Format: uuid */
+            badgeDesignId?: string | null;
             achievementType?: string | null;
             achievementMetadata?: {
                 /** Format: uri */
@@ -1696,6 +1874,33 @@ export interface components {
             /** @enum {string} */
             defaultCryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
             defaultMandatoryPointers?: string[] | null;
+            defaultExpiresInDays?: number | null;
+            emailSubjectTemplate?: string | null;
+            emailIntroText?: string | null;
+        };
+        UpdateDesignDto: {
+            name?: string;
+            description?: string | null;
+            /** @enum {string} */
+            preset?: "A4_LANDSCAPE" | "A4_PORTRAIT" | "LETTER_LANDSCAPE" | "LETTER_PORTRAIT" | "BADGE_SQUARE" | "CUSTOM";
+            widthPx?: number;
+            heightPx?: number;
+            transparentBg?: boolean;
+            /** @enum {string|null} */
+            starterKey?: "cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion" | null;
+            /** @enum {string} */
+            tintMode?: "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
+            accentColorHex?: string | null;
+            backgroundSvg?: string;
+            backgroundPngBase64?: string;
+            backgroundStorageKey?: string | null;
+            elements?: components["schemas"]["DesignOverlayElementDto"][];
+        };
+        UpdateRosterMappingDto: {
+            /** Format: uuid */
+            achievementId?: string | null;
+            isTest?: boolean;
+            mappings: components["schemas"]["RosterMappingEntryDto"][];
         };
         UpdateWebhookEndpointDto: {
             /** Format: uri */
@@ -1762,6 +1967,185 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    V1AchievementsController_list: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Credify-Version"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active credential definitions (Achievements) in workspace. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListAchievementsResponseDto"];
+                };
+            };
+        };
+    };
+    V1AchievementsController_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Credify-Version"?: string;
+                /** @description 24-hour idempotency key (1–128 URL-safe chars). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAchievementDto"];
+            };
+        };
+        responses: {
+            /** @description Created credential definition (Achievement). */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AchievementDto"];
+                };
+            };
+        };
+    };
+    V1AchievementsController_getById: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Credify-Version"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Credential definition (Achievement) detail. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AchievementDto"];
+                };
+            };
+        };
+    };
+    V1AchievementsController_remove: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Credify-Version"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Soft-deleted confirmation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedResponseDto"];
+                };
+            };
+        };
+    };
+    V1AchievementsController_update: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Credify-Version"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAchievementDto"];
+            };
+        };
+        responses: {
+            /** @description Updated credential definition (Achievement). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AchievementDto"];
+                };
+            };
+        };
+    };
+    V1AchievementsController_attachEndorsement: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Credify-Version"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachEndorsementDto"];
+            };
+        };
+        responses: {
+            /** @description Verified and attached OB 3.0 EndorsementCredential to achievement. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachEndorsementResponseDto"];
+                };
+            };
+        };
+    };
+    V1AchievementsController_detachEndorsement: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Credify-Version"?: string;
+            };
+            path: {
+                id: string;
+                attachmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detached OB 3.0 EndorsementCredential from achievement. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DetachEndorsementResponseDto"];
+                };
+            };
+        };
+    };
     V1AuditLogsController_list: {
         parameters: {
             query?: {
@@ -1851,6 +2235,7 @@ export interface operations {
                 limit?: number;
                 status?: "PENDING" | "PROCESSING" | "ACTIVE" | "REVOKED" | "EXPIRED" | "FAILED";
                 q?: string;
+                achievementId?: string;
                 batchId?: string;
                 externalId?: string;
                 hasExternalId?: "true" | "false";
@@ -2025,6 +2410,211 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IssuedCredentialDto"];
+                };
+            };
+        };
+    };
+    V1DesignsController_list: {
+        parameters: {
+            query?: {
+                kind?: "CERTIFICATE" | "BADGE";
+            };
+            header?: {
+                "Credify-Version"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active Certificate and Badge designs in workspace. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListDesignsResponseDto"];
+                };
+            };
+        };
+    };
+    V1DesignsController_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Credify-Version"?: string;
+                /** @description 24-hour idempotency key (1–128 URL-safe chars). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateDesignDto"];
+            };
+        };
+        responses: {
+            /** @description Created visual design. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignTemplateDto"];
+                };
+            };
+        };
+    };
+    V1DesignsController_listStarters: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Credify-Version"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Built-in curated Certificate & Digital Badge starter designs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListDesignStartersResponseDto"];
+                };
+            };
+        };
+    };
+    V1DesignsController_getStarterPreview: {
+        parameters: {
+            query?: {
+                accentColorHex?: unknown;
+                tintMode?: "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
+            };
+            header?: {
+                "Credify-Version"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Live brand-tinted PNG thumbnail of a starter design. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+        };
+    };
+    V1DesignsController_getById: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Credify-Version"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Visual design detail. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignTemplateDto"];
+                };
+            };
+        };
+    };
+    V1DesignsController_remove: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Credify-Version"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Soft-deleted confirmation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedResponseDto"];
+                };
+            };
+        };
+    };
+    V1DesignsController_update: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Credify-Version"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateDesignDto"];
+            };
+        };
+        responses: {
+            /** @description Updated visual design. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignTemplateDto"];
+                };
+            };
+        };
+    };
+    V1DesignsController_preview: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Credify-Version"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewDesignDto"];
+            };
+        };
+        responses: {
+            /** @description Rendered visual design preview artifact. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignPreviewResponseDto"];
                 };
             };
         };
@@ -2498,214 +3088,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TemplatePreviewResponseDto"];
-                };
-            };
-        };
-    };
-    V1TemplatesController_list: {
-        parameters: {
-            query?: never;
-            header?: {
-                "Credify-Version"?: string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Active credential templates in workspace. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ListTemplatesResponseDto"];
-                };
-            };
-        };
-    };
-    V1TemplatesController_create: {
-        parameters: {
-            query?: never;
-            header?: {
-                "Credify-Version"?: string;
-                /** @description 24-hour idempotency key (1–128 URL-safe chars). */
-                "Idempotency-Key"?: string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateTemplateDto"];
-            };
-        };
-        responses: {
-            /** @description Created credential template. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CredentialTemplateDto"];
-                };
-            };
-        };
-    };
-    V1TemplatesController_getById: {
-        parameters: {
-            query?: never;
-            header?: {
-                "Credify-Version"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Credential template detail. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CredentialTemplateDto"];
-                };
-            };
-        };
-    };
-    V1TemplatesController_remove: {
-        parameters: {
-            query?: never;
-            header?: {
-                "Credify-Version"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Soft-deleted confirmation. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeletedResponseDto"];
-                };
-            };
-        };
-    };
-    V1TemplatesController_update: {
-        parameters: {
-            query?: never;
-            header?: {
-                "Credify-Version"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateTemplateDto"];
-            };
-        };
-        responses: {
-            /** @description Updated credential template. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CredentialTemplateDto"];
-                };
-            };
-        };
-    };
-    V1TemplatesController_attachEndorsement: {
-        parameters: {
-            query?: never;
-            header?: {
-                "Credify-Version"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AttachEndorsementDto"];
-            };
-        };
-        responses: {
-            /** @description Verified and attached OB 3.0 EndorsementCredential to template. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AttachEndorsementResponseDto"];
-                };
-            };
-        };
-    };
-    V1TemplatesController_detachEndorsement: {
-        parameters: {
-            query?: never;
-            header?: {
-                "Credify-Version"?: string;
-            };
-            path: {
-                id: string;
-                attachmentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Detached OB 3.0 EndorsementCredential from template. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DetachEndorsementResponseDto"];
-                };
-            };
-        };
-    };
-    V1TemplatesController_preview: {
-        parameters: {
-            query?: never;
-            header?: {
-                "Credify-Version"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PreviewTemplateDto"];
-            };
-        };
-        responses: {
-            /** @description Rendered template preview artifact. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TemplatePreviewResponseDto"];
+                    "application/json": components["schemas"]["DesignPreviewResponseDto"];
                 };
             };
         };

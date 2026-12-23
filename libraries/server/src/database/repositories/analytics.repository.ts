@@ -5,7 +5,7 @@ import { PrismaService } from "../prisma.service.js";
 export interface DailyAnalyticsIncrementInput {
   organizationId: string;
   workspaceId: string;
-  templateId: string | null;
+  achievementId: string | null;
   credentialId: string;
   dateUtc: Date;
   viewsCount?: number;
@@ -23,6 +23,7 @@ export interface DailyAnalyticsIncrementInput {
 
 export interface AnalyticsDailyRowWithCredential {
   credentialId: string;
+  achievementId: string | null;
   date: Date;
   viewsCount: number;
   uniqueViewsCount: number;
@@ -76,7 +77,7 @@ export class AnalyticsRepository {
       create: {
         organizationId: input.organizationId,
         workspaceId: input.workspaceId,
-        templateId: input.templateId,
+        achievementId: input.achievementId,
         credentialId: input.credentialId,
         date: input.dateUtc,
         viewsCount: input.viewsCount ?? 0,
@@ -98,7 +99,7 @@ export class AnalyticsRepository {
   async listWorkspaceDailyRows(input: {
     organizationId: string;
     workspaceId: string;
-    templateId?: string | null;
+    achievementId?: string | null;
     fromDateUtc: Date;
     toDateUtc: Date;
   }): Promise<AnalyticsDailyRowWithCredential[]> {
@@ -106,7 +107,7 @@ export class AnalyticsRepository {
       where: {
         organizationId: input.organizationId,
         workspaceId: input.workspaceId,
-        ...(input.templateId ? { templateId: input.templateId } : {}),
+        ...(input.achievementId ? { achievementId: input.achievementId } : {}),
         date: {
           gte: input.fromDateUtc,
           lte: input.toDateUtc,
@@ -119,6 +120,7 @@ export class AnalyticsRepository {
       orderBy: [{ date: "asc" }, { credentialId: "asc" }],
       select: {
         credentialId: true,
+        achievementId: true,
         date: true,
         viewsCount: true,
         uniqueViewsCount: true,

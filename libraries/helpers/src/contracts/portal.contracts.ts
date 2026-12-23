@@ -276,11 +276,22 @@ export interface PortalHostContextDto {
   issuer: PublicIssuerProfileDto | null;
 }
 
+export interface PublicPortalDeliverablesDto {
+  hasCertificate: boolean;
+  hasBadge: boolean;
+  defaultView: "certificate" | "badge";
+  certificatePreviewUrl: string | null;
+  badgePreviewUrl: string | null;
+  badgeEmbedHtml: string | null;
+}
+
 export interface PublicPortalDownloadsDto {
   enabled: boolean;
-  pdfUrl: string | null;
-  pngUrl: string | null;
-  svgUrl: string | null;
+  certificatePdfUrl: string | null;
+  certificatePngUrl: string | null;
+  certificateSvgUrl: string | null;
+  badgePngUrl: string | null;
+  badgeSvgUrl: string | null;
   jsonLdUrl: string;
 }
 
@@ -291,6 +302,7 @@ export interface PublicPortalCredentialDto {
   canonicalPortalUrl: string;
   previewImageUrl: string | null;
   ogImageUrl: string | null;
+  deliverables: PublicPortalDeliverablesDto;
   downloads: PublicPortalDownloadsDto;
   shareActions: WalletShareActionDto[];
   isCustomDomain: boolean;

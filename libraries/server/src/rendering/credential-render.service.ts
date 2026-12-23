@@ -1,19 +1,29 @@
-import { Injectable, Optional } from "@nestjs/common";
+import { BadRequestException, Injectable, Optional } from "@nestjs/common";
 import { Resvg } from "@resvg/resvg-js";
 import { PDFDocument } from "pdf-lib";
 import QRCode from "qrcode";
 import satori from "satori";
-import type {
-  RenderWarningDto,
-  TemplateFormatValue,
-  TemplateOverlayElement,
-  TemplateTextElement,
+import {
+  BRAND_HEX_COLOR_REGEX,
+  DESIGN_PRESET_DIMENSIONS,
+  type DesignKindValue,
+  type DesignOverlayElement,
+  type DesignPresetValue,
+  type DesignStarterKey,
+  type DesignTextElement,
+  type DesignTintModeValue,
+  type RenderWarningDto,
 } from "@credify/helpers";
 import { MetricsService } from "../observability/metrics.service.js";
 import { StorageService } from "../providers/storage/storage.service.js";
-import { canonicalizeStorageKey } from "../providers/storage/storage-validation.util.js";
+import {
+  assertSafeSvgPayload,
+  canonicalizeStorageKey,
+} from "../providers/storage/storage-validation.util.js";
+import { SsrfSafeHttpClient } from "../domains/verifier/ssrf-safe-http.client.js";
 import { CredentialBakingService } from "./credential-baking.service.js";
 import { FontRegistryService } from "./font-registry.service.js";
+import { StarterAssetService } from "./starter-asset.service.js";
 
 const ALLOWED_OVERLAY_IMAGE_MIMES = new Set([
   "image/png",
@@ -21,6 +31,20 @@ const ALLOWED_OVERLAY_IMAGE_MIMES = new Set([
   "image/webp",
   "image/svg+xml",
 ]);
+
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff]);
+const RIFF_MAGIC = Buffer.from("RIFF", "ascii");
+const WEBP_MAGIC = Buffer.from("WEBP", "ascii");
+
+const MAX_EXTERNAL_LOGO_BYTES = 2 * 1024 * 1024;
+const EXTERNAL_LOGO_TIMEOUT_MS = 3_000;
+
+export interface RenderOrgBranding {
+  brandPrimaryColor?: string | null;
+  logoStorageKey?: string | null;
+  logoUrl?: string | null;
+}
 
 export interface CredentialRenderData {
   credentialId: string;
@@ -33,13 +57,31 @@ export interface CredentialRenderData {
   customFields?: Record<string, string | number | boolean> | null;
 }
 
-export interface RenderTemplateConfig {
+export interface RenderDesignConfig {
+  kind: DesignKindValue;
+  preset: DesignPresetValue;
   widthPx: number;
   heightPx: number;
-  format: TemplateFormatValue;
+  transparentBg: boolean;
+  starterKey?: DesignStarterKey | null;
+  tintMode?: DesignTintModeValue;
+  accentColorHex?: string | null;
   backgroundStorageKey?: string | null;
   backgroundContentType?: string | null;
-  elements: TemplateOverlayElement[];
+  elements: DesignOverlayElement[];
+}
+
+export interface RenderedCertificateArtifacts {
+  svg: string;
+  png: Buffer;
+  pdf: Buffer;
+  warnings: RenderWarningDto[];
+}
+
+export interface RenderedBadgeArtifacts {
+  svg: string;
+  png: Buffer;
+  warnings: RenderWarningDto[];
 }
 
 export interface RenderedCredentialArtifacts {
@@ -58,23 +100,138 @@ interface SatoriNode {
 const OG_WIDTH = 1200;
 const OG_HEIGHT = 630;
 
-export function buildDefaultTemplateConfig(
-  format: TemplateFormatValue = "CERTIFICATE_A4_LANDSCAPE",
-): RenderTemplateConfig {
-  if (format === "BADGE_SQUARE") {
+function detectValidatedImageMime(buf: Buffer, headerMime?: string): string | null {
+  if (buf.length >= 8 && buf.subarray(0, 8).equals(PNG_MAGIC)) {
+    return "image/png";
+  }
+  if (buf.length >= 3 && buf.subarray(0, 3).equals(JPEG_MAGIC)) {
+    return "image/jpeg";
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).equals(RIFF_MAGIC) &&
+    buf.subarray(8, 12).equals(WEBP_MAGIC)
+  ) {
+    return "image/webp";
+  }
+  const normalizedHeader = (headerMime ?? "").split(";")[0].trim().toLowerCase();
+  const sampleText = buf.subarray(0, 512).toString("utf8").trimStart().toLowerCase();
+  if (
+    normalizedHeader === "image/svg+xml" ||
+    sampleText.startsWith("<svg") ||
+    sampleText.startsWith("<?xml")
+  ) {
+    try {
+      assertSafeSvgPayload("external-org-logo.svg", "image/svg+xml", buf, {
+        blockExternalUris: true,
+      });
+      return "image/svg+xml";
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function buildDefaultDesignConfig(
+  kind: DesignKindValue = "CERTIFICATE",
+  preset?: DesignPresetValue,
+): RenderDesignConfig {
+  const effectivePreset: DesignPresetValue =
+    preset ?? (kind === "BADGE" ? "BADGE_SQUARE" : "A4_LANDSCAPE");
+
+  if (kind === "BADGE" || effectivePreset === "BADGE_SQUARE") {
     return {
+      kind: "BADGE",
+      preset: effectivePreset === "CUSTOM" ? "CUSTOM" : "BADGE_SQUARE",
       widthPx: 1024,
       heightPx: 1024,
-      format,
+      transparentBg: true,
+      tintMode: "ORG_BRAND",
+      accentColorHex: null,
       elements: [
+        {
+          id: "badge-logo",
+          type: "logo",
+          x: 412,
+          y: 240,
+          width: 200,
+          height: 150,
+          objectFit: "contain",
+        },
+        {
+          id: "badge-achievement",
+          type: "text",
+          binding: "{{achievement_name}}",
+          x: 180,
+          y: 430,
+          width: 664,
+          height: 210,
+          fontFamily: "NotoSans",
+          minFontSize: 24,
+          maxFontSize: 52,
+          fontWeight: 700,
+          color: "#ffffff",
+          align: "center",
+          direction: "auto",
+          maxLines: 3,
+        },
         {
           id: "badge-issuer",
           type: "text",
           binding: "{{issuer_name}}",
-          x: 112,
-          y: 160,
-          width: 800,
-          height: 64,
+          x: 220,
+          y: 660,
+          width: 584,
+          height: 60,
+          fontFamily: "NotoSans",
+          minFontSize: 16,
+          maxFontSize: 28,
+          fontWeight: 600,
+          color: "#e2e8f0",
+          align: "center",
+          direction: "auto",
+          maxLines: 1,
+        },
+      ],
+    };
+  }
+
+  const dims =
+    effectivePreset !== "CUSTOM"
+      ? DESIGN_PRESET_DIMENSIONS[effectivePreset]
+      : DESIGN_PRESET_DIMENSIONS.A4_LANDSCAPE;
+  const widthPx = dims.widthPx;
+  const heightPx = dims.heightPx;
+  const isPortrait = heightPx > widthPx;
+
+  if (isPortrait) {
+    return {
+      kind: "CERTIFICATE",
+      preset: effectivePreset,
+      widthPx,
+      heightPx,
+      transparentBg: false,
+      tintMode: "ORG_BRAND",
+      accentColorHex: null,
+      elements: [
+        {
+          id: "cert-logo",
+          type: "logo",
+          x: Math.round(widthPx / 2 - 90),
+          y: 120,
+          width: 180,
+          height: 100,
+          objectFit: "contain",
+        },
+        {
+          id: "cert-issuer",
+          type: "text",
+          binding: "{{issuer_name}}",
+          x: 120,
+          y: 250,
+          width: widthPx - 240,
+          height: 56,
           fontFamily: "NotoSans",
           minFontSize: 18,
           maxFontSize: 30,
@@ -85,33 +242,33 @@ export function buildDefaultTemplateConfig(
           maxLines: 1,
         },
         {
-          id: "badge-achievement",
+          id: "cert-achievement",
           type: "text",
           binding: "{{achievement_name}}",
-          x: 96,
-          y: 280,
-          width: 832,
-          height: 180,
+          x: 110,
+          y: 380,
+          width: widthPx - 220,
+          height: 170,
           fontFamily: "NotoSans",
-          minFontSize: 22,
-          maxFontSize: 54,
+          minFontSize: 24,
+          maxFontSize: 60,
           fontWeight: 700,
           color: "#0f172a",
           align: "center",
           direction: "auto",
-          maxLines: 2,
+          maxLines: 3,
         },
         {
-          id: "badge-recipient",
+          id: "cert-recipient",
           type: "text",
           binding: "{{recipient_name}}",
-          x: 96,
-          y: 520,
-          width: 832,
-          height: 120,
+          x: 110,
+          y: 660,
+          width: widthPx - 220,
+          height: 140,
           fontFamily: "NotoSans",
-          minFontSize: 20,
-          maxFontSize: 44,
+          minFontSize: 24,
+          maxFontSize: 56,
           fontWeight: 700,
           color: "#1e293b",
           align: "center",
@@ -119,27 +276,44 @@ export function buildDefaultTemplateConfig(
           maxLines: 2,
         },
         {
-          id: "badge-issued-at",
+          id: "cert-description",
           type: "text",
-          binding: "{{issued_at}}",
-          x: 160,
-          y: 680,
-          width: 704,
-          height: 48,
+          binding: "{{achievement_description}}",
+          x: 140,
+          y: 840,
+          width: widthPx - 280,
+          height: 220,
           fontFamily: "NotoSans",
           minFontSize: 16,
-          maxFontSize: 24,
+          maxFontSize: 26,
           fontWeight: 400,
           color: "#475569",
           align: "center",
           direction: "auto",
+          maxLines: 4,
+        },
+        {
+          id: "cert-issued-at",
+          type: "text",
+          binding: "{{issued_at}}",
+          x: 120,
+          y: heightPx - 230,
+          width: 440,
+          height: 52,
+          fontFamily: "NotoSans",
+          minFontSize: 14,
+          maxFontSize: 24,
+          fontWeight: 500,
+          color: "#334155",
+          align: "left",
+          direction: "auto",
           maxLines: 1,
         },
         {
-          id: "badge-qr",
+          id: "cert-qr",
           type: "qr",
-          x: 432,
-          y: 770,
+          x: widthPx - 270,
+          y: heightPx - 290,
           size: 160,
           foregroundColor: "#0f172a",
           backgroundColor: "#ffffff",
@@ -148,25 +322,35 @@ export function buildDefaultTemplateConfig(
     };
   }
 
-  const widthPx = format === "CERTIFICATE_LETTER_LANDSCAPE" ? 1584 : 1684;
-  const heightPx = format === "CERTIFICATE_LETTER_LANDSCAPE" ? 1224 : 1191;
-
   return {
+    kind: "CERTIFICATE",
+    preset: effectivePreset,
     widthPx,
     heightPx,
-    format,
+    transparentBg: false,
+    tintMode: "ORG_BRAND",
+    accentColorHex: null,
     elements: [
+      {
+        id: "cert-logo",
+        type: "logo",
+        x: Math.round(widthPx / 2 - 90),
+        y: 85,
+        width: 180,
+        height: 80,
+        objectFit: "contain",
+      },
       {
         id: "cert-issuer",
         type: "text",
         binding: "{{issuer_name}}",
         x: 160,
-        y: 150,
+        y: 185,
         width: widthPx - 320,
-        height: 60,
+        height: 56,
         fontFamily: "NotoSans",
         minFontSize: 18,
-        maxFontSize: 32,
+        maxFontSize: 30,
         fontWeight: 600,
         color: "#4338ca",
         align: "center",
@@ -178,7 +362,7 @@ export function buildDefaultTemplateConfig(
         type: "text",
         binding: "{{achievement_name}}",
         x: 140,
-        y: 260,
+        y: 280,
         width: widthPx - 280,
         height: 140,
         fontFamily: "NotoSans",
@@ -288,12 +472,10 @@ export function resolveTemplateBinding(binding: string, data: CredentialRenderDa
 
 /**
  * Deterministic <AutoShrinkText> binary-search bounding-box fitter (F007 §4.3).
- * Selects the largest integer font size in [minFontSize, maxFontSize] that fits inside
- * (width, height, maxLines), emitting RenderWarningDto if minFontSize is reached or overflows.
  */
 export function fitTextToBox(
   text: string,
-  element: TemplateTextElement,
+  element: DesignTextElement,
   isWideScript: boolean,
 ): { fittedFontSize: number; warning?: RenderWarningDto } {
   const minSize = Math.max(8, Math.round(element.minFontSize));
@@ -309,7 +491,6 @@ export function fitTextToBox(
     const avgCharWidth = Math.max(1, fontSize * charWidthFactor);
     const charsPerLine = Math.max(1, Math.floor(element.width / avgCharWidth));
 
-    // Word-wrap estimation (falls back to char wrap for long tokens / CJK)
     const words = text.split(/\s+/).filter((w) => w.length > 0);
     if (words.length === 0) return true;
 
@@ -382,10 +563,32 @@ export function fitTextToBox(
   return { fittedFontSize: best };
 }
 
-function alignToJustify(align: TemplateTextElement["align"]): string {
+function alignToJustify(align: DesignTextElement["align"]): string {
   if (align === "center") return "center";
   if (align === "right") return "flex-end";
   return "flex-start";
+}
+
+function resolveEffectiveAccentHex(
+  design: RenderDesignConfig,
+  orgBranding?: RenderOrgBranding | null,
+): string {
+  const mode = design.tintMode ?? "ORG_BRAND";
+  if (
+    mode === "CUSTOM" &&
+    design.accentColorHex &&
+    BRAND_HEX_COLOR_REGEX.test(design.accentColorHex)
+  ) {
+    return design.accentColorHex;
+  }
+  if (
+    mode === "ORG_BRAND" &&
+    orgBranding?.brandPrimaryColor &&
+    BRAND_HEX_COLOR_REGEX.test(orgBranding.brandPrimaryColor)
+  ) {
+    return orgBranding.brandPrimaryColor;
+  }
+  return "#312e81";
 }
 
 @Injectable()
@@ -394,17 +597,20 @@ export class CredentialRenderService {
     private readonly fontRegistry: FontRegistryService,
     private readonly storageService: StorageService,
     private readonly bakingService: CredentialBakingService,
+    @Optional() private readonly starterAssetService?: StarterAssetService,
+    @Optional() private readonly ssrfSafeHttpClient?: SsrfSafeHttpClient,
     @Optional() private readonly metricsService?: MetricsService,
   ) {}
 
   evaluateLayoutWarnings(
-    template: RenderTemplateConfig,
+    design: RenderDesignConfig,
     data: CredentialRenderData,
   ): RenderWarningDto[] {
     const warnings: RenderWarningDto[] = [];
-    for (const element of template.elements) {
+    for (const element of design.elements) {
       if (element.type !== "text") continue;
       const text = resolveTemplateBinding(element.binding, data);
+      if (!text) continue;
       const { isWideScript } = this.fontRegistry.detectTypographyForText(
         text,
         element.fontFamily,
@@ -418,75 +624,118 @@ export class CredentialRenderService {
     return warnings;
   }
 
-  async renderPreview(input: {
-    organizationId?: string;
-    template: RenderTemplateConfig | null;
-    data: CredentialRenderData;
-    format?: "svg" | "png";
-    maxWidthPx?: number;
-    isTest?: boolean;
-  }): Promise<{
-    format: "svg" | "png";
-    contentType: string;
-    dataUrl: string;
-    widthPx: number;
-    heightPx: number;
-    warnings: RenderWarningDto[];
-  }> {
-    const template = input.template ?? buildDefaultTemplateConfig("CERTIFICATE_A4_LANDSCAPE");
-    const { rawSvg, warnings } = await this.renderBaseSvg({
-      organizationId: input.organizationId,
-      template,
-      data: input.data,
-      isTest: input.isTest === true,
-    });
-
-    const format = input.format ?? "svg";
-    if (format === "svg") {
-      return {
-        format: "svg",
-        contentType: "image/svg+xml",
-        dataUrl: `data:image/svg+xml;base64,${Buffer.from(rawSvg, "utf8").toString("base64")}`,
-        widthPx: template.widthPx,
-        heightPx: template.heightPx,
-        warnings,
-      };
+  private async resolveOrgLogoDataUri(
+    organizationId: string | undefined,
+    orgBranding?: RenderOrgBranding | null,
+  ): Promise<string | null> {
+    if (!orgBranding) {
+      return null;
     }
 
-    const targetWidth = Math.min(template.widthPx, Math.max(120, input.maxWidthPx ?? 640));
-    const pngResvg = new Resvg(rawSvg, {
-      fitTo: { mode: "width", value: targetWidth },
-    });
-    const pngBuf = Buffer.from(pngResvg.render().asPng());
-    return {
-      format: "png",
-      contentType: "image/png",
-      dataUrl: `data:image/png;base64,${pngBuf.toString("base64")}`,
-      widthPx: template.widthPx,
-      heightPx: template.heightPx,
-      warnings,
-    };
+    // 1. Direct provider-agnostic read from StorageService (zero HTTP hop, works on local/S3/GCS)
+    if (orgBranding.logoStorageKey) {
+      try {
+        const normalized = canonicalizeStorageKey(orgBranding.logoStorageKey);
+        const expectedPrefix = organizationId ? `public/orgs/${organizationId}/` : "public/orgs/";
+        if (normalized.startsWith(expectedPrefix)) {
+          const obj = await this.storageService.get(normalized);
+          const mime = detectValidatedImageMime(obj.body, obj.contentType);
+          if (mime && ALLOWED_OVERLAY_IMAGE_MIMES.has(mime)) {
+            return `data:${mime};base64,${obj.body.toString("base64")}`;
+          }
+        }
+      } catch {
+        // Fall through gracefully
+      }
+    }
+
+    const rawUrl = orgBranding.logoUrl?.trim();
+    if (!rawUrl) {
+      return null;
+    }
+
+    // 2. Internal storage path fallback (/api/storage/public/...)
+    if (rawUrl.startsWith("/api/storage/public/")) {
+      try {
+        const key = canonicalizeStorageKey(rawUrl.slice("/api/storage/".length));
+        const allowedOrgPrefixes = organizationId
+          ? [`public/orgs/${organizationId}/`, `public/designs/${organizationId}/`]
+          : ["public/orgs/", "public/designs/"];
+        if (allowedOrgPrefixes.some((p) => key.startsWith(p))) {
+          const obj = await this.storageService.get(key);
+          const mime = detectValidatedImageMime(obj.body, obj.contentType);
+          if (mime && ALLOWED_OVERLAY_IMAGE_MIMES.has(mime)) {
+            return `data:${mime};base64,${obj.body.toString("base64")}`;
+          }
+        }
+      } catch {
+        return null;
+      }
+      return null;
+    }
+
+    // Skip relative /api/public/orgs/:id/logo if logoStorageKey was missing or deleted
+    if (rawUrl.startsWith("/")) {
+      return null;
+    }
+
+    // 3. External HTTPS logo fetched strictly via SSRF-safe binary client (DNS pinned, 3xx blocked)
+    if (!this.ssrfSafeHttpClient) {
+      return null;
+    }
+
+    try {
+      const allowHttp = process.env.ALLOW_HTTP_DID_WEB?.trim() === "true";
+      const res = await this.ssrfSafeHttpClient.requestBuffer(rawUrl, {
+        allowHttp,
+        timeoutMs: EXTERNAL_LOGO_TIMEOUT_MS,
+        maxBytes: MAX_EXTERNAL_LOGO_BYTES,
+      });
+      if (res.status < 200 || res.status >= 300 || res.body.length === 0) {
+        return null;
+      }
+      const headerCt = Array.isArray(res.headers["content-type"])
+        ? res.headers["content-type"][0]
+        : res.headers["content-type"];
+      const mime = detectValidatedImageMime(res.body, headerCt);
+      if (!mime || !ALLOWED_OVERLAY_IMAGE_MIMES.has(mime)) {
+        return null;
+      }
+      return `data:${mime};base64,${res.body.toString("base64")}`;
+    } catch {
+      return null;
+    }
   }
 
   private async renderBaseSvg(input: {
     organizationId?: string;
-    template: RenderTemplateConfig;
+    design: RenderDesignConfig;
+    orgBranding?: RenderOrgBranding | null;
     data: CredentialRenderData;
     isTest: boolean;
+    skipQr?: boolean;
   }): Promise<{ rawSvg: string; warnings: RenderWarningDto[] }> {
-    const template = input.template;
+    const design = input.design;
     const fonts = this.fontRegistry.getFonts();
     const warnings: RenderWarningDto[] = [];
-    const requiredTemplatePrefix = input.organizationId
-      ? `public/templates/${input.organizationId}/`
-      : "public/templates/";
+    const requiredDesignPrefix = input.organizationId
+      ? `public/designs/${input.organizationId}/`
+      : "public/designs/";
+    const effectiveAccentHex = resolveEffectiveAccentHex(design, input.orgBranding);
 
     let backgroundDataUri: string | null = null;
-    if (template.backgroundStorageKey) {
-      const normalizedBgKey = canonicalizeStorageKey(template.backgroundStorageKey);
-      if (normalizedBgKey.startsWith(requiredTemplatePrefix)) {
+    if (design.starterKey && this.starterAssetService) {
+      const starterPng = this.starterAssetService.getStarterPngBuffer(design.starterKey, {
+        tintMode: design.tintMode ?? "ORG_BRAND",
+        accentColorHex: design.accentColorHex,
+        orgBrandPrimaryColor: input.orgBranding?.brandPrimaryColor,
+      });
+      backgroundDataUri = `data:image/png;base64,${starterPng.toString("base64")}`;
+    } else if (design.backgroundStorageKey) {
+      const normalizedBgKey = canonicalizeStorageKey(design.backgroundStorageKey);
+      if (normalizedBgKey.startsWith(requiredDesignPrefix)) {
         const obj = await this.storageService.get(normalizedBgKey);
-        const mime = (template.backgroundContentType || obj.contentType || "image/png")
+        const mime = (design.backgroundContentType || obj.contentType || "image/png")
           .split(";")[0]
           .trim()
           .toLowerCase();
@@ -503,20 +752,56 @@ export class CredentialRenderService {
         type: "img",
         props: {
           src: backgroundDataUri,
-          width: template.widthPx,
-          height: template.heightPx,
+          width: design.widthPx,
+          height: design.heightPx,
           style: {
             position: "absolute",
             top: 0,
             left: 0,
-            width: `${template.widthPx}px`,
-            height: `${template.heightPx}px`,
-            objectFit: "cover",
+            width: `${design.widthPx}px`,
+            height: `${design.heightPx}px`,
+            objectFit: design.kind === "BADGE" ? "contain" : "cover",
+          },
+        },
+      });
+    } else if (design.kind === "BADGE") {
+      // Crisp built-in badge emblem medallion on transparent canvas
+      const inset = Math.round(Math.min(design.widthPx, design.heightPx) * 0.06);
+      const outerW = design.widthPx - inset * 2;
+      const outerH = design.heightPx - inset * 2;
+      children.push({
+        type: "div",
+        props: {
+          style: {
+            position: "absolute",
+            top: `${inset}px`,
+            left: `${inset}px`,
+            width: `${outerW}px`,
+            height: `${outerH}px`,
+            borderRadius: "9999px",
+            backgroundColor: effectiveAccentHex,
+            border: "14px solid #e2e8f0",
+            display: "flex",
+          },
+        },
+      });
+      children.push({
+        type: "div",
+        props: {
+          style: {
+            position: "absolute",
+            top: `${inset + 28}px`,
+            left: `${inset + 28}px`,
+            width: `${outerW - 56}px`,
+            height: `${outerH - 56}px`,
+            borderRadius: "9999px",
+            border: "3px solid rgba(255, 255, 255, 0.4)",
+            display: "flex",
           },
         },
       });
     } else {
-      // Clean built-in certificate/badge frame
+      // Clean built-in certificate frame
       children.push({
         type: "div",
         props: {
@@ -524,10 +809,10 @@ export class CredentialRenderService {
             position: "absolute",
             top: "36px",
             left: "36px",
-            width: `${template.widthPx - 72}px`,
-            height: `${template.heightPx - 72}px`,
-            border: "4px solid #312e81",
-            borderRadius: template.format === "BADGE_SQUARE" ? "48px" : "20px",
+            width: `${design.widthPx - 72}px`,
+            height: `${design.heightPx - 72}px`,
+            border: `4px solid ${effectiveAccentHex}`,
+            borderRadius: "20px",
             backgroundColor: "#ffffff",
             display: "flex",
           },
@@ -540,19 +825,22 @@ export class CredentialRenderService {
             position: "absolute",
             top: "52px",
             left: "52px",
-            width: `${template.widthPx - 104}px`,
-            height: `${template.heightPx - 104}px`,
+            width: `${design.widthPx - 104}px`,
+            height: `${design.heightPx - 104}px`,
             border: "1px solid #c7d2fe",
-            borderRadius: template.format === "BADGE_SQUARE" ? "40px" : "14px",
+            borderRadius: "14px",
             display: "flex",
           },
         },
       });
     }
 
-    for (const element of template.elements) {
+    let cachedOrgLogoDataUri: string | null | undefined = undefined;
+
+    for (const element of design.elements) {
       if (element.type === "text") {
         const text = resolveTemplateBinding(element.binding, input.data);
+        if (!text) continue;
         const { fontFamily, direction, isWideScript } = this.fontRegistry.detectTypographyForText(
           text,
           element.fontFamily,
@@ -591,6 +879,7 @@ export class CredentialRenderService {
           },
         });
       } else if (element.type === "qr") {
+        if (input.skipQr) continue;
         const qrSvg = await QRCode.toString(input.data.verificationUrl, {
           type: "svg",
           margin: 1,
@@ -616,10 +905,35 @@ export class CredentialRenderService {
             },
           },
         });
+      } else if (element.type === "logo") {
+        if (cachedOrgLogoDataUri === undefined) {
+          cachedOrgLogoDataUri = await this.resolveOrgLogoDataUri(
+            input.organizationId,
+            input.orgBranding,
+          );
+        }
+        if (cachedOrgLogoDataUri) {
+          children.push({
+            type: "img",
+            props: {
+              src: cachedOrgLogoDataUri,
+              width: element.width,
+              height: element.height,
+              style: {
+                position: "absolute",
+                left: `${element.x}px`,
+                top: `${element.y}px`,
+                width: `${element.width}px`,
+                height: `${element.height}px`,
+                objectFit: element.objectFit ?? "contain",
+              },
+            },
+          });
+        }
       } else if (element.type === "image" && element.storageKey) {
         try {
           const normalizedKey = canonicalizeStorageKey(element.storageKey);
-          if (!normalizedKey.startsWith(requiredTemplatePrefix)) {
+          if (!normalizedKey.startsWith(requiredDesignPrefix)) {
             continue;
           }
           const imgObj = await this.storageService.get(normalizedKey);
@@ -658,14 +972,14 @@ export class CredentialRenderService {
             position: "absolute",
             top: 0,
             left: 0,
-            width: `${template.widthPx}px`,
-            height: `${template.heightPx}px`,
+            width: `${design.widthPx}px`,
+            height: `${design.heightPx}px`,
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
             transform: "rotate(-28deg)",
             fontFamily: "NotoSans",
-            fontSize: `${Math.round(Math.min(template.widthPx, template.heightPx) * 0.065)}px`,
+            fontSize: `${Math.round(Math.min(design.widthPx, design.heightPx) * 0.065)}px`,
             fontWeight: 700,
             color: "rgba(220, 38, 38, 0.24)",
             letterSpacing: "0.08em",
@@ -680,9 +994,9 @@ export class CredentialRenderService {
       props: {
         style: {
           position: "relative",
-          width: `${template.widthPx}px`,
-          height: `${template.heightPx}px`,
-          backgroundColor: "#f8fafc",
+          width: `${design.widthPx}px`,
+          height: `${design.heightPx}px`,
+          backgroundColor: design.transparentBg ? "transparent" : "#ffffff",
           display: "flex",
           overflow: "hidden",
         },
@@ -691,8 +1005,8 @@ export class CredentialRenderService {
     };
 
     const rawSvg = await satori(rootTree as unknown as Parameters<typeof satori>[0], {
-      width: template.widthPx,
-      height: template.heightPx,
+      width: design.widthPx,
+      height: design.heightPx,
       fonts: fonts.map((f) => ({
         name: f.name,
         data: f.data,
@@ -704,14 +1018,113 @@ export class CredentialRenderService {
     return { rawSvg, warnings };
   }
 
-  async renderArtifacts(input: {
+  private rasterizeSvgToPng(rawSvg: string, targetWidthPx: number): Buffer {
+    const pngResvg = new Resvg(rawSvg, {
+      fitTo: { mode: "width", value: targetWidthPx },
+    });
+    return Buffer.from(pngResvg.render().asPng());
+  }
+
+  private async buildPdfFromPng(
+    pngBuf: Buffer,
+    widthPx: number,
+    heightPx: number,
+  ): Promise<Buffer> {
+    const pdfDoc = await PDFDocument.create();
+    const pdfWidthPt = Math.round((widthPx / 144) * 72);
+    const pdfHeightPt = Math.round((heightPx / 144) * 72);
+    const page = pdfDoc.addPage([pdfWidthPt, pdfHeightPt]);
+    const embeddedPng = await pdfDoc.embedPng(pngBuf);
+    page.drawImage(embeddedPng, {
+      x: 0,
+      y: 0,
+      width: pdfWidthPt,
+      height: pdfHeightPt,
+    });
+    return Buffer.from(await pdfDoc.save());
+  }
+
+  async renderPreview(input: {
     organizationId?: string;
-    template?: RenderTemplateConfig | null;
+    design: RenderDesignConfig | null;
+    orgBranding?: RenderOrgBranding | null;
+    data: CredentialRenderData;
+    format?: "svg" | "png" | "pdf";
+    maxWidthPx?: number;
+    isTest?: boolean;
+  }): Promise<{
+    format: "svg" | "png" | "pdf";
+    contentType: string;
+    dataUrl: string;
+    rawBuffer: Buffer;
+    widthPx: number;
+    heightPx: number;
+    warnings: RenderWarningDto[];
+  }> {
+    const design = input.design ?? buildDefaultDesignConfig("CERTIFICATE", "A4_LANDSCAPE");
+    const format = input.format ?? "svg";
+
+    if (format === "pdf" && design.kind === "BADGE") {
+      throw new BadRequestException("PDF format is not supported for BADGE designs.");
+    }
+
+    const { rawSvg, warnings } = await this.renderBaseSvg({
+      organizationId: input.organizationId,
+      design,
+      orgBranding: input.orgBranding,
+      data: input.data,
+      isTest: input.isTest === true,
+    });
+
+    if (format === "svg") {
+      const buf = Buffer.from(rawSvg, "utf8");
+      return {
+        format: "svg",
+        contentType: "image/svg+xml",
+        dataUrl: `data:image/svg+xml;base64,${buf.toString("base64")}`,
+        rawBuffer: buf,
+        widthPx: design.widthPx,
+        heightPx: design.heightPx,
+        warnings,
+      };
+    }
+
+    if (format === "pdf") {
+      const fullPng = this.rasterizeSvgToPng(rawSvg, design.widthPx);
+      const pdfBuf = await this.buildPdfFromPng(fullPng, design.widthPx, design.heightPx);
+      return {
+        format: "pdf",
+        contentType: "application/pdf",
+        dataUrl: `data:application/pdf;base64,${pdfBuf.toString("base64")}`,
+        rawBuffer: pdfBuf,
+        widthPx: design.widthPx,
+        heightPx: design.heightPx,
+        warnings,
+      };
+    }
+
+    const targetWidth = Math.min(design.widthPx, Math.max(120, input.maxWidthPx ?? 640));
+    const pngBuf = this.rasterizeSvgToPng(rawSvg, targetWidth);
+    return {
+      format: "png",
+      contentType: "image/png",
+      dataUrl: `data:image/png;base64,${pngBuf.toString("base64")}`,
+      rawBuffer: pngBuf,
+      widthPx: design.widthPx,
+      heightPx: design.heightPx,
+      warnings,
+    };
+  }
+
+  async renderCertificateArtifacts(input: {
+    organizationId?: string;
+    design?: RenderDesignConfig | null;
+    orgBranding?: RenderOrgBranding | null;
     data: CredentialRenderData;
     signedPayloadJson?: Record<string, unknown>;
     isTest?: boolean;
-  }): Promise<RenderedCredentialArtifacts> {
-    const template = input.template ?? buildDefaultTemplateConfig("CERTIFICATE_A4_LANDSCAPE");
+  }): Promise<RenderedCertificateArtifacts> {
+    const design = input.design ?? buildDefaultDesignConfig("CERTIFICATE", "A4_LANDSCAPE");
 
     const svgStart = performance.now();
     let rawSvg: string;
@@ -719,7 +1132,8 @@ export class CredentialRenderService {
     try {
       const base = await this.renderBaseSvg({
         organizationId: input.organizationId,
-        template,
+        design,
+        orgBranding: input.orgBranding,
         data: input.data,
         isTest: input.isTest === true,
       });
@@ -734,46 +1148,20 @@ export class CredentialRenderService {
     const pngStart = performance.now();
     let rawPng: Buffer;
     try {
-      const pngResvg = new Resvg(rawSvg, {
-        fitTo: { mode: "width", value: template.widthPx },
-      });
-      rawPng = Buffer.from(pngResvg.render().asPng());
+      rawPng = this.rasterizeSvgToPng(rawSvg, design.widthPx);
       this.metricsService?.observeRenderDuration("png", (performance.now() - pngStart) / 1000);
     } catch (err) {
       this.metricsService?.recordRenderError("png");
       throw err;
     }
 
-    // Build exact-dimension PDF via pdf-lib
     const pdfStart = performance.now();
     let rawPdf: Buffer;
     try {
-      const pdfDoc = await PDFDocument.create();
-      const pdfWidthPt = Math.round((template.widthPx / 144) * 72);
-      const pdfHeightPt = Math.round((template.heightPx / 144) * 72);
-      const page = pdfDoc.addPage([pdfWidthPt, pdfHeightPt]);
-      const embeddedPng = await pdfDoc.embedPng(rawPng);
-      page.drawImage(embeddedPng, {
-        x: 0,
-        y: 0,
-        width: pdfWidthPt,
-        height: pdfHeightPt,
-      });
-      rawPdf = Buffer.from(await pdfDoc.save());
+      rawPdf = await this.buildPdfFromPng(rawPng, design.widthPx, design.heightPx);
       this.metricsService?.observeRenderDuration("pdf", (performance.now() - pdfStart) / 1000);
     } catch (err) {
       this.metricsService?.recordRenderError("pdf");
-      throw err;
-    }
-
-    // Render 1200x630 OpenGraph card PNG (without private email)
-    const ogStart = performance.now();
-    let ogPng: Buffer;
-    try {
-      ogPng = await this.renderOpenGraphPng(input.data, input.isTest === true);
-      this.metricsService?.observeRenderDuration("og", (performance.now() - ogStart) / 1000);
-    } catch (err) {
-      this.metricsService?.recordRenderError("og");
       throw err;
     }
 
@@ -785,126 +1173,325 @@ export class CredentialRenderService {
         svg: bakedSvg,
         png: bakedPng,
         pdf: bakedPdf,
-        ogPng,
         warnings,
       };
     }
 
+    return { svg: rawSvg, png: rawPng, pdf: rawPdf, warnings };
+  }
+
+  async renderBadgeArtifacts(input: {
+    organizationId?: string;
+    design?: RenderDesignConfig | null;
+    orgBranding?: RenderOrgBranding | null;
+    data: CredentialRenderData;
+    signedPayloadJson?: Record<string, unknown>;
+    isTest?: boolean;
+  }): Promise<RenderedBadgeArtifacts> {
+    const design = input.design ?? buildDefaultDesignConfig("BADGE", "BADGE_SQUARE");
+
+    const svgStart = performance.now();
+    let rawSvg: string;
+    let warnings: RenderWarningDto[];
+    try {
+      const base = await this.renderBaseSvg({
+        organizationId: input.organizationId,
+        design,
+        orgBranding: input.orgBranding,
+        data: input.data,
+        isTest: input.isTest === true,
+      });
+      rawSvg = base.rawSvg;
+      warnings = base.warnings;
+      this.metricsService?.observeRenderDuration("svg", (performance.now() - svgStart) / 1000);
+    } catch (err) {
+      this.metricsService?.recordRenderError("svg");
+      throw err;
+    }
+
+    const pngStart = performance.now();
+    let rawPng: Buffer;
+    try {
+      rawPng = this.rasterizeSvgToPng(rawSvg, design.widthPx);
+      this.metricsService?.observeRenderDuration("png", (performance.now() - pngStart) / 1000);
+    } catch (err) {
+      this.metricsService?.recordRenderError("png");
+      throw err;
+    }
+
+    if (input.signedPayloadJson) {
+      const bakedSvg = this.bakingService.bakeSvg(rawSvg, input.signedPayloadJson);
+      const bakedPng = this.bakingService.bakePng(rawPng, input.signedPayloadJson);
+      return { svg: bakedSvg, png: bakedPng, warnings };
+    }
+
+    return { svg: rawSvg, png: rawPng, warnings };
+  }
+
+  /**
+   * Renders a PII-free transparent PNG emblem for OB 3.0 achievement.image and public design emblem endpoints.
+   */
+  async renderStaticBadgeEmblemPng(input: {
+    organizationId?: string;
+    design: RenderDesignConfig;
+    orgBranding?: RenderOrgBranding | null;
+    achievementName: string;
+    issuerName: string;
+    targetWidthPx?: number;
+  }): Promise<Buffer> {
+    const { rawSvg } = await this.renderBaseSvg({
+      organizationId: input.organizationId,
+      design: input.design,
+      orgBranding: input.orgBranding,
+      data: {
+        credentialId: "",
+        recipientName: "",
+        achievementName: input.achievementName,
+        achievementDescription: "",
+        issuerName: input.issuerName,
+        issuedAt: new Date(0),
+        verificationUrl: "",
+        customFields: null,
+      },
+      isTest: false,
+      skipQr: true,
+    });
+    const width = Math.min(input.design.widthPx, Math.max(256, input.targetWidthPx ?? 512));
+    return this.rasterizeSvgToPng(rawSvg, width);
+  }
+
+  /**
+   * Convenience wrapper combining renderCertificateArtifacts + renderOpenGraphPng.
+   */
+  async renderArtifacts(input: {
+    organizationId?: string;
+    design?: RenderDesignConfig | null;
+    orgBranding?: RenderOrgBranding | null;
+    data: CredentialRenderData;
+    signedPayloadJson?: Record<string, unknown>;
+    isTest?: boolean;
+  }): Promise<RenderedCredentialArtifacts> {
+    const cert = await this.renderCertificateArtifacts(input);
+    const ogPng = await this.renderOpenGraphPng(input.data, {
+      isTest: input.isTest === true,
+      brandPrimaryColor: input.orgBranding?.brandPrimaryColor,
+      certificatePng: cert.png,
+    });
     return {
-      svg: rawSvg,
-      png: rawPng,
-      pdf: rawPdf,
+      ...cert,
       ogPng,
-      warnings,
     };
   }
 
-  private async renderOpenGraphPng(data: CredentialRenderData, isTest: boolean): Promise<Buffer> {
-    const fonts = this.fontRegistry.getFonts();
-    const recipientTypo = this.fontRegistry.detectTypographyForText(data.recipientName);
-    const achievementTypo = this.fontRegistry.detectTypographyForText(data.achievementName);
+  async renderOpenGraphPng(
+    data: CredentialRenderData,
+    options: {
+      isTest?: boolean;
+      brandPrimaryColor?: string | null;
+      badgePng?: Buffer | null;
+      certificatePng?: Buffer | null;
+    } = {},
+  ): Promise<Buffer> {
+    const ogStart = performance.now();
+    try {
+      const fonts = this.fontRegistry.getFonts();
+      const recipientTypo = this.fontRegistry.detectTypographyForText(data.recipientName);
+      const achievementTypo = this.fontRegistry.detectTypographyForText(data.achievementName);
+      const accentHex =
+        options.brandPrimaryColor && BRAND_HEX_COLOR_REGEX.test(options.brandPrimaryColor)
+          ? options.brandPrimaryColor
+          : "#6366f1";
 
-    const ogTree: SatoriNode = {
-      type: "div",
-      props: {
-        style: {
-          width: `${OG_WIDTH}px`,
-          height: `${OG_HEIGHT}px`,
-          backgroundColor: "#0f172a",
-          color: "#f8fafc",
-          padding: "56px 64px",
-          display: "flex",
-          flexDirection: "column",
-          justifyContent: "space-between",
-          fontFamily: "NotoSans",
-        },
-        children: [
-          {
+      const rightVisualNode: SatoriNode | null = options.badgePng
+        ? {
             type: "div",
             props: {
               style: {
+                width: "340px",
+                height: "340px",
                 display: "flex",
-                justifyContent: "space-between",
                 alignItems: "center",
-                fontSize: "24px",
-                color: "#a5b4fc",
-                fontWeight: 700,
-              },
-              children: [data.issuerName, isTest ? "TEST MODE" : "VERIFIED OPEN BADGE 3.0"],
-            },
-          },
-          {
-            type: "div",
-            props: {
-              style: {
-                display: "flex",
-                flexDirection: "column",
-                gap: "18px",
+                justifyContent: "center",
+                flexShrink: 0,
               },
               children: [
                 {
-                  type: "div",
+                  type: "img",
                   props: {
+                    src: `data:image/png;base64,${options.badgePng.toString("base64")}`,
+                    width: 320,
+                    height: 320,
                     style: {
-                      fontSize: "52px",
-                      fontWeight: achievementTypo.fontFamily === "NotoSansCJK" ? 400 : 700,
-                      fontFamily: achievementTypo.fontFamily,
-                      direction: achievementTypo.direction,
-                      color: "#ffffff",
-                      lineHeight: 1.15,
+                      width: "320px",
+                      height: "320px",
+                      objectFit: "contain",
                     },
-                    children: data.achievementName,
-                  },
-                },
-                {
-                  type: "div",
-                  props: {
-                    style: {
-                      fontSize: "34px",
-                      fontWeight: 400,
-                      fontFamily: recipientTypo.fontFamily,
-                      direction: recipientTypo.direction,
-                      color: "#cbd5e1",
-                    },
-                    children: `Awarded to ${data.recipientName}`,
                   },
                 },
               ],
             },
-          },
-          {
-            type: "div",
-            props: {
-              style: {
-                display: "flex",
-                justifyContent: "space-between",
-                fontSize: "20px",
-                color: "#94a3b8",
+          }
+        : options.certificatePng
+          ? {
+              type: "div",
+              props: {
+                style: {
+                  width: "380px",
+                  height: "280px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  borderRadius: "14px",
+                  overflow: "hidden",
+                  border: "2px solid rgba(255, 255, 255, 0.16)",
+                  backgroundColor: "#1e293b",
+                  flexShrink: 0,
+                },
+                children: [
+                  {
+                    type: "img",
+                    props: {
+                      src: `data:image/png;base64,${options.certificatePng.toString("base64")}`,
+                      width: 380,
+                      height: 280,
+                      style: {
+                        width: "380px",
+                        height: "280px",
+                        objectFit: "contain",
+                      },
+                    },
+                  },
+                ],
               },
-              children: [
-                `Issued ${data.issuedAt.toISOString().slice(0, 10)}`,
-                "Cryptographically Verifiable",
-              ],
-            },
+            }
+          : null;
+
+      const ogTree: SatoriNode = {
+        type: "div",
+        props: {
+          style: {
+            width: `${OG_WIDTH}px`,
+            height: `${OG_HEIGHT}px`,
+            backgroundColor: "#0f172a",
+            color: "#f8fafc",
+            padding: "52px 60px",
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "space-between",
+            fontFamily: "NotoSans",
+            borderTop: `8px solid ${accentHex}`,
           },
-        ],
-      },
-    };
+          children: [
+            {
+              type: "div",
+              props: {
+                style: {
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  fontSize: "24px",
+                  color: "#a5b4fc",
+                  fontWeight: 700,
+                },
+                children: [
+                  data.issuerName,
+                  options.isTest ? "TEST MODE" : "VERIFIED OPEN BADGE 3.0",
+                ],
+              },
+            },
+            {
+              type: "div",
+              props: {
+                style: {
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "40px",
+                },
+                children: [
+                  {
+                    type: "div",
+                    props: {
+                      style: {
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "18px",
+                        flex: 1,
+                      },
+                      children: [
+                        {
+                          type: "div",
+                          props: {
+                            style: {
+                              fontSize: rightVisualNode ? "46px" : "52px",
+                              fontWeight: achievementTypo.fontFamily === "NotoSansCJK" ? 400 : 700,
+                              fontFamily: achievementTypo.fontFamily,
+                              direction: achievementTypo.direction,
+                              color: "#ffffff",
+                              lineHeight: 1.15,
+                            },
+                            children: data.achievementName,
+                          },
+                        },
+                        {
+                          type: "div",
+                          props: {
+                            style: {
+                              fontSize: "30px",
+                              fontWeight: 400,
+                              fontFamily: recipientTypo.fontFamily,
+                              direction: recipientTypo.direction,
+                              color: "#cbd5e1",
+                            },
+                            children: `Awarded to ${data.recipientName}`,
+                          },
+                        },
+                      ],
+                    },
+                  },
+                  ...(rightVisualNode ? [rightVisualNode] : []),
+                ],
+              },
+            },
+            {
+              type: "div",
+              props: {
+                style: {
+                  display: "flex",
+                  justifyContent: "space-between",
+                  fontSize: "20px",
+                  color: "#94a3b8",
+                },
+                children: [
+                  `Issued ${data.issuedAt.toISOString().slice(0, 10)}`,
+                  "Cryptographically Verifiable",
+                ],
+              },
+            },
+          ],
+        },
+      };
 
-    const ogSvg = await satori(ogTree as unknown as Parameters<typeof satori>[0], {
-      width: OG_WIDTH,
-      height: OG_HEIGHT,
-      fonts: fonts.map((f) => ({
-        name: f.name,
-        data: f.data,
-        weight: f.weight,
-        style: f.style,
-      })),
-    });
+      const ogSvg = await satori(ogTree as unknown as Parameters<typeof satori>[0], {
+        width: OG_WIDTH,
+        height: OG_HEIGHT,
+        fonts: fonts.map((f) => ({
+          name: f.name,
+          data: f.data,
+          weight: f.weight,
+          style: f.style,
+        })),
+      });
 
-    const ogResvg = new Resvg(ogSvg, {
-      fitTo: { mode: "width", value: OG_WIDTH },
-    });
-    return Buffer.from(ogResvg.render().asPng());
+      const ogResvg = new Resvg(ogSvg, {
+        fitTo: { mode: "width", value: OG_WIDTH },
+      });
+      const buf = Buffer.from(ogResvg.render().asPng());
+      this.metricsService?.observeRenderDuration("og", (performance.now() - ogStart) / 1000);
+      return buf;
+    } catch (err) {
+      this.metricsService?.recordRenderError("og");
+      throw err;
+    }
   }
 }

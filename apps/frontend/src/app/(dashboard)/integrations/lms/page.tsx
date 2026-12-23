@@ -16,10 +16,10 @@ import {
   deleteLmsCourseRule,
   deleteLmsRegistration,
   rotateLmsCourseRuleSecret,
+  useAchievements,
   useLmsCourseRules,
   useLmsIssuanceEvents,
   useLmsRegistrations,
-  useTemplates,
   useToast,
   useVariables,
   type DataTableColumn,
@@ -64,12 +64,12 @@ export default function LmsIntegrationsPage() {
     { page: 1, limit: 25 },
     true,
   );
-  const templatesQuery = useTemplates(activeOrg?.id, activeWorkspace?.id, true);
+  const achievementsQuery = useAchievements(activeOrg?.id, activeWorkspace?.id, true);
 
   const registrations = regsQuery.data?.items ?? [];
   const rules = rulesQuery.data?.items ?? [];
   const events = eventsQuery.data?.items ?? [];
-  const templates = templatesQuery.data?.items ?? [];
+  const achievements = achievementsQuery.data?.items ?? [];
 
   // Registration creation form state
   const [regModalOpen, setRegModalOpen] = useState(false);
@@ -86,7 +86,7 @@ export default function LmsIntegrationsPage() {
   // Course rule creation form state
   const [ruleModalOpen, setRuleModalOpen] = useState(false);
   const [ruleRegistrationId, setRuleRegistrationId] = useState("");
-  const [ruleTemplateId, setRuleTemplateId] = useState("");
+  const [ruleAchievementId, setRuleAchievementId] = useState("");
   const [ruleContextId, setRuleContextId] = useState("");
   const [ruleContextTitle, setRuleContextTitle] = useState("");
   const [ruleMinScore, setRuleMinScore] = useState("");
@@ -176,10 +176,10 @@ export default function LmsIntegrationsPage() {
     e.preventDefault();
     if (!activeOrg || !activeWorkspace) return;
     const regId = ruleRegistrationId || registrations[0]?.id || "";
-    const tplId = ruleTemplateId || templates[0]?.id || "";
-    if (!regId || !tplId) {
+    const achId = ruleAchievementId || achievements[0]?.id || "";
+    if (!regId || !achId) {
       toast({
-        title: "Select a registration and template",
+        title: "Select a registration and credential",
         variant: "error",
       });
       return;
@@ -194,7 +194,7 @@ export default function LmsIntegrationsPage() {
         activeWorkspace.id,
         {
           registrationId: regId,
-          templateId: tplId,
+          achievementId: achId,
           contextId: ruleContextId.trim(),
           contextTitle: ruleContextTitle.trim() || null,
           minimumScorePct: Number.isNaN(parsedMinScore ?? NaN) ? null : parsedMinScore,
@@ -642,10 +642,10 @@ export default function LmsIntegrationsPage() {
             options={registrations.map((r) => ({ value: r.id, label: r.name }))}
           />
           <Select
-            label="Credential Template"
-            value={ruleTemplateId || templates[0]?.id || ""}
-            onChange={(e) => setRuleTemplateId(e.target.value)}
-            options={templates.map((t) => ({ value: t.id, label: t.name }))}
+            label="Credential"
+            value={ruleAchievementId || achievements[0]?.id || ""}
+            onChange={(e) => setRuleAchievementId(e.target.value)}
+            options={achievements.map((a) => ({ value: a.id, label: a.name }))}
           />
           <Input
             label="LMS Course Context ID"

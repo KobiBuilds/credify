@@ -4,8 +4,8 @@ import type { StorageService } from "../providers/storage/storage.service.js";
 import { CredentialBakingService } from "./credential-baking.service.js";
 import {
   CredentialRenderService,
-  buildDefaultTemplateConfig,
-  type RenderTemplateConfig,
+  buildDefaultDesignConfig,
+  type RenderDesignConfig,
 } from "./credential-render.service.js";
 import { FontRegistryService } from "./font-registry.service.js";
 
@@ -23,7 +23,8 @@ interface GoldenFixture {
   id: string;
   scriptLabel: string;
   fontFamily: "NotoSans" | "NotoSansGeorgian" | "NotoSansArabic" | "NotoSansCJK";
-  format: "CERTIFICATE_A4_LANDSCAPE" | "BADGE_SQUARE";
+  kind: "CERTIFICATE" | "BADGE";
+  preset: "A4_LANDSCAPE" | "BADGE_SQUARE";
   expectedWidth: number;
   expectedHeight: number;
   recipientName: string;
@@ -37,7 +38,8 @@ const GOLDEN_FIXTURES: readonly GoldenFixture[] = [
     id: "golden-latin",
     scriptLabel: "Latin (NotoSans)",
     fontFamily: "NotoSans",
-    format: "CERTIFICATE_A4_LANDSCAPE",
+    kind: "CERTIFICATE",
+    preset: "A4_LANDSCAPE",
     expectedWidth: 1400,
     expectedHeight: 990,
     recipientName: "Ada Lovelace",
@@ -49,7 +51,8 @@ const GOLDEN_FIXTURES: readonly GoldenFixture[] = [
     id: "golden-georgian",
     scriptLabel: "Georgian (NotoSansGeorgian)",
     fontFamily: "NotoSansGeorgian",
-    format: "CERTIFICATE_A4_LANDSCAPE",
+    kind: "CERTIFICATE",
+    preset: "A4_LANDSCAPE",
     expectedWidth: 1400,
     expectedHeight: 990,
     recipientName: "გიორგი ბერიძე",
@@ -61,7 +64,8 @@ const GOLDEN_FIXTURES: readonly GoldenFixture[] = [
     id: "golden-arabic-rtl",
     scriptLabel: "Arabic RTL (NotoSansArabic)",
     fontFamily: "NotoSansArabic",
-    format: "CERTIFICATE_A4_LANDSCAPE",
+    kind: "CERTIFICATE",
+    preset: "A4_LANDSCAPE",
     expectedWidth: 1400,
     expectedHeight: 990,
     recipientName: "ليلى منصور",
@@ -73,7 +77,8 @@ const GOLDEN_FIXTURES: readonly GoldenFixture[] = [
     id: "golden-cjk",
     scriptLabel: "CJK (NotoSansCJK)",
     fontFamily: "NotoSansCJK",
-    format: "BADGE_SQUARE",
+    kind: "BADGE",
+    preset: "BADGE_SQUARE",
     expectedWidth: 1000,
     expectedHeight: 1000,
     recipientName: "张伟 · 佐藤花子",
@@ -83,8 +88,8 @@ const GOLDEN_FIXTURES: readonly GoldenFixture[] = [
   },
 ];
 
-function buildFixtureTemplate(fixture: GoldenFixture): RenderTemplateConfig {
-  const base = buildDefaultTemplateConfig(fixture.format);
+function buildFixtureDesign(fixture: GoldenFixture): RenderDesignConfig {
+  const base = buildDefaultDesignConfig(fixture.kind, fixture.preset);
   return {
     ...base,
     widthPx: fixture.expectedWidth,
@@ -124,7 +129,7 @@ describe("F024 Pillar 4 — Deterministic 4-Script Rendered Artifact Golden Regr
       };
 
       const rendered = await renderService.renderArtifacts({
-        template: buildFixtureTemplate(fixture),
+        design: buildFixtureDesign(fixture),
         data: {
           credentialId: fixture.id,
           recipientName: fixture.recipientName,

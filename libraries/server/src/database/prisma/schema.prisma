@@ -138,6 +138,7 @@ model Organization {
   name                    String
   slug                    String    @unique
   logoUrl                 String?   @map("logo_url")
+  logoStorageKey          String?   @map("logo_storage_key")
   brandPrimaryColor       String?   @map("brand_primary_color")
   faviconUrl              String?   @map("favicon_url")
   hideCredifyBranding     Boolean   @default(false) @map("hide_credify_branding")
@@ -170,7 +171,8 @@ model Organization {
   statusLists            StatusList[]
   issuedCredentials      IssuedCredential[]
   issuedEndorsements     IssuedEndorsement[]
-  templates              CredentialTemplate[]
+  designs                DesignTemplate[]
+  achievements           Achievement[]
   issuanceBatches        IssuanceBatch[]
   apiKeys                ApiKey[]
   webhookEndpoints       WebhookEndpoint[]
@@ -243,7 +245,8 @@ model Workspace {
   invites            OrgInvite[]
   issuedCredentials  IssuedCredential[]
   issuedEndorsements IssuedEndorsement[]
-  templates          CredentialTemplate[]
+  designs            DesignTemplate[]
+  achievements       Achievement[]
   issuanceBatches    IssuanceBatch[]
   apiKeys            ApiKey[]
   webhookEndpoints   WebhookEndpoint[]
@@ -426,11 +429,15 @@ model IssuedCredential {
   expiresAt                    DateTime?          @map("expires_at")
   revokedAt                    DateTime?          @map("revoked_at")
   revocationReason             String?            @map("revocation_reason")
-  pdfKey                       String?            @map("pdf_key")
-  pngKey                       String?            @map("png_key")
-  svgKey                       String?            @map("svg_key")
+  certificatePdfKey            String?            @map("certificate_pdf_key")
+  certificatePngKey            String?            @map("certificate_png_key")
+  certificateSvgKey            String?            @map("certificate_svg_key")
+  badgePngKey                  String?            @map("badge_png_key")
+  badgeSvgKey                  String?            @map("badge_svg_key")
   ogImageKey                   String?            @map("og_image_key")
-  templateId                   String?            @map("template_id")
+  achievementId                String?            @map("achievement_id")
+  certificateDesignId          String?            @map("certificate_design_id")
+  badgeDesignId                String?            @map("badge_design_id")
   batchId                      String?            @map("batch_id")
   externalId                   String?            @map("external_id")
   isTest                       Boolean            @default(false) @map("is_test")
@@ -447,7 +454,9 @@ model IssuedCredential {
   workspace                Workspace                       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   signingKey               OrganizationKey?                @relation(fields: [signingKeyId], references: [id], onDelete: SetNull)
   statusList               StatusList                      @relation(fields: [statusListId], references: [id], onDelete: Restrict)
-  template                 CredentialTemplate?             @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  achievement              Achievement?                    @relation(fields: [achievementId], references: [id], onDelete: SetNull)
+  certificateDesign        DesignTemplate?                 @relation("CredentialCertificateDesign", fields: [certificateDesignId], references: [id], onDelete: SetNull)
+  badgeDesign              DesignTemplate?                 @relation("CredentialBadgeDesign", fields: [badgeDesignId], references: [id], onDelete: SetNull)
   batch                    IssuanceBatch?                  @relation(fields: [batchId], references: [id], onDelete: SetNull)
   analyticsDaily           CredentialAnalyticsDaily[]
   learnerVisibilities      LearnerCredentialVisibility[]
@@ -457,7 +466,9 @@ model IssuedCredential {
   @@unique([statusListId, statusListIndex])
   @@index([organizationId, workspaceId, deletedAt, createdAt])
   @@index([organizationId, workspaceId, achievementType])
-  @@index([templateId, deletedAt])
+  @@index([achievementId, deletedAt])
+  @@index([certificateDesignId])
+  @@index([badgeDesignId])
   @@index([workspaceId, status, deletedAt])
   @@index([workspaceId, isTest, deletedAt])
   @@index([workspaceId, externalId])
@@ -468,43 +479,92 @@ model IssuedCredential {
   @@map("issued_credentials")
 }
 
-enum TemplateFormat {
-  CERTIFICATE_A4_LANDSCAPE
-  CERTIFICATE_LETTER_LANDSCAPE
-  BADGE_SQUARE
-  CUSTOM_SVG
-  CUSTOM_PNG
+enum DesignKind {
+  CERTIFICATE
+  BADGE
 
-  @@map("template_format")
+  @@map("design_kind")
 }
 
-model CredentialTemplate {
-  id                            String         @id @default(uuid())
-  organizationId                String         @map("organization_id")
-  workspaceId                   String         @map("workspace_id")
-  name                          String
-  description                   String?
-  format                        TemplateFormat @default(CERTIFICATE_A4_LANDSCAPE)
-  widthPx                       Int            @map("width_px")
-  heightPx                      Int            @map("height_px")
-  backgroundStorageKey          String?        @map("background_storage_key")
-  backgroundContentType         String?        @map("background_content_type")
-  elementsJson                  Json           @map("elements_json")
-  defaultAchievementName        String         @map("default_achievement_name")
-  defaultAchievementDescription String         @map("default_achievement_description")
-  defaultCriteriaNarrative      String?        @map("default_criteria_narrative")
-  defaultBadgeImageKey          String?        @map("default_badge_image_key")
-  achievementType               String?        @map("achievement_type")
-  achievementMetadataJson       Json?          @map("achievement_metadata_json")
-  attachedEndorsementsJson      Json?          @map("attached_endorsements_json")
-  defaultCryptosuite            String         @default("eddsa-rdfc-2022") @map("default_cryptosuite")
-  defaultMandatoryPointersJson  Json?          @map("default_mandatory_pointers_json")
-  deletedAt                     DateTime?      @map("deleted_at")
-  createdAt                     DateTime       @default(now()) @map("created_at")
-  updatedAt                     DateTime       @updatedAt @map("updated_at")
+enum DesignPreset {
+  A4_LANDSCAPE
+  A4_PORTRAIT
+  LETTER_LANDSCAPE
+  LETTER_PORTRAIT
+  BADGE_SQUARE
+  CUSTOM
+
+  @@map("design_preset")
+}
+
+enum DesignTintMode {
+  ORG_BRAND
+  CUSTOM
+  ORIGINAL
+
+  @@map("design_tint_mode")
+}
+
+model DesignTemplate {
+  id                    String         @id @default(uuid())
+  organizationId        String         @map("organization_id")
+  workspaceId           String         @map("workspace_id")
+  name                  String
+  description           String?
+  kind                  DesignKind     @default(CERTIFICATE)
+  preset                DesignPreset   @default(A4_LANDSCAPE)
+  widthPx               Int            @map("width_px")
+  heightPx              Int            @map("height_px")
+  transparentBg         Boolean        @default(false) @map("transparent_bg")
+  starterKey            String?        @map("starter_key")
+  tintMode              DesignTintMode @default(ORG_BRAND) @map("tint_mode")
+  accentColorHex        String?        @map("accent_color_hex")
+  backgroundStorageKey  String?        @map("background_storage_key")
+  backgroundContentType String?        @map("background_content_type")
+  elementsJson          Json           @map("elements_json")
+  deletedAt             DateTime?      @map("deleted_at")
+  createdAt             DateTime       @default(now()) @map("created_at")
+  updatedAt             DateTime       @updatedAt @map("updated_at")
+
+  organization            Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace               Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  certificateAchievements Achievement[]      @relation("AchievementCertificateDesign")
+  badgeAchievements       Achievement[]      @relation("AchievementBadgeDesign")
+  certificateCredentials  IssuedCredential[] @relation("CredentialCertificateDesign")
+  badgeCredentials        IssuedCredential[] @relation("CredentialBadgeDesign")
+  certificateBatches      IssuanceBatch[]    @relation("BatchCertificateDesign")
+  badgeBatches            IssuanceBatch[]    @relation("BatchBadgeDesign")
+
+  @@index([organizationId, workspaceId, deletedAt, createdAt])
+  @@index([organizationId, workspaceId, kind, deletedAt])
+  @@map("design_templates")
+}
+
+model Achievement {
+  id                           String    @id @default(uuid())
+  organizationId               String    @map("organization_id")
+  workspaceId                  String    @map("workspace_id")
+  name                         String
+  description                  String
+  criteriaNarrative            String?   @map("criteria_narrative")
+  certificateDesignId          String?   @map("certificate_design_id")
+  badgeDesignId                String?   @map("badge_design_id")
+  achievementType              String?   @map("achievement_type")
+  achievementMetadataJson      Json?     @map("achievement_metadata_json")
+  attachedEndorsementsJson     Json?     @map("attached_endorsements_json")
+  defaultCryptosuite           String    @default("eddsa-rdfc-2022") @map("default_cryptosuite")
+  defaultMandatoryPointersJson Json?     @map("default_mandatory_pointers_json")
+  defaultExpiresInDays         Int?      @map("default_expires_in_days")
+  emailSubjectTemplate         String?   @map("email_subject_template")
+  emailIntroText               String?   @map("email_intro_text")
+  deletedAt                    DateTime? @map("deleted_at")
+  createdAt                    DateTime  @default(now()) @map("created_at")
+  updatedAt                    DateTime  @updatedAt @map("updated_at")
 
   organization      Organization               @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   workspace         Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  certificateDesign DesignTemplate?            @relation("AchievementCertificateDesign", fields: [certificateDesignId], references: [id], onDelete: SetNull)
+  badgeDesign       DesignTemplate?            @relation("AchievementBadgeDesign", fields: [badgeDesignId], references: [id], onDelete: SetNull)
   issuanceBatches   IssuanceBatch[]
   issuedCredentials IssuedCredential[]
   rosterPreflights  RosterPreflight[]
@@ -513,7 +573,9 @@ model CredentialTemplate {
 
   @@index([organizationId, workspaceId, deletedAt, createdAt])
   @@index([organizationId, workspaceId, achievementType])
-  @@map("credential_templates")
+  @@index([certificateDesignId])
+  @@index([badgeDesignId])
+  @@map("achievements")
 }
 
 enum EndorsedTargetType {
@@ -589,30 +651,34 @@ enum WebhookDeliveryStatus {
 }
 
 model IssuanceBatch {
-  id                 String      @id @default(uuid())
-  organizationId     String      @map("organization_id")
-  workspaceId        String      @map("workspace_id")
-  templateId         String?     @map("template_id")
-  status             BatchStatus @default(QUEUED)
-  isTest             Boolean     @default(false) @map("is_test")
-  sourceFileName     String?     @map("source_file_name")
-  totalCount         Int         @map("total_count")
-  processedCount     Int         @default(0) @map("processed_count")
-  failedCount        Int         @default(0) @map("failed_count")
-  itemsStorageKey    String      @map("items_storage_key")
-  errorsStorageKey   String?     @map("errors_storage_key")
-  temporalWorkflowId String?     @map("temporal_workflow_id")
-  errorsJson         Json?       @map("errors_json")
-  createdByUserId    String?     @map("created_by_user_id")
-  createdAt          DateTime    @default(now()) @map("created_at")
-  updatedAt          DateTime    @updatedAt @map("updated_at")
+  id                  String      @id @default(uuid())
+  organizationId      String      @map("organization_id")
+  workspaceId         String      @map("workspace_id")
+  achievementId       String?     @map("achievement_id")
+  certificateDesignId String?     @map("certificate_design_id")
+  badgeDesignId       String?     @map("badge_design_id")
+  status              BatchStatus @default(QUEUED)
+  isTest              Boolean     @default(false) @map("is_test")
+  sourceFileName      String?     @map("source_file_name")
+  totalCount          Int         @map("total_count")
+  processedCount      Int         @default(0) @map("processed_count")
+  failedCount         Int         @default(0) @map("failed_count")
+  itemsStorageKey     String      @map("items_storage_key")
+  errorsStorageKey    String?     @map("errors_storage_key")
+  temporalWorkflowId  String?     @map("temporal_workflow_id")
+  errorsJson          Json?       @map("errors_json")
+  createdByUserId     String?     @map("created_by_user_id")
+  createdAt           DateTime    @default(now()) @map("created_at")
+  updatedAt           DateTime    @updatedAt @map("updated_at")
 
-  organization    Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  workspace       Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  template        CredentialTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
-  createdBy       User?               @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
-  credentials     IssuedCredential[]
-  rosterPreflight RosterPreflight?
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace         Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  achievement       Achievement?       @relation(fields: [achievementId], references: [id], onDelete: SetNull)
+  certificateDesign DesignTemplate?    @relation("BatchCertificateDesign", fields: [certificateDesignId], references: [id], onDelete: SetNull)
+  badgeDesign       DesignTemplate?    @relation("BatchBadgeDesign", fields: [badgeDesignId], references: [id], onDelete: SetNull)
+  createdBy         User?              @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  credentials       IssuedCredential[]
+  rosterPreflight   RosterPreflight?
 
   @@index([organizationId, workspaceId, createdAt])
   @@index([organizationId, workspaceId, isTest, createdAt])
@@ -806,7 +872,7 @@ model RosterPreflight {
   id                         String                @id @default(uuid())
   organizationId             String                @map("organization_id")
   workspaceId                String                @map("workspace_id")
-  templateId                 String?               @map("template_id")
+  achievementId              String?               @map("achievement_id")
   createdByUserId            String?               @map("created_by_user_id")
   status                     RosterPreflightStatus @default(STAGED)
   isTest                     Boolean               @default(false) @map("is_test")
@@ -829,11 +895,11 @@ model RosterPreflight {
   createdAt                  DateTime              @default(now()) @map("created_at")
   updatedAt                  DateTime              @updatedAt @map("updated_at")
 
-  organization    Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  workspace       Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  template        CredentialTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
-  createdBy       User?               @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
-  dispatchedBatch IssuanceBatch?      @relation(fields: [dispatchedBatchId], references: [id], onDelete: SetNull)
+  organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace       Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  achievement     Achievement?   @relation(fields: [achievementId], references: [id], onDelete: SetNull)
+  createdBy       User?          @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  dispatchedBatch IssuanceBatch? @relation(fields: [dispatchedBatchId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, workspaceId, createdAt])
   @@index([expiresAt, status])
@@ -844,7 +910,7 @@ model CredentialAnalyticsDaily {
   id                   String   @id @default(uuid())
   organizationId       String   @map("organization_id")
   workspaceId          String   @map("workspace_id")
-  templateId           String?  @map("template_id")
+  achievementId        String?  @map("achievement_id")
   credentialId         String   @map("credential_id")
   date                 DateTime @db.Date
   viewsCount           Int      @default(0) @map("views_count")
@@ -861,14 +927,14 @@ model CredentialAnalyticsDaily {
   createdAt            DateTime @default(now()) @map("created_at")
   updatedAt            DateTime @updatedAt @map("updated_at")
 
-  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  workspace    Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  template     CredentialTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
-  credential   IssuedCredential    @relation(fields: [credentialId], references: [id], onDelete: Cascade)
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace    Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  achievement  Achievement?     @relation(fields: [achievementId], references: [id], onDelete: SetNull)
+  credential   IssuedCredential @relation(fields: [credentialId], references: [id], onDelete: Cascade)
 
   @@unique([credentialId, date])
   @@index([organizationId, workspaceId, date])
-  @@index([workspaceId, templateId, date])
+  @@index([workspaceId, achievementId, date])
   @@map("credential_analytics_daily")
 }
 
@@ -1177,7 +1243,7 @@ model LmsCourseRule {
   organizationId         String    @map("organization_id")
   workspaceId            String    @map("workspace_id")
   registrationId         String    @map("registration_id")
-  templateId             String    @map("template_id")
+  achievementId          String    @map("achievement_id")
   contextId              String    @map("context_id")
   contextTitle           String?   @map("context_title")
   resourceLinkId         String?   @map("resource_link_id")
@@ -1194,7 +1260,7 @@ model LmsCourseRule {
   organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   workspace      Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   registration   LmsRegistration    @relation(fields: [registrationId], references: [id], onDelete: Cascade)
-  template       CredentialTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  achievement    Achievement        @relation(fields: [achievementId], references: [id], onDelete: Restrict)
   issuanceEvents LmsIssuanceEvent[]
 
   @@index([organizationId, workspaceId, deletedAt])

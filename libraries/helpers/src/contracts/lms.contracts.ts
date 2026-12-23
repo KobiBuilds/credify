@@ -36,7 +36,7 @@ export interface LmsCourseRuleDto {
   organizationId: string;
   workspaceId: string;
   registrationId: string;
-  templateId: string;
+  achievementId: string;
   contextId: string;
   contextTitle: string | null;
   resourceLinkId: string | null;
@@ -83,11 +83,13 @@ export interface PaginatedLmsIssuanceEventsDto {
   limit: number;
 }
 
-export interface LtiDeepLinkTemplateSummaryDto {
+export interface LtiDeepLinkAchievementSummaryDto {
   id: string;
   name: string;
-  description: string | null;
-  defaultAchievementName: string;
+  description: string;
+  achievementType: string | null;
+  hasCertificate: boolean;
+  hasBadge: boolean;
 }
 
 export interface LtiDeepLinkSessionDto {
@@ -98,7 +100,7 @@ export interface LtiDeepLinkSessionDto {
   contextId: string;
   contextTitle: string | null;
   deepLinkReturnUrl: string;
-  templates: LtiDeepLinkTemplateSummaryDto[];
+  achievements: LtiDeepLinkAchievementSummaryDto[];
   existingRules: LmsCourseRuleDto[];
 }
 

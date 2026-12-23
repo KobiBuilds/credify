@@ -10,12 +10,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
   AutoShrinkText,
-  CERTIFICATE_FORMAT_PRESETS,
+  Badge,
   Certificate,
+  DESIGN_PRESETS,
   ImageLayer,
+  OrgLogoSlot,
   QrCodeSlot,
   TextField,
+  compileBadgeTemplate,
   compileCertificateTemplate,
+  compileDesignTemplate,
   normalizeTemplateBinding,
 } from "./index.js";
 
@@ -23,8 +27,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.resolve(__dirname, "..");
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
-describe("@credify/react-certificate", () => {
-  it("normalizes dot-notation shorthands into F007 {{snake_case}} bindings while preserving literal text", () => {
+describe("@credify/react-certificate (F030)", () => {
+  it("normalizes dot-notation shorthands into {{snake_case}} bindings while preserving literal text", () => {
     expect(normalizeTemplateBinding("recipient.name")).toBe("{{recipient_name}}");
     expect(normalizeTemplateBinding("achievement.name")).toBe("{{achievement_name}}");
     expect(normalizeTemplateBinding("achievement.description")).toBe("{{achievement_description}}");
@@ -45,19 +49,20 @@ describe("@credify/react-certificate", () => {
     expect(performance.now() - start).toBeLessThan(200);
   });
 
-  it("compiles JSX <Certificate> into 144-DPI A4 landscape template payload matching F007 schema", () => {
+  it("compiles JSX <Certificate> with <OrgLogoSlot> and pure visual metadata (zero achievement fields)", () => {
     const element = (
       <Certificate
         name="Engineering Diploma"
         description="Official graduation certificate"
-        defaultAchievementName="B.S. Computer Science"
-        defaultAchievementDescription="Awarded for completing the Computer Science curriculum."
+        starterKey="cert_classic_academic"
+        tintMode="ORG_BRAND"
       >
+        <OrgLogoSlot id="org-logo" x={762} y={72} width={160} height={80} objectFit="contain" />
         <TextField
           id="heading"
           text="Certificate of Achievement"
           x={140}
-          y={100}
+          y={160}
           width={1404}
           height={60}
           fontSize={28}
@@ -100,7 +105,7 @@ describe("@credify/react-certificate", () => {
         />
         <ImageLayer
           id="seal"
-          storageKey="public/templates/org-1/seal.png"
+          storageKey="public/designs/org-1/seal.png"
           x={1200}
           y={800}
           width={180}
@@ -111,12 +116,26 @@ describe("@credify/react-certificate", () => {
     );
 
     const compiled = compileCertificateTemplate(element);
-    expect(compiled.format).toBe("CERTIFICATE_A4_LANDSCAPE");
-    expect(compiled.widthPx).toBe(CERTIFICATE_FORMAT_PRESETS.CERTIFICATE_A4_LANDSCAPE.widthPx);
-    expect(compiled.heightPx).toBe(CERTIFICATE_FORMAT_PRESETS.CERTIFICATE_A4_LANDSCAPE.heightPx);
-    expect(compiled.widthPx).toBe(1684);
-    expect(compiled.heightPx).toBe(1191);
-    expect(compiled.elements).toHaveLength(7);
+    expect(compiled.kind).toBe("CERTIFICATE");
+    expect(compiled.preset).toBe("A4_LANDSCAPE");
+    expect(compiled.transparentBg).toBe(false);
+    expect(compiled.widthPx).toBe(DESIGN_PRESETS.A4_LANDSCAPE.widthPx);
+    expect(compiled.heightPx).toBe(DESIGN_PRESETS.A4_LANDSCAPE.heightPx);
+    expect(compiled.starterKey).toBe("cert_classic_academic");
+    expect(compiled.tintMode).toBe("ORG_BRAND");
+    expect(compiled.elements).toHaveLength(8);
+    expect("defaultAchievementName" in compiled).toBe(false);
+
+    const logo = compiled.elements.find((e) => e.id === "org-logo");
+    expect(logo).toEqual({
+      id: "org-logo",
+      type: "logo",
+      x: 762,
+      y: 72,
+      width: 160,
+      height: 80,
+      objectFit: "contain",
+    });
 
     const recipient = compiled.elements.find((e) => e.id === "recipient");
     expect(recipient).toMatchObject({
@@ -125,34 +144,46 @@ describe("@credify/react-certificate", () => {
       minFontSize: 24,
       maxFontSize: 64,
     });
-    const issued = compiled.elements.find((e) => e.id === "issued");
-    expect(issued).toMatchObject({
-      type: "text",
-      binding: "{{issued_at}}",
-      minFontSize: 20,
-      maxFontSize: 20,
-    });
-    const cohort = compiled.elements.find((e) => e.id === "cohort");
-    expect(cohort).toMatchObject({ type: "text", binding: "{{custom.cohort}}" });
   });
 
-  it("enforces TemplatesService coordinate, font, color, duplicate-id, and storageKey bounds", () => {
+  it("compiles JSX <Badge> with transparentBg=true and permits 0 overlay elements", () => {
+    const pureEmblem = compileBadgeTemplate(
+      <Badge
+        name="Cloud Security Seal"
+        starterKey="badge_tech_hex"
+        tintMode="CUSTOM"
+        accentColorHex="#1d4ed8"
+      />,
+    );
+    expect(pureEmblem.kind).toBe("BADGE");
+    expect(pureEmblem.preset).toBe("BADGE_SQUARE");
+    expect(pureEmblem.widthPx).toBe(1024);
+    expect(pureEmblem.heightPx).toBe(1024);
+    expect(pureEmblem.transparentBg).toBe(true);
+    expect(pureEmblem.elements).toEqual([]);
+
+    const genericCompiled = compileDesignTemplate(
+      <Badge name="Logo Emblem">
+        <OrgLogoSlot id="badge-logo" x={362} y={240} width={300} height={120} />
+      </Badge>,
+    );
+    expect(genericCompiled.kind).toBe("BADGE");
+    expect(genericCompiled.elements).toHaveLength(1);
+    expect(genericCompiled.elements[0]?.type).toBe("logo");
+  });
+
+  it("enforces coordinate, font, color, duplicate-id, background mutual-exclusivity, and public/designs/ storageKey bounds", () => {
     expect(() =>
-      compileCertificateTemplate(
-        <Certificate
-          name="Bad Bounds"
-          format="BADGE_SQUARE"
-          defaultAchievementName="A"
-          defaultAchievementDescription="B"
-        >
+      compileDesignTemplate(
+        <Badge name="Bad Bounds">
           <TextField id="oob" binding="recipient.name" x={1024} y={100} width={200} height={40} />
-        </Certificate>,
+        </Badge>,
       ),
     ).toThrow(/0 <= x < 1024/);
 
     expect(() =>
       compileCertificateTemplate(
-        <Certificate name="Bad Color" defaultAchievementName="A" defaultAchievementDescription="B">
+        <Certificate name="Bad Color">
           <TextField
             id="bad-color"
             binding="recipient.name"
@@ -168,7 +199,7 @@ describe("@credify/react-certificate", () => {
 
     expect(() =>
       compileCertificateTemplate(
-        <Certificate name="Dup IDs" defaultAchievementName="A" defaultAchievementDescription="B">
+        <Certificate name="Dup IDs">
           <TextField id="dup" binding="recipient.name" x={10} y={10} width={200} height={40} />
           <QrCodeSlot id="dup" x={100} y={100} size={100} />
         </Certificate>,
@@ -177,10 +208,10 @@ describe("@credify/react-certificate", () => {
 
     expect(() =>
       compileCertificateTemplate(
-        <Certificate name="Bad Key" defaultAchievementName="A" defaultAchievementDescription="B">
+        <Certificate name="Bad Key">
           <ImageLayer
             id="img"
-            storageKey="private/secrets/key.png"
+            storageKey="public/templates/legacy/key.png"
             x={10}
             y={10}
             width={100}
@@ -188,7 +219,13 @@ describe("@credify/react-certificate", () => {
           />
         </Certificate>,
       ),
-    ).toThrow(/public\/templates\//);
+    ).toThrow(/public\/designs\//);
+
+    expect(() =>
+      compileBadgeTemplate(
+        <Badge name="Multiple Bgs" starterKey="badge_tech_hex" backgroundSvg="<svg/>" />,
+      ),
+    ).toThrow(/at most one background source/i);
   });
 
   it("renders interactive HTML preview in React and stays under 15 KB gzipped", async () => {
@@ -197,19 +234,15 @@ describe("@credify/react-certificate", () => {
     const root = createRoot(container);
     await act(async () => {
       root.render(
-        <Certificate
-          name="Preview Cert"
-          format="BADGE_SQUARE"
-          defaultAchievementName="Badge"
-          defaultAchievementDescription="Desc"
-        >
+        <Badge name="Preview Badge">
+          <OrgLogoSlot id="logo1" x={300} y={180} width={200} height={80} />
           <TextField id="t1" text="Preview Title" x={50} y={50} width={400} height={60} />
-          <QrCodeSlot id="q1" x={400} y={400} size={120} />
-        </Certificate>,
+        </Badge>,
       );
     });
-    expect(container.querySelector("[data-credify-certificate='Preview Cert']")).not.toBeNull();
+    expect(container.querySelector("[data-credify-badge='Preview Badge']")).not.toBeNull();
     expect(container.textContent).toContain("Preview Title");
+    expect(container.textContent).toContain("ORG LOGO");
     await act(async () => root.unmount());
 
     const distPath = path.join(pkgRoot, "dist/index.js");
@@ -225,27 +258,23 @@ describe("@credify/react-certificate", () => {
 
       const esmMod = (await import(pathToFileURL(distPath).href)) as {
         Certificate: typeof Certificate;
+        Badge: typeof Badge;
         TextField: typeof TextField;
-        QrCodeSlot: typeof QrCodeSlot;
+        OrgLogoSlot: typeof OrgLogoSlot;
       };
       const esmHtml = renderToStaticMarkup(
         createElement(
-          esmMod.Certificate,
-          {
-            name: "Dist Smoke Cert",
-            format: "BADGE_SQUARE",
-            defaultAchievementName: "Badge",
-            defaultAchievementDescription: "Desc",
-          },
+          esmMod.Badge,
+          { name: "Dist Smoke Badge" },
+          createElement(esmMod.OrgLogoSlot, { id: "l1", x: 100, y: 100, width: 120, height: 60 }),
           createElement(esmMod.TextField, {
             id: "t1",
             text: "Dist ESM Title",
             x: 50,
-            y: 50,
+            y: 250,
             width: 400,
             height: 60,
           }),
-          createElement(esmMod.QrCodeSlot, { id: "q1", x: 400, y: 400, size: 120 }),
         ),
       );
       expect(esmHtml).toContain("Dist ESM Title");
@@ -260,12 +289,7 @@ describe("@credify/react-certificate", () => {
       const cjsHtml = renderToStaticMarkup(
         createElement(
           cjsMod.Certificate,
-          {
-            name: "Dist Smoke Cert",
-            format: "BADGE_SQUARE",
-            defaultAchievementName: "Badge",
-            defaultAchievementDescription: "Desc",
-          },
+          { name: "Dist Smoke Cert" },
           createElement(cjsMod.TextField, {
             id: "t1",
             text: "Dist CJS Title",

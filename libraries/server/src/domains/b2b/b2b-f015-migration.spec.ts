@@ -67,7 +67,7 @@ describe("F015 historical import, externalId dedup & netNewCount batch quota", (
       sourceFileName: null,
       createdAt: new Date(),
     });
-    const startBatchV4 = vi.fn().mockResolvedValue({ workflowId: "wf-1" });
+    const startBatchV5 = vi.fn().mockResolvedValue({ workflowId: "wf-1" });
 
     const credentialsSvc = new CredentialsService(
       {} as never,
@@ -86,6 +86,7 @@ describe("F015 historical import, externalId dedup & netNewCount batch quota", (
       } as never,
       {} as never,
       {} as never,
+      {} as never,
       {
         findExistingExternalIdsInWorkspace: vi.fn().mockResolvedValue([
           { externalId: "ext-1", isTest: false },
@@ -99,7 +100,7 @@ describe("F015 historical import, externalId dedup & netNewCount batch quota", (
       {} as never,
       { upload: putObject } as never,
       {} as never,
-      { startIssueBatchWorkflowV4: startBatchV4 } as never,
+      { startIssueBatchWorkflowV5: startBatchV5 } as never,
     );
 
     // Duplicate externalId inside one batch -> 400
@@ -125,7 +126,7 @@ describe("F015 historical import, externalId dedup & netNewCount batch quota", (
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
 
-    // All externalIds already exist -> netNewCount === 0 -> skips quota reservation and starts V4
+    // All externalIds already exist -> netNewCount === 0 -> skips quota reservation and starts V5
     const res = await b2b.issueBatchV1("org-1", "ws-1", null, {
       isTest: false,
       items: [
@@ -149,7 +150,7 @@ describe("F015 historical import, externalId dedup & netNewCount batch quota", (
     expect(typeof res.batchId).toBe("string");
     expect(res.batchId.length).toBeGreaterThan(10);
     expect(reserveQuota).not.toHaveBeenCalled();
-    expect(startBatchV4).toHaveBeenCalledTimes(1);
+    expect(startBatchV5).toHaveBeenCalledTimes(1);
 
     // Mode mismatch (existing live vs requested test) -> 409 Conflict
     await expect(

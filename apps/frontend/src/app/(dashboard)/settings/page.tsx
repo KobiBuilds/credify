@@ -1,17 +1,21 @@
 "use client";
 
-import { type FormEvent, useEffect, useState } from "react";
-import { AlertTriangle, Trash2 } from "lucide-react";
+import { type ChangeEvent, type FormEvent, useEffect, useState } from "react";
+import { AlertTriangle, Palette, Trash2, Upload } from "lucide-react";
 import {
   ApiError,
+  BRAND_HEX_COLOR_REGEX,
   Button,
   Dialog,
   Input,
   SLUG_REGEX,
   deleteOrganization,
   deleteWorkspace,
+  updateOrgBranding,
   updateOrganization,
   updateWorkspace,
+  uploadOrganizationLogo,
+  useOrgBranding,
   useToast,
   useVariables,
 } from "@credify/react-shared";
@@ -19,9 +23,12 @@ import { useTenant } from "../../../context/tenant-context";
 import { EndorsementsSettingsSection } from "../../../components/endorsements-settings-section";
 import { RuntimeStatusCard } from "../../../components/runtime-status-card";
 import { SigningKeysSection } from "../../../components/signing-keys-section";
+import { isLoopbackOriginUrl, sanitizeExternalUrl } from "../../../lib/navigation";
+
+const MAX_LOGO_FILE_BYTES = 2 * 1024 * 1024;
 
 export default function SettingsPage() {
-  const { apiBaseUrl } = useVariables();
+  const { apiBaseUrl, mainUrl } = useVariables();
   const { toast } = useToast();
   const { activeOrg, activeWorkspace, refreshSession } = useTenant();
 
@@ -37,11 +44,15 @@ export default function SettingsPage() {
     effectiveWorkspaceRole === "MEMBER";
   const isLastWorkspace = activeOrg.workspaces.length <= 1;
 
+  const brandingQuery = useOrgBranding(activeOrg.id, true);
+
   // Organization Profile state
   const [orgName, setOrgName] = useState(activeOrg.name);
   const [orgSlug, setOrgSlug] = useState(activeOrg.slug);
   const [orgLogoUrl, setOrgLogoUrl] = useState(activeOrg.logoUrl ?? "");
+  const [brandColor, setBrandColor] = useState("#0F766E");
   const [savingOrg, setSavingOrg] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
 
   // Workspace Settings state
   const [wsName, setWsName] = useState(activeWorkspace.name);
@@ -64,9 +75,81 @@ export default function SettingsPage() {
   }, [activeOrg]);
 
   useEffect(() => {
+    if (brandingQuery.data?.branding) {
+      setBrandColor(brandingQuery.data.branding.brandPrimaryColor || "#0F766E");
+      if (brandingQuery.data.branding.logoUrl) {
+        setOrgLogoUrl(brandingQuery.data.branding.logoUrl);
+      }
+    }
+  }, [brandingQuery.data]);
+
+  useEffect(() => {
     setWsName(activeWorkspace.name);
     setWsSlug(activeWorkspace.slug);
   }, [activeWorkspace]);
+
+  const allowLoopbackHttp = isLoopbackOriginUrl(mainUrl) || isLoopbackOriginUrl(apiBaseUrl);
+  const safeLogoPreviewUrl = sanitizeExternalUrl(orgLogoUrl, {
+    allowRelativePaths: ["/api/public/", "/api/storage/public/"],
+    allowLoopbackHttp,
+  });
+
+  async function handleLogoFileUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > MAX_LOGO_FILE_BYTES) {
+      toast({
+        title: "Logo file is too large",
+        description: "Please upload a PNG or SVG logo up to 2 MB.",
+        variant: "error",
+      });
+      return;
+    }
+
+    const isSvg = file.type === "image/svg+xml" || file.name.toLowerCase().endsWith(".svg");
+    const isPng = file.type === "image/png" || file.name.toLowerCase().endsWith(".png");
+    if (!isSvg && !isPng) {
+      toast({
+        title: "Unsupported logo format",
+        description: "Upload a PNG or SVG file.",
+        variant: "error",
+      });
+      return;
+    }
+
+    setUploadingLogo(true);
+    try {
+      let payload: { pngBase64?: string; svg?: string };
+      if (isSvg) {
+        payload = { svg: await file.text() };
+      } else {
+        const buf = await file.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let binary = "";
+        for (let i = 0; i < bytes.length; i += 1) {
+          binary += String.fromCharCode(bytes[i]!);
+        }
+        payload = { pngBase64: btoa(binary) };
+      }
+      const res = await uploadOrganizationLogo(activeOrg.id, payload, apiBaseUrl);
+      setOrgLogoUrl(res.branding.logoUrl ?? "");
+      await Promise.all([brandingQuery.mutate(), refreshSession()]);
+      toast({
+        title: "Organization logo uploaded",
+        description: "All Certificate & Badge designs with an Org Logo slot will use this logo.",
+        variant: "success",
+      });
+    } catch (err) {
+      toast({
+        title: "Failed to upload logo",
+        description: err instanceof ApiError ? err.message : "Logo upload failed.",
+        variant: "error",
+      });
+    } finally {
+      setUploadingLogo(false);
+    }
+  }
 
   async function handleSaveOrg(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -80,6 +163,16 @@ export default function SettingsPage() {
       return;
     }
 
+    const normalizedBrandColor = brandColor.trim();
+    if (normalizedBrandColor && !BRAND_HEX_COLOR_REGEX.test(normalizedBrandColor)) {
+      toast({
+        title: "Invalid brand color",
+        description: "Brand primary color must be a #RRGGBB hex value.",
+        variant: "error",
+      });
+      return;
+    }
+
     setSavingOrg(true);
     try {
       await updateOrganization(
@@ -87,12 +180,19 @@ export default function SettingsPage() {
         {
           name: orgName.trim(),
           slug: normalizedSlug,
-          ...(orgLogoUrl.trim() ? { logoUrl: orgLogoUrl.trim() } : {}),
         },
         apiBaseUrl,
       );
-      await refreshSession();
-      toast({ title: "Organization profile saved", variant: "success" });
+      await updateOrgBranding(
+        activeOrg.id,
+        {
+          logoUrl: orgLogoUrl.trim() || null,
+          ...(normalizedBrandColor ? { brandPrimaryColor: normalizedBrandColor } : {}),
+        },
+        apiBaseUrl,
+      );
+      await Promise.all([brandingQuery.mutate(), refreshSession()]);
+      toast({ title: "Organization profile & branding saved", variant: "success" });
     } catch (err) {
       toast({
         title: "Failed to save organization",
@@ -182,17 +282,17 @@ export default function SettingsPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-fg">Settings</h1>
         <p className="mt-1 text-sm text-muted">
-          Manage organization profile, workspace configuration, and runtime diagnostics.
+          Manage organization profile, branding, workspace configuration, and runtime diagnostics.
         </p>
       </div>
 
-      {/* Organization Profile */}
-      <section className="rounded-2xl border border-border bg-surface p-6 space-y-4">
+      {/* Organization Profile & Branding */}
+      <section className="rounded-2xl border border-border bg-surface p-6 space-y-5">
         <div>
-          <h2 className="text-lg font-semibold text-fg">Organization Profile</h2>
+          <h2 className="text-lg font-semibold text-fg">Organization Profile &amp; Brand Kit</h2>
           <p className="text-xs text-muted">
             {isOrgAdmin
-              ? "Update your organization display name, slug, and logo URL."
+              ? "Your brand primary color automatically tints starter Certificates & Badges, and your uploaded logo fills {{issuer_logo}} slots."
               : "Read-only view. Organization Owners and Admins can edit these fields."}
           </p>
         </div>
@@ -212,16 +312,86 @@ export default function SettingsPage() {
             value={orgSlug}
             onChange={(e) => setOrgSlug(e.target.value.toLowerCase())}
           />
-          <div className="sm:col-span-2">
+
+          {/* Direct Org Logo Upload */}
+          <div className="sm:col-span-2 rounded-xl border border-border bg-surface-elevated/50 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-surface p-1.5">
+                  {safeLogoPreviewUrl ? (
+                    <img
+                      src={safeLogoPreviewUrl}
+                      alt={`${orgName} logo`}
+                      className="h-full w-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-xs font-medium text-muted">No logo</span>
+                  )}
+                </div>
+                <div>
+                  <p className="text-sm font-medium text-fg">Organization Logo</p>
+                  <p className="text-xs text-muted">
+                    Upload PNG or SVG (max 2 MB) for starter templates and public portals.
+                  </p>
+                </div>
+              </div>
+              {isOrgAdmin && (
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface px-3.5 py-2 text-xs font-medium text-fg shadow-xs transition-colors hover:border-brand hover:text-brand">
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{uploadingLogo ? "Uploading…" : "Upload Logo (PNG / SVG)"}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/svg+xml,.png,.svg"
+                    className="sr-only"
+                    disabled={uploadingLogo}
+                    onChange={handleLogoFileUpload}
+                    data-testid="org-logo-file-input"
+                  />
+                </label>
+              )}
+            </div>
+
             <Input
-              label="Logo URL (optional)"
-              type="url"
+              label="Logo URL (managed automatically on upload, or paste an https:// URL)"
+              type="text"
               disabled={!isOrgAdmin}
               value={orgLogoUrl}
               onChange={(e) => setOrgLogoUrl(e.target.value)}
               placeholder="https://example.org/logo.png"
             />
           </div>
+
+          {/* Brand Primary Color */}
+          <div className="sm:col-span-2 flex flex-wrap items-end gap-4 rounded-xl border border-border bg-surface-elevated/50 p-4">
+            <div className="flex items-center gap-2">
+              <Palette className="h-4 w-4 text-brand" aria-hidden="true" />
+              <label htmlFor="settings-brand-color-picker" className="text-sm font-medium text-fg">
+                Brand Primary Color
+              </label>
+            </div>
+            <input
+              id="settings-brand-color-picker"
+              type="color"
+              disabled={!isOrgAdmin}
+              value={BRAND_HEX_COLOR_REGEX.test(brandColor) ? brandColor : "#0F766E"}
+              onChange={(e) => setBrandColor(e.target.value.toUpperCase())}
+              className="h-10 w-14 cursor-pointer rounded-lg border border-border bg-surface p-1"
+            />
+            <div className="w-40">
+              <Input
+                label="Hex"
+                disabled={!isOrgAdmin}
+                value={brandColor}
+                onChange={(e) => setBrandColor(e.target.value)}
+                placeholder="#0F766E"
+              />
+            </div>
+            <p className="flex-1 min-w-[200px] text-xs text-muted">
+              Used to auto-tint your Starter Gallery Certificates &amp; Badges and accent public
+              recipient portals.
+            </p>
+          </div>
+
           {isOrgAdmin && (
             <div className="sm:col-span-2 flex justify-end">
               <Button type="submit" loading={savingOrg}>

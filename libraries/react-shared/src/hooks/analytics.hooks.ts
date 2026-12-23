@@ -8,7 +8,7 @@ import { useVariables } from "../context/variable-context.js";
 export interface UseAnalyticsOverviewParams {
   from?: string;
   to?: string;
-  templateId?: string;
+  achievementId?: string;
 }
 
 export function useAnalyticsOverview(
@@ -21,7 +21,7 @@ export function useAnalyticsOverview(
   const qs = new URLSearchParams();
   if (params.from) qs.set("from", params.from);
   if (params.to) qs.set("to", params.to);
-  if (params.templateId) qs.set("templateId", params.templateId);
+  if (params.achievementId) qs.set("achievementId", params.achievementId);
   const queryStr = qs.toString();
   const path = queryStr ? `/analytics/overview?${queryStr}` : "/analytics/overview";
 

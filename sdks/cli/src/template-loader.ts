@@ -3,15 +3,13 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { isValidElement, type ReactElement } from "react";
 import { transform } from "sucrase";
-import {
-  compileCertificateTemplate,
-  type CompiledCertificateTemplate,
-} from "@credify/react-certificate";
+import { compileDesignTemplate, type CompiledDesignTemplate } from "@credify/react-certificate";
 import {
   CredifyClient,
-  type CreateTemplateInput,
-  type CredentialTemplate,
-  type TemplatePreviewResponse,
+  type CreateDesignInput,
+  type DesignPreviewResponse,
+  type DesignTemplate,
+  type UpdateDesignInput,
 } from "@credify/sdk";
 
 function rewriteKnownSpecifiers(code: string): string {
@@ -38,18 +36,21 @@ function rewriteKnownSpecifiers(code: string): string {
   return rewritten;
 }
 
-export async function loadCompiledTemplateFile(
-  inputPath: string,
-): Promise<CompiledCertificateTemplate> {
+export async function loadCompiledDesignFile(inputPath: string): Promise<CompiledDesignTemplate> {
   const absPath = path.resolve(inputPath);
   const ext = path.extname(absPath).toLowerCase();
 
   if (ext === ".json") {
-    const parsed = JSON.parse(readFileSync(absPath, "utf8")) as CompiledCertificateTemplate;
+    const parsed = JSON.parse(readFileSync(absPath, "utf8")) as CompiledDesignTemplate;
     if (!parsed || typeof parsed !== "object" || !parsed.name || !Array.isArray(parsed.elements)) {
-      throw new Error(`Invalid JSON template payload in "${absPath}".`);
+      throw new Error(`Invalid JSON design payload in "${absPath}".`);
     }
-    return parsed;
+    return {
+      ...parsed,
+      kind: parsed.kind ?? "CERTIFICATE",
+      preset: parsed.preset ?? (parsed.kind === "BADGE" ? "BADGE_SQUARE" : "A4_LANDSCAPE"),
+      transparentBg: parsed.transparentBg ?? parsed.kind === "BADGE",
+    };
   }
 
   let mod: Record<string, unknown>;
@@ -70,10 +71,10 @@ export async function loadCompiledTemplateFile(
     mod = (await import(pathToFileURL(absPath).href)) as Record<string, unknown>;
   }
 
-  const exported = mod.default ?? mod.template;
+  const exported = mod.default ?? mod.design ?? mod.template;
   if (!exported) {
     throw new Error(
-      `Template module "${absPath}" must default-export a <Certificate> ReactElement or component function.`,
+      `Design module "${absPath}" must default-export a <Certificate> or <Badge> ReactElement or component function.`,
     );
   }
 
@@ -83,7 +84,7 @@ export async function loadCompiledTemplateFile(
   }
 
   if (isValidElement(element)) {
-    return compileCertificateTemplate(element as ReactElement);
+    return compileDesignTemplate(element as ReactElement);
   }
 
   if (
@@ -92,30 +93,30 @@ export async function loadCompiledTemplateFile(
     "name" in element &&
     "elements" in element
   ) {
-    return element as CompiledCertificateTemplate;
+    return element as CompiledDesignTemplate;
   }
 
   throw new Error(
-    `Template module "${absPath}" did not export a valid <Certificate> ReactElement or compiled template object.`,
+    `Design module "${absPath}" did not export a valid <Certificate>/<Badge> ReactElement or compiled design object.`,
   );
 }
 
-export interface TemplatePushOptions {
+export interface DesignPushOptions {
   inputPath: string;
   apiKey: string;
   baseUrl?: string;
-  templateId?: string;
+  designId?: string;
   fetchFn?: typeof globalThis.fetch;
 }
 
-export async function runTemplatePush(
-  options: TemplatePushOptions,
-): Promise<{ template: CredentialTemplate; action: "created" | "updated" }> {
-  const compiled = await loadCompiledTemplateFile(options.inputPath);
+export async function runDesignPush(
+  options: DesignPushOptions,
+): Promise<{ design: DesignTemplate; action: "created" | "updated" }> {
+  const compiled = await loadCompiledDesignFile(options.inputPath);
   const resolvedBaseUrl = (options.baseUrl ?? process.env.CREDIFY_BASE_URL)?.trim();
   if (!resolvedBaseUrl) {
     throw new Error(
-      "--base-url (or CREDIFY_BASE_URL) is required to push templates (for example, https://your-credify.example.com/api/v1).",
+      "--base-url (or CREDIFY_BASE_URL) is required to push designs (for example, https://your-credify.example.com/api/v1).",
     );
   }
   const client = new CredifyClient({
@@ -124,20 +125,25 @@ export async function runTemplatePush(
     fetch: options.fetchFn,
   });
 
-  if (options.templateId) {
-    const template = await client.templates.update(options.templateId, compiled);
-    return { template, action: "updated" };
+  if (options.designId) {
+    // Strip immutable `kind` on PATCH per F030 §4.4
+    const { kind: _immutableKind, ...patchPayload } = compiled;
+    const design = await client.designs.update(
+      options.designId,
+      patchPayload as unknown as UpdateDesignInput,
+    );
+    return { design, action: "updated" };
   }
 
-  const template = await client.templates.create(compiled as unknown as CreateTemplateInput);
-  return { template, action: "created" };
+  const design = await client.designs.create(compiled as unknown as CreateDesignInput);
+  return { design, action: "created" };
 }
 
-export interface TemplatePreviewOptions {
+export interface DesignPreviewOptions {
   inputPath: string;
   apiKey?: string;
   baseUrl?: string;
-  templateId?: string;
+  designId?: string;
   pushTemp?: boolean;
   format?: "svg" | "png";
   outPath?: string;
@@ -145,21 +151,21 @@ export interface TemplatePreviewOptions {
   fetchFn?: typeof globalThis.fetch;
 }
 
-export async function runTemplatePreview(options: TemplatePreviewOptions): Promise<{
-  compiled: CompiledCertificateTemplate;
-  preview?: TemplatePreviewResponse;
+export async function runDesignPreview(options: DesignPreviewOptions): Promise<{
+  compiled: CompiledDesignTemplate;
+  preview?: DesignPreviewResponse;
   outPath?: string;
 }> {
-  const compiled = await loadCompiledTemplateFile(options.inputPath);
+  const compiled = await loadCompiledDesignFile(options.inputPath);
 
-  if (!options.apiKey || (!options.templateId && !options.pushTemp)) {
+  if (!options.apiKey || (!options.designId && !options.pushTemp)) {
     return { compiled };
   }
 
   const resolvedBaseUrl = (options.baseUrl ?? process.env.CREDIFY_BASE_URL)?.trim();
   if (!resolvedBaseUrl) {
     throw new Error(
-      "--base-url (or CREDIFY_BASE_URL) is required for server-side template previews (for example, https://your-credify.example.com/api/v1).",
+      "--base-url (or CREDIFY_BASE_URL) is required for server-side design previews (for example, https://your-credify.example.com/api/v1).",
     );
   }
 
@@ -172,24 +178,24 @@ export async function runTemplatePreview(options: TemplatePreviewOptions): Promi
   const format =
     options.format ?? (options.outPath?.toLowerCase().endsWith(".png") ? "png" : "svg");
 
-  let targetTemplateId = options.templateId;
+  let targetDesignId = options.designId;
   let createdTempId: string | null = null;
 
   try {
-    if (!targetTemplateId && options.pushTemp) {
-      const tempTemplate = await client.templates.create({
-        ...(compiled as unknown as CreateTemplateInput),
+    if (!targetDesignId && options.pushTemp) {
+      const tempDesign = await client.designs.create({
+        ...(compiled as unknown as CreateDesignInput),
         name: `${compiled.name} (CLI Temp Preview)`,
       });
-      createdTempId = tempTemplate.id;
-      targetTemplateId = tempTemplate.id;
+      createdTempId = tempDesign.id;
+      targetDesignId = tempDesign.id;
     }
 
-    if (!targetTemplateId) {
+    if (!targetDesignId) {
       return { compiled };
     }
 
-    const preview = await client.templates.preview(targetTemplateId, {
+    const preview = await client.designs.preview(targetDesignId, {
       format,
       sampleData: options.sampleData,
     });
@@ -207,7 +213,7 @@ export async function runTemplatePreview(options: TemplatePreviewOptions): Promi
     return { compiled, preview, outPath: options.outPath };
   } finally {
     if (createdTempId) {
-      await client.templates.delete(createdTempId).catch(() => undefined);
+      await client.designs.delete(createdTempId).catch(() => undefined);
     }
   }
 }

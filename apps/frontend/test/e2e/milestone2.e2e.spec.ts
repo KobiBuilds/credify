@@ -189,15 +189,15 @@ test.describe("Milestone 2 (F009–F012) Full-Stack Browser E2E", () => {
     const blockedResp = await publicPage.goto("http://certs.acme.test:3000/analytics");
     expect(blockedResp?.status()).toBe(404);
 
-    // 6. F011 AC-6: Revoke Grace's credential via dashboard and verify REVOKED banner & disabled PDF download
-    await page.getByRole("link", { name: "Credentials", exact: true }).click();
-    await expect(page).toHaveURL(/\/credentials$/);
+    // 6. F011 AC-6: Revoke Grace's credential via /issued dashboard and verify REVOKED banner & disabled PDF download
+    await page.getByRole("link", { name: "Issued", exact: true }).click();
+    await expect(page).toHaveURL(/\/issued$/);
     const graceRow = page.locator("tr", { hasText: "Grace Hopper" }).first();
-    await graceRow.getByRole("button", { name: "Revoke", exact: true }).click();
+    await graceRow.getByRole("button", { name: "Revoke credential for Grace Hopper" }).click();
     const revokeDialog = page.locator("dialog[open]");
     await expect(revokeDialog).toBeVisible();
     await revokeDialog.getByLabel("Revocation reason").fill("Revoked in Milestone 2 QA");
-    await revokeDialog.getByRole("button", { name: "Confirm Revocation" }).click();
+    await revokeDialog.getByRole("button", { name: "Revoke Credential" }).click();
     await expect(revokeDialog).toBeHidden();
     await expect(graceRow.getByText("REVOKED", { exact: true })).toBeVisible();
 

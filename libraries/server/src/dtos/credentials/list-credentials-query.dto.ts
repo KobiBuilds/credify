@@ -31,6 +31,10 @@ export class ListCredentialsQueryDto {
 
   @IsOptional()
   @IsUUID()
+  achievementId?: string;
+
+  @IsOptional()
+  @IsUUID()
   batchId?: string;
 
   @IsOptional()

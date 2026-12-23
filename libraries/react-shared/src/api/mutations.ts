@@ -1,4 +1,5 @@
-import { CREDIFY_API_VERSION, apiFetch } from "./api-client.js";
+import { CREDIFY_API_VERSION, apiFetch, refreshAuthSession } from "./api-client.js";
+import { loadVars } from "../context/variable-context.js";
 import type {
   AcceptOrgInviteResultDto,
   AuthSessionResponse,
@@ -335,16 +336,19 @@ export function createCredential(
   workspaceId: string,
   input: {
     standardType?: "OBV3";
+    achievementId?: string;
+    certificateDesignId?: string;
+    badgeDesignId?: string;
     recipientName: string;
     recipientEmail: string;
-    achievementName: string;
-    achievementDescription: string;
+    achievementName?: string;
+    achievementDescription?: string;
     achievementCriteriaNarrative?: string;
     achievementImageUrl?: string;
     achievementType?: string;
     achievementMetadata?: import("./types.js").AchievementMetadataDto;
     subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
-    expiresAt?: string;
+    expiresAt?: string | null;
     customFields?: Record<string, string | number | boolean>;
     cryptosuite?: import("./types.js").CredentialCryptosuiteKey;
     mandatoryPointers?: string[];
@@ -479,29 +483,28 @@ export function verifyCredentialFile(
   });
 }
 
-export function createTemplate(
+export function createDesign(
   orgId: string,
   workspaceId: string,
   input: {
     name: string;
     description?: string;
-    format?: import("./types.js").TemplateFormatValue;
+    kind?: import("./types.js").DesignKindValue;
+    preset?: import("./types.js").DesignPresetValue;
     widthPx?: number;
     heightPx?: number;
+    transparentBg?: boolean;
+    starterKey?: import("./types.js").DesignStarterKey;
+    tintMode?: import("./types.js").DesignTintModeValue;
+    accentColorHex?: string;
     backgroundSvg?: string;
     backgroundPngBase64?: string;
-    elements?: import("./types.js").TemplateOverlayElement[];
-    defaultAchievementName: string;
-    defaultAchievementDescription: string;
-    defaultCriteriaNarrative?: string;
-    achievementType?: string;
-    achievementMetadata?: import("./types.js").AchievementMetadataDto;
-    defaultCryptosuite?: import("./types.js").CredentialCryptosuiteKey;
-    defaultMandatoryPointers?: string[];
+    backgroundStorageKey?: string;
+    elements?: import("./types.js").DesignOverlayElement[];
   },
   baseUrl?: string,
-): Promise<import("./types.js").CredentialTemplateDto> {
-  return apiFetch<import("./types.js").CredentialTemplateDto>("/templates", {
+): Promise<import("./types.js").DesignTemplateDto> {
+  return apiFetch<import("./types.js").DesignTemplateDto>("/designs", {
     method: "POST",
     orgId,
     workspaceId,
@@ -510,31 +513,29 @@ export function createTemplate(
   });
 }
 
-export function updateTemplate(
+export function updateDesign(
   orgId: string,
   workspaceId: string,
-  templateId: string,
+  designId: string,
   input: {
     name?: string;
     description?: string | null;
-    format?: import("./types.js").TemplateFormatValue;
+    preset?: import("./types.js").DesignPresetValue;
     widthPx?: number;
     heightPx?: number;
+    transparentBg?: boolean;
+    starterKey?: import("./types.js").DesignStarterKey | null;
+    tintMode?: import("./types.js").DesignTintModeValue;
+    accentColorHex?: string | null;
     backgroundSvg?: string;
     backgroundPngBase64?: string;
-    elements?: import("./types.js").TemplateOverlayElement[];
-    defaultAchievementName?: string;
-    defaultAchievementDescription?: string;
-    defaultCriteriaNarrative?: string | null;
-    achievementType?: string | null;
-    achievementMetadata?: import("./types.js").AchievementMetadataDto | null;
-    defaultCryptosuite?: import("./types.js").CredentialCryptosuiteKey;
-    defaultMandatoryPointers?: string[] | null;
+    backgroundStorageKey?: string | null;
+    elements?: import("./types.js").DesignOverlayElement[];
   },
   baseUrl?: string,
-): Promise<import("./types.js").CredentialTemplateDto> {
-  return apiFetch<import("./types.js").CredentialTemplateDto>(
-    `/templates/${encodeURIComponent(templateId)}`,
+): Promise<import("./types.js").DesignTemplateDto> {
+  return apiFetch<import("./types.js").DesignTemplateDto>(
+    `/designs/${encodeURIComponent(designId)}`,
     {
       method: "PATCH",
       orgId,
@@ -545,13 +546,13 @@ export function updateTemplate(
   );
 }
 
-export function deleteTemplate(
+export function deleteDesign(
   orgId: string,
   workspaceId: string,
-  templateId: string,
+  designId: string,
   baseUrl?: string,
 ): Promise<{ deleted: true }> {
-  return apiFetch<{ deleted: true }>(`/templates/${encodeURIComponent(templateId)}`, {
+  return apiFetch<{ deleted: true }>(`/designs/${encodeURIComponent(designId)}`, {
     method: "DELETE",
     orgId,
     workspaceId,
@@ -559,19 +560,19 @@ export function deleteTemplate(
   });
 }
 
-export function previewTemplate(
+export function previewDesign(
   orgId: string,
   workspaceId: string,
-  templateId: string,
+  designId: string,
   input: {
     sampleData?: Record<string, unknown>;
     format?: "png" | "svg" | "pdf";
     isTest?: boolean;
   } = {},
   baseUrl?: string,
-): Promise<import("./types.js").TemplatePreviewResponseDto> {
-  return apiFetch<import("./types.js").TemplatePreviewResponseDto>(
-    `/templates/${encodeURIComponent(templateId)}/preview`,
+): Promise<import("./types.js").DesignPreviewResponseDto> {
+  return apiFetch<import("./types.js").DesignPreviewResponseDto>(
+    `/designs/${encodeURIComponent(designId)}/preview`,
     {
       method: "POST",
       orgId,
@@ -580,6 +581,124 @@ export function previewTemplate(
       baseUrl,
     },
   );
+}
+
+export async function fetchStarterPreviewBlobUrl(
+  orgId: string,
+  workspaceId: string,
+  starterKey: import("./types.js").DesignStarterKey,
+  options?: {
+    tintMode?: import("./types.js").DesignTintModeValue;
+    accentColorHex?: string;
+    signal?: AbortSignal;
+    baseUrl?: string;
+  },
+): Promise<string> {
+  const qs = new URLSearchParams();
+  if (options?.tintMode) qs.set("tintMode", options.tintMode);
+  if (options?.accentColorHex) qs.set("accentColorHex", options.accentColorHex);
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const resolvedBase = stripTrailingSlashes(options?.baseUrl ?? loadVars().apiBaseUrl);
+  const url = `${resolvedBase}/designs/starters/${encodeURIComponent(starterKey)}/preview${suffix}`;
+
+  const doFetch = () =>
+    fetch(url, {
+      method: "GET",
+      credentials: "include",
+      signal: options?.signal,
+      headers: {
+        "x-credify-org": orgId,
+        "x-credify-workspace": workspaceId,
+        "Credify-Version": CREDIFY_API_VERSION,
+      },
+    });
+
+  let res = await doFetch();
+  if (res.status === 401) {
+    const refreshed = await refreshAuthSession(resolvedBase);
+    if (refreshed) {
+      res = await doFetch();
+    }
+  }
+  if (!res.ok) {
+    throw new Error(`Failed to load starter preview (${res.status}).`);
+  }
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
+export function createAchievement(
+  orgId: string,
+  workspaceId: string,
+  input: {
+    name: string;
+    description: string;
+    criteriaNarrative?: string;
+    certificateDesignId?: string | null;
+    badgeDesignId?: string | null;
+    achievementType?: string;
+    achievementMetadata?: import("./types.js").AchievementMetadataDto;
+    defaultCryptosuite?: import("./types.js").CredentialCryptosuiteKey;
+    defaultMandatoryPointers?: string[];
+    defaultExpiresInDays?: number | null;
+    emailSubjectTemplate?: string | null;
+    emailIntroText?: string | null;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").AchievementDto> {
+  return apiFetch<import("./types.js").AchievementDto>("/achievements", {
+    method: "POST",
+    orgId,
+    workspaceId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function updateAchievement(
+  orgId: string,
+  workspaceId: string,
+  achievementId: string,
+  input: {
+    name?: string;
+    description?: string;
+    criteriaNarrative?: string | null;
+    certificateDesignId?: string | null;
+    badgeDesignId?: string | null;
+    achievementType?: string | null;
+    achievementMetadata?: import("./types.js").AchievementMetadataDto | null;
+    defaultCryptosuite?: import("./types.js").CredentialCryptosuiteKey;
+    defaultMandatoryPointers?: string[] | null;
+    defaultExpiresInDays?: number | null;
+    emailSubjectTemplate?: string | null;
+    emailIntroText?: string | null;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").AchievementDto> {
+  return apiFetch<import("./types.js").AchievementDto>(
+    `/achievements/${encodeURIComponent(achievementId)}`,
+    {
+      method: "PATCH",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function deleteAchievement(
+  orgId: string,
+  workspaceId: string,
+  achievementId: string,
+  baseUrl?: string,
+): Promise<{ deleted: true }> {
+  return apiFetch<{ deleted: true }>(`/achievements/${encodeURIComponent(achievementId)}`, {
+    method: "DELETE",
+    orgId,
+    workspaceId,
+    baseUrl,
+  });
 }
 
 export function createApiKey(
@@ -715,7 +834,9 @@ export function issueV1Credential(
   orgId: string,
   workspaceId: string,
   input: {
-    templateId?: string;
+    achievementId?: string;
+    certificateDesignId?: string;
+    badgeDesignId?: string;
     recipientName: string;
     recipientEmail: string;
     achievementName?: string;
@@ -726,7 +847,7 @@ export function issueV1Credential(
     subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
     cryptosuite?: import("./types.js").CredentialCryptosuiteKey;
     mandatoryPointers?: string[];
-    expiresAt?: string;
+    expiresAt?: string | null;
     isTest?: boolean;
     sendRecipientEmail?: boolean;
   },
@@ -746,7 +867,9 @@ export function dryRunV1Credential(
   orgId: string,
   workspaceId: string,
   input: {
-    templateId?: string;
+    achievementId?: string;
+    certificateDesignId?: string;
+    badgeDesignId?: string;
     recipientName: string;
     recipientEmail: string;
     achievementName?: string;
@@ -757,7 +880,7 @@ export function dryRunV1Credential(
     subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
     cryptosuite?: import("./types.js").CredentialCryptosuiteKey;
     mandatoryPointers?: string[];
-    expiresAt?: string;
+    expiresAt?: string | null;
     isTest?: boolean;
   },
   baseUrl?: string,
@@ -840,6 +963,22 @@ export function updateOrgBranding(
     "/orgs/current/branding",
     {
       method: "PATCH",
+      orgId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function uploadOrganizationLogo(
+  orgId: string,
+  input: { pngBase64?: string; svg?: string },
+  baseUrl?: string,
+): Promise<{ branding: import("./types.js").OrganizationBrandingDto }> {
+  return apiFetch<{ branding: import("./types.js").OrganizationBrandingDto }>(
+    "/orgs/current/branding/logo",
+    {
+      method: "POST",
       orgId,
       body: input,
       baseUrl,
@@ -947,7 +1086,7 @@ export function uploadRosterPreflight(
   workspaceId: string,
   input: {
     file: File;
-    templateId?: string;
+    achievementId?: string;
     isTest?: boolean;
     sheetName?: string;
   },
@@ -955,7 +1094,7 @@ export function uploadRosterPreflight(
 ): Promise<import("./types.js").RosterPreflightDto> {
   const form = new FormData();
   form.append("file", input.file, input.file.name);
-  if (input.templateId) form.append("templateId", input.templateId);
+  if (input.achievementId) form.append("achievementId", input.achievementId);
   if (input.isTest !== undefined) form.append("isTest", String(input.isTest));
   if (input.sheetName) form.append("sheetName", input.sheetName);
 
@@ -973,7 +1112,7 @@ export function updateRosterMapping(
   workspaceId: string,
   preflightId: string,
   input: {
-    templateId?: string | null;
+    achievementId?: string | null;
     isTest?: boolean;
     mappings: Array<{
       columnIndex?: number;
@@ -1025,8 +1164,8 @@ export function fetchRosterRowPreview(
   rowIndex: number,
   format: "svg" | "png" = "svg",
   baseUrl?: string,
-): Promise<import("./types.js").TemplatePreviewResponseDto> {
-  return apiFetch<import("./types.js").TemplatePreviewResponseDto>(
+): Promise<import("./types.js").DesignPreviewResponseDto> {
+  return apiFetch<import("./types.js").DesignPreviewResponseDto>(
     `/v1/rosters/${encodeURIComponent(preflightId)}/rows/${rowIndex}/preview?format=${format}`,
     {
       method: "GET",
@@ -1128,13 +1267,13 @@ export function recordPublicAnalyticsEvent(
 export async function downloadAnalyticsCsv(
   orgId: string,
   workspaceId: string,
-  params: { from?: string; to?: string; templateId?: string },
+  params: { from?: string; to?: string; achievementId?: string },
   baseUrl: string,
 ): Promise<{ blob: Blob; filename: string }> {
   const qs = new URLSearchParams();
   if (params.from) qs.set("from", params.from);
   if (params.to) qs.set("to", params.to);
-  if (params.templateId) qs.set("templateId", params.templateId);
+  if (params.achievementId) qs.set("achievementId", params.achievementId);
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   const normalizedBase = stripTrailingSlashes(baseUrl);
 
@@ -1391,15 +1530,15 @@ export function revokeEndorsement(
   );
 }
 
-export function attachTemplateEndorsement(
+export function attachAchievementEndorsement(
   orgId: string,
   workspaceId: string,
-  templateId: string,
+  achievementId: string,
   input: { endorsement: Record<string, unknown> | string },
   baseUrl?: string,
 ): Promise<import("./types.js").AttachEndorsementResponseDto> {
   return apiFetch<import("./types.js").AttachEndorsementResponseDto>(
-    `/templates/${encodeURIComponent(templateId)}/endorsements`,
+    `/achievements/${encodeURIComponent(achievementId)}/endorsements`,
     {
       method: "POST",
       orgId,
@@ -1410,15 +1549,15 @@ export function attachTemplateEndorsement(
   );
 }
 
-export function detachTemplateEndorsement(
+export function detachAchievementEndorsement(
   orgId: string,
   workspaceId: string,
-  templateId: string,
+  achievementId: string,
   attachmentId: string,
   baseUrl?: string,
 ): Promise<import("./types.js").DetachEndorsementResponseDto> {
   return apiFetch<import("./types.js").DetachEndorsementResponseDto>(
-    `/templates/${encodeURIComponent(templateId)}/endorsements/${encodeURIComponent(attachmentId)}`,
+    `/achievements/${encodeURIComponent(achievementId)}/endorsements/${encodeURIComponent(attachmentId)}`,
     {
       method: "DELETE",
       orgId,

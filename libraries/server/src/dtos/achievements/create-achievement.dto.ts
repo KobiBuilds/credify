@@ -1,0 +1,99 @@
+import { Type } from "class-transformer";
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+  Validate,
+  ValidateIf,
+  ValidateNested,
+} from "class-validator";
+import type { CredentialCryptosuiteKey } from "@credify/helpers";
+import {
+  AchievementMetadataInputDto,
+  IsObv3AchievementTypeConstraint,
+} from "../credentials/obv3-rich.dto.js";
+
+export const RFC6901_POINTER_PATTERN = /^(\/([^/~]|~0|~1)*)+$/;
+
+export class CreateAchievementDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  name!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(4000)
+  description!: string;
+
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined)
+  @IsString()
+  @MaxLength(4000)
+  criteriaNarrative?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined)
+  @IsUUID()
+  certificateDesignId?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined)
+  @IsUUID()
+  badgeDesignId?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined)
+  @IsString()
+  @Validate(IsObv3AchievementTypeConstraint)
+  achievementType?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined)
+  @ValidateNested()
+  @Type(() => AchievementMetadataInputDto)
+  achievementMetadata?: AchievementMetadataInputDto | null;
+
+  @IsOptional()
+  @IsIn(["eddsa-rdfc-2022", "ecdsa-sd-2023"])
+  defaultCryptosuite?: CredentialCryptosuiteKey;
+
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined)
+  @IsArray()
+  @ArrayMaxSize(30)
+  @IsString({ each: true })
+  @Matches(RFC6901_POINTER_PATTERN, {
+    each: true,
+    message: "Each defaultMandatoryPointers entry must be a valid RFC 6901 JSON Pointer.",
+  })
+  defaultMandatoryPointers?: string[] | null;
+
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined)
+  @IsInt()
+  @Min(1)
+  @Max(36500)
+  defaultExpiresInDays?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined)
+  @IsString()
+  @MaxLength(200)
+  emailSubjectTemplate?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined)
+  @IsString()
+  @MaxLength(1000)
+  emailIntroText?: string | null;
+}

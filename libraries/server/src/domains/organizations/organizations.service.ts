@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
@@ -14,6 +15,7 @@ import {
 } from "@credify/helpers";
 import {
   OrganizationRepository,
+  type OrganizationBrandingInternalRecord,
   type OrganizationRecord,
   type UserOrganizationSummary,
 } from "../../database/repositories/organization.repository.js";
@@ -27,8 +29,14 @@ import type { SystemRoleKey } from "../rbac/rbac.constants.js";
 import type { CreateOrganizationDto } from "../../dtos/organizations/create-org.dto.js";
 import type { UpdateOrgBrandingDto } from "../../dtos/organizations/update-org-branding.dto.js";
 import type { UpdateOrganizationDto } from "../../dtos/organizations/update-org.dto.js";
+import type { UploadOrgLogoDto } from "../../dtos/organizations/upload-org-logo.dto.js";
+import { StorageService } from "../../providers/storage/storage.service.js";
+import { assertSafeSvgPayload } from "../../providers/storage/storage-validation.util.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "../keys/domain-resolver.port.js";
+
+const MAX_ORG_LOGO_BYTES = 2 * 1024 * 1024; // 2 MB
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 export interface OrganizationContext {
   organization: OrganizationRecord;
@@ -46,7 +54,10 @@ function validateBrandingUrl(
     throw new BadRequestException(`${fieldName} must be at most 2048 characters.`);
   }
 
-  if (allowInternalPublicStorage && trimmed.startsWith("/api/storage/public/")) {
+  if (
+    allowInternalPublicStorage &&
+    (trimmed.startsWith("/api/storage/public/") || trimmed.startsWith("/api/public/orgs/"))
+  ) {
     if (trimmed.includes("..") || /[\r\n\0]/.test(trimmed)) {
       throw new BadRequestException(`${fieldName} contains an invalid storage path.`);
     }
@@ -81,6 +92,8 @@ export class OrganizationsService {
     private readonly domainResolver?: DomainResolverPort,
     @Optional()
     private readonly auditLogService?: AuditLogService,
+    @Optional()
+    private readonly storageService?: StorageService,
   ) {}
 
   async listUserOrganizations(userId: string): Promise<UserOrganizationSummary[]> {
@@ -148,11 +161,31 @@ export class OrganizationsService {
       }
     }
 
+    let staleLogoStorageKey: string | null = null;
+    let nextLogoStorageKey: string | null | undefined = undefined;
+    if (dto.logoUrl !== undefined) {
+      const existingBranding =
+        await this.organizationRepository.findBrandingInternalById(organizationId);
+      const selfLogoPrefix = `/api/public/orgs/${encodeURIComponent(organizationId)}/logo`;
+      const keepsUploadedLogo =
+        typeof dto.logoUrl === "string" &&
+        (dto.logoUrl === selfLogoPrefix || dto.logoUrl.startsWith(`${selfLogoPrefix}?`));
+      if (!keepsUploadedLogo && existingBranding?.logoStorageKey) {
+        nextLogoStorageKey = null;
+        staleLogoStorageKey = existingBranding.logoStorageKey;
+      }
+    }
+
     const updated = await this.organizationRepository.updateActive(organizationId, {
       ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
       ...(dto.slug !== undefined ? { slug: dto.slug } : {}),
       ...(dto.logoUrl !== undefined ? { logoUrl: dto.logoUrl } : {}),
+      ...(nextLogoStorageKey !== undefined ? { logoStorageKey: nextLogoStorageKey } : {}),
     });
+
+    if (staleLogoStorageKey && this.storageService) {
+      await this.storageService.delete(staleLogoStorageKey).catch(() => undefined);
+    }
 
     await this.auditLogService?.recordBestEffort({
       organizationId,
@@ -182,16 +215,27 @@ export class OrganizationsService {
     organizationId: string,
     dto: UpdateOrgBrandingDto,
   ): Promise<{ branding: OrganizationBrandingDto }> {
-    const existing = await this.organizationRepository.findBrandingById(organizationId);
+    const existing = await this.organizationRepository.findBrandingInternalById(organizationId);
     if (!existing) {
       throw new NotFoundException("Organization not found.");
     }
 
-    const patch: Partial<OrganizationBrandingDto> = {};
+    const patch: Partial<OrganizationBrandingInternalRecord> = {};
+    let staleLogoStorageKey: string | null = null;
 
     if (dto.logoUrl !== undefined) {
-      patch.logoUrl =
+      const nextLogoUrl =
         dto.logoUrl === null ? null : validateBrandingUrl("logoUrl", dto.logoUrl, true);
+      patch.logoUrl = nextLogoUrl;
+
+      const selfLogoPrefix = `/api/public/orgs/${encodeURIComponent(organizationId)}/logo`;
+      const keepsUploadedLogo =
+        typeof nextLogoUrl === "string" &&
+        (nextLogoUrl === selfLogoPrefix || nextLogoUrl.startsWith(`${selfLogoPrefix}?`));
+      if (!keepsUploadedLogo && existing.logoStorageKey) {
+        patch.logoStorageKey = null;
+        staleLogoStorageKey = existing.logoStorageKey;
+      }
     }
     if (dto.faviconUrl !== undefined) {
       patch.faviconUrl =
@@ -244,6 +288,10 @@ export class OrganizationsService {
 
     const updated = await this.organizationRepository.updateBranding(organizationId, patch);
 
+    if (staleLogoStorageKey && this.storageService) {
+      await this.storageService.delete(staleLogoStorageKey).catch(() => undefined);
+    }
+
     await this.auditLogService?.recordBestEffort({
       organizationId,
       workspaceId: null,
@@ -256,6 +304,132 @@ export class OrganizationsService {
     });
 
     return { branding: updated };
+  }
+
+  async uploadBrandingLogo(
+    organizationId: string,
+    dto: UploadOrgLogoDto,
+  ): Promise<{ branding: OrganizationBrandingDto }> {
+    if (!this.storageService) {
+      throw new BadRequestException("Storage service is not configured.");
+    }
+
+    const hasPng = typeof dto.pngBase64 === "string" && dto.pngBase64.trim().length > 0;
+    const hasSvg = typeof dto.svg === "string" && dto.svg.trim().length > 0;
+    if (hasPng === hasSvg) {
+      throw new BadRequestException("Provide exactly one of pngBase64 or svg.");
+    }
+
+    const existing = await this.organizationRepository.findBrandingInternalById(organizationId);
+    if (!existing) {
+      throw new NotFoundException("Organization not found.");
+    }
+
+    let body: Buffer;
+    let contentType: "image/png" | "image/svg+xml";
+    let ext: "png" | "svg";
+
+    if (hasPng) {
+      const cleanBase64 = dto.pngBase64!.trim().replace(/^data:image\/png;base64,/i, "");
+      body = Buffer.from(cleanBase64, "base64");
+      if (body.length === 0 || body.length > MAX_ORG_LOGO_BYTES) {
+        throw new BadRequestException("Uploaded logo PNG must be non-empty and at most 2 MB.");
+      }
+      if (body.length < 24 || !body.subarray(0, 8).equals(PNG_MAGIC)) {
+        throw new BadRequestException("Invalid PNG logo: magic header mismatch.");
+      }
+      const width = body.readUInt32BE(16);
+      const height = body.readUInt32BE(20);
+      if (width < 16 || width > 4096 || height < 16 || height > 4096) {
+        throw new BadRequestException(
+          `Logo PNG dimensions (${width}x${height}) must be between 16 and 4096 pixels.`,
+        );
+      }
+      contentType = "image/png";
+      ext = "png";
+    } else {
+      body = Buffer.from(dto.svg!, "utf8");
+      if (body.length === 0 || body.length > MAX_ORG_LOGO_BYTES) {
+        throw new BadRequestException("Uploaded logo SVG must be non-empty and at most 2 MB.");
+      }
+      assertSafeSvgPayload("org-logo.svg", "image/svg+xml", body, {
+        blockExternalUris: true,
+      });
+      contentType = "image/svg+xml";
+      ext = "svg";
+    }
+
+    const shortHash = createHash("sha256").update(body).digest("hex").slice(0, 12);
+    const key = `public/orgs/${organizationId}/logo-${shortHash}.${ext}`;
+    const publicLogoUrl = `/api/public/orgs/${encodeURIComponent(organizationId)}/logo?v=${shortHash}`;
+
+    await this.storageService.upload({
+      key,
+      body,
+      contentType,
+    });
+
+    let updated: OrganizationBrandingDto;
+    try {
+      updated = await this.organizationRepository.updateBranding(organizationId, {
+        logoStorageKey: key,
+        logoUrl: publicLogoUrl,
+      });
+    } catch (err) {
+      if (existing.logoStorageKey !== key) {
+        await this.storageService.delete(key).catch(() => undefined);
+      }
+      throw err;
+    }
+
+    if (existing.logoStorageKey && existing.logoStorageKey !== key) {
+      await this.storageService.delete(existing.logoStorageKey).catch(() => undefined);
+    }
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId: null,
+      action: AUDIT_ACTIONS.ORG_UPDATED,
+      resourceType: "organization_branding",
+      resourceId: organizationId,
+      metadata: {
+        fieldsChanged: ["logoUrl", "logoStorageKey"],
+      },
+    });
+
+    return { branding: updated };
+  }
+
+  async getPublicOrgLogo(
+    organizationId: string,
+    verifiedCustomOrgId?: string | null,
+  ): Promise<{ body: Buffer; contentType: string; isSvg: boolean }> {
+    if (!this.storageService) {
+      throw new NotFoundException("Organization logo not found.");
+    }
+    const org = await this.organizationRepository.findPublicLogoById(organizationId);
+    if (!org || !org.logoStorageKey) {
+      throw new NotFoundException("Organization logo not found.");
+    }
+    if (verifiedCustomOrgId && org.id !== verifiedCustomOrgId) {
+      throw new NotFoundException("Organization logo not found.");
+    }
+
+    let obj: { body: Buffer; contentType: string };
+    try {
+      obj = await this.storageService.get(org.logoStorageKey);
+    } catch {
+      throw new NotFoundException("Organization logo not found.");
+    }
+
+    const isSvg =
+      org.logoStorageKey.toLowerCase().endsWith(".svg") ||
+      obj.contentType.toLowerCase().includes("svg");
+    return {
+      body: obj.body,
+      contentType: isSvg ? "image/svg+xml; charset=utf-8" : "image/png",
+      isSvg,
+    };
   }
 
   async softDeleteOrganization(organizationId: string): Promise<{ deleted: true }> {

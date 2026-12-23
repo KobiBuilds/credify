@@ -44,6 +44,15 @@ function getConfiguredApiBaseUrl(): string {
   return raw.replace(/\/+$/, "");
 }
 
+function escapeHtmlAttr(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function sanitizePublicHref(raw: string | null | undefined): string | null {
   if (!raw || !raw.trim()) {
     return null;
@@ -51,8 +60,8 @@ function sanitizePublicHref(raw: string | null | undefined): string | null {
   const trimmed = raw.trim();
   const allowHttp = process.env.ALLOW_HTTP_DID_WEB?.trim() === "true";
 
-  // Allow relative API storage paths for org logo/favicon uploaded to local storage
-  if (trimmed.startsWith("/api/storage/public/")) {
+  // Allow relative API storage & provider-agnostic org logo paths
+  if (trimmed.startsWith("/api/storage/public/") || trimmed.startsWith("/api/public/orgs/")) {
     return trimmed;
   }
 
@@ -259,28 +268,59 @@ export class PublicPortalService {
     const apiBase = getConfiguredApiBaseUrl();
     const encodedId = encodeURIComponent(row.id);
 
-    const previewImageUrl =
-      !isRevoked && row.pngKey
-        ? `${apiBase}/public/credentials/${encodedId}/preview?v=${row.revision}`
+    const hasCertificate = Boolean(row.certificatePngKey || row.certificatePdfKey);
+    const hasBadge = Boolean(row.badgePngKey);
+
+    const certificatePreviewUrl =
+      !isRevoked && row.certificatePngKey
+        ? `${apiBase}/public/credentials/${encodedId}/preview?artifact=certificate&v=${row.revision}`
         : null;
+    const badgePreviewUrl =
+      !isRevoked && row.badgePngKey
+        ? `${apiBase}/public/credentials/${encodedId}/preview?artifact=badge&v=${row.revision}`
+        : null;
+    const previewImageUrl = certificatePreviewUrl ?? badgePreviewUrl;
     const ogImageUrl =
       !isRevoked && row.ogImageKey
         ? `${apiBase}/public/credentials/${encodedId}/og-image?v=${row.revision}`
         : null;
 
+    const badgeEmbedSrc = `${apiBase}/public/credentials/${encodedId}/preview?artifact=badge`;
+    const badgeEmbedHtml =
+      !isRevoked && hasBadge
+        ? `<a href="${escapeHtmlAttr(canonicalPortalUrl)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtmlAttr(badgeEmbedSrc)}" alt="${escapeHtmlAttr(`${row.achievementName} — Verified Digital Badge by ${org.name}`)}" width="160" height="160" style="border:0;display:inline-block;" /></a>`
+        : null;
+
+    const deliverables = {
+      hasCertificate,
+      hasBadge,
+      defaultView: (hasCertificate ? "certificate" : "badge") as "certificate" | "badge",
+      certificatePreviewUrl,
+      badgePreviewUrl,
+      badgeEmbedHtml,
+    };
+
     const downloads = {
       enabled: !isRevoked,
-      pdfUrl:
-        !isRevoked && row.pdfKey
-          ? `${apiBase}/public/credentials/${encodedId}/download?format=pdf`
+      certificatePdfUrl:
+        !isRevoked && row.certificatePdfKey
+          ? `${apiBase}/public/credentials/${encodedId}/download?artifact=certificate&format=pdf`
           : null,
-      pngUrl:
-        !isRevoked && row.pngKey
-          ? `${apiBase}/public/credentials/${encodedId}/download?format=png`
+      certificatePngUrl:
+        !isRevoked && row.certificatePngKey
+          ? `${apiBase}/public/credentials/${encodedId}/download?artifact=certificate&format=png`
           : null,
-      svgUrl:
-        !isRevoked && row.svgKey
-          ? `${apiBase}/public/credentials/${encodedId}/download?format=svg`
+      certificateSvgUrl:
+        !isRevoked && row.certificateSvgKey
+          ? `${apiBase}/public/credentials/${encodedId}/download?artifact=certificate&format=svg`
+          : null,
+      badgePngUrl:
+        !isRevoked && row.badgePngKey
+          ? `${apiBase}/public/credentials/${encodedId}/download?artifact=badge&format=png`
+          : null,
+      badgeSvgUrl:
+        !isRevoked && row.badgeSvgKey
+          ? `${apiBase}/public/credentials/${encodedId}/download?artifact=badge&format=svg`
           : null,
       jsonLdUrl: `${apiBase}/public/credentials/${encodedId}?format=jsonld&download=1`,
     };
@@ -294,6 +334,7 @@ export class PublicPortalService {
       linkedinOrganizationId: org.linkedinOrganizationId,
       brandPrimaryColor: issuer.brandPrimaryColor,
       issuerLogoUrl: issuer.logoUrl,
+      badgeImageUrl: badgePreviewUrl,
       apiBaseUrl: apiBase,
       status: row.status as CredentialStatusKey,
       isTest: row.isTest,
@@ -309,6 +350,7 @@ export class PublicPortalService {
       canonicalPortalUrl,
       previewImageUrl,
       ogImageUrl,
+      deliverables,
       downloads,
       shareActions,
       isCustomDomain: hostContext.isCustomDomain,

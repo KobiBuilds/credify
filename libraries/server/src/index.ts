@@ -243,17 +243,23 @@ export { CreateBillingPortalDto } from "./dtos/billing/create-billing-portal.dto
 export {
   DELIVER_WEBHOOK_WORKFLOW_V1,
   ISSUE_BATCH_WORKFLOW_V1,
+  ISSUE_BATCH_WORKFLOW_V5,
   ISSUE_CREDENTIAL_WORKFLOW_V1,
+  ISSUE_CREDENTIAL_WORKFLOW_V2,
   MAX_TEMPORAL_PAYLOAD_BYTES,
   RE_RENDER_CREDENTIAL_WORKFLOW_V1,
+  RE_RENDER_CREDENTIAL_WORKFLOW_V2,
   SYSTEM_PING_WORKFLOW_V1,
   TEMPORAL_TASK_QUEUES,
   type DeliverWebhookWorkflowInput,
   type EnqueueWebhookDeliveriesInput,
   type IssueBatchWorkflowInput,
+  type IssueBatchWorkflowV5Input,
   type IssueCredentialWorkflowInput,
+  type IssueCredentialWorkflowV2Input,
   type QueueProbeReport,
   type ReRenderCredentialWorkflowInput,
+  type ReRenderCredentialWorkflowV2Input,
   type SystemPingInput,
   type SystemPingResult,
   type TemporalTaskQueue,
@@ -402,6 +408,7 @@ export {
 export {
   SsrfSafeHttpClient,
   isPrivateOrReservedIp,
+  type SsrfSafeBinaryHttpResponse,
   type SsrfSafeFetchOptions,
   type SsrfSafeHttpResponse,
 } from "./domains/verifier/ssrf-safe-http.client.js";
@@ -427,13 +434,30 @@ export {
   VerifyFileBodyDto,
 } from "./dtos/credentials/verify-credential.dto.js";
 
-// F007 — Deterministic Zero-Chromium Rendering, Templates & Baking
+// F007 / F030 — Deterministic Zero-Chromium Rendering, Designs, Achievements & Starter Gallery
 export {
-  CREDENTIAL_TEMPLATE_SELECT,
-  CredentialTemplateRepository,
-  type CredentialTemplateRecord,
-} from "./database/repositories/credential-template.repository.js";
+  DESIGN_SUMMARY_SELECT,
+  DESIGN_TEMPLATE_PUBLIC_SELECT,
+  DESIGN_TEMPLATE_SELECT,
+  DesignTemplateRepository,
+  type DesignSummaryRecord,
+  type DesignTemplatePublicRecord,
+  type DesignTemplateRecord,
+} from "./database/repositories/design-template.repository.js";
+export {
+  ACHIEVEMENT_PUBLIC_SELECT,
+  ACHIEVEMENT_SELECT,
+  AchievementRepository,
+  type AchievementPublicRecord,
+  type AchievementRecord,
+} from "./database/repositories/achievement.repository.js";
 export { FontRegistryService, type LoadedSatoriFont } from "./rendering/font-registry.service.js";
+export {
+  StarterAssetService,
+  decodePngRgbOrRgba,
+  encodePngRgbOrRgba,
+  type DecodedPngImage,
+} from "./rendering/starter-asset.service.js";
 export {
   SvgTemplateImporter,
   type ImportedSvgTemplateResult,
@@ -441,26 +465,32 @@ export {
 export { CredentialBakingService } from "./rendering/credential-baking.service.js";
 export {
   CredentialRenderService,
-  buildDefaultTemplateConfig,
+  buildDefaultDesignConfig,
   fitTextToBox,
   resolveTemplateBinding,
   type CredentialRenderData,
-  type RenderTemplateConfig,
+  type RenderDesignConfig,
+  type RenderOrgBranding,
+  type RenderedBadgeArtifacts,
+  type RenderedCertificateArtifacts,
   type RenderedCredentialArtifacts,
 } from "./rendering/credential-render.service.js";
 export {
   CredentialArtifactService,
+  toRenderDesignConfig,
   type DownloadArtifactFormat,
   type RenderCredentialInput,
   type RenderCredentialOutput,
+  type RenderCredentialV2Input,
+  type RenderCredentialV2Output,
 } from "./rendering/credential-artifact.service.js";
-export { TemplatesService } from "./domains/templates/templates.service.js";
-export {
-  ALLOWED_TEMPLATE_FORMATS,
-  CreateTemplateDto,
-} from "./dtos/templates/create-template.dto.js";
-export { UpdateTemplateDto } from "./dtos/templates/update-template.dto.js";
-export { PreviewTemplateDto } from "./dtos/templates/preview-template.dto.js";
+export { DesignsService } from "./domains/designs/designs.service.js";
+export { AchievementsService } from "./domains/achievements/achievements.service.js";
+export { CreateDesignDto } from "./dtos/designs/create-design.dto.js";
+export { UpdateDesignDto } from "./dtos/designs/update-design.dto.js";
+export { PreviewDesignDto } from "./dtos/designs/preview-design.dto.js";
+export { CreateAchievementDto } from "./dtos/achievements/create-achievement.dto.js";
+export { UpdateAchievementDto } from "./dtos/achievements/update-achievement.dto.js";
 
 // F008 — Idempotent B2B API, Scoped Keys, Batch Quota Guard & Replayable Webhooks
 export {
@@ -525,7 +555,9 @@ export {
   type SafeOrgEmailConfigRecord,
 } from "./database/repositories/org-email-config.repository.js";
 export {
+  ORGANIZATION_BRANDING_INTERNAL_SELECT,
   ORGANIZATION_BRANDING_SELECT,
+  type OrganizationBrandingInternalRecord,
   type OrganizationBrandingRecord,
 } from "./database/repositories/organization.repository.js";
 export {
@@ -578,6 +610,7 @@ export {
   UpsertOrgSmtpConfigDto,
 } from "./dtos/domains/org-email.dto.js";
 export { UpdateOrgBrandingDto } from "./dtos/organizations/update-org-branding.dto.js";
+export { UploadOrgLogoDto } from "./dtos/organizations/upload-org-logo.dto.js";
 
 // F010 / F015 / F018 — Temporal Workflow Contracts
 export {
@@ -598,6 +631,7 @@ export {
 } from "./domains/rosters/roster-file.parser.js";
 export {
   RosterHeaderMapper,
+  extractDesignCustomFieldKeys,
   extractTemplateCustomFieldKeys,
   levenshteinDistance,
 } from "./domains/rosters/roster-header.mapper.js";

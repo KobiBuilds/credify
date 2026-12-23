@@ -15,7 +15,6 @@ import {
   CredentialArtifactService,
   CredentialsService,
   PublicPortalService,
-  type DownloadArtifactFormat,
 } from "@credify/server";
 import { AuthRateLimit } from "../../common/decorators/auth.decorators.js";
 import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
@@ -36,6 +35,7 @@ export class PublicCredentialsController {
   @AuthRateLimit({ bucket: "portal:preview", limit: 120, windowSeconds: 60 })
   async getPublicPreview(
     @Param("id") id: string,
+    @Query("artifact") artifact: string | undefined,
     @Headers("host") hostHeader: string | undefined,
     @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
     @Headers("x-credify-portal-secret") portalSecret: string | undefined,
@@ -46,8 +46,9 @@ export class PublicCredentialsController {
       forwardedPortalHost,
       portalSecret,
     );
-    const artifact = await this.credentialArtifactService.loadPublicPreviewArtifact(
+    const preview = await this.credentialArtifactService.loadPublicPreviewArtifact(
       id,
+      artifact,
       effectiveHost,
     );
 
@@ -55,12 +56,12 @@ export class PublicCredentialsController {
       .status(200)
       .vary("Host")
       .vary("X-Credify-Portal-Host")
-      .setHeader("Content-Type", artifact.contentType)
+      .setHeader("Content-Type", preview.contentType)
       .setHeader("Content-Disposition", "inline")
       .setHeader("X-Content-Type-Options", "nosniff")
       .setHeader("Cross-Origin-Resource-Policy", "cross-origin")
       .setHeader("Cache-Control", "public, max-age=300")
-      .send(artifact.body);
+      .send(preview.body);
   }
 
   @Get(":id/og-image")
@@ -100,6 +101,7 @@ export class PublicCredentialsController {
   @AuthRateLimit({ bucket: "portal:download", limit: 120, windowSeconds: 60 })
   async downloadPublicCredential(
     @Param("id") id: string,
+    @Query("artifact") artifactParam: string | undefined,
     @Query("format") format: string | undefined,
     @Headers("host") hostHeader: string | undefined,
     @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
@@ -111,15 +113,14 @@ export class PublicCredentialsController {
       forwardedPortalHost,
       portalSecret,
     );
-    const resolvedFormat = (format?.trim().toLowerCase() || "pdf") as DownloadArtifactFormat;
     const artifact = await this.credentialArtifactService.loadPublicDownloadArtifact(
       id,
-      resolvedFormat,
+      { artifact: artifactParam, format },
       effectiveHost,
     );
 
     try {
-      await this.analyticsService.recordDownload(artifact.credentialId, resolvedFormat);
+      await this.analyticsService.recordDownload(artifact.credentialId, artifact.format);
     } catch (err) {
       this.logger.warn(
         `Failed to record download analytics for credential ${artifact.credentialId}: ${

@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { BadRequestException, Injectable } from "@nestjs/common";
 import type {
-  TemplateElementAlign,
-  TemplateOverlayElement,
-  TemplateQrElement,
-  TemplateTextElement,
+  DesignElementAlign,
+  DesignLogoElement,
+  DesignOverlayElement,
+  DesignQrElement,
+  DesignTextElement,
 } from "@credify/helpers";
 import { assertSafeSvgPayload } from "../providers/storage/storage-validation.util.js";
 
@@ -12,7 +13,7 @@ export interface ImportedSvgTemplateResult {
   cleanedSvg: string;
   widthPx: number;
   heightPx: number;
-  extractedElements: TemplateOverlayElement[];
+  extractedElements: DesignOverlayElement[];
 }
 
 const MIN_DIMENSION = 256;
@@ -34,7 +35,7 @@ function parseStringAttr(attrs: string, name: string): string | null {
   return (match[1] ?? match[2] ?? "").trim() || null;
 }
 
-function mapTextAnchor(anchor: string | null): TemplateElementAlign {
+function mapTextAnchor(anchor: string | null): DesignElementAlign {
   if (anchor === "middle") return "center";
   if (anchor === "end") return "right";
   return "left";
@@ -63,7 +64,7 @@ function stripTags(value: string): string {
 export class SvgTemplateImporter {
   importSvg(svgBuffer: Buffer): ImportedSvgTemplateResult {
     // 1. Strict zero-mutation XSS & external-URI guard before any parsing (F007 §5)
-    assertSafeSvgPayload("imported-template.svg", "image/svg+xml", svgBuffer, {
+    assertSafeSvgPayload("imported-design.svg", "image/svg+xml", svgBuffer, {
       blockExternalUris: true,
     });
 
@@ -103,7 +104,7 @@ export class SvgTemplateImporter {
       );
     }
 
-    const extractedElements: TemplateOverlayElement[] = [];
+    const extractedElements: DesignOverlayElement[] = [];
     const seenBindings = new Set<string>();
 
     // 2. Extract placeholder <text> nodes containing {{merge_tag}} and strip them from background
@@ -143,7 +144,7 @@ export class SvgTemplateImporter {
               : Math.max(20, Math.round(rawX));
         const boxY = Math.max(20, Math.round(rawY - fontSize));
 
-        const textEl: TemplateTextElement = {
+        const textEl: DesignTextElement = {
           id: `txt-${randomUUID().slice(0, 8)}`,
           type: "text",
           binding,
@@ -168,7 +169,7 @@ export class SvgTemplateImporter {
       },
     );
 
-    // 3. Scan for <rect id="field:<name>"> or <rect id="qr"> bounding boxes (Figma frame export pattern)
+    // 3. Scan for <rect id="field:<name>">, <rect id="qr">, or <rect id="logo"> bounding boxes
     const rectRegex = /<rect\b([^>]*)\/?>/gi;
     let rectMatch: RegExpExecArray | null;
     while ((rectMatch = rectRegex.exec(cleanedSvg)) !== null) {
@@ -183,7 +184,7 @@ export class SvgTemplateImporter {
           80,
           Math.min(512, Math.round(parseNumericAttr(attrs, "width") ?? 160)),
         );
-        const qrEl: TemplateQrElement = {
+        const qrEl: DesignQrElement = {
           id: `qr-${randomUUID().slice(0, 8)}`,
           type: "qr",
           x,
@@ -193,6 +194,27 @@ export class SvgTemplateImporter {
           backgroundColor: "#ffffff",
         };
         extractedElements.push(qrEl);
+      } else if (idAttr === "logo" || idAttr === "field:issuer_logo") {
+        const x = Math.max(0, Math.round(parseNumericAttr(attrs, "x") ?? 100));
+        const y = Math.max(0, Math.round(parseNumericAttr(attrs, "y") ?? 100));
+        const width = Math.max(
+          32,
+          Math.min(1024, Math.round(parseNumericAttr(attrs, "width") ?? 160)),
+        );
+        const height = Math.max(
+          32,
+          Math.min(1024, Math.round(parseNumericAttr(attrs, "height") ?? 100)),
+        );
+        const logoEl: DesignLogoElement = {
+          id: `logo-${randomUUID().slice(0, 8)}`,
+          type: "logo",
+          x,
+          y,
+          width,
+          height,
+          objectFit: "contain",
+        };
+        extractedElements.push(logoEl);
       } else if (idAttr.startsWith("field:")) {
         const fieldName = idAttr.slice("field:".length).trim();
         const binding = `{{${fieldName}}}`;
@@ -223,7 +245,7 @@ export class SvgTemplateImporter {
     }
 
     // Re-validate cleaned SVG to ensure zero unsafe artifacts introduced
-    assertSafeSvgPayload("cleaned-template.svg", "image/svg+xml", Buffer.from(cleanedSvg, "utf8"));
+    assertSafeSvgPayload("cleaned-design.svg", "image/svg+xml", Buffer.from(cleanedSvg, "utf8"));
 
     return {
       cleanedSvg,

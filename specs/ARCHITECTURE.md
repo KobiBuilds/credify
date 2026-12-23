@@ -82,6 +82,9 @@ flowchart TD
 
 ## 4. Credential Envelope & Verification Lifecycle
 
-- `IssuedCredential` stores a **standard-agnostic envelope**: `standardType`, `signedPayloadJson`, `proofSummaryJson`, `status` (`PENDING | PROCESSING | ACTIVE | SUSPENDED | REVOKED | EXPIRED | FAILED`), `statusListId`, `statusListIndex`, `idempotencyKey`, `isDryRun`, and object storage keys (`pdfKey`, `pngKey`, `svgKey`, `ogImageKey`).
+- **Credentials + Designs Model (`ADR-009`, `F030`):**
+  - `DesignTemplate` stores pure reusable visual designs (`kind: CERTIFICATE | BADGE`, presets `A4_LANDSCAPE`, `A4_PORTRAIT`, `LETTER_LANDSCAPE`, `LETTER_PORTRAIT`, `BADGE_SQUARE`, `CUSTOM`, `transparentBg`, `starterKey`, `tintMode`, `accentColorHex`, and `elements` including `text`, `qr`, `image`, and `logo` for dynamic org logos). Eight built-in AGPL-3.0 starter artworks are bundled in `libraries/server/src/assets/starters/` and auto-tinted in-process via `StarterAssetService`.
+  - `Achievement` stores reusable Open Badges 3.0 credential definitions (name, description, criteria narrative, skills/alignments, endorsements, default cryptosuite/expiration/email copy) linking zero, one, or both of `certificateDesignId` (`CERTIFICATE`) and `badgeDesignId` (`BADGE`).
+- `IssuedCredential` stores a **standard-agnostic dual-artifact envelope**: `standardType`, `signedPayloadJson`, `proofSummaryJson`, `status` (`PENDING | PROCESSING | ACTIVE | SUSPENDED | REVOKED | EXPIRED | FAILED`), `statusListId`, `statusListIndex`, `idempotencyKey`, `isDryRun`, optional `achievementId`, `certificateDesignId`, `badgeDesignId`, and 6 object storage keys (`certificatePdfKey`, `certificatePngKey`, `certificateSvgKey`, `badgePngKey`, `badgeSvgKey`, `ogImageKey`). Headless ad-hoc issuance without an `Achievement` remains first-class.
 - Signing keys are stored per-organization in `OrganizationKey` encrypted via `EncryptionService` (`enc:v1:<keyId>:<payload>`) and exposed via `/.well-known/did.json` (`did:web`).
-- Revocation updates the credential's `status` + flips its bit in `StatusList` without touching `deletedAt`.
+- Revocation updates the credential's `status` + flips its bit in `StatusList` without touching `deletedAt`, returning `409 CREDENTIAL_REVOKED` for all Certificate and Badge previews/downloads while preserving `GET /api/public/credentials/:id` (`200 REVOKED`).

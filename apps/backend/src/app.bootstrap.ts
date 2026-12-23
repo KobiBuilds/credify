@@ -105,6 +105,9 @@ export function isCookieFreePublicCorsPath(rawPath: string): boolean {
   if (/^\/api\/public\/credentials\/[^/]+$/.test(path)) return true;
   if (/^\/api\/public\/credentials\/[^/]+\/achievement$/.test(path)) return true;
   if (/^\/api\/public\/achievements\/[^/]+$/.test(path)) return true;
+  if (/^\/api\/public\/achievements\/[^/]+\/image$/.test(path)) return true;
+  if (/^\/api\/public\/designs\/[^/]+\/emblem\.png$/.test(path)) return true;
+  if (/^\/api\/public\/orgs\/[^/]+\/logo$/.test(path)) return true;
   if (/^\/api\/public\/endorsements\/[^/]+$/.test(path)) return true;
   return false;
 }
@@ -370,8 +373,9 @@ export function configureBackendApp(app: INestApplication): void {
   app.use("/api/v1/rosters/preflight", json10mb);
   app.use("/api/mcp/messages", json10mb);
   app.use("/api/mcp", json10mb);
-  app.use("/api/v1/templates", json8mb);
-  app.use("/api/templates", json8mb);
+  app.use("/api/v1/designs", json8mb);
+  app.use("/api/designs", json8mb);
+  app.use("/api/orgs/current/branding/logo", json8mb);
   app.use("/api/verify", express.json({ limit: "512kb", verify: captureRawBody }));
   app.use(
     "/ims/ob/v3p0/credentials",

@@ -19,6 +19,10 @@ const assetPairs = [
     src: path.join(pkgRoot, "src", "assets", "fonts"),
     dest: path.join(pkgRoot, "dist", "assets", "fonts"),
   },
+  {
+    src: path.join(pkgRoot, "src", "assets", "starters"),
+    dest: path.join(pkgRoot, "dist", "assets", "starters"),
+  },
 ];
 
 for (const { src, dest } of assetPairs) {

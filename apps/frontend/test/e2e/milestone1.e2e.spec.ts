@@ -8,7 +8,7 @@ test.describe("Milestone 1 (F005–F008) Full-Stack Browser E2E", () => {
     await resetFrontendE2eState();
   });
 
-  test("keys & did:web -> template studio & preview -> dry-run/issue/patch/revoke -> public verifier JSON & baked PNG upload -> API keys -> webhooks & replay", async ({
+  test("keys & did:web -> design studios & starter gallery -> paired credential -> dry-run/issue/test -> portal switcher & embed -> dual baked PNG verify -> API keys & webhooks", async ({
     page,
   }) => {
     // Local webhook receiver for live end-to-end webhook delivery & 1-click replay
@@ -44,26 +44,45 @@ test.describe("Milestone 1 (F005–F008) Full-Stack Browser E2E", () => {
       await rotateDialog.getByRole("button", { name: /Confirm Rotation|Rotate/i }).click();
       await expect(rotateDialog).toBeHidden();
 
-      // 3. F007: /templates — create template -> open /templates/[id] overlay studio -> Preview Render PNG
-      await page.getByRole("link", { name: "Templates", exact: true }).click();
-      await expect(page).toHaveURL(/\/templates$/);
-      await page.getByRole("button", { name: /New Template/i }).click();
-      const tplDialog = page.locator("dialog[open]");
-      await tplDialog.getByLabel("Template name").fill("Honors Diploma");
-      await tplDialog.getByLabel("Default achievement name").fill("Cloud Systems Honors");
-      await tplDialog
-        .getByLabel("Default achievement description")
-        .fill("Awarded for mastering distributed systems.");
-      await tplDialog.getByRole("button", { name: "Create template" }).click();
-      await expect(tplDialog).toBeHidden();
+      // 3. F007 & F030: /designs — browse Starter Gallery, create Certificate Design + Badge Design, verify Studios
+      await page.getByRole("link", { name: "Designs", exact: true }).click();
+      await expect(page).toHaveURL(/\/designs$/);
+      await page.getByTestId("designs-tab-starters").click();
+      await expect(page.getByTestId("use-starter-cert_classic_academic")).toBeVisible();
+      await expect(page.getByTestId("use-starter-badge_academic_seal")).toBeVisible();
 
-      await page.getByRole("link", { name: "Open Studio" }).first().click();
-      await expect(page).toHaveURL(/\/templates\/[^/]+$/);
-      await expect(page.getByTestId("template-overlay-canvas")).toBeVisible();
-      await page.getByRole("button", { name: "Render Preview" }).click();
-      await expect(page.getByTestId("template-preview-output")).toBeVisible();
+      // 1-click clone Classic Academic Certificate starter -> opens Certificate Studio directly
+      await page.getByTestId("use-starter-cert_classic_academic").click();
+      await expect(page).toHaveURL(/\/designs\/[^/]+$/);
+      await expect(page.getByTestId("design-overlay-canvas")).toBeVisible();
+      await page.getByTestId("render-design-preview-button").click();
+      await expect(page.getByTestId("design-preview-output")).toBeVisible();
 
-      // 4. F008: /webhooks — register local receiver BEFORE issuing so live Temporal delivery fires
+      // 1-click clone Academic Seal Badge starter -> opens Badge Studio with 64/128/256px legibility strip
+      await page.getByRole("link", { name: "Designs", exact: true }).click();
+      await expect(page).toHaveURL(/\/designs$/);
+      await page.getByTestId("designs-tab-starters").click();
+      await page.getByTestId("use-starter-badge_academic_seal").click();
+      await expect(page).toHaveURL(/\/designs\/[^/]+$/);
+      await expect(page.getByTestId("design-overlay-canvas")).toBeVisible();
+      await expect(page.getByTestId("badge-legibility-strip")).toBeVisible();
+      await page.getByTestId("render-design-preview-button").click();
+      await expect(page.getByTestId("design-preview-output")).toBeVisible();
+
+      // 4. F030: /credentials — create a Paired Credential linking Certificate + Badge designs
+      await page.getByRole("link", { name: "Credentials", exact: true }).click();
+      await expect(page).toHaveURL(/\/credentials$/);
+      await page.getByTestId("new-credential-button").click();
+      const credDialog = page.locator("dialog[open]");
+      await expect(credDialog).toBeVisible();
+      await credDialog.getByLabel("Credential name").fill("Distributed Systems Honors");
+      await credDialog.getByLabel("Description").fill("Awarded for mastering distributed systems.");
+      await credDialog.getByTestId("deliverable-mode-both").click();
+      await credDialog.getByTestId("submit-new-credential-button").click();
+      await expect(page).toHaveURL(/\/credentials\/[^/]+$/);
+      await expect(page.getByRole("heading", { name: "Distributed Systems Honors" })).toBeVisible();
+
+      // 5. F008: /webhooks — register local receiver BEFORE issuing so live Temporal delivery fires
       await page.getByRole("link", { name: "Webhooks", exact: true }).click();
       await expect(page).toHaveURL(/\/webhooks$/);
       await page.getByRole("button", { name: /Add Endpoint/i }).click();
@@ -75,71 +94,73 @@ test.describe("Milestone 1 (F005–F008) Full-Stack Browser E2E", () => {
       expect(await secretInput.inputValue()).toMatch(/^cred_whs_/);
       await hookDialog.getByRole("button", { name: "Done" }).click();
 
-      // 5. F006 & F008: /credentials — Dry Run, Issue LIVE credential, Issue Sandbox TEST credential, filter TEST
-      await page.getByRole("link", { name: "Credentials", exact: true }).click();
-      await expect(page).toHaveURL(/\/credentials$/);
+      // 6. F006, F008 & F030: /issued — Dry Run, Issue LIVE paired credential, Issue Sandbox TEST credential, filter TEST
+      await page.getByRole("link", { name: "Issued", exact: true }).click();
+      await expect(page).toHaveURL(/\/issued$/);
 
-      await page.getByRole("button", { name: "Issue Credential" }).click();
+      await page.getByTestId("issue-credential-button").click();
       const issueDialog = page.locator("dialog[open]");
-      await issueDialog.getByLabel("Recipient name").fill("Grace Hopper");
+      await issueDialog.getByLabel("Recipient full name").fill("Grace Hopper");
       await issueDialog.getByLabel("Recipient email", { exact: true }).fill("grace@veritas.edu");
-      await issueDialog.getByLabel("Achievement name").fill("Distributed Systems");
-      await issueDialog
-        .getByLabel("Achievement description")
-        .fill("Completed all Milestone 1 labs.");
 
       await issueDialog.getByRole("button", { name: "Dry Run" }).click();
       await expect(issueDialog.getByTestId("dry-run-result")).toBeVisible();
-      await issueDialog.getByRole("button", { name: "Issue & Sign" }).click();
+      await issueDialog.getByTestId("submit-issued-ledger-button").click();
       await expect(issueDialog).toBeHidden();
-      await expect(page.getByText("Grace Hopper")).toBeVisible();
+      await expect(page.getByText("Grace Hopper", { exact: true })).toBeVisible();
 
       // Issue a Sandbox TEST credential and verify TEST badge + filter
-      await page.getByRole("button", { name: "Issue Credential" }).click();
+      await page.getByTestId("issue-credential-button").click();
       const testIssueDialog = page.locator("dialog[open]");
-      await testIssueDialog.getByLabel("Recipient name").fill("Sandbox Earner");
+      await testIssueDialog.getByLabel("Recipient full name").fill("Sandbox Earner");
       await testIssueDialog
         .getByLabel("Recipient email", { exact: true })
         .fill("sandbox@veritas.edu");
-      await testIssueDialog.getByLabel("Achievement name").fill("Sandbox Track");
-      await testIssueDialog.getByLabel("Achievement description").fill("Test mode credential.");
       await testIssueDialog.getByLabel(/Sandbox TEST mode/i).check();
-      await testIssueDialog.getByRole("button", { name: "Issue & Sign" }).click();
+      await testIssueDialog.getByTestId("submit-issued-ledger-button").click();
       await expect(testIssueDialog).toBeHidden();
 
       await page.getByLabel("Mode", { exact: true }).selectOption("test");
-      await expect(page.getByText("Sandbox Earner")).toBeVisible();
-      await expect(page.getByText("TEST", { exact: true }).first()).toBeVisible();
+      await expect(page.getByText("Sandbox Earner", { exact: true })).toBeVisible();
+      await expect(page.getByText("Sandbox", { exact: true }).first()).toBeVisible();
       await page.getByLabel("Mode", { exact: true }).selectOption("live");
-      await expect(page.getByText("Grace Hopper")).toBeVisible();
+      await expect(page.getByText("Grace Hopper", { exact: true })).toBeVisible();
 
-      // Inspect Grace Hopper's credential -> grab public ID & verify baked PNG download after Temporal finishes rendering
-      await page.getByRole("button", { name: "Inspect" }).first().click();
-      const inspectDialog = page.locator("dialog[open]");
-      await expect(inspectDialog).toBeVisible();
-      const verifyHref = await inspectDialog
-        .getByRole("link", { name: "Open in Verifier" })
-        .getAttribute("href");
-      expect(verifyHref).toContain("/verify?id=");
-      const credentialId = new URL(verifyHref!, "http://localhost:3000").searchParams.get("id")!;
-      await inspectDialog.getByRole("button", { name: "Close" }).first().click();
+      // Extract Grace Hopper's credential ID from the Portal link
+      const graceRow = page.locator("tr", { hasText: "Grace Hopper" }).first();
+      const portalHref = await graceRow.getByRole("link", { name: "Portal" }).getAttribute("href");
+      expect(portalHref).toMatch(/^\/c\/[^/]+$/);
+      const credentialId = portalHref!.replace("/c/", "");
 
-      // Wait for Temporal renderAndBakeCredentialV1 to finish and serve baked PNG
-      let bakedPngBuffer: Buffer | null = null;
-      const dlDeadline = Date.now() + 25_000;
-      while (Date.now() < dlDeadline) {
-        const dlRes = await page.request.get(
-          `http://localhost:4000/api/public/credentials/${credentialId}/download?format=png`,
-        );
-        if (dlRes.status() === 200) {
-          bakedPngBuffer = Buffer.from(await dlRes.body());
-          break;
+      // Wait for Temporal issueCredentialWorkflowV2 to finish baking BOTH Certificate PNG and Badge PNG
+      let bakedCertPngBuffer: Buffer | null = null;
+      let bakedBadgePngBuffer: Buffer | null = null;
+      const dlDeadline = Date.now() + 30_000;
+      while (Date.now() < dlDeadline && (!bakedCertPngBuffer || !bakedBadgePngBuffer)) {
+        if (!bakedCertPngBuffer) {
+          const certRes = await page.request.get(
+            `http://localhost:4000/api/public/credentials/${credentialId}/download?artifact=certificate&format=png`,
+          );
+          if (certRes.status() === 200) {
+            bakedCertPngBuffer = Buffer.from(await certRes.body());
+          }
         }
-        await page.waitForTimeout(400);
+        if (!bakedBadgePngBuffer) {
+          const badgeRes = await page.request.get(
+            `http://localhost:4000/api/public/credentials/${credentialId}/download?artifact=badge&format=png`,
+          );
+          if (badgeRes.status() === 200) {
+            bakedBadgePngBuffer = Buffer.from(await badgeRes.body());
+          }
+        }
+        if (!bakedCertPngBuffer || !bakedBadgePngBuffer) {
+          await page.waitForTimeout(400);
+        }
       }
-      expect(bakedPngBuffer).not.toBeNull();
+      expect(bakedCertPngBuffer).not.toBeNull();
+      expect(bakedBadgePngBuffer).not.toBeNull();
 
-      // 6. F008: /api-keys — create cred_test_* key, verify one-time reveal, revoke
+      // 7. F008: /api-keys — create cred_test_* key, verify one-time reveal
       await page.getByRole("link", { name: "API Keys", exact: true }).click();
       await expect(page).toHaveURL(/\/api-keys$/);
       await page.getByRole("button", { name: /Create API Key/i }).click();
@@ -153,22 +174,42 @@ test.describe("Milestone 1 (F005–F008) Full-Stack Browser E2E", () => {
       await keyDialog.getByRole("button", { name: "Done" }).click();
       await expect(page.getByText("Playwright CI Key")).toBeVisible();
 
-      // 7. F008: /webhooks — verify live delivery landed & click 1-click Replay
+      // 8. F008: /webhooks — verify live delivery landed & click 1-click Replay
       await page.getByRole("link", { name: "Webhooks", exact: true }).click();
       await expect(page).toHaveURL(/\/webhooks$/);
       await expect(page.getByText("SUCCEEDED").first()).toBeVisible({ timeout: 20_000 });
       await page.getByRole("button", { name: "Replay" }).first().click();
       await expect(page.getByText(/queued for replay/i)).toBeVisible();
 
-      // 8. F006 & F007: /verify — upload baked PNG file and confirm VALID
+      // 9. F030: /c/[id] — verify paired Certificate | Digital Badge switcher & HTML Embed dialog
+      await page.goto(`/c/${credentialId}`);
+      await expect(page.getByTestId("portal-tab-certificate")).toBeVisible();
+      await expect(page.getByTestId("portal-tab-badge")).toBeVisible();
+      await page.getByTestId("portal-tab-badge").click();
+      await expect(page.getByTestId("portal-badge-stage")).toBeVisible();
+      await page.getByTestId("copy-badge-embed-button").click();
+      const embedDialog = page.locator("dialog[open]");
+      await expect(embedDialog).toBeVisible();
+      await expect(embedDialog).toContainText("<a href=");
+      await embedDialog.getByRole("button", { name: "Close dialog" }).click();
+
+      // 10. F006, F007 & F030: /verify — upload baked Certificate PNG and baked Badge PNG, confirm both VALID
       await page.goto("/verify");
       await page.getByTestId("verify-file-input").setInputFiles({
-        name: "baked-badge.png",
+        name: "baked-certificate.png",
         mimeType: "image/png",
-        buffer: bakedPngBuffer!,
+        buffer: bakedCertPngBuffer!,
       });
       const resultBox = page.getByTestId("verification-result");
       await expect(resultBox).toBeVisible();
+      await expect(resultBox).toContainText("Verification Result: VALID");
+      await expect(resultBox).toContainText("Grace Hopper");
+
+      await page.getByTestId("verify-file-input").setInputFiles({
+        name: "baked-badge.png",
+        mimeType: "image/png",
+        buffer: bakedBadgePngBuffer!,
+      });
       await expect(resultBox).toContainText("Verification Result: VALID");
       await expect(resultBox).toContainText("Grace Hopper");
     } finally {

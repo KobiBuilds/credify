@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runMigrateCommand } from "./migrate-command.js";
-import { runTemplatePreview, runTemplatePush } from "./template-loader.js";
+import { runDesignPreview, runDesignPush } from "./template-loader.js";
 import type { MigrationSource } from "./types.js";
 
 const requireJson = createRequire(import.meta.url);
@@ -29,11 +29,11 @@ export {
   type GeneratedRedirectFiles,
 } from "./redirects.js";
 export {
-  loadCompiledTemplateFile,
-  runTemplatePreview,
-  runTemplatePush,
-  type TemplatePreviewOptions,
-  type TemplatePushOptions,
+  loadCompiledDesignFile,
+  runDesignPreview,
+  runDesignPush,
+  type DesignPreviewOptions,
+  type DesignPushOptions,
 } from "./template-loader.js";
 export type {
   MigrationInvalidRow,
@@ -116,7 +116,7 @@ function parseArgs(argv: string[]): ParsedFlags {
 function printUsage(): void {
   console.log(
     [
-      `Credify CLI v${CLI_VERSION} — Template DX & Badgr/Certifier/Credly migrations`,
+      `Credify CLI v${CLI_VERSION} — Design DX & Badgr/Certifier/Credly migrations`,
       "",
       "Environment Variables (recommended over argv flags):",
       "  CREDIFY_BASE_URL   API v1 base URL (for example, https://your-credify.example.com/api/v1)",
@@ -124,22 +124,22 @@ function printUsage(): void {
       "  CERTIFIER_API_KEY  Certifier API key when running `migrate --source certifier --from-api`",
       "",
       "Commands:",
-      "  credify template preview <file> [--base-url <url>] [--api-key-stdin] [--template-id <id>] [--push-temp] [--format svg|png] [--out <path>]",
-      "  credify template push <file> [--base-url <url>] [--api-key-stdin] [--template-id <id>] [--json]",
-      "  credify migrate --source <badgr|certifier|credly> [--base-url <url>] [--input <path>] [--from-api] [--certifier-api-key-stdin] [--dry-run] [--send-emails] [--redirects-out <dir>]",
+      "  credify design preview <file> [--base-url <url>] [--api-key-stdin] [--design-id <id>] [--push-temp] [--format svg|png] [--out <path>]",
+      "  credify design push <file> [--base-url <url>] [--api-key-stdin] [--design-id <id>] [--json]",
+      "  credify migrate --source <badgr|certifier|credly> [--base-url <url>] [--input <path>] [--achievement-id <id>] [--from-api] [--certifier-api-key-stdin] [--dry-run] [--send-emails] [--redirects-out <dir>]",
       "",
       "Security Notes:",
       "  - Prefer CREDIFY_API_KEY / CERTIFIER_API_KEY env vars or --api-key-stdin / --certifier-api-key-stdin over --api-key (which is visible in process listings).",
-      "  - `template preview` and `template push` execute .ts/.tsx/.jsx/.js/.mjs template modules locally; only run trusted template files (or use .json templates).",
+      "  - `design preview` and `design push` execute .ts/.tsx/.jsx/.js/.mjs design modules locally; only run trusted design files (or use .json designs).",
     ].join("\n"),
   );
 }
 
-function warnIfExecutableTemplate(inputPath: string): void {
+function warnIfExecutableDesign(inputPath: string): void {
   const ext = path.extname(inputPath).toLowerCase();
   if (ext !== ".json") {
     console.error(
-      `Notice: Loading local code template "${inputPath}" (${ext || "module"}) executes JavaScript/TypeScript locally. Only run template files from trusted sources.`,
+      `Notice: Loading local code design "${inputPath}" (${ext || "module"}) executes JavaScript/TypeScript locally. Only run design files from trusted sources.`,
     );
   }
 }
@@ -204,18 +204,18 @@ export async function runCli(
   const baseUrl = parsed.values["base-url"] ?? process.env.CREDIFY_BASE_URL;
 
   try {
-    if (cmd === "template" && subcmd === "preview") {
+    if (cmd === "design" && subcmd === "preview") {
       const inputPath = rest[0] ?? parsed.values["input"];
       if (!inputPath) {
-        console.error("Missing template file path. Usage: credify template preview <file>");
+        console.error("Missing design file path. Usage: credify design preview <file>");
         return 1;
       }
-      warnIfExecutableTemplate(inputPath);
-      const res = await runTemplatePreview({
+      warnIfExecutableDesign(inputPath);
+      const res = await runDesignPreview({
         inputPath,
         apiKey,
         baseUrl,
-        templateId: parsed.values["template-id"],
+        designId: parsed.values["design-id"],
         pushTemp: parsed.booleans.has("push-temp"),
         format: parsed.values["format"] === "png" ? "png" : "svg",
         outPath: parsed.values["out"],
@@ -224,6 +224,8 @@ export async function runCli(
         JSON.stringify(
           {
             name: res.compiled.name,
+            kind: res.compiled.kind,
+            preset: res.compiled.preset,
             widthPx: res.compiled.widthPx,
             heightPx: res.compiled.heightPx,
             elementsCount: res.compiled.elements.length,
@@ -237,10 +239,10 @@ export async function runCli(
       return 0;
     }
 
-    if (cmd === "template" && subcmd === "push") {
+    if (cmd === "design" && subcmd === "push") {
       const inputPath = rest[0] ?? parsed.values["input"];
       if (!inputPath) {
-        console.error("Missing template file path. Usage: credify template push <file>");
+        console.error("Missing design file path. Usage: credify design push <file>");
         return 1;
       }
       if (!apiKey) {
@@ -253,17 +255,17 @@ export async function runCli(
         );
         return 1;
       }
-      warnIfExecutableTemplate(inputPath);
-      const res = await runTemplatePush({
+      warnIfExecutableDesign(inputPath);
+      const res = await runDesignPush({
         inputPath,
         apiKey,
         baseUrl,
-        templateId: parsed.values["template-id"],
+        designId: parsed.values["design-id"],
       });
       if (parsed.booleans.has("json")) {
-        console.log(JSON.stringify(res.template, null, 2));
+        console.log(JSON.stringify(res.design, null, 2));
       } else {
-        console.log(`Template ${res.action}: ${res.template.id} (${res.template.name})`);
+        console.log(`Design ${res.action}: ${res.design.id} (${res.design.name})`);
       }
       return 0;
     }
@@ -285,7 +287,7 @@ export async function runCli(
         certifierBaseUrl: parsed.values["certifier-base-url"],
         apiKey,
         baseUrl,
-        templateId: parsed.values["template-id"],
+        achievementId: parsed.values["achievement-id"],
         dryRun: parsed.booleans.has("dry-run"),
         offlineOnly: parsed.booleans.has("offline-only"),
         sendEmails: parsed.booleans.has("send-emails"),

@@ -15,7 +15,7 @@ import {
   Min,
   MinLength,
 } from "class-validator";
-import { RFC6901_POINTER_PATTERN } from "../templates/create-template.dto.js";
+import { RFC6901_POINTER_PATTERN } from "../achievements/create-achievement.dto.js";
 
 export class RegisterObv3OAuthClientDto {
   @IsString()

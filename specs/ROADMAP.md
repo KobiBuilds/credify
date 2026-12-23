@@ -1,4 +1,4 @@
-# Credify Feature Roadmap (`F001` – `F029`)
+# Credify Feature Roadmap (`F001` – `F030`)
 
 > Status lifecycle: `planned` → `draft` → `approved` → `in-progress` → `verified`
 
@@ -65,4 +65,11 @@
 | Spec | Title | Wedge | License Zone | Depends On | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [F029](./features/F029-diagnostic-observability-and-support-reference-ux.md) | Diagnostic Observability Correlation, Error Reference IDs & Configurable Support Link | Core / Cloud | `AGPL-3.0` | `F021`, `F022`, `F023` | `verified` |
+
+## Milestone 7 — Credentials + Designs Separation & Curated Starter Gallery
+
+| Spec | Title | Wedge | License Zone | Depends On | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [F030](./features/F030-credentials-designs-and-starter-gallery.md) | Credentials + Designs Separation, Dual-Artifact Rendering, Curated Starter Gallery & Comfort-First UX | W2 / W3 | `AGPL-3.0` + `MIT` | `F007`, `F008`, `F010`, `F011`, `F012`, `F013`, `F014`, `F015`, `F016`, `F017`, `F022`, `F023`, `F024`, `F025`, `F027`, `F028` | `verified` |
+
 

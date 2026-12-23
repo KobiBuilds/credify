@@ -9,7 +9,14 @@ export type AnalyticsDownloadFormat = "pdf" | "png" | "svg" | "jsonld";
 export type AnalyticsClientDownloadFormat = "jsonld";
 
 export type AnalyticsShareChannel =
-  "linkedin" | "copy_link" | "x" | "email" | "apple_wallet" | "google_wallet";
+  | "linkedin"
+  | "copy_link"
+  | "embed_badge"
+  | "x"
+  | "email"
+  | "apple_wallet"
+  | "google_wallet"
+  | "other";
 
 export interface AnalyticsDailyPointDto {
   date: string;
@@ -62,7 +69,7 @@ export interface AnalyticsTopCredentialDto {
 export interface WorkspaceAnalyticsOverviewDto {
   from: string;
   to: string;
-  templateId: string | null;
+  achievementId: string | null;
   kpis: AnalyticsSummaryKpisDto;
   series: AnalyticsDailyPointDto[];
   topCredentials: AnalyticsTopCredentialDto[];
@@ -97,6 +104,8 @@ export interface LearnerProfileSelfDto {
   updatedAt: string;
 }
 
+export type CredentialCardAspect = "landscape" | "portrait" | "square";
+
 export interface LearnerBackpackCredentialDto {
   id: string;
   organizationId: string;
@@ -113,6 +122,11 @@ export interface LearnerBackpackCredentialDto {
   expiresAt: string | null;
   portalUrl: string;
   previewImageUrl: string | null;
+  hasCertificate: boolean;
+  hasBadge: boolean;
+  certificatePreviewUrl: string | null;
+  badgePreviewUrl: string | null;
+  primaryAspect: CredentialCardAspect;
   isVisible: boolean;
   sortOrder: number;
 }
@@ -135,6 +149,11 @@ export interface PublicLearnerCredentialCardDto {
   expiresAt: string | null;
   portalUrl: string;
   previewImageUrl: string | null;
+  hasCertificate: boolean;
+  hasBadge: boolean;
+  certificatePreviewUrl: string | null;
+  badgePreviewUrl: string | null;
+  primaryAspect: CredentialCardAspect;
 }
 
 export interface PublicLearnerProfileDto {
@@ -151,6 +170,7 @@ export interface PublicLearnerProfileDto {
 }
 
 export const RESERVED_LEARNER_USERNAMES: readonly string[] = [
+  "achievements",
   "admin",
   "analytics",
   "api",
@@ -161,10 +181,12 @@ export const RESERVED_LEARNER_USERNAMES: readonly string[] = [
   "billing",
   "c",
   "credentials",
+  "designs",
   "domains",
   "forgot-password",
   "health",
   "invites",
+  "issued",
   "login",
   "logout",
   "onboarding",

@@ -123,27 +123,22 @@ describe("F016 Live E2E: Native LTI 1.3 OIDC, Deep Linking 2.0, AGS Grade Gate, 
       "x-credify-workspace": orgBody.defaultWorkspace.id,
     };
 
-    const tplRes = await fetch(`${live.baseUrl}/api/templates`, {
+    const achRes = await fetch(`${live.baseUrl}/api/achievements`, {
       method: "POST",
       headers,
       body: JSON.stringify({
-        name: "CS101 Official Certificate",
-        format: "CERTIFICATE_A4_LANDSCAPE",
-        widthPx: 1684,
-        heightPx: 1191,
-        defaultAchievementName: "CS101 Distributed Systems",
-        defaultAchievementDescription: "Completed CS101 with honors.",
-        elements: [],
+        name: "CS101 Distributed Systems",
+        description: "Completed CS101 with honors.",
       }),
     });
-    expect(tplRes.status).toBe(201);
-    const tpl = (await tplRes.json()) as { id: string };
+    expect(achRes.status).toBe(201);
+    const ach = (await achRes.json()) as { id: string };
 
     return {
       headers,
       orgId: orgBody.organization.id,
       workspaceId: orgBody.defaultWorkspace.id,
-      templateId: tpl.id,
+      achievementId: ach.id,
     };
   }
 
@@ -233,7 +228,7 @@ describe("F016 Live E2E: Native LTI 1.3 OIDC, Deep Linking 2.0, AGS Grade Gate, 
   });
 
   it("AC-1..AC-5: runs full LTI 1.3 OIDC + Deep Linking 2.0 + AGS score gate + concurrent double-click lock + replay rejection + Law #8 webhook + soft-delete cascade", async () => {
-    const { headers, workspaceId, templateId } = await bootstrapWorkspace();
+    const { headers, workspaceId, achievementId } = await bootstrapWorkspace();
 
     // 1. AC-1: Create LMS Registration (deploymentId: null to verify learner-first pinning)
     const createRegRes = await fetch(`${live.baseUrl}/api/lms/registrations`, {
@@ -354,7 +349,7 @@ describe("F016 Live E2E: Native LTI 1.3 OIDC, Deep Linking 2.0, AGS Grade Gate, 
         Authorization: `Bearer ${sessionJwt}`,
       },
       body: JSON.stringify({
-        templateId,
+        achievementId,
         minimumScorePct: 80,
       }),
     });
@@ -489,7 +484,7 @@ describe("F016 Live E2E: Native LTI 1.3 OIDC, Deep Linking 2.0, AGS Grade Gate, 
       headers,
       body: JSON.stringify({
         registrationId: registration.id,
-        templateId,
+        achievementId,
         contextId: "course-moodle-202",
         contextTitle: "Moodle Security Track",
       }),

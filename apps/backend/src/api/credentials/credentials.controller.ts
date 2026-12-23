@@ -12,6 +12,7 @@ import {
 } from "@nestjs/common";
 import type { IssuedCredentialDto, PaginatedCredentialsDto } from "@credify/helpers";
 import {
+  B2bCredentialsService,
   CreateCredentialDto,
   CredentialsService,
   ListCredentialsQueryDto,
@@ -33,7 +34,10 @@ import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.j
 @Controller("credentials")
 @UseGuards(JwtAuthGuard, OrgContextGuard, WorkspaceContextGuard, WorkspaceRolesGuard)
 export class CredentialsController {
-  constructor(private readonly credentialsService: CredentialsService) {}
+  constructor(
+    private readonly credentialsService: CredentialsService,
+    private readonly b2bCredentialsService: B2bCredentialsService,
+  ) {}
 
   @Get()
   @RequireWorkspacePermissions("workspace:credentials:read")
@@ -55,7 +59,7 @@ export class CredentialsController {
     @GetWorkspaceId() workspaceId: string,
     @Body() dto: CreateCredentialDto,
   ): Promise<IssuedCredentialDto> {
-    return this.credentialsService.issueDirectCredential(orgId, workspaceId, dto);
+    return this.b2bCredentialsService.issueCredentialV1(orgId, workspaceId, dto);
   }
 
   @Get(":id")

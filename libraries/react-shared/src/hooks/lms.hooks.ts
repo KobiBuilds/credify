@@ -38,7 +38,7 @@ export interface UpdateLmsRegistrationInput {
 
 export interface CreateLmsCourseRuleInput {
   registrationId: string;
-  templateId: string;
+  achievementId: string;
   contextId: string;
   contextTitle?: string | null;
   resourceLinkId?: string | null;
@@ -49,7 +49,7 @@ export interface CreateLmsCourseRuleInput {
 }
 
 export interface UpdateLmsCourseRuleInput {
-  templateId?: string;
+  achievementId?: string;
   contextTitle?: string | null;
   resourceLinkId?: string | null;
   minimumScorePct?: number | null;
@@ -60,7 +60,7 @@ export interface UpdateLmsCourseRuleInput {
 }
 
 export interface CompleteLtiDeepLinkInput {
-  templateId: string;
+  achievementId: string;
   minimumScorePct?: number | null;
   title?: string;
   isTest?: boolean;

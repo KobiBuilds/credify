@@ -35,7 +35,12 @@ export interface PublicVisibleCredentialRow {
     revision: number;
     issuedAt: Date;
     expiresAt: Date | null;
-    pngKey: string | null;
+    certificatePngKey: string | null;
+    badgePngKey: string | null;
+    certificateDesign: {
+      widthPx: number;
+      heightPx: number;
+    } | null;
     organization: {
       id: string;
       name: string;
@@ -159,7 +164,14 @@ export class LearnerVisibilityRepository {
             revision: true,
             issuedAt: true,
             expiresAt: true,
-            pngKey: true,
+            certificatePngKey: true,
+            badgePngKey: true,
+            certificateDesign: {
+              select: {
+                widthPx: true,
+                heightPx: true,
+              },
+            },
             organization: {
               select: {
                 id: true,

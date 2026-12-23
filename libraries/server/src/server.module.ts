@@ -20,7 +20,8 @@ import { OrganizationKeyRepository } from "./database/repositories/organization-
 import { StatusListRepository } from "./database/repositories/status-list.repository.js";
 import { IssuedCredentialRepository } from "./database/repositories/issued-credential.repository.js";
 import { IssuedEndorsementRepository } from "./database/repositories/issued-endorsement.repository.js";
-import { CredentialTemplateRepository } from "./database/repositories/credential-template.repository.js";
+import { DesignTemplateRepository } from "./database/repositories/design-template.repository.js";
+import { AchievementRepository } from "./database/repositories/achievement.repository.js";
 import { ApiKeyRepository } from "./database/repositories/api-key.repository.js";
 import { WebhookEndpointRepository } from "./database/repositories/webhook-endpoint.repository.js";
 import { WebhookDeliveryRepository } from "./database/repositories/webhook-delivery.repository.js";
@@ -86,11 +87,13 @@ import { SsrfSafeHttpClient } from "./domains/verifier/ssrf-safe-http.client.js"
 import { VerificationKeyResolverService } from "./domains/verifier/verification-key-resolver.service.js";
 import { VerifierService } from "./domains/verifier/verifier.service.js";
 import { FontRegistryService } from "./rendering/font-registry.service.js";
+import { StarterAssetService } from "./rendering/starter-asset.service.js";
 import { SvgTemplateImporter } from "./rendering/svg-template-importer.js";
 import { CredentialBakingService } from "./rendering/credential-baking.service.js";
 import { CredentialRenderService } from "./rendering/credential-render.service.js";
 import { CredentialArtifactService } from "./rendering/credential-artifact.service.js";
-import { TemplatesService } from "./domains/templates/templates.service.js";
+import { DesignsService } from "./domains/designs/designs.service.js";
+import { AchievementsService } from "./domains/achievements/achievements.service.js";
 import { ApiKeysService } from "./domains/b2b/api-keys.service.js";
 import { WebhooksService } from "./domains/b2b/webhooks.service.js";
 import { IdempotencyService } from "./domains/b2b/idempotency.service.js";
@@ -155,7 +158,8 @@ const REPOSITORIES = [
   StatusListRepository,
   IssuedCredentialRepository,
   IssuedEndorsementRepository,
-  CredentialTemplateRepository,
+  DesignTemplateRepository,
+  AchievementRepository,
   ApiKeyRepository,
   WebhookEndpointRepository,
   WebhookDeliveryRepository,
@@ -229,6 +233,7 @@ const PROVIDERS = [
   CredentialStandardManager,
   SsrfSafeHttpClient,
   FontRegistryService,
+  StarterAssetService,
   SvgTemplateImporter,
   CredentialBakingService,
   {
@@ -298,7 +303,8 @@ const SERVICES = [
   Obv3HostApiService,
   LearnerBackpackService,
   CredentialArtifactService,
-  TemplatesService,
+  DesignsService,
+  AchievementsService,
   B2bCredentialsService,
   RosterPreflightService,
   McpSessionService,

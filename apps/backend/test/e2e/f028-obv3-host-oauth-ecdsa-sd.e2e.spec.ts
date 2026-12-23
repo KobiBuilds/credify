@@ -736,20 +736,19 @@ describe("F028 OB 3.0 Host/Wallet OAuth 2.0 API & W3C ecdsa-sd-2023 E2E", () => 
     expect(didDoc.verificationMethod.some((vm) => vm.id.endsWith("#ed-primary"))).toBe(true);
     expect(didDoc.verificationMethod.some((vm) => vm.id.endsWith("#p256-sd-1"))).toBe(true);
 
-    // 2. Create template with defaultCryptosuite = "ecdsa-sd-2023"
-    const tplRes = await fetch(`${live.baseUrl}/api/templates`, {
+    // 2. Create achievement with defaultCryptosuite = "ecdsa-sd-2023"
+    const achRes = await fetch(`${live.baseUrl}/api/achievements`, {
       method: "POST",
       headers: issuerHeaders,
       body: JSON.stringify({
         name: "Privacy-Preserving Degree",
-        defaultAchievementName: "Privacy-Preserving Degree",
-        defaultAchievementDescription: "W3C ecdsa-sd-2023 selective disclosure achievement.",
+        description: "W3C ecdsa-sd-2023 selective disclosure achievement.",
         defaultCryptosuite: "ecdsa-sd-2023",
       }),
     });
-    expect(tplRes.status).toBe(201);
-    const tpl = (await tplRes.json()) as { id: string; defaultCryptosuite: string };
-    expect(tpl.defaultCryptosuite).toBe("ecdsa-sd-2023");
+    expect(achRes.status).toBe(201);
+    const ach = (await achRes.json()) as { id: string; defaultCryptosuite: string };
+    expect(ach.defaultCryptosuite).toBe("ecdsa-sd-2023");
 
     // 3. Issue two ecdsa-sd-2023 credentials (one for derive+revoke, one for GDPR erasure)
     const learnerEmail = "sd-holder@example.org";

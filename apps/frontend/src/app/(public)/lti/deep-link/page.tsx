@@ -16,7 +16,7 @@ import { sanitizeExternalUrl } from "../../../../lib/navigation";
 export default function LtiDeepLinkPickerPage() {
   const { apiBaseUrl } = useVariables();
   const [sessionToken, setSessionToken] = useState<string | null>(null);
-  const [selectedTemplateId, setSelectedTemplateId] = useState("");
+  const [selectedAchievementId, setSelectedAchievementId] = useState("");
   const [minimumScorePct, setMinimumScorePct] = useState("");
   const [title, setTitle] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -44,10 +44,10 @@ export default function LtiDeepLinkPickerPage() {
   const session = sessionQuery.data;
 
   useEffect(() => {
-    if (session && !selectedTemplateId && session.templates.length > 0) {
-      setSelectedTemplateId(session.templates[0]!.id);
+    if (session && !selectedAchievementId && session.achievements.length > 0) {
+      setSelectedAchievementId(session.achievements[0]!.id);
     }
-  }, [session, selectedTemplateId]);
+  }, [session, selectedAchievementId]);
 
   useEffect(() => {
     if (submission && formRef.current) {
@@ -59,9 +59,9 @@ export default function LtiDeepLinkPickerPage() {
     e.preventDefault();
     if (!sessionToken || !session) return;
 
-    const templateId = selectedTemplateId || session.templates[0]?.id;
-    if (!templateId) {
-      setSubmitError("Select a credential template before linking.");
+    const achievementId = selectedAchievementId || session.achievements[0]?.id;
+    if (!achievementId) {
+      setSubmitError("Select a credential before linking.");
       return;
     }
 
@@ -73,7 +73,7 @@ export default function LtiDeepLinkPickerPage() {
       const res = await completeLtiDeepLink(
         sessionToken,
         {
-          templateId,
+          achievementId,
           minimumScorePct: Number.isNaN(parsedScore ?? NaN) ? null : parsedScore,
           title: title.trim() || undefined,
         },
@@ -102,8 +102,7 @@ export default function LtiDeepLinkPickerPage() {
         <ShieldAlert className="mx-auto h-8 w-8 text-warning" aria-hidden="true" />
         <h1 className="mt-3 text-lg font-semibold text-fg">Missing LTI Deep Linking Session</h1>
         <p className="mt-2 text-sm text-muted">
-          Launch Credify from your LMS course assignment or module picker to link a credential
-          template.
+          Launch Credify from your LMS course assignment or module picker to link a credential.
         </p>
       </div>
     );
@@ -112,7 +111,7 @@ export default function LtiDeepLinkPickerPage() {
   if (sessionQuery.isLoading || (!session && !sessionQuery.error)) {
     return (
       <div className="mx-auto max-w-lg rounded-2xl border border-border bg-surface p-6 text-center shadow-sm">
-        <p className="text-sm text-muted">Loading workspace templates for LTI Deep Linking…</p>
+        <p className="text-sm text-muted">Loading workspace credentials for LTI Deep Linking…</p>
       </div>
     );
   }
@@ -171,13 +170,21 @@ export default function LtiDeepLinkPickerPage() {
       ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
           <Select
-            label="Credential Template"
-            value={selectedTemplateId}
-            onChange={(e) => setSelectedTemplateId(e.target.value)}
-            options={session.templates.map((t) => ({
-              value: t.id,
-              label: `${t.name} (${t.defaultAchievementName})`,
-            }))}
+            label="Credential"
+            value={selectedAchievementId}
+            onChange={(e) => setSelectedAchievementId(e.target.value)}
+            options={session.achievements.map((a) => {
+              const deliverables =
+                a.hasCertificate && a.hasBadge
+                  ? "Certificate + Badge"
+                  : a.hasBadge
+                    ? "Digital Badge"
+                    : "Certificate";
+              return {
+                value: a.id,
+                label: `${a.name} (${deliverables})`,
+              };
+            })}
           />
           <Input
             label="Minimum Grade Threshold % (Optional)"
@@ -190,12 +197,12 @@ export default function LtiDeepLinkPickerPage() {
           />
           <Input
             label="LMS Link Title (Optional)"
-            placeholder="Claim Verified Certificate"
+            placeholder="Claim Verified Credential"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
           <div className="flex justify-end pt-2">
-            <Button type="submit" loading={submitting} disabled={session.templates.length === 0}>
+            <Button type="submit" loading={submitting} disabled={session.achievements.length === 0}>
               Attach Credential to Course
             </Button>
           </div>

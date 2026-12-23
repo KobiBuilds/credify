@@ -2,11 +2,11 @@
 
 Official **MIT-licensed** code-first JSX certificate & badge template primitives for [Credify](https://github.com/KobiBuilds/credify).
 
-Author deterministic, version-controlled templates in React JSX and compile them directly to Credify's zero-Chromium Satori/Resvg/PDF template schema (`@credify/cli template preview` & `template push`).
+Author deterministic, version-controlled visual designs in React JSX and compile them directly to Credify's zero-Chromium Satori/Resvg/PDF design schema (`@credify/cli design preview` & `design push`).
 
 - Zero runtime dependencies, `< 15 KB` gzipped, React `18` & `19` compatible
-- Built-in format presets (`CERTIFICATE_A4_LANDSCAPE`, `CERTIFICATE_LETTER_LANDSCAPE`, `BADGE_SQUARE`, plus `CUSTOM_SVG` / `CUSTOM_PNG`)
-- Components: `<Certificate>`, `<TextField>`, `<AutoShrinkText>`, `<ImageLayer>`, `<QrCodeSlot>`
+- Built-in presets (`A4_LANDSCAPE`, `A4_PORTRAIT`, `LETTER_LANDSCAPE`, `LETTER_PORTRAIT`, `BADGE_SQUARE`, `CUSTOM`)
+- Components: `<Certificate>`, `<Badge>`, `<TextField>`, `<AutoShrinkText>`, `<ImageLayer>`, `<OrgLogoSlot>`, `<QrCodeSlot>`
 - Automatic dot-notation binding normalization (`recipient.name` → `{{recipient_name}}`)
 
 ## Installation
@@ -23,24 +23,26 @@ pnpm add @credify/react-certificate
 import {
   AutoShrinkText,
   Certificate,
+  OrgLogoSlot,
   QrCodeSlot,
   TextField,
-  compileCertificateTemplate,
+  compileDesignTemplate,
 } from "@credify/react-certificate";
 
-export default function DiplomaTemplate() {
+export default function DiplomaDesign() {
   return (
     <Certificate
       name="Engineering Diploma"
-      format="CERTIFICATE_A4_LANDSCAPE"
-      defaultAchievementName="B.S. Computer Science"
-      defaultAchievementDescription="Awarded for completing the core curriculum."
+      preset="A4_LANDSCAPE"
+      starterKey="cert_classic_academic"
+      tintMode="ORG_BRAND"
     >
+      <OrgLogoSlot id="org-logo" x={742} y={72} width={200} height={96} />
       <TextField
         id="heading"
         text="Certificate of Achievement"
         x={140}
-        y={100}
+        y={190}
         width={1404}
         height={60}
         fontSize={28}
@@ -60,15 +62,15 @@ export default function DiplomaTemplate() {
   );
 }
 
-// Compile to Credify's Template API payload:
-const payload = compileCertificateTemplate(<DiplomaTemplate />);
+// Compile to Credify's Design API payload:
+const payload = compileDesignTemplate(<DiplomaDesign />);
 ```
 
 Push or preview directly with [`@credify/cli`](https://github.com/KobiBuilds/credify/tree/main/sdks/cli#readme):
 
 ```bash
-credify template preview ./DiplomaTemplate.tsx
-credify template push ./DiplomaTemplate.tsx
+credify design preview ./DiplomaDesign.tsx
+credify design push ./DiplomaDesign.tsx
 ```
 
 ## License

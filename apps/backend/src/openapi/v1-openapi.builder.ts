@@ -1,6 +1,13 @@
 import type { INestApplication } from "@nestjs/common";
 import { DocumentBuilder, SwaggerModule, type OpenAPIObject } from "@nestjs/swagger";
-import { ALL_WEBHOOK_EVENTS, CREDIFY_API_VERSION } from "@credify/helpers";
+import {
+  ALL_DESIGN_KINDS,
+  ALL_DESIGN_PRESETS,
+  ALL_DESIGN_STARTER_KEYS,
+  ALL_DESIGN_TINT_MODES,
+  ALL_WEBHOOK_EVENTS,
+  CREDIFY_API_VERSION,
+} from "@credify/helpers";
 
 export interface CredifyOpenApiDocument extends Omit<OpenAPIObject, "openapi"> {
   openapi: "3.1.0";
@@ -15,13 +22,10 @@ type ParameterObject = {
   schema: SchemaObject;
 };
 
-const TEMPLATE_FORMATS = [
-  "CERTIFICATE_A4_LANDSCAPE",
-  "CERTIFICATE_LETTER_LANDSCAPE",
-  "BADGE_SQUARE",
-  "CUSTOM_SVG",
-  "CUSTOM_PNG",
-];
+const DESIGN_KINDS = [...ALL_DESIGN_KINDS];
+const DESIGN_PRESETS = [...ALL_DESIGN_PRESETS];
+const DESIGN_STARTER_KEYS = [...ALL_DESIGN_STARTER_KEYS];
+const DESIGN_TINT_MODES = [...ALL_DESIGN_TINT_MODES];
 
 const CREDENTIAL_STATUSES = ["PENDING", "PROCESSING", "ACTIVE", "REVOKED", "EXPIRED", "FAILED"];
 
@@ -71,7 +75,7 @@ const CUSTOM_FIELDS_SCHEMA: SchemaObject = {
   },
 };
 
-const TEMPLATE_TEXT_ELEMENT_SCHEMA: SchemaObject = {
+const DESIGN_TEXT_ELEMENT_SCHEMA: SchemaObject = {
   type: "object",
   required: [
     "id",
@@ -110,7 +114,7 @@ const TEMPLATE_TEXT_ELEMENT_SCHEMA: SchemaObject = {
   },
 };
 
-const TEMPLATE_QR_ELEMENT_SCHEMA: SchemaObject = {
+const DESIGN_QR_ELEMENT_SCHEMA: SchemaObject = {
   type: "object",
   required: ["id", "type", "x", "y", "size"],
   properties: {
@@ -124,7 +128,21 @@ const TEMPLATE_QR_ELEMENT_SCHEMA: SchemaObject = {
   },
 };
 
-const TEMPLATE_IMAGE_ELEMENT_SCHEMA: SchemaObject = {
+const DESIGN_LOGO_ELEMENT_SCHEMA: SchemaObject = {
+  type: "object",
+  required: ["id", "type", "x", "y", "width", "height"],
+  properties: {
+    id: { type: "string", minLength: 1, maxLength: 100 },
+    type: { type: "string", enum: ["logo"] },
+    x: { type: "number", minimum: 0, maximum: 4096 },
+    y: { type: "number", minimum: 0, maximum: 4096 },
+    width: { type: "number", minimum: 1, maximum: 4096 },
+    height: { type: "number", minimum: 1, maximum: 4096 },
+    objectFit: { type: "string", enum: ["contain", "cover"] },
+  },
+};
+
+const DESIGN_IMAGE_ELEMENT_SCHEMA: SchemaObject = {
   type: "object",
   required: ["id", "type", "storageKey", "x", "y", "width", "height"],
   properties: {
@@ -380,11 +398,12 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       totalPages: { type: "integer" },
     },
   },
-  TemplateOverlayElementDto: {
+  DesignOverlayElementDto: {
     oneOf: [
-      TEMPLATE_TEXT_ELEMENT_SCHEMA,
-      TEMPLATE_QR_ELEMENT_SCHEMA,
-      TEMPLATE_IMAGE_ELEMENT_SCHEMA,
+      DESIGN_TEXT_ELEMENT_SCHEMA,
+      DESIGN_QR_ELEMENT_SCHEMA,
+      DESIGN_LOGO_ELEMENT_SCHEMA,
+      DESIGN_IMAGE_ELEMENT_SCHEMA,
     ],
   },
   RenderWarningDto: {
@@ -397,58 +416,95 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       fittedFontSize: { type: "number" },
     },
   },
-  CreateTemplateDto: {
+  DesignStarterCatalogItemDto: {
     type: "object",
-    required: ["name", "defaultAchievementName", "defaultAchievementDescription"],
+    required: [
+      "key",
+      "kind",
+      "name",
+      "description",
+      "preset",
+      "widthPx",
+      "heightPx",
+      "transparentBg",
+      "defaultAccentColorHex",
+      "supportsBrandTint",
+      "defaultElements",
+    ],
+    properties: {
+      key: { type: "string", enum: DESIGN_STARTER_KEYS },
+      kind: { type: "string", enum: DESIGN_KINDS },
+      name: { type: "string" },
+      description: { type: "string" },
+      preset: { type: "string", enum: DESIGN_PRESETS },
+      widthPx: { type: "integer" },
+      heightPx: { type: "integer" },
+      transparentBg: { type: "boolean" },
+      defaultAccentColorHex: { type: "string" },
+      supportsBrandTint: { type: "boolean" },
+      defaultElements: {
+        type: "array",
+        items: { $ref: "#/components/schemas/DesignOverlayElementDto" },
+      },
+    },
+  },
+  ListDesignStartersResponseDto: {
+    type: "object",
+    required: ["items"],
+    properties: {
+      items: {
+        type: "array",
+        items: { $ref: "#/components/schemas/DesignStarterCatalogItemDto" },
+      },
+    },
+  },
+  CreateDesignDto: {
+    type: "object",
+    required: ["name"],
     properties: {
       name: { type: "string", minLength: 1, maxLength: 160 },
       description: { type: "string", maxLength: 1000 },
-      format: { type: "string", enum: TEMPLATE_FORMATS },
+      kind: { type: "string", enum: DESIGN_KINDS },
+      preset: { type: "string", enum: DESIGN_PRESETS },
       widthPx: { type: "integer", minimum: 256, maximum: 4096 },
       heightPx: { type: "integer", minimum: 256, maximum: 4096 },
+      transparentBg: { type: "boolean" },
+      starterKey: { type: "string", enum: DESIGN_STARTER_KEYS },
+      tintMode: { type: "string", enum: DESIGN_TINT_MODES },
+      accentColorHex: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
       backgroundSvg: { type: "string" },
       backgroundPngBase64: { type: "string" },
       backgroundStorageKey: { type: "string", maxLength: 512 },
       elements: {
         type: "array",
         maxItems: 50,
-        items: { $ref: "#/components/schemas/TemplateOverlayElementDto" },
+        items: { $ref: "#/components/schemas/DesignOverlayElementDto" },
       },
-      defaultAchievementName: { type: "string", minLength: 1, maxLength: 200 },
-      defaultAchievementDescription: { type: "string", minLength: 1, maxLength: 4000 },
-      defaultCriteriaNarrative: { type: "string", maxLength: 4000 },
-      achievementType: { type: "string", maxLength: 100 },
-      achievementMetadata: ACHIEVEMENT_METADATA_SCHEMA,
-      defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
-      defaultMandatoryPointers: MANDATORY_POINTERS_SCHEMA,
     },
   },
-  UpdateTemplateDto: {
+  UpdateDesignDto: {
     type: "object",
     properties: {
       name: { type: "string", minLength: 1, maxLength: 160 },
       description: { type: "string", maxLength: 1000, nullable: true },
-      format: { type: "string", enum: TEMPLATE_FORMATS },
+      preset: { type: "string", enum: DESIGN_PRESETS },
       widthPx: { type: "integer", minimum: 256, maximum: 4096 },
       heightPx: { type: "integer", minimum: 256, maximum: 4096 },
+      transparentBg: { type: "boolean" },
+      starterKey: { type: "string", enum: DESIGN_STARTER_KEYS, nullable: true },
+      tintMode: { type: "string", enum: DESIGN_TINT_MODES },
+      accentColorHex: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$", nullable: true },
       backgroundSvg: { type: "string" },
       backgroundPngBase64: { type: "string" },
       backgroundStorageKey: { type: "string", maxLength: 512, nullable: true },
       elements: {
         type: "array",
         maxItems: 50,
-        items: { $ref: "#/components/schemas/TemplateOverlayElementDto" },
+        items: { $ref: "#/components/schemas/DesignOverlayElementDto" },
       },
-      defaultAchievementName: { type: "string", minLength: 1, maxLength: 200 },
-      defaultAchievementDescription: { type: "string", minLength: 1, maxLength: 4000 },
-      defaultCriteriaNarrative: { type: "string", maxLength: 4000, nullable: true },
-      achievementType: { type: "string", maxLength: 100, nullable: true },
-      achievementMetadata: { ...ACHIEVEMENT_METADATA_SCHEMA, nullable: true },
-      defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
-      defaultMandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
     },
   },
-  PreviewTemplateDto: {
+  PreviewDesignDto: {
     type: "object",
     properties: {
       sampleData: {
@@ -459,7 +515,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       isTest: { type: "boolean" },
     },
   },
-  CredentialTemplateDto: {
+  DesignTemplateDto: {
     type: "object",
     required: [
       "id",
@@ -467,24 +523,18 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "workspaceId",
       "name",
       "description",
-      "format",
+      "kind",
+      "preset",
       "widthPx",
       "heightPx",
+      "transparentBg",
+      "starterKey",
+      "tintMode",
+      "accentColorHex",
       "backgroundStorageKey",
       "backgroundContentType",
       "backgroundUrl",
       "elements",
-      "defaultAchievementName",
-      "defaultAchievementDescription",
-      "defaultCriteriaNarrative",
-      "defaultBadgeImageKey",
-      "achievementType",
-      "achievementMetadata",
-      "defaultCryptosuite",
-      "defaultMandatoryPointers",
-      "attachedEndorsements",
-      "publicAchievementUrl",
-      "canonicalAchievementId",
       "createdAt",
       "updatedAt",
     ],
@@ -494,45 +544,63 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       workspaceId: { type: "string", format: "uuid" },
       name: { type: "string" },
       description: { type: "string", nullable: true },
-      format: { type: "string", enum: TEMPLATE_FORMATS },
+      kind: { type: "string", enum: DESIGN_KINDS },
+      preset: { type: "string", enum: DESIGN_PRESETS },
       widthPx: { type: "integer" },
       heightPx: { type: "integer" },
+      transparentBg: { type: "boolean" },
+      starterKey: { type: "string", enum: DESIGN_STARTER_KEYS, nullable: true },
+      tintMode: { type: "string", enum: DESIGN_TINT_MODES },
+      accentColorHex: { type: "string", nullable: true },
       backgroundStorageKey: { type: "string", nullable: true },
       backgroundContentType: { type: "string", nullable: true },
       backgroundUrl: { type: "string", nullable: true },
       elements: {
         type: "array",
-        items: { $ref: "#/components/schemas/TemplateOverlayElementDto" },
+        items: { $ref: "#/components/schemas/DesignOverlayElementDto" },
       },
-      defaultAchievementName: { type: "string" },
-      defaultAchievementDescription: { type: "string" },
-      defaultCriteriaNarrative: { type: "string", nullable: true },
-      defaultBadgeImageKey: { type: "string", nullable: true },
-      achievementType: { type: "string", nullable: true },
-      achievementMetadata: { ...ACHIEVEMENT_METADATA_SCHEMA, nullable: true },
-      defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
-      defaultMandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
-      attachedEndorsements: {
-        type: "array",
-        items: { $ref: "#/components/schemas/AttachedEndorsementRecordDto" },
-      },
-      publicAchievementUrl: { type: "string", format: "uri" },
-      canonicalAchievementId: { type: "string", format: "uri" },
       createdAt: { type: "string", format: "date-time" },
       updatedAt: { type: "string", format: "date-time" },
     },
   },
-  ListTemplatesResponseDto: {
+  DesignSummaryDto: {
+    type: "object",
+    required: [
+      "id",
+      "name",
+      "kind",
+      "preset",
+      "widthPx",
+      "heightPx",
+      "starterKey",
+      "tintMode",
+      "accentColorHex",
+      "backgroundUrl",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      name: { type: "string" },
+      kind: { type: "string", enum: DESIGN_KINDS },
+      preset: { type: "string", enum: DESIGN_PRESETS },
+      widthPx: { type: "integer" },
+      heightPx: { type: "integer" },
+      starterKey: { type: "string", enum: DESIGN_STARTER_KEYS, nullable: true },
+      tintMode: { type: "string", enum: DESIGN_TINT_MODES },
+      accentColorHex: { type: "string", nullable: true },
+      backgroundUrl: { type: "string", nullable: true },
+    },
+  },
+  ListDesignsResponseDto: {
     type: "object",
     required: ["items"],
     properties: {
       items: {
         type: "array",
-        items: { $ref: "#/components/schemas/CredentialTemplateDto" },
+        items: { $ref: "#/components/schemas/DesignTemplateDto" },
       },
     },
   },
-  TemplatePreviewResponseDto: {
+  DesignPreviewResponseDto: {
     type: "object",
     required: ["contentType", "dataUrlOrSvg", "warnings"],
     properties: {
@@ -541,6 +609,108 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       warnings: {
         type: "array",
         items: { $ref: "#/components/schemas/RenderWarningDto" },
+      },
+    },
+  },
+  CreateAchievementDto: {
+    type: "object",
+    required: ["name", "description"],
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: 200 },
+      description: { type: "string", minLength: 1, maxLength: 4000 },
+      criteriaNarrative: { type: "string", maxLength: 4000 },
+      certificateDesignId: { type: "string", format: "uuid", nullable: true },
+      badgeDesignId: { type: "string", format: "uuid", nullable: true },
+      achievementType: { type: "string", maxLength: 100 },
+      achievementMetadata: ACHIEVEMENT_METADATA_SCHEMA,
+      defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      defaultMandatoryPointers: MANDATORY_POINTERS_SCHEMA,
+      defaultExpiresInDays: { type: "integer", minimum: 1, maximum: 36500, nullable: true },
+      emailSubjectTemplate: { type: "string", maxLength: 200, nullable: true },
+      emailIntroText: { type: "string", maxLength: 1000, nullable: true },
+    },
+  },
+  UpdateAchievementDto: {
+    type: "object",
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: 200 },
+      description: { type: "string", minLength: 1, maxLength: 4000 },
+      criteriaNarrative: { type: "string", maxLength: 4000, nullable: true },
+      certificateDesignId: { type: "string", format: "uuid", nullable: true },
+      badgeDesignId: { type: "string", format: "uuid", nullable: true },
+      achievementType: { type: "string", maxLength: 100, nullable: true },
+      achievementMetadata: { ...ACHIEVEMENT_METADATA_SCHEMA, nullable: true },
+      defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      defaultMandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
+      defaultExpiresInDays: { type: "integer", minimum: 1, maximum: 36500, nullable: true },
+      emailSubjectTemplate: { type: "string", maxLength: 200, nullable: true },
+      emailIntroText: { type: "string", maxLength: 1000, nullable: true },
+    },
+  },
+  AchievementDto: {
+    type: "object",
+    required: [
+      "id",
+      "organizationId",
+      "workspaceId",
+      "name",
+      "description",
+      "criteriaNarrative",
+      "certificateDesignId",
+      "badgeDesignId",
+      "certificateDesign",
+      "badgeDesign",
+      "achievementType",
+      "achievementMetadata",
+      "defaultCryptosuite",
+      "defaultMandatoryPointers",
+      "defaultExpiresInDays",
+      "emailSubjectTemplate",
+      "emailIntroText",
+      "attachedEndorsements",
+      "publicAchievementUrl",
+      "publicBadgeImageUrl",
+      "canonicalAchievementId",
+      "createdAt",
+      "updatedAt",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      organizationId: { type: "string", format: "uuid" },
+      workspaceId: { type: "string", format: "uuid" },
+      name: { type: "string" },
+      description: { type: "string" },
+      criteriaNarrative: { type: "string", nullable: true },
+      certificateDesignId: { type: "string", format: "uuid", nullable: true },
+      badgeDesignId: { type: "string", format: "uuid", nullable: true },
+      certificateDesign: { $ref: "#/components/schemas/DesignSummaryDto", nullable: true },
+      badgeDesign: { $ref: "#/components/schemas/DesignSummaryDto", nullable: true },
+      achievementType: { type: "string", nullable: true },
+      achievementMetadata: { ...ACHIEVEMENT_METADATA_SCHEMA, nullable: true },
+      defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      defaultMandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
+      defaultExpiresInDays: { type: "integer", nullable: true },
+      emailSubjectTemplate: { type: "string", nullable: true },
+      emailIntroText: { type: "string", nullable: true },
+      attachedEndorsements: {
+        type: "array",
+        items: { $ref: "#/components/schemas/AttachedEndorsementRecordDto" },
+      },
+      publicAchievementUrl: { type: "string", format: "uri" },
+      publicBadgeImageUrl: { type: "string", format: "uri", nullable: true },
+      canonicalAchievementId: { type: "string", format: "uri" },
+      issuedCount: { type: "integer" },
+      createdAt: { type: "string", format: "date-time" },
+      updatedAt: { type: "string", format: "date-time" },
+    },
+  },
+  ListAchievementsResponseDto: {
+    type: "object",
+    required: ["items"],
+    properties: {
+      items: {
+        type: "array",
+        items: { $ref: "#/components/schemas/AchievementDto" },
       },
     },
   },
@@ -556,7 +726,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
     required: ["recipientName", "recipientEmail"],
     properties: {
       standardType: { type: "string", enum: ["OBV3"] },
-      templateId: { type: "string", format: "uuid" },
+      achievementId: { type: "string", format: "uuid" },
+      certificateDesignId: { type: "string", format: "uuid" },
+      badgeDesignId: { type: "string", format: "uuid" },
       recipientName: { type: "string", minLength: 1, maxLength: 200 },
       recipientEmail: { type: "string", format: "email", maxLength: 320 },
       achievementName: { type: "string", minLength: 1, maxLength: 200 },
@@ -567,7 +739,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       achievementMetadata: ACHIEVEMENT_METADATA_SCHEMA,
       subjectMetadata: ACHIEVEMENT_SUBJECT_METADATA_SCHEMA,
       issuedAt: { type: "string", format: "date-time" },
-      expiresAt: { type: "string", format: "date-time" },
+      expiresAt: { type: "string", format: "date-time", nullable: true },
       externalId: { type: "string", minLength: 1, maxLength: 255 },
       revokedAt: { type: "string", format: "date-time" },
       revocationReason: { type: "string", minLength: 1, maxLength: 500 },
@@ -609,9 +781,11 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "expiresAt",
       "revokedAt",
       "revocationReason",
-      "pdfKey",
-      "pngKey",
-      "svgKey",
+      "certificatePdfKey",
+      "certificatePngKey",
+      "certificateSvgKey",
+      "badgePngKey",
+      "badgeSvgKey",
       "ogImageKey",
       "createdAt",
       "updatedAt",
@@ -645,11 +819,15 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       expiresAt: { type: "string", format: "date-time", nullable: true },
       revokedAt: { type: "string", format: "date-time", nullable: true },
       revocationReason: { type: "string", nullable: true },
-      pdfKey: { type: "string", nullable: true },
-      pngKey: { type: "string", nullable: true },
-      svgKey: { type: "string", nullable: true },
+      certificatePdfKey: { type: "string", nullable: true },
+      certificatePngKey: { type: "string", nullable: true },
+      certificateSvgKey: { type: "string", nullable: true },
+      badgePngKey: { type: "string", nullable: true },
+      badgeSvgKey: { type: "string", nullable: true },
       ogImageKey: { type: "string", nullable: true },
-      templateId: { type: "string", format: "uuid", nullable: true },
+      achievementId: { type: "string", format: "uuid", nullable: true },
+      certificateDesignId: { type: "string", format: "uuid", nullable: true },
+      badgeDesignId: { type: "string", format: "uuid", nullable: true },
       batchId: { type: "string", format: "uuid", nullable: true },
       externalId: { type: "string", nullable: true },
       isTest: { type: "boolean" },
@@ -680,7 +858,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "isTest",
       "standardType",
       "issuerDid",
-      "templateId",
+      "achievementId",
+      "certificateDesignId",
+      "badgeDesignId",
       "warnings",
       "previewPayloadJson",
     ],
@@ -691,7 +871,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       standardType: { type: "string", enum: ["OBV3"] },
       cryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
       issuerDid: { type: "string" },
-      templateId: { type: "string", format: "uuid", nullable: true },
+      achievementId: { type: "string", format: "uuid", nullable: true },
+      certificateDesignId: { type: "string", format: "uuid", nullable: true },
+      badgeDesignId: { type: "string", format: "uuid", nullable: true },
       warnings: { type: "array", items: { $ref: "#/components/schemas/RenderWarningDto" } },
       previewPayloadJson: { type: "object", additionalProperties: true },
     },
@@ -700,7 +882,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
     type: "object",
     required: ["items"],
     properties: {
-      templateId: { type: "string", format: "uuid" },
+      achievementId: { type: "string", format: "uuid" },
+      certificateDesignId: { type: "string", format: "uuid" },
+      badgeDesignId: { type: "string", format: "uuid" },
       isTest: { type: "boolean" },
       sendRecipientEmail: { type: "boolean" },
       items: {
@@ -736,7 +920,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "id",
       "organizationId",
       "workspaceId",
-      "templateId",
+      "achievementId",
+      "certificateDesignId",
+      "badgeDesignId",
       "status",
       "isTest",
       "totalCount",
@@ -751,7 +937,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       id: { type: "string", format: "uuid" },
       organizationId: { type: "string", format: "uuid" },
       workspaceId: { type: "string", format: "uuid" },
-      templateId: { type: "string", format: "uuid", nullable: true },
+      achievementId: { type: "string", format: "uuid", nullable: true },
+      certificateDesignId: { type: "string", format: "uuid", nullable: true },
+      badgeDesignId: { type: "string", format: "uuid", nullable: true },
       status: { type: "string", enum: BATCH_STATUSES },
       isTest: { type: "boolean" },
       sourceFileName: { type: "string", nullable: true },
@@ -1035,7 +1223,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "id",
       "organizationId",
       "workspaceId",
-      "templateId",
+      "achievementId",
       "status",
       "isTest",
       "fileName",
@@ -1055,7 +1243,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       id: { type: "string", format: "uuid" },
       organizationId: { type: "string", format: "uuid" },
       workspaceId: { type: "string", format: "uuid" },
-      templateId: { type: "string", format: "uuid", nullable: true },
+      achievementId: { type: "string", format: "uuid", nullable: true },
       status: { type: "string", enum: ["STAGED", "DISPATCHED", "EXPIRED"] },
       isTest: { type: "boolean" },
       fileName: { type: "string" },
@@ -1120,7 +1308,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
     properties: {
       fileName: { type: "string", maxLength: 255 },
       csvText: { type: "string" },
-      templateId: { type: "string", format: "uuid" },
+      achievementId: { type: "string", format: "uuid" },
       isTest: { type: "boolean" },
       sheetName: { type: "string", maxLength: 128 },
       mappingJson: { type: "string" },
@@ -1134,7 +1322,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
     type: "object",
     required: ["mappings"],
     properties: {
-      templateId: { type: "string", format: "uuid", nullable: true },
+      achievementId: { type: "string", format: "uuid", nullable: true },
       isTest: { type: "boolean" },
       mappings: {
         type: "array",
@@ -1375,6 +1563,12 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
         schema: { type: "string", enum: CREDENTIAL_STATUSES },
       },
       { name: "q", in: "query", required: false, schema: { type: "string" } },
+      {
+        name: "achievementId",
+        in: "query",
+        required: false,
+        schema: { type: "string", format: "uuid" },
+      },
       { name: "batchId", in: "query", required: false, schema: { type: "string", format: "uuid" } },
       { name: "externalId", in: "query", required: false, schema: { type: "string" } },
       {
@@ -1461,39 +1655,56 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
       },
     },
   },
-  V1TemplatesController_list: {
+  V1DesignsController_listStarters: {
     responses: {
       "200": {
-        description: "Active credential templates in workspace.",
-        schema: { $ref: "#/components/schemas/ListTemplatesResponseDto" },
+        description: "Built-in curated Certificate & Digital Badge starter designs.",
+        schema: { $ref: "#/components/schemas/ListDesignStartersResponseDto" },
       },
     },
   },
-  V1TemplatesController_getById: {
+  V1DesignsController_getStarterPreview: {
     responses: {
       "200": {
-        description: "Credential template detail.",
-        schema: { $ref: "#/components/schemas/CredentialTemplateDto" },
+        description: "Live brand-tinted PNG thumbnail of a starter design.",
+        contentType: "image/png",
+        schema: { type: "string", format: "binary" },
       },
     },
   },
-  V1TemplatesController_create: {
+  V1DesignsController_list: {
+    responses: {
+      "200": {
+        description: "Active Certificate and Badge designs in workspace.",
+        schema: { $ref: "#/components/schemas/ListDesignsResponseDto" },
+      },
+    },
+  },
+  V1DesignsController_getById: {
+    responses: {
+      "200": {
+        description: "Visual design detail.",
+        schema: { $ref: "#/components/schemas/DesignTemplateDto" },
+      },
+    },
+  },
+  V1DesignsController_create: {
     responses: {
       "201": {
-        description: "Created credential template.",
-        schema: { $ref: "#/components/schemas/CredentialTemplateDto" },
+        description: "Created visual design.",
+        schema: { $ref: "#/components/schemas/DesignTemplateDto" },
       },
     },
   },
-  V1TemplatesController_update: {
+  V1DesignsController_update: {
     responses: {
       "200": {
-        description: "Updated credential template.",
-        schema: { $ref: "#/components/schemas/CredentialTemplateDto" },
+        description: "Updated visual design.",
+        schema: { $ref: "#/components/schemas/DesignTemplateDto" },
       },
     },
   },
-  V1TemplatesController_remove: {
+  V1DesignsController_remove: {
     responses: {
       "200": {
         description: "Soft-deleted confirmation.",
@@ -1501,11 +1712,51 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
       },
     },
   },
-  V1TemplatesController_preview: {
+  V1DesignsController_preview: {
     responses: {
       "200": {
-        description: "Rendered template preview artifact.",
-        schema: { $ref: "#/components/schemas/TemplatePreviewResponseDto" },
+        description: "Rendered visual design preview artifact.",
+        schema: { $ref: "#/components/schemas/DesignPreviewResponseDto" },
+      },
+    },
+  },
+  V1AchievementsController_list: {
+    responses: {
+      "200": {
+        description: "Active credential definitions (Achievements) in workspace.",
+        schema: { $ref: "#/components/schemas/ListAchievementsResponseDto" },
+      },
+    },
+  },
+  V1AchievementsController_getById: {
+    responses: {
+      "200": {
+        description: "Credential definition (Achievement) detail.",
+        schema: { $ref: "#/components/schemas/AchievementDto" },
+      },
+    },
+  },
+  V1AchievementsController_create: {
+    responses: {
+      "201": {
+        description: "Created credential definition (Achievement).",
+        schema: { $ref: "#/components/schemas/AchievementDto" },
+      },
+    },
+  },
+  V1AchievementsController_update: {
+    responses: {
+      "200": {
+        description: "Updated credential definition (Achievement).",
+        schema: { $ref: "#/components/schemas/AchievementDto" },
+      },
+    },
+  },
+  V1AchievementsController_remove: {
+    responses: {
+      "200": {
+        description: "Soft-deleted confirmation.",
+        schema: { $ref: "#/components/schemas/DeletedResponseDto" },
       },
     },
   },
@@ -1572,7 +1823,7 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     responses: {
       "200": {
         description: "Rendered row preview.",
-        schema: { $ref: "#/components/schemas/TemplatePreviewResponseDto" },
+        schema: { $ref: "#/components/schemas/DesignPreviewResponseDto" },
       },
     },
   },
@@ -1715,18 +1966,18 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
       },
     },
   },
-  V1TemplatesController_attachEndorsement: {
+  V1AchievementsController_attachEndorsement: {
     responses: {
       "201": {
-        description: "Verified and attached OB 3.0 EndorsementCredential to template.",
+        description: "Verified and attached OB 3.0 EndorsementCredential to achievement.",
         schema: { $ref: "#/components/schemas/AttachEndorsementResponseDto" },
       },
     },
   },
-  V1TemplatesController_detachEndorsement: {
+  V1AchievementsController_detachEndorsement: {
     responses: {
       "200": {
-        description: "Detached OB 3.0 EndorsementCredential from template.",
+        description: "Detached OB 3.0 EndorsementCredential from achievement.",
         schema: { $ref: "#/components/schemas/DetachEndorsementResponseDto" },
       },
     },
@@ -1844,7 +2095,7 @@ export function buildV1OpenApiDocument(app: INestApplication): CredifyOpenApiDoc
   const config = new DocumentBuilder()
     .setTitle("Credify B2B Issuance API")
     .setDescription(
-      "Open-source Open Badges 3.0 & W3C Verifiable Credentials B2B Issuance, Batch, Templates, and Webhooks API.",
+      "Open-source Open Badges 3.0 & W3C Verifiable Credentials B2B Issuance, Batch, Designs, Achievements, and Webhooks API.",
     )
     .setVersion(CREDIFY_API_VERSION)
     .addBearerAuth({

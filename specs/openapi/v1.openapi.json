@@ -1,6 +1,339 @@
 {
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/achievements": {
+      "get": {
+        "operationId": "V1AchievementsController_list",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active credential definitions (Achievements) in workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListAchievementsResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List active credential definitions (Achievements) in the workspace",
+        "tags": [
+          "Achievements"
+        ]
+      },
+      "post": {
+        "operationId": "V1AchievementsController_create",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "24-hour idempotency key (1–128 URL-safe chars).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAchievementDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created credential definition (Achievement).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AchievementDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create a new credential definition (Achievement) linking Certificate and/or Badge designs",
+        "tags": [
+          "Achievements"
+        ]
+      }
+    },
+    "/api/v1/achievements/{id}": {
+      "get": {
+        "operationId": "V1AchievementsController_getById",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Credential definition (Achievement) detail.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AchievementDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Fetch a single credential definition (Achievement) by ID",
+        "tags": [
+          "Achievements"
+        ]
+      },
+      "patch": {
+        "operationId": "V1AchievementsController_update",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAchievementDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated credential definition (Achievement).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AchievementDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Update an existing credential definition (Achievement)",
+        "tags": [
+          "Achievements"
+        ]
+      },
+      "delete": {
+        "operationId": "V1AchievementsController_remove",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Soft-deleted confirmation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Soft-delete a credential definition (Achievement)",
+        "tags": [
+          "Achievements"
+        ]
+      }
+    },
+    "/api/v1/achievements/{id}/endorsements": {
+      "post": {
+        "operationId": "V1AchievementsController_attachEndorsement",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachEndorsementDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Verified and attached OB 3.0 EndorsementCredential to achievement.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachEndorsementResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Verify and attach a signed OB 3.0 EndorsementCredential to an Achievement",
+        "tags": [
+          "Achievements"
+        ]
+      }
+    },
+    "/api/v1/achievements/{id}/endorsements/{attachmentId}": {
+      "delete": {
+        "operationId": "V1AchievementsController_detachEndorsement",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attachmentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detached OB 3.0 EndorsementCredential from achievement.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetachEndorsementResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Detach an attached EndorsementCredential from an Achievement",
+        "tags": [
+          "Achievements"
+        ]
+      }
+    },
     "/api/v1/audit-logs": {
       "get": {
         "operationId": "V1AuditLogsController_list",
@@ -296,6 +629,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "achievementId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           {
@@ -642,6 +984,399 @@
         "summary": "Revoke a credential via W3C Bitstring Status List and emit credential.revoked webhook",
         "tags": [
           "Credentials"
+        ]
+      }
+    },
+    "/api/v1/designs": {
+      "get": {
+        "operationId": "V1DesignsController_list",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "CERTIFICATE",
+                "BADGE"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active Certificate and Badge designs in workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListDesignsResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List active Certificate and Badge visual designs in the workspace",
+        "tags": [
+          "Designs"
+        ]
+      },
+      "post": {
+        "operationId": "V1DesignsController_create",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "24-hour idempotency key (1–128 URL-safe chars).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDesignDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created visual design.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignTemplateDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create a new Certificate or Digital Badge visual design",
+        "tags": [
+          "Designs"
+        ]
+      }
+    },
+    "/api/v1/designs/starters": {
+      "get": {
+        "operationId": "V1DesignsController_listStarters",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Built-in curated Certificate & Digital Badge starter designs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListDesignStartersResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List built-in curated Certificate & Digital Badge starter designs",
+        "tags": [
+          "Designs"
+        ]
+      }
+    },
+    "/api/v1/designs/starters/{key}/preview": {
+      "get": {
+        "operationId": "V1DesignsController_getStarterPreview",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "accentColorHex",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "tintMode",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "ORG_BRAND",
+                "CUSTOM",
+                "ORIGINAL"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Live brand-tinted PNG thumbnail of a starter design.",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Render a brand-tinted PNG thumbnail of a built-in starter design",
+        "tags": [
+          "Designs"
+        ]
+      }
+    },
+    "/api/v1/designs/{id}": {
+      "get": {
+        "operationId": "V1DesignsController_getById",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Visual design detail.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignTemplateDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Fetch a single visual design by ID",
+        "tags": [
+          "Designs"
+        ]
+      },
+      "patch": {
+        "operationId": "V1DesignsController_update",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDesignDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated visual design.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignTemplateDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Update an existing visual design (kind is immutable)",
+        "tags": [
+          "Designs"
+        ]
+      },
+      "delete": {
+        "operationId": "V1DesignsController_remove",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Soft-deleted confirmation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Soft-delete a visual design and release workspace design quota",
+        "tags": [
+          "Designs"
+        ]
+      }
+    },
+    "/api/v1/designs/{id}/preview": {
+      "post": {
+        "operationId": "V1DesignsController_preview",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewDesignDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rendered visual design preview artifact.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignPreviewResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Render a deterministic zero-Chromium SVG, PNG, or PDF preview of a visual design",
+        "tags": [
+          "Designs"
         ]
       }
     },
@@ -1355,7 +2090,7 @@
             "bearer": []
           }
         ],
-        "summary": "Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV2",
+        "summary": "Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV5",
         "tags": [
           "Rosters"
         ]
@@ -1453,7 +2188,7 @@
             "bearer": []
           }
         ],
-        "summary": "Override column mappings or template selection and re-evaluate staged roster",
+        "summary": "Override column mappings or achievement selection and re-evaluate staged roster",
         "tags": [
           "Rosters"
         ]
@@ -1652,7 +2387,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TemplatePreviewResponseDto"
+                  "$ref": "#/components/schemas/DesignPreviewResponseDto"
                 }
               }
             }
@@ -1666,393 +2401,6 @@
         "summary": "Render an on-demand lightweight zero-Chromium SVG or PNG preview for a staged roster row",
         "tags": [
           "Rosters"
-        ]
-      }
-    },
-    "/api/v1/templates": {
-      "get": {
-        "operationId": "V1TemplatesController_list",
-        "parameters": [
-          {
-            "name": "Credify-Version",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Active credential templates in workspace.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ListTemplatesResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "List active credential templates in the workspace",
-        "tags": [
-          "Templates"
-        ]
-      },
-      "post": {
-        "operationId": "V1TemplatesController_create",
-        "parameters": [
-          {
-            "name": "Credify-Version",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "description": "24-hour idempotency key (1–128 URL-safe chars).",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateTemplateDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Created credential template.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CredentialTemplateDto"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Create a new credential template in the workspace",
-        "tags": [
-          "Templates"
-        ]
-      }
-    },
-    "/api/v1/templates/{id}": {
-      "get": {
-        "operationId": "V1TemplatesController_getById",
-        "parameters": [
-          {
-            "name": "Credify-Version",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Credential template detail.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CredentialTemplateDto"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Fetch a single credential template by ID",
-        "tags": [
-          "Templates"
-        ]
-      },
-      "patch": {
-        "operationId": "V1TemplatesController_update",
-        "parameters": [
-          {
-            "name": "Credify-Version",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateTemplateDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Updated credential template.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CredentialTemplateDto"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Update an existing credential template in the workspace",
-        "tags": [
-          "Templates"
-        ]
-      },
-      "delete": {
-        "operationId": "V1TemplatesController_remove",
-        "parameters": [
-          {
-            "name": "Credify-Version",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Soft-deleted confirmation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeletedResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Soft-delete a credential template and release template quota",
-        "tags": [
-          "Templates"
-        ]
-      }
-    },
-    "/api/v1/templates/{id}/endorsements": {
-      "post": {
-        "operationId": "V1TemplatesController_attachEndorsement",
-        "parameters": [
-          {
-            "name": "Credify-Version",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AttachEndorsementDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Verified and attached OB 3.0 EndorsementCredential to template.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AttachEndorsementResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Verify and attach a signed OB 3.0 EndorsementCredential to a template Achievement",
-        "tags": [
-          "Templates"
-        ]
-      }
-    },
-    "/api/v1/templates/{id}/endorsements/{attachmentId}": {
-      "delete": {
-        "operationId": "V1TemplatesController_detachEndorsement",
-        "parameters": [
-          {
-            "name": "Credify-Version",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "attachmentId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Detached OB 3.0 EndorsementCredential from template.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DetachEndorsementResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Detach an attached EndorsementCredential from a template",
-        "tags": [
-          "Templates"
-        ]
-      }
-    },
-    "/api/v1/templates/{id}/preview": {
-      "post": {
-        "operationId": "V1TemplatesController_preview",
-        "parameters": [
-          {
-            "name": "Credify-Version",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PreviewTemplateDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Rendered template preview artifact.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TemplatePreviewResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Render a deterministic zero-Chromium SVG, PNG, or PDF preview of a template",
-        "tags": [
-          "Templates"
         ]
       }
     },
@@ -2355,7 +2703,7 @@
   },
   "info": {
     "title": "Credify B2B Issuance API",
-    "description": "Open-source Open Badges 3.0 & W3C Verifiable Credentials B2B Issuance, Batch, Templates, and Webhooks API.",
+    "description": "Open-source Open Badges 3.0 & W3C Verifiable Credentials B2B Issuance, Batch, Designs, Achievements, and Webhooks API.",
     "version": "2026-11-01",
     "contact": {}
   },
@@ -2376,6 +2724,315 @@
       }
     },
     "schemas": {
+      "AchievementDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "organizationId",
+          "workspaceId",
+          "name",
+          "description",
+          "criteriaNarrative",
+          "certificateDesignId",
+          "badgeDesignId",
+          "certificateDesign",
+          "badgeDesign",
+          "achievementType",
+          "achievementMetadata",
+          "defaultCryptosuite",
+          "defaultMandatoryPointers",
+          "defaultExpiresInDays",
+          "emailSubjectTemplate",
+          "emailIntroText",
+          "attachedEndorsements",
+          "publicAchievementUrl",
+          "publicBadgeImageUrl",
+          "canonicalAchievementId",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspaceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "criteriaNarrative": {
+            "type": "string",
+            "nullable": true
+          },
+          "certificateDesignId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "badgeDesignId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "certificateDesign": {
+            "$ref": "#/components/schemas/DesignSummaryDto",
+            "nullable": true
+          },
+          "badgeDesign": {
+            "$ref": "#/components/schemas/DesignSummaryDto",
+            "nullable": true
+          },
+          "achievementType": {
+            "type": "string",
+            "nullable": true
+          },
+          "achievementMetadata": {
+            "type": "object",
+            "properties": {
+              "criteriaUrl": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048
+              },
+              "externalAchievementId": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048
+              },
+              "creditsAvailable": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "humanCode": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "fieldOfStudy": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "specialization": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "tag": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "inLanguage": {
+                "type": "string",
+                "maxLength": 32
+              },
+              "alignment": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "targetName",
+                    "targetUrl"
+                  ],
+                  "properties": {
+                    "targetName": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "targetUrl": {
+                      "type": "string",
+                      "format": "uri",
+                      "maxLength": 2048
+                    },
+                    "targetCode": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "targetDescription": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "targetFramework": {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "targetType": {
+                      "type": "string",
+                      "maxLength": 100
+                    }
+                  }
+                }
+              },
+              "resultDescription": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "resultType"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "resultType": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "valueMin": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "valueMax": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "requiredValue": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "requiredLevel": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "allowedValue": {
+                      "type": "array",
+                      "maxItems": 50,
+                      "items": {
+                        "type": "string",
+                        "maxLength": 100
+                      }
+                    },
+                    "alignment": {
+                      "type": "array",
+                      "maxItems": 10,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "targetName",
+                          "targetUrl"
+                        ],
+                        "properties": {
+                          "targetName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "targetUrl": {
+                            "type": "string",
+                            "format": "uri",
+                            "maxLength": 2048
+                          },
+                          "targetCode": {
+                            "type": "string",
+                            "maxLength": 100
+                          },
+                          "targetDescription": {
+                            "type": "string",
+                            "maxLength": 1000
+                          },
+                          "targetFramework": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "targetType": {
+                            "type": "string",
+                            "maxLength": 100
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "nullable": true
+          },
+          "defaultCryptosuite": {
+            "type": "string",
+            "enum": [
+              "eddsa-rdfc-2022",
+              "ecdsa-sd-2023"
+            ]
+          },
+          "defaultMandatoryPointers": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "string",
+              "pattern": "^(/([^/~]|~0|~1)*)+$"
+            },
+            "nullable": true
+          },
+          "defaultExpiresInDays": {
+            "type": "integer",
+            "nullable": true
+          },
+          "emailSubjectTemplate": {
+            "type": "string",
+            "nullable": true
+          },
+          "emailIntroText": {
+            "type": "string",
+            "nullable": true
+          },
+          "attachedEndorsements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachedEndorsementRecordDto"
+            }
+          },
+          "publicAchievementUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "publicBadgeImageUrl": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "canonicalAchievementId": {
+            "type": "string",
+            "format": "uri"
+          },
+          "issuedCount": {
+            "type": "integer"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "AsyncJobDetailDto": {
         "allOf": [
           {
@@ -2755,7 +3412,15 @@
           "items"
         ],
         "properties": {
-          "templateId": {
+          "achievementId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "certificateDesignId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "badgeDesignId": {
             "type": "string",
             "format": "uuid"
           },
@@ -3174,12 +3839,11 @@
           }
         }
       },
-      "CreateEndorsementDto": {
+      "CreateAchievementDto": {
         "type": "object",
         "required": [
           "name",
-          "endorsedTargetId",
-          "endorsedTargetType"
+          "description"
         ],
         "properties": {
           "name": {
@@ -3189,137 +3853,22 @@
           },
           "description": {
             "type": "string",
-            "maxLength": 2000
-          },
-          "endorsedTargetId": {
-            "type": "string",
-            "maxLength": 2048
-          },
-          "endorsedTargetType": {
-            "type": "string",
-            "enum": [
-              "PROFILE",
-              "ACHIEVEMENT",
-              "CREDENTIAL"
-            ]
-          },
-          "endorsementComment": {
-            "type": "string",
-            "maxLength": 2000
-          },
-          "expiresAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "isTest": {
-            "type": "boolean"
-          },
-          "externalId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 255
-          }
-        }
-      },
-      "CreateRosterPreflightDto": {
-        "type": "object",
-        "properties": {
-          "fileName": {
-            "type": "string",
-            "maxLength": 255
-          },
-          "csvText": {
-            "type": "string"
-          },
-          "templateId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "isTest": {
-            "type": "boolean"
-          },
-          "sheetName": {
-            "type": "string",
-            "maxLength": 128
-          },
-          "mappingJson": {
-            "type": "string"
-          },
-          "mapping": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RosterMappingEntryDto"
-            }
-          }
-        }
-      },
-      "CreateTemplateDto": {
-        "type": "object",
-        "required": [
-          "name",
-          "defaultAchievementName",
-          "defaultAchievementDescription"
-        ],
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 160
-          },
-          "description": {
-            "type": "string",
-            "maxLength": 1000
-          },
-          "format": {
-            "type": "string",
-            "enum": [
-              "CERTIFICATE_A4_LANDSCAPE",
-              "CERTIFICATE_LETTER_LANDSCAPE",
-              "BADGE_SQUARE",
-              "CUSTOM_SVG",
-              "CUSTOM_PNG"
-            ]
-          },
-          "widthPx": {
-            "type": "integer",
-            "minimum": 256,
-            "maximum": 4096
-          },
-          "heightPx": {
-            "type": "integer",
-            "minimum": 256,
-            "maximum": 4096
-          },
-          "backgroundSvg": {
-            "type": "string"
-          },
-          "backgroundPngBase64": {
-            "type": "string"
-          },
-          "backgroundStorageKey": {
-            "type": "string",
-            "maxLength": 512
-          },
-          "elements": {
-            "type": "array",
-            "maxItems": 50,
-            "items": {
-              "$ref": "#/components/schemas/TemplateOverlayElementDto"
-            }
-          },
-          "defaultAchievementName": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
-          "defaultAchievementDescription": {
-            "type": "string",
             "minLength": 1,
             "maxLength": 4000
           },
-          "defaultCriteriaNarrative": {
+          "criteriaNarrative": {
             "type": "string",
             "maxLength": 4000
+          },
+          "certificateDesignId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "badgeDesignId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
           },
           "achievementType": {
             "type": "string",
@@ -3515,6 +4064,191 @@
               "type": "string",
               "pattern": "^(/([^/~]|~0|~1)*)+$"
             }
+          },
+          "defaultExpiresInDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 36500,
+            "nullable": true
+          },
+          "emailSubjectTemplate": {
+            "type": "string",
+            "maxLength": 200,
+            "nullable": true
+          },
+          "emailIntroText": {
+            "type": "string",
+            "maxLength": 1000,
+            "nullable": true
+          }
+        }
+      },
+      "CreateDesignDto": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "CERTIFICATE",
+              "BADGE"
+            ]
+          },
+          "preset": {
+            "type": "string",
+            "enum": [
+              "A4_LANDSCAPE",
+              "A4_PORTRAIT",
+              "LETTER_LANDSCAPE",
+              "LETTER_PORTRAIT",
+              "BADGE_SQUARE",
+              "CUSTOM"
+            ]
+          },
+          "widthPx": {
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 4096
+          },
+          "heightPx": {
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 4096
+          },
+          "transparentBg": {
+            "type": "boolean"
+          },
+          "starterKey": {
+            "type": "string",
+            "enum": [
+              "cert_classic_academic",
+              "cert_modern_minimal",
+              "cert_executive_dark",
+              "cert_portrait_diploma",
+              "badge_tech_hex",
+              "badge_academic_seal",
+              "badge_crest_shield",
+              "badge_ribbon_medallion"
+            ]
+          },
+          "tintMode": {
+            "type": "string",
+            "enum": [
+              "ORG_BRAND",
+              "CUSTOM",
+              "ORIGINAL"
+            ]
+          },
+          "accentColorHex": {
+            "type": "string",
+            "pattern": "^#[0-9A-Fa-f]{6}$"
+          },
+          "backgroundSvg": {
+            "type": "string"
+          },
+          "backgroundPngBase64": {
+            "type": "string"
+          },
+          "backgroundStorageKey": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "elements": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/DesignOverlayElementDto"
+            }
+          }
+        }
+      },
+      "CreateEndorsementDto": {
+        "type": "object",
+        "required": [
+          "name",
+          "endorsedTargetId",
+          "endorsedTargetType"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "endorsedTargetId": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "endorsedTargetType": {
+            "type": "string",
+            "enum": [
+              "PROFILE",
+              "ACHIEVEMENT",
+              "CREDENTIAL"
+            ]
+          },
+          "endorsementComment": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "isTest": {
+            "type": "boolean"
+          },
+          "externalId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        }
+      },
+      "CreateRosterPreflightDto": {
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "csvText": {
+            "type": "string"
+          },
+          "achievementId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "isTest": {
+            "type": "boolean"
+          },
+          "sheetName": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "mappingJson": {
+            "type": "string"
+          },
+          "mapping": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RosterMappingEntryDto"
+            }
           }
         }
       },
@@ -3569,7 +4303,460 @@
           }
         }
       },
-      "CredentialTemplateDto": {
+      "DeletedResponseDto": {
+        "type": "object",
+        "required": [
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        }
+      },
+      "DesignOverlayElementDto": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "type",
+              "binding",
+              "x",
+              "y",
+              "width",
+              "height",
+              "fontFamily",
+              "minFontSize",
+              "maxFontSize",
+              "fontWeight",
+              "color",
+              "align"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "text"
+                ]
+              },
+              "binding": {
+                "type": "string",
+                "minLength": 1
+              },
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "width": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 4096
+              },
+              "height": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 4096
+              },
+              "fontFamily": {
+                "type": "string",
+                "enum": [
+                  "NotoSans",
+                  "NotoSansGeorgian",
+                  "NotoSansArabic",
+                  "NotoSansCJK"
+                ]
+              },
+              "minFontSize": {
+                "type": "number",
+                "minimum": 4,
+                "maximum": 400
+              },
+              "maxFontSize": {
+                "type": "number",
+                "minimum": 6,
+                "maximum": 400
+              },
+              "fontWeight": {
+                "type": "integer",
+                "enum": [
+                  400,
+                  500,
+                  600,
+                  700
+                ]
+              },
+              "color": {
+                "type": "string"
+              },
+              "align": {
+                "type": "string",
+                "enum": [
+                  "left",
+                  "center",
+                  "right"
+                ]
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "ltr",
+                  "rtl",
+                  "auto"
+                ]
+              },
+              "maxLines": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "type",
+              "x",
+              "y",
+              "size"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "qr"
+                ]
+              },
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "size": {
+                "type": "number",
+                "minimum": 24,
+                "maximum": 2048
+              },
+              "foregroundColor": {
+                "type": "string"
+              },
+              "backgroundColor": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "type",
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "logo"
+                ]
+              },
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "width": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 4096
+              },
+              "height": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 4096
+              },
+              "objectFit": {
+                "type": "string",
+                "enum": [
+                  "contain",
+                  "cover"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "type",
+              "storageKey",
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "image"
+                ]
+              },
+              "storageKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "width": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 4096
+              },
+              "height": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 4096
+              },
+              "objectFit": {
+                "type": "string",
+                "enum": [
+                  "contain",
+                  "cover"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "DesignPreviewResponseDto": {
+        "type": "object",
+        "required": [
+          "contentType",
+          "dataUrlOrSvg",
+          "warnings"
+        ],
+        "properties": {
+          "contentType": {
+            "type": "string"
+          },
+          "dataUrlOrSvg": {
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenderWarningDto"
+            }
+          }
+        }
+      },
+      "DesignStarterCatalogItemDto": {
+        "type": "object",
+        "required": [
+          "key",
+          "kind",
+          "name",
+          "description",
+          "preset",
+          "widthPx",
+          "heightPx",
+          "transparentBg",
+          "defaultAccentColorHex",
+          "supportsBrandTint",
+          "defaultElements"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "cert_classic_academic",
+              "cert_modern_minimal",
+              "cert_executive_dark",
+              "cert_portrait_diploma",
+              "badge_tech_hex",
+              "badge_academic_seal",
+              "badge_crest_shield",
+              "badge_ribbon_medallion"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "CERTIFICATE",
+              "BADGE"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "preset": {
+            "type": "string",
+            "enum": [
+              "A4_LANDSCAPE",
+              "A4_PORTRAIT",
+              "LETTER_LANDSCAPE",
+              "LETTER_PORTRAIT",
+              "BADGE_SQUARE",
+              "CUSTOM"
+            ]
+          },
+          "widthPx": {
+            "type": "integer"
+          },
+          "heightPx": {
+            "type": "integer"
+          },
+          "transparentBg": {
+            "type": "boolean"
+          },
+          "defaultAccentColorHex": {
+            "type": "string"
+          },
+          "supportsBrandTint": {
+            "type": "boolean"
+          },
+          "defaultElements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DesignOverlayElementDto"
+            }
+          }
+        }
+      },
+      "DesignSummaryDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "preset",
+          "widthPx",
+          "heightPx",
+          "starterKey",
+          "tintMode",
+          "accentColorHex",
+          "backgroundUrl"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "CERTIFICATE",
+              "BADGE"
+            ]
+          },
+          "preset": {
+            "type": "string",
+            "enum": [
+              "A4_LANDSCAPE",
+              "A4_PORTRAIT",
+              "LETTER_LANDSCAPE",
+              "LETTER_PORTRAIT",
+              "BADGE_SQUARE",
+              "CUSTOM"
+            ]
+          },
+          "widthPx": {
+            "type": "integer"
+          },
+          "heightPx": {
+            "type": "integer"
+          },
+          "starterKey": {
+            "type": "string",
+            "enum": [
+              "cert_classic_academic",
+              "cert_modern_minimal",
+              "cert_executive_dark",
+              "cert_portrait_diploma",
+              "badge_tech_hex",
+              "badge_academic_seal",
+              "badge_crest_shield",
+              "badge_ribbon_medallion"
+            ],
+            "nullable": true
+          },
+          "tintMode": {
+            "type": "string",
+            "enum": [
+              "ORG_BRAND",
+              "CUSTOM",
+              "ORIGINAL"
+            ]
+          },
+          "accentColorHex": {
+            "type": "string",
+            "nullable": true
+          },
+          "backgroundUrl": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "DesignTemplateDto": {
         "type": "object",
         "required": [
           "id",
@@ -3577,24 +4764,18 @@
           "workspaceId",
           "name",
           "description",
-          "format",
+          "kind",
+          "preset",
           "widthPx",
           "heightPx",
+          "transparentBg",
+          "starterKey",
+          "tintMode",
+          "accentColorHex",
           "backgroundStorageKey",
           "backgroundContentType",
           "backgroundUrl",
           "elements",
-          "defaultAchievementName",
-          "defaultAchievementDescription",
-          "defaultCriteriaNarrative",
-          "defaultBadgeImageKey",
-          "achievementType",
-          "achievementMetadata",
-          "defaultCryptosuite",
-          "defaultMandatoryPointers",
-          "attachedEndorsements",
-          "publicAchievementUrl",
-          "canonicalAchievementId",
           "createdAt",
           "updatedAt"
         ],
@@ -3618,14 +4799,22 @@
             "type": "string",
             "nullable": true
           },
-          "format": {
+          "kind": {
             "type": "string",
             "enum": [
-              "CERTIFICATE_A4_LANDSCAPE",
-              "CERTIFICATE_LETTER_LANDSCAPE",
+              "CERTIFICATE",
+              "BADGE"
+            ]
+          },
+          "preset": {
+            "type": "string",
+            "enum": [
+              "A4_LANDSCAPE",
+              "A4_PORTRAIT",
+              "LETTER_LANDSCAPE",
+              "LETTER_PORTRAIT",
               "BADGE_SQUARE",
-              "CUSTOM_SVG",
-              "CUSTOM_PNG"
+              "CUSTOM"
             ]
           },
           "widthPx": {
@@ -3633,6 +4822,35 @@
           },
           "heightPx": {
             "type": "integer"
+          },
+          "transparentBg": {
+            "type": "boolean"
+          },
+          "starterKey": {
+            "type": "string",
+            "enum": [
+              "cert_classic_academic",
+              "cert_modern_minimal",
+              "cert_executive_dark",
+              "cert_portrait_diploma",
+              "badge_tech_hex",
+              "badge_academic_seal",
+              "badge_crest_shield",
+              "badge_ribbon_medallion"
+            ],
+            "nullable": true
+          },
+          "tintMode": {
+            "type": "string",
+            "enum": [
+              "ORG_BRAND",
+              "CUSTOM",
+              "ORIGINAL"
+            ]
+          },
+          "accentColorHex": {
+            "type": "string",
+            "nullable": true
           },
           "backgroundStorageKey": {
             "type": "string",
@@ -3649,233 +4867,8 @@
           "elements": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/TemplateOverlayElementDto"
+              "$ref": "#/components/schemas/DesignOverlayElementDto"
             }
-          },
-          "defaultAchievementName": {
-            "type": "string"
-          },
-          "defaultAchievementDescription": {
-            "type": "string"
-          },
-          "defaultCriteriaNarrative": {
-            "type": "string",
-            "nullable": true
-          },
-          "defaultBadgeImageKey": {
-            "type": "string",
-            "nullable": true
-          },
-          "achievementType": {
-            "type": "string",
-            "nullable": true
-          },
-          "achievementMetadata": {
-            "type": "object",
-            "properties": {
-              "criteriaUrl": {
-                "type": "string",
-                "format": "uri",
-                "maxLength": 2048
-              },
-              "externalAchievementId": {
-                "type": "string",
-                "format": "uri",
-                "maxLength": 2048
-              },
-              "creditsAvailable": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 10000
-              },
-              "humanCode": {
-                "type": "string",
-                "maxLength": 100
-              },
-              "fieldOfStudy": {
-                "type": "string",
-                "maxLength": 200
-              },
-              "specialization": {
-                "type": "string",
-                "maxLength": 200
-              },
-              "tag": {
-                "type": "array",
-                "maxItems": 25,
-                "items": {
-                  "type": "string",
-                  "maxLength": 100
-                }
-              },
-              "version": {
-                "type": "string",
-                "maxLength": 64
-              },
-              "inLanguage": {
-                "type": "string",
-                "maxLength": 32
-              },
-              "alignment": {
-                "type": "array",
-                "maxItems": 25,
-                "items": {
-                  "type": "object",
-                  "required": [
-                    "targetName",
-                    "targetUrl"
-                  ],
-                  "properties": {
-                    "targetName": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 200
-                    },
-                    "targetUrl": {
-                      "type": "string",
-                      "format": "uri",
-                      "maxLength": 2048
-                    },
-                    "targetCode": {
-                      "type": "string",
-                      "maxLength": 100
-                    },
-                    "targetDescription": {
-                      "type": "string",
-                      "maxLength": 1000
-                    },
-                    "targetFramework": {
-                      "type": "string",
-                      "maxLength": 200
-                    },
-                    "targetType": {
-                      "type": "string",
-                      "maxLength": 100
-                    }
-                  }
-                }
-              },
-              "resultDescription": {
-                "type": "array",
-                "maxItems": 25,
-                "items": {
-                  "type": "object",
-                  "required": [
-                    "name",
-                    "resultType"
-                  ],
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "maxLength": 2048
-                    },
-                    "name": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 200
-                    },
-                    "resultType": {
-                      "type": "string",
-                      "maxLength": 100
-                    },
-                    "valueMin": {
-                      "type": "string",
-                      "maxLength": 100
-                    },
-                    "valueMax": {
-                      "type": "string",
-                      "maxLength": 100
-                    },
-                    "requiredValue": {
-                      "type": "string",
-                      "maxLength": 100
-                    },
-                    "requiredLevel": {
-                      "type": "string",
-                      "maxLength": 2048
-                    },
-                    "allowedValue": {
-                      "type": "array",
-                      "maxItems": 50,
-                      "items": {
-                        "type": "string",
-                        "maxLength": 100
-                      }
-                    },
-                    "alignment": {
-                      "type": "array",
-                      "maxItems": 10,
-                      "items": {
-                        "type": "object",
-                        "required": [
-                          "targetName",
-                          "targetUrl"
-                        ],
-                        "properties": {
-                          "targetName": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 200
-                          },
-                          "targetUrl": {
-                            "type": "string",
-                            "format": "uri",
-                            "maxLength": 2048
-                          },
-                          "targetCode": {
-                            "type": "string",
-                            "maxLength": 100
-                          },
-                          "targetDescription": {
-                            "type": "string",
-                            "maxLength": 1000
-                          },
-                          "targetFramework": {
-                            "type": "string",
-                            "maxLength": 200
-                          },
-                          "targetType": {
-                            "type": "string",
-                            "maxLength": 100
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            },
-            "nullable": true
-          },
-          "defaultCryptosuite": {
-            "type": "string",
-            "enum": [
-              "eddsa-rdfc-2022",
-              "ecdsa-sd-2023"
-            ]
-          },
-          "defaultMandatoryPointers": {
-            "type": "array",
-            "maxItems": 30,
-            "items": {
-              "type": "string",
-              "pattern": "^(/([^/~]|~0|~1)*)+$"
-            },
-            "nullable": true
-          },
-          "attachedEndorsements": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AttachedEndorsementRecordDto"
-            }
-          },
-          "publicAchievementUrl": {
-            "type": "string",
-            "format": "uri"
-          },
-          "canonicalAchievementId": {
-            "type": "string",
-            "format": "uri"
           },
           "createdAt": {
             "type": "string",
@@ -3884,20 +4877,6 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
-          }
-        }
-      },
-      "DeletedResponseDto": {
-        "type": "object",
-        "required": [
-          "deleted"
-        ],
-        "properties": {
-          "deleted": {
-            "type": "boolean",
-            "enum": [
-              true
-            ]
           }
         }
       },
@@ -3984,7 +4963,9 @@
           "isTest",
           "standardType",
           "issuerDid",
-          "templateId",
+          "achievementId",
+          "certificateDesignId",
+          "badgeDesignId",
           "warnings",
           "previewPayloadJson"
         ],
@@ -4020,7 +5001,17 @@
           "issuerDid": {
             "type": "string"
           },
-          "templateId": {
+          "achievementId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "certificateDesignId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "badgeDesignId": {
             "type": "string",
             "format": "uuid",
             "nullable": true
@@ -4070,7 +5061,9 @@
           "id",
           "organizationId",
           "workspaceId",
-          "templateId",
+          "achievementId",
+          "certificateDesignId",
+          "badgeDesignId",
           "status",
           "isTest",
           "totalCount",
@@ -4094,7 +5087,17 @@
             "type": "string",
             "format": "uuid"
           },
-          "templateId": {
+          "achievementId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "certificateDesignId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "badgeDesignId": {
             "type": "string",
             "format": "uuid",
             "nullable": true
@@ -4177,7 +5180,15 @@
               "OBV3"
             ]
           },
-          "templateId": {
+          "achievementId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "certificateDesignId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "badgeDesignId": {
             "type": "string",
             "format": "uuid"
           },
@@ -4506,7 +5517,8 @@
           },
           "expiresAt": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "nullable": true
           },
           "externalId": {
             "type": "string",
@@ -4609,9 +5621,11 @@
           "expiresAt",
           "revokedAt",
           "revocationReason",
-          "pdfKey",
-          "pngKey",
-          "svgKey",
+          "certificatePdfKey",
+          "certificatePngKey",
+          "certificateSvgKey",
+          "badgePngKey",
+          "badgeSvgKey",
           "ogImageKey",
           "createdAt",
           "updatedAt"
@@ -5059,15 +6073,23 @@
             "type": "string",
             "nullable": true
           },
-          "pdfKey": {
+          "certificatePdfKey": {
             "type": "string",
             "nullable": true
           },
-          "pngKey": {
+          "certificatePngKey": {
             "type": "string",
             "nullable": true
           },
-          "svgKey": {
+          "certificateSvgKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "badgePngKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "badgeSvgKey": {
             "type": "string",
             "nullable": true
           },
@@ -5075,7 +6097,17 @@
             "type": "string",
             "nullable": true
           },
-          "templateId": {
+          "achievementId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "certificateDesignId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "badgeDesignId": {
             "type": "string",
             "format": "uuid",
             "nullable": true
@@ -5236,7 +6268,7 @@
           }
         }
       },
-      "ListTemplatesResponseDto": {
+      "ListAchievementsResponseDto": {
         "type": "object",
         "required": [
           "items"
@@ -5245,7 +6277,35 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/CredentialTemplateDto"
+              "$ref": "#/components/schemas/AchievementDto"
+            }
+          }
+        }
+      },
+      "ListDesignStartersResponseDto": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DesignStarterCatalogItemDto"
+            }
+          }
+        }
+      },
+      "ListDesignsResponseDto": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DesignTemplateDto"
             }
           }
         }
@@ -5897,7 +6957,7 @@
           }
         }
       },
-      "PreviewTemplateDto": {
+      "PreviewDesignDto": {
         "type": "object",
         "properties": {
           "sampleData": {
@@ -6145,7 +7205,7 @@
           "id",
           "organizationId",
           "workspaceId",
-          "templateId",
+          "achievementId",
           "status",
           "isTest",
           "fileName",
@@ -6174,7 +7234,7 @@
             "type": "string",
             "format": "uuid"
           },
-          "templateId": {
+          "achievementId": {
             "type": "string",
             "format": "uuid",
             "nullable": true
@@ -6312,326 +7372,32 @@
           }
         }
       },
-      "TemplateOverlayElementDto": {
-        "oneOf": [
-          {
-            "type": "object",
-            "required": [
-              "id",
-              "type",
-              "binding",
-              "x",
-              "y",
-              "width",
-              "height",
-              "fontFamily",
-              "minFontSize",
-              "maxFontSize",
-              "fontWeight",
-              "color",
-              "align"
-            ],
-            "properties": {
-              "id": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 100
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "text"
-                ]
-              },
-              "binding": {
-                "type": "string",
-                "minLength": 1
-              },
-              "x": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 4096
-              },
-              "y": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 4096
-              },
-              "width": {
-                "type": "number",
-                "minimum": 1,
-                "maximum": 4096
-              },
-              "height": {
-                "type": "number",
-                "minimum": 1,
-                "maximum": 4096
-              },
-              "fontFamily": {
-                "type": "string",
-                "enum": [
-                  "NotoSans",
-                  "NotoSansGeorgian",
-                  "NotoSansArabic",
-                  "NotoSansCJK"
-                ]
-              },
-              "minFontSize": {
-                "type": "number",
-                "minimum": 4,
-                "maximum": 400
-              },
-              "maxFontSize": {
-                "type": "number",
-                "minimum": 6,
-                "maximum": 400
-              },
-              "fontWeight": {
-                "type": "integer",
-                "enum": [
-                  400,
-                  500,
-                  600,
-                  700
-                ]
-              },
-              "color": {
-                "type": "string"
-              },
-              "align": {
-                "type": "string",
-                "enum": [
-                  "left",
-                  "center",
-                  "right"
-                ]
-              },
-              "direction": {
-                "type": "string",
-                "enum": [
-                  "ltr",
-                  "rtl",
-                  "auto"
-                ]
-              },
-              "maxLines": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 20
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "id",
-              "type",
-              "x",
-              "y",
-              "size"
-            ],
-            "properties": {
-              "id": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 100
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "qr"
-                ]
-              },
-              "x": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 4096
-              },
-              "y": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 4096
-              },
-              "size": {
-                "type": "number",
-                "minimum": 24,
-                "maximum": 2048
-              },
-              "foregroundColor": {
-                "type": "string"
-              },
-              "backgroundColor": {
-                "type": "string"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "id",
-              "type",
-              "storageKey",
-              "x",
-              "y",
-              "width",
-              "height"
-            ],
-            "properties": {
-              "id": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 100
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "image"
-                ]
-              },
-              "storageKey": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 512
-              },
-              "x": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 4096
-              },
-              "y": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 4096
-              },
-              "width": {
-                "type": "number",
-                "minimum": 1,
-                "maximum": 4096
-              },
-              "height": {
-                "type": "number",
-                "minimum": 1,
-                "maximum": 4096
-              },
-              "objectFit": {
-                "type": "string",
-                "enum": [
-                  "contain",
-                  "cover"
-                ]
-              }
-            }
-          }
-        ]
-      },
-      "TemplatePreviewResponseDto": {
-        "type": "object",
-        "required": [
-          "contentType",
-          "dataUrlOrSvg",
-          "warnings"
-        ],
-        "properties": {
-          "contentType": {
-            "type": "string"
-          },
-          "dataUrlOrSvg": {
-            "type": "string"
-          },
-          "warnings": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RenderWarningDto"
-            }
-          }
-        }
-      },
-      "UpdateRosterMappingDto": {
-        "type": "object",
-        "required": [
-          "mappings"
-        ],
-        "properties": {
-          "templateId": {
-            "type": "string",
-            "format": "uuid",
-            "nullable": true
-          },
-          "isTest": {
-            "type": "boolean"
-          },
-          "mappings": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RosterMappingEntryDto"
-            }
-          }
-        }
-      },
-      "UpdateTemplateDto": {
+      "UpdateAchievementDto": {
         "type": "object",
         "properties": {
           "name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 160
-          },
-          "description": {
-            "type": "string",
-            "maxLength": 1000,
-            "nullable": true
-          },
-          "format": {
-            "type": "string",
-            "enum": [
-              "CERTIFICATE_A4_LANDSCAPE",
-              "CERTIFICATE_LETTER_LANDSCAPE",
-              "BADGE_SQUARE",
-              "CUSTOM_SVG",
-              "CUSTOM_PNG"
-            ]
-          },
-          "widthPx": {
-            "type": "integer",
-            "minimum": 256,
-            "maximum": 4096
-          },
-          "heightPx": {
-            "type": "integer",
-            "minimum": 256,
-            "maximum": 4096
-          },
-          "backgroundSvg": {
-            "type": "string"
-          },
-          "backgroundPngBase64": {
-            "type": "string"
-          },
-          "backgroundStorageKey": {
-            "type": "string",
-            "maxLength": 512,
-            "nullable": true
-          },
-          "elements": {
-            "type": "array",
-            "maxItems": 50,
-            "items": {
-              "$ref": "#/components/schemas/TemplateOverlayElementDto"
-            }
-          },
-          "defaultAchievementName": {
-            "type": "string",
-            "minLength": 1,
             "maxLength": 200
           },
-          "defaultAchievementDescription": {
+          "description": {
             "type": "string",
             "minLength": 1,
             "maxLength": 4000
           },
-          "defaultCriteriaNarrative": {
+          "criteriaNarrative": {
             "type": "string",
             "maxLength": 4000,
+            "nullable": true
+          },
+          "certificateDesignId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "badgeDesignId": {
+            "type": "string",
+            "format": "uuid",
             "nullable": true
           },
           "achievementType": {
@@ -6831,6 +7597,128 @@
               "pattern": "^(/([^/~]|~0|~1)*)+$"
             },
             "nullable": true
+          },
+          "defaultExpiresInDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 36500,
+            "nullable": true
+          },
+          "emailSubjectTemplate": {
+            "type": "string",
+            "maxLength": 200,
+            "nullable": true
+          },
+          "emailIntroText": {
+            "type": "string",
+            "maxLength": 1000,
+            "nullable": true
+          }
+        }
+      },
+      "UpdateDesignDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000,
+            "nullable": true
+          },
+          "preset": {
+            "type": "string",
+            "enum": [
+              "A4_LANDSCAPE",
+              "A4_PORTRAIT",
+              "LETTER_LANDSCAPE",
+              "LETTER_PORTRAIT",
+              "BADGE_SQUARE",
+              "CUSTOM"
+            ]
+          },
+          "widthPx": {
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 4096
+          },
+          "heightPx": {
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 4096
+          },
+          "transparentBg": {
+            "type": "boolean"
+          },
+          "starterKey": {
+            "type": "string",
+            "enum": [
+              "cert_classic_academic",
+              "cert_modern_minimal",
+              "cert_executive_dark",
+              "cert_portrait_diploma",
+              "badge_tech_hex",
+              "badge_academic_seal",
+              "badge_crest_shield",
+              "badge_ribbon_medallion"
+            ],
+            "nullable": true
+          },
+          "tintMode": {
+            "type": "string",
+            "enum": [
+              "ORG_BRAND",
+              "CUSTOM",
+              "ORIGINAL"
+            ]
+          },
+          "accentColorHex": {
+            "type": "string",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "nullable": true
+          },
+          "backgroundSvg": {
+            "type": "string"
+          },
+          "backgroundPngBase64": {
+            "type": "string"
+          },
+          "backgroundStorageKey": {
+            "type": "string",
+            "maxLength": 512,
+            "nullable": true
+          },
+          "elements": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/DesignOverlayElementDto"
+            }
+          }
+        }
+      },
+      "UpdateRosterMappingDto": {
+        "type": "object",
+        "required": [
+          "mappings"
+        ],
+        "properties": {
+          "achievementId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "isTest": {
+            "type": "boolean"
+          },
+          "mappings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RosterMappingEntryDto"
+            }
           }
         }
       },

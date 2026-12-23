@@ -13,7 +13,9 @@ export class IssuanceBatchRepository {
       id: string;
       organizationId: string;
       workspaceId: string;
-      templateId: string | null;
+      achievementId: string | null;
+      certificateDesignId?: string | null;
+      badgeDesignId?: string | null;
       isTest: boolean;
       sourceFileName?: string | null;
       totalCount: number;

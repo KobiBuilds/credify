@@ -95,15 +95,14 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements E
       "x-credify-workspace": endorserOrg.workspaceId,
     };
 
-    // 1. Create a rich OB 3.0 template
-    const tplRes = await fetch(`${live.baseUrl}/api/templates`, {
+    // 1. Create a rich OB 3.0 achievement
+    const achRes = await fetch(`${live.baseUrl}/api/achievements`, {
       method: "POST",
       headers: issuerHeaders,
       body: JSON.stringify({
         name: "Cloud Systems Micro-Credential",
-        defaultAchievementName: "Cloud Systems Micro-Credential",
-        defaultAchievementDescription: "Mastery of cloud-native distributed systems.",
-        defaultCriteriaNarrative: "Complete lab capstone and architecture exam.",
+        description: "Mastery of cloud-native distributed systems.",
+        criteriaNarrative: "Complete lab capstone and architecture exam.",
         achievementType: "MicroCredential",
         achievementMetadata: {
           criteriaUrl: "https://issuer-univ.example.org/criteria/cloud-systems",
@@ -135,25 +134,27 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements E
         },
       }),
     });
-    expect(tplRes.status).toBe(201);
-    const template = (await tplRes.json()) as {
+    expect(achRes.status).toBe(201);
+    const achievement = (await achRes.json()) as {
       id: string;
       canonicalAchievementId: string;
       publicAchievementUrl: string;
       achievementType: string;
     };
-    expect(template.achievementType).toBe("MicroCredential");
-    expect(template.canonicalAchievementId).toContain(`/api/public/achievements/${template.id}`);
+    expect(achievement.achievementType).toBe("MicroCredential");
+    expect(achievement.canonicalAchievementId).toContain(
+      `/api/public/achievements/${achievement.id}`,
+    );
 
     // 2. Fetch public HTTPS Achievement JSON-LD (cookie-free CORS)
-    const pubAchRes = await fetch(`${live.baseUrl}/api/public/achievements/${template.id}`, {
+    const pubAchRes = await fetch(`${live.baseUrl}/api/public/achievements/${achievement.id}`, {
       headers: { Origin: "https://third-party-verifier.example.org" },
     });
     expect(pubAchRes.status).toBe(200);
     expect(pubAchRes.headers.get("content-type")).toContain("application/ld+json");
     expect(pubAchRes.headers.get("access-control-allow-origin")).toBe("*");
     const pubAch = (await pubAchRes.json()) as Record<string, unknown>;
-    expect(pubAch.id).toBe(template.canonicalAchievementId);
+    expect(pubAch.id).toBe(achievement.canonicalAchievementId);
     expect(pubAch.achievementType).toBe("MicroCredential");
     expect(pubAch.creditsAvailable).toBe(4.5);
 
@@ -165,13 +166,13 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements E
     const orgEndList = (await orgEndListRes.json()) as { issuerDid: string; items: unknown[] };
     expect(orgEndList.issuerDid).toContain("did:web:");
 
-    // 4. Endorser Org issues two EndorsementCredentials: one for Template Achievement, one for Issuer Org DID
+    // 4. Endorser Org issues two EndorsementCredentials: one for Achievement, one for Issuer Org DID
     const achEndRes = await fetch(`${live.baseUrl}/api/endorsements`, {
       method: "POST",
       headers: endorserHeaders,
       body: JSON.stringify({
         name: "Accredited Cloud Track",
-        endorsedTargetId: template.canonicalAchievementId,
+        endorsedTargetId: achievement.canonicalAchievementId,
         endorsedTargetType: "ACHIEVEMENT",
         endorsementComment: "Reviewed and endorsed by Accreditation Board.",
       }),
@@ -214,18 +215,21 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements E
     const envJson = (await pubEndEnv.json()) as { endorsement: { id: string } };
     expect(envJson.endorsement.id).toBe(achEnd.id);
 
-    // 6. Attach endorsements to template & org profile (201 Created)
-    const attachTplRes = await fetch(`${live.baseUrl}/api/templates/${template.id}/endorsements`, {
-      method: "POST",
-      headers: issuerHeaders,
-      body: JSON.stringify({ endorsement: achEnd.signedPayloadJson }),
-    });
-    expect(attachTplRes.status).toBe(201);
-    const attachTplJson = (await attachTplRes.json()) as {
+    // 6. Attach endorsements to achievement & org profile (201 Created)
+    const attachAchRes = await fetch(
+      `${live.baseUrl}/api/achievements/${achievement.id}/endorsements`,
+      {
+        method: "POST",
+        headers: issuerHeaders,
+        body: JSON.stringify({ endorsement: achEnd.signedPayloadJson }),
+      },
+    );
+    expect(attachAchRes.status).toBe(201);
+    const attachAchJson = (await attachAchRes.json()) as {
       attachment: { id: string };
       items: Array<{ id: string }>;
     };
-    expect(attachTplJson.items).toHaveLength(1);
+    expect(attachAchJson.items).toHaveLength(1);
 
     const attachOrgRes = await fetch(`${live.baseUrl}/api/orgs/current/endorsements`, {
       method: "POST",
@@ -234,14 +238,19 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements E
     });
     expect(attachOrgRes.status).toBe(201);
 
-    // 7. Create a LIVE B2B API key for Issuer Org and issue a credential from the template
+    // 7. Create a LIVE B2B API key for Issuer Org and issue a credential from the achievement
     const keyRes = await fetch(`${live.baseUrl}/api/api-keys`, {
       method: "POST",
       headers: issuerHeaders,
       body: JSON.stringify({
         name: "F027 Live Key",
         mode: "LIVE",
-        scopes: ["credentials:read", "credentials:write", "credentials:revoke", "templates:manage"],
+        scopes: [
+          "credentials:read",
+          "credentials:write",
+          "credentials:revoke",
+          "achievements:manage",
+        ],
       }),
     });
     expect(keyRes.status).toBe(201);
@@ -255,7 +264,7 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements E
         "Idempotency-Key": "f027-cred-1",
       },
       body: JSON.stringify({
-        templateId: template.id,
+        achievementId: achievement.id,
         recipientName: "Grace Hopper",
         recipientEmail: "grace@example.org",
         subjectMetadata: {
@@ -302,16 +311,16 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements E
     );
     expect(credAchRes.status).toBe(200);
     const credAchJson = (await credAchRes.json()) as { id: string; achievementType: string };
-    expect(credAchJson.id).toBe(template.canonicalAchievementId);
+    expect(credAchJson.id).toBe(achievement.canonicalAchievementId);
     expect(credAchJson.achievementType).toBe("MicroCredential");
 
-    // 10. Soft-delete template — link-rot protection keeps GET /api/public/achievements/:templateId returning 200 OK!
-    const delTplRes = await fetch(`${live.baseUrl}/api/templates/${template.id}`, {
+    // 10. Soft-delete achievement — link-rot protection keeps GET /api/public/achievements/:achievementId returning 200 OK!
+    const delAchRes = await fetch(`${live.baseUrl}/api/achievements/${achievement.id}`, {
       method: "DELETE",
       headers: issuerHeaders,
     });
-    expect(delTplRes.status).toBe(200);
-    const linkRotRes = await fetch(`${live.baseUrl}/api/public/achievements/${template.id}`);
+    expect(delAchRes.status).toBe(200);
+    const linkRotRes = await fetch(`${live.baseUrl}/api/public/achievements/${achievement.id}`);
     expect(linkRotRes.status).toBe(200);
 
     // 11. Revoke achEnd via Bitstring Status List — public endorsement stays 200 OK (Law #5), standalone & embedded verify reflect REVOKED

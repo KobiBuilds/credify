@@ -705,7 +705,10 @@ export class AsyncJobsService implements OnModuleDestroy {
 
     if (job.temporalWorkflowId && this.temporalClient) {
       try {
-        if (job.temporalWorkflowId.startsWith("issue-batch-v4:")) {
+        if (
+          job.temporalWorkflowId.startsWith("issue-batch-v4:") ||
+          job.temporalWorkflowId.startsWith("issue-batch-v5:")
+        ) {
           await this.temporalClient.signalCancelBatchWorkflow(job.temporalWorkflowId);
         } else {
           await this.temporalClient.cancelWorkflow(job.temporalWorkflowId);
@@ -889,7 +892,9 @@ export class AsyncJobsService implements OnModuleDestroy {
       id: newBatchId,
       organizationId: ctx.organizationId,
       workspaceId: ctx.workspaceId,
-      templateId: batch.templateId,
+      achievementId: batch.achievementId,
+      certificateDesignId: batch.certificateDesignId,
+      badgeDesignId: batch.badgeDesignId,
       isTest: batch.isTest,
       sourceFileName: batch.sourceFileName ? `retry-${batch.sourceFileName}` : null,
       totalCount: retryItems.length,
@@ -923,11 +928,13 @@ export class AsyncJobsService implements OnModuleDestroy {
     });
 
     try {
-      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV4({
+      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV5({
         organizationId: ctx.organizationId,
         workspaceId: ctx.workspaceId,
         batchId: newBatchId,
-        templateId: batch.templateId,
+        achievementId: batch.achievementId,
+        certificateDesignId: batch.certificateDesignId,
+        badgeDesignId: batch.badgeDesignId,
         isTest: batch.isTest,
         itemsStorageKey: newItemsStorageKey,
       });
@@ -935,7 +942,7 @@ export class AsyncJobsService implements OnModuleDestroy {
       return this.setWorkflowId(retryJob.id, workflowId);
     } catch (err) {
       this.logger.warn(
-        `Retry batch ${newBatchId} persisted, but Temporal V4 dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Retry batch ${newBatchId} persisted, but Temporal V5 dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
       return retryJob;
     }
@@ -990,7 +997,7 @@ export class AsyncJobsService implements OnModuleDestroy {
     });
 
     try {
-      const { workflowId } = await this.temporalClient.startReRenderCredentialWorkflow(
+      const { workflowId } = await this.temporalClient.startReRenderCredentialWorkflowV2(
         {
           organizationId: ctx.organizationId,
           workspaceId: ctx.workspaceId,

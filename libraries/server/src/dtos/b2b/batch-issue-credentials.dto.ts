@@ -16,10 +16,11 @@ import {
   MaxLength,
   MinLength,
   Validate,
+  ValidateIf,
   ValidateNested,
 } from "class-validator";
 import type { CredentialCryptosuiteKey, CredentialEvidenceItem } from "@credify/helpers";
-import { RFC6901_POINTER_PATTERN } from "../templates/create-template.dto.js";
+import { RFC6901_POINTER_PATTERN } from "../achievements/create-achievement.dto.js";
 import {
   AchievementMetadataInputDto,
   AchievementSubjectMetadataInputDto,
@@ -92,8 +93,9 @@ export class BatchCredentialItemDto {
   issuedAt?: string;
 
   @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined)
   @IsISO8601()
-  expiresAt?: string;
+  expiresAt?: string | null;
 
   @IsOptional()
   @IsString()
@@ -127,7 +129,15 @@ export class BatchCredentialItemDto {
 export class BatchIssueCredentialsDto {
   @IsOptional()
   @IsUUID()
-  templateId?: string;
+  achievementId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  certificateDesignId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  badgeDesignId?: string;
 
   @IsOptional()
   @IsBoolean()

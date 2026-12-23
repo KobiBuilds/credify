@@ -9,7 +9,11 @@ import {
   UnprocessableEntityException,
 } from "@nestjs/common";
 import type {
+  AchievementMetadataDto,
   ApiKeyModeValue,
+  CredentialCryptosuiteKey,
+  DesignOverlayElement,
+  DesignPreviewResponseDto,
   DispatchRosterResponseDto,
   PaginatedRosterRowsDto,
   RenderWarningDto,
@@ -23,14 +27,16 @@ import type {
   RosterRowIssueDto,
   RosterRowOverrideInput,
   RosterTargetField,
-  TemplateOverlayElement,
-  TemplatePreviewResponseDto,
 } from "@credify/helpers";
 import type { Prisma, RosterPreflight } from "../../database/generated/prisma/client.js";
 import {
-  CredentialTemplateRepository,
-  type CredentialTemplateRecord,
-} from "../../database/repositories/credential-template.repository.js";
+  AchievementRepository,
+  type AchievementRecord,
+} from "../../database/repositories/achievement.repository.js";
+import {
+  DesignTemplateRepository,
+  type DesignTemplateRecord,
+} from "../../database/repositories/design-template.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { RosterPreflightRepository } from "../../database/repositories/roster-preflight.repository.js";
 import type {
@@ -43,12 +49,14 @@ import type {
 } from "../../dtos/rosters/roster-preflight.dto.js";
 import { RequestContextStore } from "../../observability/request-context.store.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
+import { toRenderDesignConfig } from "../../rendering/credential-artifact.service.js";
 import {
   CredentialRenderService,
-  buildDefaultTemplateConfig,
-  type RenderTemplateConfig,
+  buildDefaultDesignConfig,
+  type RenderDesignConfig,
+  type RenderOrgBranding,
 } from "../../rendering/credential-render.service.js";
-import { B2bCredentialsService, type StoredBatchItem } from "../b2b/b2b-credentials.service.js";
+import { B2bCredentialsService, type StoredBatchItemV2 } from "../b2b/b2b-credentials.service.js";
 import { DidService } from "../keys/did.service.js";
 import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 import { serializeCsvRows } from "./csv-escape.util.js";
@@ -75,6 +83,13 @@ interface StoredRawRosterPayload {
   rows: string[][];
 }
 
+interface ResolvedAchievementContext {
+  achievement: AchievementRecord | null;
+  certificateDesign: DesignTemplateRecord | null;
+  badgeDesign: DesignTemplateRecord | null;
+  primaryDesign: DesignTemplateRecord | null;
+}
+
 function isValidTargetField(field: string | null | undefined): field is RosterTargetField {
   if (field === null || field === undefined) return true;
   return VALID_STATIC_TARGETS.has(field) || CUSTOM_FIELD_TARGET_REGEX.test(field);
@@ -97,19 +112,6 @@ function isValidHttpUrl(raw: string): boolean {
   }
 }
 
-function templateRecordToRenderConfig(tpl: CredentialTemplateRecord): RenderTemplateConfig {
-  return {
-    format: tpl.format,
-    widthPx: tpl.widthPx,
-    heightPx: tpl.heightPx,
-    backgroundStorageKey: tpl.backgroundStorageKey,
-    backgroundContentType: tpl.backgroundContentType,
-    elements: Array.isArray(tpl.elementsJson)
-      ? (tpl.elementsJson as unknown as TemplateOverlayElement[])
-      : [],
-  };
-}
-
 @Injectable()
 export class RosterPreflightService {
   private readonly fileParser = new RosterFileParser();
@@ -119,7 +121,8 @@ export class RosterPreflightService {
   constructor(
     private readonly rosterPreflightRepository: RosterPreflightRepository,
     private readonly organizationRepository: OrganizationRepository,
-    private readonly templateRepository: CredentialTemplateRepository,
+    private readonly achievementRepository: AchievementRepository,
+    private readonly designRepository: DesignTemplateRepository,
     private readonly storageService: StorageService,
     private readonly renderService: CredentialRenderService,
     private readonly didService: DidService,
@@ -134,24 +137,77 @@ export class RosterPreflightService {
     return undefined;
   }
 
-  private async resolveTemplateForWorkspace(
+  private async resolveAchievementContext(
     organizationId: string,
     workspaceId: string,
-    templateId: string | null | undefined,
-  ): Promise<CredentialTemplateRecord | null> {
-    if (!templateId) return null;
-    const tpl = await this.templateRepository.findActiveByIdInWorkspace(
+    achievementId: string | null | undefined,
+    options: { allowMissing?: boolean } = {},
+  ): Promise<ResolvedAchievementContext> {
+    if (!achievementId) {
+      return {
+        achievement: null,
+        certificateDesign: null,
+        badgeDesign: null,
+        primaryDesign: null,
+      };
+    }
+
+    const achievement = await this.achievementRepository.findActiveByIdInWorkspace(
       organizationId,
       workspaceId,
-      templateId,
+      achievementId,
     );
-    if (!tpl) {
+    if (!achievement) {
+      if (options.allowMissing) {
+        return {
+          achievement: null,
+          certificateDesign: null,
+          badgeDesign: null,
+          primaryDesign: null,
+        };
+      }
       throw new NotFoundException({
-        code: "TEMPLATE_NOT_FOUND",
-        message: "Credential template not found in this workspace.",
+        code: "ACHIEVEMENT_NOT_FOUND",
+        message: "Credential achievement definition not found in this workspace.",
       });
     }
-    return tpl;
+
+    const [certificateDesign, badgeDesign] = await Promise.all([
+      achievement.certificateDesignId && achievement.certificateDesign?.deletedAt === null
+        ? this.designRepository.findActiveByIdInWorkspace(
+            organizationId,
+            workspaceId,
+            achievement.certificateDesignId,
+          )
+        : Promise.resolve(null),
+      achievement.badgeDesignId && achievement.badgeDesign?.deletedAt === null
+        ? this.designRepository.findActiveByIdInWorkspace(
+            organizationId,
+            workspaceId,
+            achievement.badgeDesignId,
+          )
+        : Promise.resolve(null),
+    ]);
+
+    return {
+      achievement,
+      certificateDesign,
+      badgeDesign,
+      primaryDesign: certificateDesign ?? badgeDesign ?? null,
+    };
+  }
+
+  private async loadOrgBranding(organizationId: string): Promise<RenderOrgBranding | null> {
+    if (typeof this.organizationRepository.findBrandingInternalById !== "function") {
+      return null;
+    }
+    const branding = await this.organizationRepository.findBrandingInternalById(organizationId);
+    if (!branding) return null;
+    return {
+      brandPrimaryColor: branding.brandPrimaryColor,
+      logoStorageKey: branding.logoStorageKey,
+      logoUrl: branding.logoUrl,
+    };
   }
 
   private mergeManualMappings(
@@ -204,21 +260,22 @@ export class RosterPreflightService {
     rawRows: string[][];
     mappings: RosterColumnMappingDto[];
     overrides: Record<string, RosterRowOverrideInput>;
-    template: CredentialTemplateRecord | null;
+    achievementCtx: ResolvedAchievementContext;
     issuerName: string;
     baseOrigin: string;
   }): {
     normalizedRows: RosterNormalizedRowDto[];
     summary: RosterPreflightSummaryDto;
-    templateConfig: RenderTemplateConfig;
+    designConfig: RenderDesignConfig;
   } {
-    const templateConfig = input.template
-      ? templateRecordToRenderConfig(input.template)
-      : buildDefaultTemplateConfig("CERTIFICATE_A4_LANDSCAPE");
+    const designConfig = input.achievementCtx.primaryDesign
+      ? toRenderDesignConfig(input.achievementCtx.primaryDesign)
+      : buildDefaultDesignConfig("CERTIFICATE", "A4_LANDSCAPE");
 
-    const defaultAchievementName = input.template?.defaultAchievementName ?? "";
-    const defaultAchievementDescription = input.template?.defaultAchievementDescription ?? "";
-    const defaultCriteriaNarrative = input.template?.defaultCriteriaNarrative ?? undefined;
+    const defaultAchievementName = input.achievementCtx.achievement?.name ?? "";
+    const defaultAchievementDescription = input.achievementCtx.achievement?.description ?? "";
+    const defaultCriteriaNarrative =
+      input.achievementCtx.achievement?.criteriaNarrative ?? undefined;
     const issuedAtNow = new Date();
 
     const firstEmailRowIndex = new Map<string, number>();
@@ -469,9 +526,9 @@ export class RosterPreflightService {
         }
       }
 
-      // Evaluate <AutoShrinkText> layout warnings against the template
+      // Evaluate <AutoShrinkText> layout warnings against the primary design
       const renderWarnings: RenderWarningDto[] = this.renderService.evaluateLayoutWarnings(
-        templateConfig,
+        designConfig,
         {
           credentialId: `preview-row-${rowIndex}`,
           recipientName: recipientName || "Recipient Name",
@@ -547,7 +604,7 @@ export class RosterPreflightService {
         duplicateEmailCount,
         overflowRowCount,
       },
-      templateConfig,
+      designConfig,
     };
   }
 
@@ -575,7 +632,8 @@ export class RosterPreflightService {
   private async generateAndStoreOverflowPreviews(input: {
     organizationId: string;
     preflightId: string;
-    templateConfig: RenderTemplateConfig;
+    designConfig: RenderDesignConfig;
+    orgBranding: RenderOrgBranding | null;
     candidates: RosterNormalizedRowDto[];
     issuerName: string;
     baseOrigin: string;
@@ -587,7 +645,8 @@ export class RosterPreflightService {
     for (const row of input.candidates) {
       const rendered = await this.renderService.renderPreview({
         organizationId: input.organizationId,
-        template: input.templateConfig,
+        design: input.designConfig,
+        orgBranding: input.orgBranding,
         data: {
           credentialId: `preview-row-${row.rowIndex}`,
           recipientName: row.recipientName || "Recipient Name",
@@ -700,7 +759,7 @@ export class RosterPreflightService {
       id: row.id,
       organizationId: row.organizationId,
       workspaceId: row.workspaceId,
-      templateId: row.templateId,
+      achievementId: row.achievementId,
       status: row.status as RosterPreflightStatusValue,
       isTest: row.isTest,
       fileName: row.fileName,
@@ -722,6 +781,17 @@ export class RosterPreflightService {
     };
   }
 
+  private collectDesignElements(ctx: ResolvedAchievementContext): DesignOverlayElement[] {
+    const merged: DesignOverlayElement[] = [];
+    if (ctx.certificateDesign && Array.isArray(ctx.certificateDesign.elementsJson)) {
+      merged.push(...(ctx.certificateDesign.elementsJson as unknown as DesignOverlayElement[]));
+    }
+    if (ctx.badgeDesign && Array.isArray(ctx.badgeDesign.elementsJson)) {
+      merged.push(...(ctx.badgeDesign.elementsJson as unknown as DesignOverlayElement[]));
+    }
+    return merged;
+  }
+
   async createPreflight(input: {
     organizationId: string;
     workspaceId: string;
@@ -733,16 +803,18 @@ export class RosterPreflightService {
     await this.runtimeFlagsService?.assertFeatureEnabled("batch_ingestion_enabled");
     const isTest = this.b2bCredentialsService.resolveIsTestFlag(input.dto.isTest, input.apiKeyMode);
 
-    const org = await this.organizationRepository.findActiveById(input.organizationId);
+    const [org, orgBranding, achievementCtx] = await Promise.all([
+      this.organizationRepository.findActiveById(input.organizationId),
+      this.loadOrgBranding(input.organizationId),
+      this.resolveAchievementContext(
+        input.organizationId,
+        input.workspaceId,
+        input.dto.achievementId,
+      ),
+    ]);
     if (!org) {
       throw new NotFoundException("Organization not found.");
     }
-
-    const template = await this.resolveTemplateForWorkspace(
-      input.organizationId,
-      input.workspaceId,
-      input.dto.templateId,
-    );
 
     let parsedTable;
     if (input.file) {
@@ -763,15 +835,12 @@ export class RosterPreflightService {
       );
     }
 
-    const templateElements =
-      template && Array.isArray(template.elementsJson)
-        ? (template.elementsJson as unknown as TemplateOverlayElement[])
-        : undefined;
+    const designElements = this.collectDesignElements(achievementCtx);
 
     let mappings = this.headerMapper.suggestMappings({
       headers: parsedTable.headers,
       rows: parsedTable.rows,
-      templateElements,
+      designElements: designElements.length > 0 ? designElements : undefined,
     });
 
     // Apply optional initial mapping overrides (either JSON array or stringified mappingJson)
@@ -830,7 +899,7 @@ export class RosterPreflightService {
       rawRows: parsedTable.rows,
       mappings,
       overrides: {},
-      template,
+      achievementCtx,
       issuerName: org.name,
       baseOrigin,
     });
@@ -853,7 +922,8 @@ export class RosterPreflightService {
       await this.generateAndStoreOverflowPreviews({
         organizationId: input.organizationId,
         preflightId,
-        templateConfig: evaluated.templateConfig,
+        designConfig: evaluated.designConfig,
+        orgBranding,
         candidates,
         issuerName: org.name,
         baseOrigin,
@@ -864,7 +934,7 @@ export class RosterPreflightService {
       id: preflightId,
       organizationId: input.organizationId,
       workspaceId: input.workspaceId,
-      templateId: template?.id ?? null,
+      achievementId: achievementCtx.achievement?.id ?? null,
       createdByUserId: input.createdByUserId,
       isTest,
       fileName: parsedTable.fileName,
@@ -920,16 +990,12 @@ export class RosterPreflightService {
       apiKeyMode,
     );
 
-    const [org, rawPayload, template] = await Promise.all([
+    const [org, rawPayload, achievementCtx] = await Promise.all([
       this.organizationRepository.findActiveById(organizationId),
       this.loadRawPayload(preflight.rawStorageKey),
-      preflight.templateId
-        ? this.templateRepository.findActiveByIdInWorkspace(
-            organizationId,
-            workspaceId,
-            preflight.templateId,
-          )
-        : Promise.resolve(null),
+      this.resolveAchievementContext(organizationId, workspaceId, preflight.achievementId, {
+        allowMissing: true,
+      }),
     ]);
 
     const evaluated = this.evaluateRows({
@@ -937,7 +1003,7 @@ export class RosterPreflightService {
       mappings: preflight.mappingJson as unknown as RosterColumnMappingDto[],
       overrides:
         (preflight.rowOverridesJson as unknown as Record<string, RosterRowOverrideInput>) ?? {},
-      template,
+      achievementCtx,
       issuerName: org?.name ?? "Issuer",
       baseOrigin: this.didService.getConfiguredBaseOrigin(),
     });
@@ -992,11 +1058,13 @@ export class RosterPreflightService {
         ? this.b2bCredentialsService.resolveIsTestFlag(dto.isTest, apiKeyMode)
         : preflight.isTest;
 
-    const nextTemplateId = dto.templateId !== undefined ? dto.templateId : preflight.templateId;
-    const [org, rawPayload, template] = await Promise.all([
+    const nextAchievementId =
+      dto.achievementId !== undefined ? dto.achievementId : preflight.achievementId;
+    const [org, orgBranding, rawPayload, achievementCtx] = await Promise.all([
       this.organizationRepository.findActiveById(organizationId),
+      this.loadOrgBranding(organizationId),
       this.loadRawPayload(preflight.rawStorageKey),
-      this.resolveTemplateForWorkspace(organizationId, workspaceId, nextTemplateId),
+      this.resolveAchievementContext(organizationId, workspaceId, nextAchievementId),
     ]);
 
     const currentMappings = preflight.mappingJson as unknown as RosterColumnMappingDto[];
@@ -1009,7 +1077,7 @@ export class RosterPreflightService {
       rawRows: rawPayload.rows,
       mappings: nextMappings,
       overrides,
-      template,
+      achievementCtx,
       issuerName: org?.name ?? "Issuer",
       baseOrigin,
     });
@@ -1019,7 +1087,8 @@ export class RosterPreflightService {
       await this.generateAndStoreOverflowPreviews({
         organizationId,
         preflightId: preflight.id,
-        templateConfig: evaluated.templateConfig,
+        designConfig: evaluated.designConfig,
+        orgBranding,
         candidates,
         issuerName: org?.name ?? "Issuer",
         baseOrigin,
@@ -1027,7 +1096,7 @@ export class RosterPreflightService {
       });
 
     const updated = await this.rosterPreflightRepository.updateEvaluation(preflight.id, {
-      templateId: template?.id ?? null,
+      achievementId: achievementCtx.achievement?.id ?? null,
       isTest: nextIsTest,
       mappingJson: nextMappings as unknown as Prisma.InputJsonValue,
       summaryJson: evaluated.summary as unknown as Prisma.InputJsonValue,
@@ -1060,16 +1129,13 @@ export class RosterPreflightService {
       throw new NotFoundException(`Row index ${rowIndex} is out of bounds.`);
     }
 
-    const [org, rawPayload, template] = await Promise.all([
+    const [org, orgBranding, rawPayload, achievementCtx] = await Promise.all([
       this.organizationRepository.findActiveById(organizationId),
+      this.loadOrgBranding(organizationId),
       this.loadRawPayload(preflight.rawStorageKey),
-      preflight.templateId
-        ? this.templateRepository.findActiveByIdInWorkspace(
-            organizationId,
-            workspaceId,
-            preflight.templateId,
-          )
-        : Promise.resolve(null),
+      this.resolveAchievementContext(organizationId, workspaceId, preflight.achievementId, {
+        allowMissing: true,
+      }),
     ]);
 
     const overrides: Record<string, RosterRowOverrideInput> = {
@@ -1103,7 +1169,7 @@ export class RosterPreflightService {
       rawRows: rawPayload.rows,
       mappings: preflight.mappingJson as unknown as RosterColumnMappingDto[],
       overrides,
-      template,
+      achievementCtx,
       issuerName: org?.name ?? "Issuer",
       baseOrigin,
     });
@@ -1122,7 +1188,8 @@ export class RosterPreflightService {
       const regenerated = await this.generateAndStoreOverflowPreviews({
         organizationId,
         preflightId: preflight.id,
-        templateConfig: evaluated.templateConfig,
+        designConfig: evaluated.designConfig,
+        orgBranding,
         candidates,
         issuerName: org?.name ?? "Issuer",
         baseOrigin,
@@ -1153,7 +1220,7 @@ export class RosterPreflightService {
     rowIndex: number,
     formatRaw: string | undefined,
     apiKeyMode?: ApiKeyModeValue,
-  ): Promise<TemplatePreviewResponseDto> {
+  ): Promise<DesignPreviewResponseDto> {
     const format = (formatRaw?.trim().toLowerCase() || "svg") as string;
     if (format !== "svg" && format !== "png") {
       throw new BadRequestException('format must be "svg" or "png".');
@@ -1170,14 +1237,11 @@ export class RosterPreflightService {
       throw new NotFoundException(`Row index ${rowIndex} is out of bounds.`);
     }
 
-    const template = await this.resolveTemplateForWorkspace(
-      organizationId,
-      workspaceId,
-      preflight.templateId,
-    );
-    const [org, rawPayload] = await Promise.all([
+    const [org, orgBranding, rawPayload, achievementCtx] = await Promise.all([
       this.organizationRepository.findActiveById(organizationId),
+      this.loadOrgBranding(organizationId),
       this.loadRawPayload(preflight.rawStorageKey),
+      this.resolveAchievementContext(organizationId, workspaceId, preflight.achievementId),
     ]);
 
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
@@ -1186,7 +1250,7 @@ export class RosterPreflightService {
       mappings: preflight.mappingJson as unknown as RosterColumnMappingDto[],
       overrides:
         (preflight.rowOverridesJson as unknown as Record<string, RosterRowOverrideInput>) ?? {},
-      template,
+      achievementCtx,
       issuerName: org?.name ?? "Issuer",
       baseOrigin,
     });
@@ -1194,7 +1258,8 @@ export class RosterPreflightService {
     const row = evaluated.normalizedRows[rowIndex];
     const rendered = await this.renderService.renderPreview({
       organizationId,
-      template: evaluated.templateConfig,
+      design: evaluated.designConfig,
+      orgBranding,
       data: {
         credentialId: `preview-row-${row.rowIndex}`,
         recipientName: row.recipientName || "Recipient Name",
@@ -1229,16 +1294,12 @@ export class RosterPreflightService {
       apiKeyMode,
     );
 
-    const [org, rawPayload, template] = await Promise.all([
+    const [org, rawPayload, achievementCtx] = await Promise.all([
       this.organizationRepository.findActiveById(organizationId),
       this.loadRawPayload(preflight.rawStorageKey),
-      preflight.templateId
-        ? this.templateRepository.findActiveByIdInWorkspace(
-            organizationId,
-            workspaceId,
-            preflight.templateId,
-          )
-        : Promise.resolve(null),
+      this.resolveAchievementContext(organizationId, workspaceId, preflight.achievementId, {
+        allowMissing: true,
+      }),
     ]);
 
     const evaluated = this.evaluateRows({
@@ -1246,7 +1307,7 @@ export class RosterPreflightService {
       mappings: preflight.mappingJson as unknown as RosterColumnMappingDto[],
       overrides:
         (preflight.rowOverridesJson as unknown as Record<string, RosterRowOverrideInput>) ?? {},
-      template,
+      achievementCtx,
       issuerName: org?.name ?? "Issuer",
       baseOrigin: this.didService.getConfiguredBaseOrigin(),
     });
@@ -1301,11 +1362,11 @@ export class RosterPreflightService {
       { requireStaged: true },
     );
 
-    // Ensure linked template (if any) has not been deleted since staging
-    const template = await this.resolveTemplateForWorkspace(
+    // Ensure linked achievement (if any) has not been deleted since staging
+    const achievementCtx = await this.resolveAchievementContext(
       input.organizationId,
       input.workspaceId,
-      preflight.templateId,
+      preflight.achievementId,
     );
 
     const [org, rawPayload] = await Promise.all([
@@ -1318,7 +1379,7 @@ export class RosterPreflightService {
       mappings: preflight.mappingJson as unknown as RosterColumnMappingDto[],
       overrides:
         (preflight.rowOverridesJson as unknown as Record<string, RosterRowOverrideInput>) ?? {},
-      template,
+      achievementCtx,
       issuerName: org?.name ?? "Issuer",
       baseOrigin: this.didService.getConfiguredBaseOrigin(),
     });
@@ -1330,10 +1391,18 @@ export class RosterPreflightService {
       });
     }
 
+    const achievement = achievementCtx.achievement;
+    const defaultCryptosuite: CredentialCryptosuiteKey | undefined =
+      achievement?.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : undefined;
+    const defaultMandatoryPointers = Array.isArray(achievement?.defaultMandatoryPointersJson)
+      ? achievement.defaultMandatoryPointersJson.filter((p): p is string => typeof p === "string")
+      : undefined;
+    const defaultAchievementMeta =
+      (achievement?.achievementMetadataJson as AchievementMetadataDto | null) ?? undefined;
     const defaultSendEmail = input.dto.sendRecipientEmail ?? true;
     const deduplicateEmails = input.dto.deduplicateEmails === true;
     const seenEmails = new Set<string>();
-    const dispatchableItems: StoredBatchItem[] = [];
+    const dispatchableItems: StoredBatchItemV2[] = [];
     let skippedErrorCount = 0;
     let skippedDuplicateCount = 0;
 
@@ -1361,6 +1430,10 @@ export class RosterPreflightService {
           ? { achievementCriteriaNarrative: row.achievementCriteriaNarrative }
           : {}),
         ...(row.achievementImageUrl ? { achievementImageUrl: row.achievementImageUrl } : {}),
+        ...(achievement?.achievementType ? { achievementType: achievement.achievementType } : {}),
+        ...(defaultAchievementMeta ? { achievementMetadata: defaultAchievementMeta } : {}),
+        ...(defaultCryptosuite ? { cryptosuite: defaultCryptosuite } : {}),
+        ...(defaultMandatoryPointers ? { mandatoryPointers: defaultMandatoryPointers } : {}),
         ...(row.expiresAt ? { expiresAt: row.expiresAt } : {}),
         ...(row.customFields ? { customFields: row.customFields } : {}),
         sendRecipientEmail: preflight.isTest ? false : (row.sendRecipientEmail ?? defaultSendEmail),
@@ -1378,7 +1451,9 @@ export class RosterPreflightService {
       organizationId: input.organizationId,
       workspaceId: input.workspaceId,
       createdByUserId: input.createdByUserId,
-      templateId: template?.id ?? null,
+      achievementId: achievement?.id ?? null,
+      certificateDesignId: achievementCtx.certificateDesign?.id ?? null,
+      badgeDesignId: achievementCtx.badgeDesign?.id ?? null,
       isTest: preflight.isTest,
       sourceFileName: preflight.fileName,
       items: dispatchableItems,

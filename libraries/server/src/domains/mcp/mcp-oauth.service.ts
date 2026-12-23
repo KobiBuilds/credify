@@ -298,7 +298,7 @@ export class McpOAuthService {
 
   buildWwwAuthenticateHeader(): string {
     const apiOrigin = this.getApiOrigin();
-    return `Bearer resource_metadata="${apiOrigin}/.well-known/oauth-protected-resource", scope="credentials:read templates:read"`;
+    return `Bearer resource_metadata="${apiOrigin}/.well-known/oauth-protected-resource", scope="credentials:read designs:read achievements:read"`;
   }
 
   getProtectedResourceMetadata(): McpOAuthProtectedResourceMetadataDto {
@@ -470,7 +470,9 @@ export class McpOAuthService {
 
     const parsedRequested = parseSpaceDelimitedScopes(query.scope ?? client.scope);
     const requestedScopes: ApiKeyScope[] =
-      parsedRequested.length > 0 ? parsedRequested : ["credentials:read", "templates:read"];
+      parsedRequested.length > 0
+        ? parsedRequested
+        : ["credentials:read", "designs:read", "achievements:read"];
 
     const orgSummaries = await this.organizationsService.listUserOrganizations(userId);
     const eligibleTargets: McpAuthorizeOrgTargetDto[] = [];

@@ -356,7 +356,7 @@ export class AnalyticsService implements OnModuleDestroy {
         this.analyticsRepository.incrementDailyCounters({
           organizationId: credential.organizationId,
           workspaceId: credential.workspaceId,
-          templateId: credential.templateId,
+          achievementId: credential.achievementId,
           credentialId: credential.id,
           dateUtc,
           viewsCount: 1,
@@ -371,7 +371,7 @@ export class AnalyticsService implements OnModuleDestroy {
       await this.analyticsRepository.incrementDailyCounters({
         organizationId: credential.organizationId,
         workspaceId: credential.workspaceId,
-        templateId: credential.templateId,
+        achievementId: credential.achievementId,
         credentialId: credential.id,
         dateUtc,
         downloadsJsonLdCount: 1,
@@ -384,16 +384,18 @@ export class AnalyticsService implements OnModuleDestroy {
       await this.analyticsRepository.incrementDailyCounters({
         organizationId: credential.organizationId,
         workspaceId: credential.workspaceId,
-        templateId: credential.templateId,
+        achievementId: credential.achievementId,
         credentialId: credential.id,
         dateUtc,
         sharesLinkedinCount: channel === "linkedin" ? 1 : 0,
         sharesCopyLinkCount: channel === "copy_link" ? 1 : 0,
         sharesOtherCount:
+          channel === "embed_badge" ||
           channel === "x" ||
           channel === "email" ||
           channel === "apple_wallet" ||
-          channel === "google_wallet"
+          channel === "google_wallet" ||
+          channel === "other"
             ? 1
             : 0,
       });
@@ -404,7 +406,7 @@ export class AnalyticsService implements OnModuleDestroy {
       await this.analyticsRepository.incrementDailyCounters({
         organizationId: credential.organizationId,
         workspaceId: credential.workspaceId,
-        templateId: credential.templateId,
+        achievementId: credential.achievementId,
         credentialId: credential.id,
         dateUtc,
         verifiesCount: 1,
@@ -433,7 +435,7 @@ export class AnalyticsService implements OnModuleDestroy {
     await this.analyticsRepository.incrementDailyCounters({
       organizationId: credential.organizationId,
       workspaceId: credential.workspaceId,
-      templateId: credential.templateId,
+      achievementId: credential.achievementId,
       credentialId: credential.id,
       dateUtc,
       downloadsPdfCount: format === "pdf" ? 1 : 0,
@@ -461,16 +463,18 @@ export class AnalyticsService implements OnModuleDestroy {
     await this.analyticsRepository.incrementDailyCounters({
       organizationId: credential.organizationId,
       workspaceId: credential.workspaceId,
-      templateId: credential.templateId,
+      achievementId: credential.achievementId,
       credentialId: credential.id,
       dateUtc,
       sharesLinkedinCount: channel === "linkedin" ? 1 : 0,
       sharesCopyLinkCount: channel === "copy_link" ? 1 : 0,
       sharesOtherCount:
+        channel === "embed_badge" ||
         channel === "x" ||
         channel === "email" ||
         channel === "apple_wallet" ||
-        channel === "google_wallet"
+        channel === "google_wallet" ||
+        channel === "other"
           ? 1
           : 0,
     });
@@ -497,7 +501,7 @@ export class AnalyticsService implements OnModuleDestroy {
       id: string;
       organizationId: string;
       workspaceId: string;
-      templateId: string | null;
+      achievementId: string | null;
     },
     now: Date,
   ): Promise<boolean> {
@@ -513,7 +517,7 @@ export class AnalyticsService implements OnModuleDestroy {
     await this.analyticsRepository.incrementDailyCounters({
       organizationId: credential.organizationId,
       workspaceId: credential.workspaceId,
-      templateId: credential.templateId,
+      achievementId: credential.achievementId,
       credentialId: credential.id,
       dateUtc,
       claimsCount: 1,
@@ -524,23 +528,23 @@ export class AnalyticsService implements OnModuleDestroy {
   async getWorkspaceOverview(
     organizationId: string,
     workspaceId: string,
-    query: { from?: string; to?: string; templateId?: string },
+    query: { from?: string; to?: string; achievementId?: string },
   ): Promise<WorkspaceAnalyticsOverviewDto> {
     const range = this.resolveDateRange(query.from, query.to);
-    const templateId = query.templateId?.trim() || null;
+    const achievementId = query.achievementId?.trim() || null;
 
     const [cohort, rows] = await Promise.all([
       this.issuedCredentialRepository.countCohortInWorkspace({
         organizationId,
         workspaceId,
-        templateId,
+        achievementId,
         fromUtc: range.fromDateUtc,
         toUtc: range.toEndOfDayUtc,
       }),
       this.analyticsRepository.listWorkspaceDailyRows({
         organizationId,
         workspaceId,
-        templateId,
+        achievementId,
         fromDateUtc: range.fromDateUtc,
         toDateUtc: range.toDateUtc,
       }),
@@ -641,7 +645,7 @@ export class AnalyticsService implements OnModuleDestroy {
     return {
       from: range.fromKey,
       to: range.toKey,
-      templateId,
+      achievementId,
       kpis: {
         totalIssued: cohort.totalIssued,
         totalClaimed: cohort.totalClaimed,
@@ -759,15 +763,15 @@ export class AnalyticsService implements OnModuleDestroy {
   async exportWorkspaceAnalyticsCsv(
     organizationId: string,
     workspaceId: string,
-    query: { from?: string; to?: string; templateId?: string },
+    query: { from?: string; to?: string; achievementId?: string },
   ): Promise<{ filename: string; csv: string }> {
     const range = this.resolveDateRange(query.from, query.to);
-    const templateId = query.templateId?.trim() || null;
+    const achievementId = query.achievementId?.trim() || null;
 
     const rows = await this.analyticsRepository.listWorkspaceDailyRows({
       organizationId,
       workspaceId,
-      templateId,
+      achievementId,
       fromDateUtc: range.fromDateUtc,
       toDateUtc: range.toDateUtc,
     });
