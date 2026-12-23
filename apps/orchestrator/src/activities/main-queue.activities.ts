@@ -9,7 +9,6 @@ import {
   type QueueProbeReport,
   type SnapshotActiveHostedMeterResult,
   type StoredBatchItem,
-  type StoredBatchItemV2,
 } from "@credify/server";
 
 @Injectable()
@@ -52,50 +51,11 @@ export class MainQueueActivities {
     organizationId: string;
     workspaceId: string;
     batchId: string;
-    templateId?: string | null;
-    isTest: boolean;
-    item: StoredBatchItem;
-  }): Promise<{ credentialId: string; revision: number; sendRecipientEmail: boolean }> {
-    return this.b2bCredentialsService.signSingleBatchItem(input);
-  }
-
-  async loadBatchSliceV2(input: {
-    itemsStorageKey: string;
-    offset: number;
-    limit: number;
-  }): Promise<StoredBatchItemV2[]> {
-    return this.b2bCredentialsService.loadBatchSliceV2(
-      input.itemsStorageKey,
-      input.offset,
-      input.limit,
-    );
-  }
-
-  async signSingleBatchItemV2(input: {
-    organizationId: string;
-    workspaceId: string;
-    batchId: string;
-    templateId?: string | null;
-    isTest: boolean;
-    item: StoredBatchItemV2;
-  }): Promise<{
-    credentialId: string;
-    revision: number;
-    sendRecipientEmail: boolean;
-    skipChildWorkflow: boolean;
-  }> {
-    return this.b2bCredentialsService.signSingleBatchItemV2(input);
-  }
-
-  async signSingleBatchItemV3(input: {
-    organizationId: string;
-    workspaceId: string;
-    batchId: string;
     achievementId?: string | null;
     certificateDesignId?: string | null;
     badgeDesignId?: string | null;
     isTest: boolean;
-    item: StoredBatchItemV2;
+    item: StoredBatchItem;
   }): Promise<{
     credentialId: string;
     revision: number;
@@ -105,7 +65,7 @@ export class MainQueueActivities {
     skipChildWorkflow: boolean;
     deduplicated: boolean;
   }> {
-    return this.b2bCredentialsService.signSingleBatchItemV3(input);
+    return this.b2bCredentialsService.signSingleBatchItem(input);
   }
 
   async recordBatchProgressV1(input: {

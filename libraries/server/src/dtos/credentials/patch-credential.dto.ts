@@ -2,6 +2,7 @@ import { Type } from "class-transformer";
 import {
   IsArray,
   IsEmail,
+  IsIn,
   IsISO8601,
   IsObject,
   IsOptional,
@@ -12,6 +13,7 @@ import {
   Validate,
   ValidateNested,
 } from "class-validator";
+import type { ReRenderDesignSource } from "@credify/helpers";
 import { CredentialEvidenceItemDto } from "./create-credential.dto.js";
 import {
   AchievementMetadataInputDto,
@@ -83,4 +85,10 @@ export class PatchCredentialDto {
   @ValidateNested({ each: true })
   @Type(() => CredentialEvidenceItemDto)
   evidence?: CredentialEvidenceItemDto[] | null;
+
+  @IsOptional()
+  @IsIn(["snapshot", "live"], {
+    message: 'reRenderDesignSource must be either "snapshot" or "live".',
+  })
+  reRenderDesignSource?: ReRenderDesignSource;
 }

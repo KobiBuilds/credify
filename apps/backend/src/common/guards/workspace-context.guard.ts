@@ -6,9 +6,9 @@ import {
   Injectable,
   UnauthorizedException,
 } from "@nestjs/common";
+import { isPrefixedId } from "@credify/helpers";
 import { WorkspacesService } from "@credify/server";
 import type { AuthenticatedRequest } from "../types/request-context.js";
-import { UUID_REGEX } from "./org-context.guard.js";
 
 @Injectable()
 export class WorkspaceContextGuard implements CanActivate {
@@ -26,8 +26,8 @@ export class WorkspaceContextGuard implements CanActivate {
     const rawHeader = req.headers["x-credify-workspace"];
     const workspaceId = typeof rawHeader === "string" ? rawHeader.trim() : "";
 
-    if (!workspaceId || !UUID_REGEX.test(workspaceId)) {
-      throw new BadRequestException("Header x-credify-workspace must be a valid UUID.");
+    if (!workspaceId || !isPrefixedId(workspaceId, "ws")) {
+      throw new BadRequestException("Header x-credify-workspace must be a valid ws_* entity ID.");
     }
 
     req.workspaceContext = await this.workspacesService.resolveWorkspaceContext(

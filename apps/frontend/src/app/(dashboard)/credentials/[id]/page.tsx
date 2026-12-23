@@ -626,7 +626,7 @@ export default function CredentialHubPage() {
                 cell: (row) => (
                   <div className="flex items-center gap-2">
                     <Link
-                      href={`/c/${row.id}`}
+                      href={`/c/${row.publicCode ?? row.id}`}
                       target="_blank"
                       className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline"
                     >

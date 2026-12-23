@@ -100,7 +100,7 @@ describe("F015 historical import, externalId dedup & netNewCount batch quota", (
       {} as never,
       { upload: putObject } as never,
       {} as never,
-      { startIssueBatchWorkflowV5: startBatchV5 } as never,
+      { startIssueBatchWorkflow: startBatchV5 } as never,
     );
 
     // Duplicate externalId inside one batch -> 400

@@ -9,7 +9,6 @@ import {
   IsOptional,
   IsString,
   IsUrl,
-  IsUUID,
   Matches,
   MaxLength,
   MinLength,
@@ -19,6 +18,7 @@ import {
 } from "class-validator";
 import type { CredentialCryptosuiteKey, CredentialStandardKey } from "@credify/helpers";
 import { RFC6901_POINTER_PATTERN } from "../achievements/create-achievement.dto.js";
+import { IsEntityId } from "../common/is-entity-id.decorator.js";
 import {
   AchievementMetadataInputDto,
   AchievementSubjectMetadataInputDto,
@@ -66,15 +66,15 @@ export class CreateCredentialDto {
   mandatoryPointers?: string[];
 
   @IsOptional()
-  @IsUUID()
+  @IsEntityId("ach")
   achievementId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsEntityId("dsn")
   certificateDesignId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsEntityId("dsn")
   badgeDesignId?: string;
 
   @IsString()

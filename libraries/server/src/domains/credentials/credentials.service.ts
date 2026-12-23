@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
@@ -9,6 +9,8 @@ import {
 } from "@nestjs/common";
 import {
   AUDIT_ACTIONS,
+  generatePrefixedId,
+  generatePublicCode,
   trimTrailingSlashes,
   type AchievementMetadataDto,
   type AchievementSubjectMetadataDto,
@@ -20,11 +22,16 @@ import {
   type IssuedCredentialDto,
   type PaginatedCredentialsDto,
   type PublicCredentialResponseDto,
+  type ReRenderCredentialResponseDto,
+  type ReRenderDesignSource,
 } from "@credify/helpers";
 import { Prisma } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
 import { AchievementRepository } from "../../database/repositories/achievement.repository.js";
-import { DesignTemplateRepository } from "../../database/repositories/design-template.repository.js";
+import {
+  DesignTemplateRepository,
+  type DesignTemplateRecord,
+} from "../../database/repositories/design-template.repository.js";
 import {
   IssuedCredentialRepository,
   type IssuedCredentialIssuerRecord,
@@ -45,6 +52,12 @@ import type { CreateCredentialDto } from "../../dtos/credentials/create-credenti
 import type { ListCredentialsQueryDto } from "../../dtos/credentials/list-credentials-query.dto.js";
 import { validateObv3RichInputs } from "../../dtos/credentials/obv3-rich.dto.js";
 import type { PatchCredentialDto } from "../../dtos/credentials/patch-credential.dto.js";
+import type { ReRenderCredentialDto } from "../../dtos/credentials/re-render-credential.dto.js";
+import {
+  parseCredentialDesignSnapshot,
+  toDesignRenderSnapshot,
+  type CredentialDesignSnapshotJson,
+} from "../../rendering/design-snapshot.util.js";
 import { normalizeEmail } from "../auth/auth.crypto.js";
 import { BillingService } from "../billing/billing.service.js";
 import {
@@ -65,6 +78,27 @@ import {
 } from "./credential-asset-lifecycle.port.js";
 import { computeNextMonotonicValidFrom, extractStoredValidFrom } from "./valid-from.util.js";
 import { StatusListService } from "./status-list.service.js";
+
+function sha256Hex(raw: string): string {
+  return createHash("sha256").update(raw, "utf8").digest("hex");
+}
+
+function isPublicCodeUniqueViolation(err: unknown): boolean {
+  if (typeof err !== "object" || err === null || !("code" in err)) {
+    return false;
+  }
+  if ((err as { code?: unknown }).code !== "P2002") {
+    return false;
+  }
+  const serialized = JSON.stringify((err as { meta?: unknown }).meta ?? "").toLowerCase();
+  const message = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    serialized.includes("public_code") ||
+    serialized.includes("publiccode") ||
+    message.includes("public_code") ||
+    message.includes("publiccode")
+  );
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -193,6 +227,7 @@ export class CredentialsService {
       row.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
     return {
       id: row.id,
+      publicCode: row.publicCode,
       organizationId: row.organizationId,
       workspaceId: row.workspaceId,
       standardType: row.standardType as CredentialStandardKey,
@@ -218,7 +253,7 @@ export class CredentialsService {
       signedPayloadJson: row.signedPayloadJson as Record<string, unknown>,
       proofSummaryJson: row.proofSummaryJson as Record<string, unknown>,
       publicCredentialUrl: this.buildPublicCredentialUrl(row.id),
-      portalUrl: this.formatPortalUrl(row.id, portalOrigin),
+      portalUrl: this.formatPortalUrl(row.publicCode, portalOrigin),
       issuedAt: row.issuedAt.toISOString(),
       expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
       revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
@@ -260,6 +295,7 @@ export class CredentialsService {
     >;
     return {
       id: row.id,
+      publicCode: row.publicCode,
       organizationId: row.organizationId,
       workspaceId: row.workspaceId,
       standardType: row.standardType as CredentialStandardKey,
@@ -283,7 +319,7 @@ export class CredentialsService {
       signedPayloadJson: publicPayload,
       proofSummaryJson: row.proofSummaryJson as Record<string, unknown>,
       publicCredentialUrl: this.buildPublicCredentialUrl(row.id),
-      portalUrl: this.formatPortalUrl(row.id, portalOrigin),
+      portalUrl: this.formatPortalUrl(row.publicCode, portalOrigin),
       issuedAt: row.issuedAt.toISOString(),
       expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
       revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
@@ -617,9 +653,35 @@ export class CredentialsService {
       achievementRow?.attachedEndorsementsJson,
     );
 
+    // Resolve full DesignTemplate records for immutable dual-artifact snapshot (F031 §3.2)
+    let snapshotCertDesign: DesignTemplateRecord | null = explicitCertDesign ?? null;
+    if (!snapshotCertDesign && resolvedCertDesignId && this.designRepository) {
+      snapshotCertDesign = await this.designRepository.findActiveByIdInWorkspace(
+        organizationId,
+        workspaceId,
+        resolvedCertDesignId,
+      );
+    }
+    let snapshotBadgeDesign: DesignTemplateRecord | null = explicitBadgeDesign ?? null;
+    if (!snapshotBadgeDesign && resolvedBadgeDesignId && this.designRepository) {
+      snapshotBadgeDesign = await this.designRepository.findActiveByIdInWorkspace(
+        organizationId,
+        workspaceId,
+        resolvedBadgeDesignId,
+      );
+    }
+    const designSnapshot: CredentialDesignSnapshotJson | null =
+      snapshotCertDesign || snapshotBadgeDesign
+        ? {
+            certificate: snapshotCertDesign ? toDesignRenderSnapshot(snapshotCertDesign) : null,
+            badge: snapshotBadgeDesign ? toDesignRenderSnapshot(snapshotBadgeDesign) : null,
+            capturedAt: new Date().toISOString(),
+          }
+        : null;
+
     const standardType: CredentialStandardKey = dto.standardType ?? "OBV3";
     const provider = this.credentialStandardManager.getProvider(standardType);
-    const credentialId = randomUUID();
+    const credentialId = generatePrefixedId("crd");
     RequestContextStore.patch({
       credentialId,
       ...(options?.batchId ? { batchId: options.batchId } : {}),
@@ -631,6 +693,7 @@ export class CredentialsService {
       achievementMetadata: resolvedAchievementMeta,
     });
     const normalizedEmail = normalizeEmail(dto.recipientEmail);
+    const recipientEmailHash = sha256Hex(normalizedEmail);
     const identitySalt = randomBytes(16).toString("hex");
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
     const issuerProfileUrl = this.portalUrlService
@@ -662,170 +725,187 @@ export class CredentialsService {
       resolvedCanonicalAchievementId,
     );
 
-    let created;
+    let created!: IssuedCredentialIssuerRecord;
     let meterQueued = false;
-    try {
-      created = await this.prisma.$transaction(async (tx) => {
-        if (!isTest && !options?.skipQuotaReservation) {
-          meterQueued = Boolean(
-            await this.billingService.reserveCredentialsQuota(
-              tx,
-              organizationId,
-              1,
-              `issue:${credentialId}`,
-            ),
-          );
-        }
+    const MAX_PUBLIC_CODE_ATTEMPTS = 4; // Initial attempt + up to 3 collision retries (F031 §3.2)
 
-        const slot = await this.statusListService.allocateIndex(tx, organizationId);
-        const signingKey = await this.signingKeyService.getActiveSigningMaterial(
-          organizationId,
-          tx,
-          requiredAlgorithm,
-        );
-        const matchedOrgEndorsements = filterAttachedEndorsementsForTarget(
-          rawOrgEndorsements,
-          signingKey.issuerDid,
-        );
-
-        const envelope = await provider.sign({
-          credentialId,
-          credentialUri,
-          refreshServiceUrl: credentialUri,
-          cryptosuite: resolvedCryptosuite,
-          ...(resolvedMandatoryPointers
-            ? {
-                mandatoryPointers: resolvedMandatoryPointers,
-                ignoreMissingMandatoryPointers: !explicitPointersProvided,
-              }
-            : {}),
-          issuer: {
-            did: signingKey.issuerDid,
-            name: org.name,
-            ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
-            ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
-            ...(matchedOrgEndorsements.length > 0 ? { endorsements: matchedOrgEndorsements } : {}),
-          },
-          subject: {
-            recipientName: dto.recipientName.trim(),
-            recipientEmail: normalizedEmail,
-            identitySalt,
-            achievementId: resolvedCanonicalAchievementId,
-            achievementName: resolvedAchievementName,
-            achievementDescription: resolvedAchievementDescription,
-            ...(resolvedCriteriaNarrative
-              ? { achievementCriteriaNarrative: resolvedCriteriaNarrative }
-              : {}),
-            ...(achievementImageUrl ? { achievementImageUrl } : {}),
-            ...(resolvedAchievementType ? { achievementType: resolvedAchievementType } : {}),
-            ...(resolvedAchievementMeta ? { achievementMetadata: resolvedAchievementMeta } : {}),
-            ...(resolvedSubjectMeta ? { subjectMetadata: resolvedSubjectMeta } : {}),
-            ...(matchedAchievementEndorsements.length > 0
-              ? { achievementEndorsements: matchedAchievementEndorsements }
-              : {}),
-            awardedAt: historical.issuedAt,
-            issuedAt: historical.issuedAt,
-            ...(effectiveExpiresAt ? { expiresAt: effectiveExpiresAt } : {}),
-            statusListEntry: {
-              id: `${slot.statusListUrl}#${slot.statusListIndex}`,
-              statusListCredential: slot.statusListUrl,
-              statusListIndex: String(slot.statusListIndex),
-              statusPurpose: "revocation",
-            },
-            ...(dto.customFields ? { customFields: dto.customFields } : {}),
-            ...(dto.evidence ? { evidence: dto.evidence } : {}),
-          },
-          signingKey,
-        });
-
-        if (isPreRevoked) {
-          await this.statusListService.setBit(tx, slot.statusListId, slot.statusListIndex, true);
-        }
-
-        return this.issuedCredentialRepository.create(
-          {
-            id: credentialId,
-            organizationId,
-            workspaceId,
-            signingKeyId: signingKey.keyId,
-            standardType,
-            cryptosuite: envelope.cryptosuite ?? resolvedCryptosuite,
-            mandatoryPointersJson:
-              envelope.mandatoryPointers && envelope.mandatoryPointers.length > 0
-                ? (envelope.mandatoryPointers as unknown as Prisma.InputJsonValue)
-                : Prisma.JsonNull,
-            status: isPreRevoked ? "REVOKED" : "ACTIVE",
-            revision: 1,
-            recipientName: dto.recipientName.trim(),
-            recipientEmail: normalizedEmail,
-            identitySalt: envelope.identitySalt,
-            achievementName: resolvedAchievementName,
-            achievementDescription: resolvedAchievementDescription,
-            achievementCriteriaNarrative: resolvedCriteriaNarrative,
-            achievementImageUrl: achievementImageUrl ?? null,
-            achievementType: resolvedAchievementType,
-            achievementMetadataJson: resolvedAchievementMeta
-              ? (resolvedAchievementMeta as unknown as Prisma.InputJsonValue)
-              : Prisma.JsonNull,
-            subjectMetadataJson: resolvedSubjectMeta
-              ? (resolvedSubjectMeta as unknown as Prisma.InputJsonValue)
-              : Prisma.JsonNull,
-            evidenceJson: dto.evidence
-              ? (dto.evidence as unknown as Prisma.InputJsonValue)
-              : Prisma.JsonNull,
-            customFieldsJson: dto.customFields
-              ? (dto.customFields as unknown as Prisma.InputJsonValue)
-              : Prisma.JsonNull,
-            signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
-            publicSignedPayloadJson: envelope.publicSignedPayloadJson
-              ? (envelope.publicSignedPayloadJson as Prisma.InputJsonValue)
-              : Prisma.JsonNull,
-            proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
-            statusListId: slot.statusListId,
-            statusListIndex: slot.statusListIndex,
-            issuedAt: historical.issuedAt,
-            expiresAt: effectiveExpiresAt,
-            revokedAt: historical.revokedAt,
-            revocationReason: historical.revocationReason,
-            achievementId: achievementRow?.id ?? requestedAchievementId ?? null,
-            certificateDesignId: resolvedCertDesignId,
-            badgeDesignId: resolvedBadgeDesignId,
-            batchId: options?.batchId ?? null,
-            externalId: historical.externalId,
-            isTest,
-            sendRecipientEmail,
-          },
-          tx,
-        );
-      });
-    } catch (err) {
-      if (err instanceof SelectiveDisclosurePointerError) {
-        throw new BadRequestException(err.message);
-      }
-      // Concurrent P2002 unique violation on issued_credentials_active_workspace_external_id_uidx
-      if (
-        historical.externalId &&
-        typeof err === "object" &&
-        err !== null &&
-        "code" in err &&
-        (err as { code?: string }).code === "P2002"
-      ) {
-        const winning = await this.issuedCredentialRepository.findActiveByExternalIdInWorkspace(
-          organizationId,
-          workspaceId,
-          historical.externalId,
-        );
-        if (winning) {
-          if (winning.isTest !== isTest) {
-            throw new ConflictException(
-              `externalId "${historical.externalId}" already exists in this workspace with a different mode (isTest=${String(winning.isTest)}).`,
+    for (let attempt = 0; attempt < MAX_PUBLIC_CODE_ATTEMPTS; attempt += 1) {
+      const publicCode = generatePublicCode(12);
+      meterQueued = false;
+      try {
+        created = await this.prisma.$transaction(async (tx) => {
+          if (!isTest && !options?.skipQuotaReservation) {
+            meterQueued = Boolean(
+              await this.billingService.reserveCredentialsQuota(
+                tx,
+                organizationId,
+                1,
+                `issue:${credentialId}`,
+              ),
             );
           }
-          const portalOrigin = await this.resolvePortalOrigin(organizationId);
-          return { credential: this.toIssuerDto(winning, portalOrigin), deduplicated: true };
+
+          const slot = await this.statusListService.allocateIndex(tx, organizationId);
+          const signingKey = await this.signingKeyService.getActiveSigningMaterial(
+            organizationId,
+            tx,
+            requiredAlgorithm,
+          );
+          const matchedOrgEndorsements = filterAttachedEndorsementsForTarget(
+            rawOrgEndorsements,
+            signingKey.issuerDid,
+          );
+
+          const envelope = await provider.sign({
+            credentialId,
+            credentialUri,
+            refreshServiceUrl: credentialUri,
+            cryptosuite: resolvedCryptosuite,
+            ...(resolvedMandatoryPointers
+              ? {
+                  mandatoryPointers: resolvedMandatoryPointers,
+                  ignoreMissingMandatoryPointers: !explicitPointersProvided,
+                }
+              : {}),
+            issuer: {
+              did: signingKey.issuerDid,
+              name: org.name,
+              ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
+              ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
+              ...(matchedOrgEndorsements.length > 0
+                ? { endorsements: matchedOrgEndorsements }
+                : {}),
+            },
+            subject: {
+              recipientName: dto.recipientName.trim(),
+              recipientEmail: normalizedEmail,
+              identitySalt,
+              achievementId: resolvedCanonicalAchievementId,
+              achievementName: resolvedAchievementName,
+              achievementDescription: resolvedAchievementDescription,
+              ...(resolvedCriteriaNarrative
+                ? { achievementCriteriaNarrative: resolvedCriteriaNarrative }
+                : {}),
+              ...(achievementImageUrl ? { achievementImageUrl } : {}),
+              ...(resolvedAchievementType ? { achievementType: resolvedAchievementType } : {}),
+              ...(resolvedAchievementMeta ? { achievementMetadata: resolvedAchievementMeta } : {}),
+              ...(resolvedSubjectMeta ? { subjectMetadata: resolvedSubjectMeta } : {}),
+              ...(matchedAchievementEndorsements.length > 0
+                ? { achievementEndorsements: matchedAchievementEndorsements }
+                : {}),
+              awardedAt: historical.issuedAt,
+              issuedAt: historical.issuedAt,
+              ...(effectiveExpiresAt ? { expiresAt: effectiveExpiresAt } : {}),
+              statusListEntry: {
+                id: `${slot.statusListUrl}#${slot.statusListIndex}`,
+                statusListCredential: slot.statusListUrl,
+                statusListIndex: String(slot.statusListIndex),
+                statusPurpose: "revocation",
+              },
+              ...(dto.customFields ? { customFields: dto.customFields } : {}),
+              ...(dto.evidence ? { evidence: dto.evidence } : {}),
+            },
+            signingKey,
+          });
+
+          if (isPreRevoked) {
+            await this.statusListService.setBit(tx, slot.statusListId, slot.statusListIndex, true);
+          }
+
+          return this.issuedCredentialRepository.create(
+            {
+              id: credentialId,
+              publicCode,
+              organizationId,
+              workspaceId,
+              signingKeyId: signingKey.keyId,
+              standardType,
+              cryptosuite: envelope.cryptosuite ?? resolvedCryptosuite,
+              mandatoryPointersJson:
+                envelope.mandatoryPointers && envelope.mandatoryPointers.length > 0
+                  ? (envelope.mandatoryPointers as unknown as Prisma.InputJsonValue)
+                  : Prisma.JsonNull,
+              status: isPreRevoked ? "REVOKED" : "ACTIVE",
+              revision: 1,
+              recipientName: dto.recipientName.trim(),
+              recipientEmail: normalizedEmail,
+              recipientEmailHash,
+              identitySalt: envelope.identitySalt,
+              achievementName: resolvedAchievementName,
+              achievementDescription: resolvedAchievementDescription,
+              achievementCriteriaNarrative: resolvedCriteriaNarrative,
+              achievementImageUrl: achievementImageUrl ?? null,
+              achievementType: resolvedAchievementType,
+              achievementMetadataJson: resolvedAchievementMeta
+                ? (resolvedAchievementMeta as unknown as Prisma.InputJsonValue)
+                : Prisma.JsonNull,
+              subjectMetadataJson: resolvedSubjectMeta
+                ? (resolvedSubjectMeta as unknown as Prisma.InputJsonValue)
+                : Prisma.JsonNull,
+              evidenceJson: dto.evidence
+                ? (dto.evidence as unknown as Prisma.InputJsonValue)
+                : Prisma.JsonNull,
+              customFieldsJson: dto.customFields
+                ? (dto.customFields as unknown as Prisma.InputJsonValue)
+                : Prisma.JsonNull,
+              signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
+              publicSignedPayloadJson: envelope.publicSignedPayloadJson
+                ? (envelope.publicSignedPayloadJson as Prisma.InputJsonValue)
+                : Prisma.JsonNull,
+              proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
+              designSnapshotJson: designSnapshot
+                ? (designSnapshot as unknown as Prisma.InputJsonValue)
+                : Prisma.JsonNull,
+              statusListId: slot.statusListId,
+              statusListIndex: slot.statusListIndex,
+              issuedAt: historical.issuedAt,
+              expiresAt: effectiveExpiresAt,
+              revokedAt: historical.revokedAt,
+              revocationReason: historical.revocationReason,
+              achievementId: achievementRow?.id ?? requestedAchievementId ?? null,
+              certificateDesignId: resolvedCertDesignId,
+              badgeDesignId: resolvedBadgeDesignId,
+              batchId: options?.batchId ?? null,
+              externalId: historical.externalId,
+              isTest,
+              sendRecipientEmail,
+            },
+            tx,
+          );
+        });
+        break;
+      } catch (err) {
+        if (err instanceof SelectiveDisclosurePointerError) {
+          throw new BadRequestException(err.message);
         }
+        if (isPublicCodeUniqueViolation(err) && attempt < MAX_PUBLIC_CODE_ATTEMPTS - 1) {
+          continue;
+        }
+        // Concurrent P2002 unique violation on issued_credentials_active_workspace_external_id_uidx
+        if (
+          historical.externalId &&
+          typeof err === "object" &&
+          err !== null &&
+          "code" in err &&
+          (err as { code?: string }).code === "P2002"
+        ) {
+          const winning = await this.issuedCredentialRepository.findActiveByExternalIdInWorkspace(
+            organizationId,
+            workspaceId,
+            historical.externalId,
+          );
+          if (winning) {
+            if (winning.isTest !== isTest) {
+              throw new ConflictException(
+                `externalId "${historical.externalId}" already exists in this workspace with a different mode (isTest=${String(winning.isTest)}).`,
+              );
+            }
+            const portalOrigin = await this.resolvePortalOrigin(organizationId);
+            return { credential: this.toIssuerDto(winning, portalOrigin), deduplicated: true };
+          }
+        }
+        throw err;
       }
-      throw err;
     }
 
     if (meterQueued && typeof this.billingService.triggerMeterFlushBestEffort === "function") {
@@ -913,10 +993,10 @@ export class CredentialsService {
   }
 
   async getPublicCredential(
-    credentialId: string,
+    credentialIdOrCode: string,
     verifiedCustomHost?: string | null,
   ): Promise<PublicCredentialResponseDto> {
-    const row = await this.issuedCredentialRepository.findPublicById(credentialId);
+    const row = await this.issuedCredentialRepository.findPublicByIdOrCode(credentialIdOrCode);
     if (!row) {
       throw new NotFoundException("Credential not found.");
     }
@@ -927,10 +1007,10 @@ export class CredentialsService {
   }
 
   async getPublicCredentialAchievement(
-    credentialId: string,
+    credentialIdOrCode: string,
     verifiedCustomOrgId?: string | null,
   ): Promise<Record<string, unknown>> {
-    const row = await this.issuedCredentialRepository.findPublicById(credentialId);
+    const row = await this.issuedCredentialRepository.findPublicByIdOrCode(credentialIdOrCode);
     if (!row) {
       throw new NotFoundException("Credential achievement not found.");
     }
@@ -1121,6 +1201,14 @@ export class CredentialsService {
         : undefined;
       const patchAlgorithm = existingCryptosuite === "ecdsa-sd-2023" ? "P-256" : "Ed25519";
 
+      const hasDesignSnapshot = Boolean(parseCredentialDesignSnapshot(existing.designSnapshotJson));
+      if (dto.reRenderDesignSource === "snapshot" && !hasDesignSnapshot) {
+        throw new BadRequestException({
+          code: "DESIGN_SNAPSHOT_UNAVAILABLE",
+          message: "No design snapshot is stored on this credential.",
+        });
+      }
+
       const provider = this.credentialStandardManager.getProvider(
         existing.standardType as CredentialStandardKey,
       );
@@ -1130,7 +1218,7 @@ export class CredentialsService {
         patchAlgorithm,
       );
       const statusListUrl = this.statusListService.buildStatusListUrl(
-        org.slug,
+        org.id,
         existing.statusListId,
       );
       const credentialUri = this.buildPublicCredentialUrl(existing.id);
@@ -1197,13 +1285,14 @@ export class CredentialsService {
         await this.learnerVisibilityRepository.deleteAllForCredential(existing.id, tx);
       }
 
-      return this.issuedCredentialRepository.updatePatched(
+      const row = await this.issuedCredentialRepository.updatePatched(
         existing.id,
         {
           signingKeyId: signingKey.keyId,
           revision: existing.revision + 1,
           recipientName: nextRecipientName,
           recipientEmail: nextRecipientEmail,
+          recipientEmailHash: sha256Hex(nextRecipientEmail),
           identitySalt: envelope.identitySalt,
           achievementName: nextAchievementName,
           achievementDescription: nextAchievementDescription,
@@ -1236,14 +1325,19 @@ export class CredentialsService {
         },
         tx,
       );
+
+      const resolvedDesignSource: ReRenderDesignSource =
+        dto.reRenderDesignSource ?? (hasDesignSnapshot ? "snapshot" : "live");
+      return { row, designSource: resolvedDesignSource };
     });
 
     if (this.credentialAssetLifecycle) {
       await this.credentialAssetLifecycle.onCredentialPatched({
         organizationId,
         workspaceId,
-        credentialId: updated.id,
-        revision: updated.revision,
+        credentialId: updated.row.id,
+        revision: updated.row.revision,
+        designSource: updated.designSource,
       });
     }
 
@@ -1252,9 +1346,10 @@ export class CredentialsService {
       workspaceId,
       action: AUDIT_ACTIONS.CREDENTIAL_PATCHED,
       resourceType: "credential",
-      resourceId: updated.id,
+      resourceId: updated.row.id,
       metadata: {
-        revision: updated.revision,
+        revision: updated.row.revision,
+        designSource: updated.designSource,
         fieldsChanged: Object.keys(dto).filter(
           (k) => (dto as Record<string, unknown>)[k] !== undefined,
         ),
@@ -1262,7 +1357,83 @@ export class CredentialsService {
     });
 
     const portalOrigin = await this.resolvePortalOrigin(organizationId);
-    return this.toIssuerDto(updated, portalOrigin);
+    return this.toIssuerDto(updated.row, portalOrigin);
+  }
+
+  /**
+   * Explicit dual-artifact re-render trigger (F031 §4.3).
+   * Defaults to `"live"` (picks up latest DesignTemplate edits) or `"snapshot"` (replays
+   * frozen issuance-time design configuration).
+   */
+  async reRenderCredential(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+    dto: ReRenderCredentialDto = {},
+    options?: { isTestFilter?: boolean; actorUserId?: string | null },
+  ): Promise<ReRenderCredentialResponseDto> {
+    RequestContextStore.patch({ credentialId });
+    const existing = await this.issuedCredentialRepository.findInternalForPatch(
+      organizationId,
+      workspaceId,
+      credentialId,
+      this.prisma,
+      options?.isTestFilter,
+    );
+    if (!existing) {
+      throw new NotFoundException("Credential not found.");
+    }
+    if (existing.status === "REVOKED") {
+      throw new ConflictException({
+        code: "CREDENTIAL_REVOKED",
+        message: "Cannot re-render a revoked credential.",
+      });
+    }
+    if (existing.erasedAt !== null) {
+      throw new ConflictException({
+        code: "CREDENTIAL_ERASED",
+        message: "Cannot re-render a credential that has been erased under GDPR.",
+      });
+    }
+
+    const designSource: ReRenderDesignSource = dto.designSource ?? "live";
+    if (
+      designSource === "snapshot" &&
+      !parseCredentialDesignSnapshot(existing.designSnapshotJson)
+    ) {
+      throw new BadRequestException({
+        code: "DESIGN_SNAPSHOT_UNAVAILABLE",
+        message: "No design snapshot is stored on this credential.",
+      });
+    }
+
+    let jobId: string;
+    let temporalWorkflowId: string;
+    if (this.credentialAssetLifecycle?.requestManualReRender) {
+      const dispatched = await this.credentialAssetLifecycle.requestManualReRender({
+        organizationId,
+        workspaceId,
+        credentialId: existing.id,
+        revision: existing.revision,
+        isTest: existing.isTest,
+        achievementName: existing.achievementName,
+        designSource,
+        actorUserId: options?.actorUserId ?? null,
+      });
+      jobId = dispatched.jobId;
+      temporalWorkflowId = dispatched.temporalWorkflowId;
+    } else {
+      jobId = generatePrefixedId("job");
+      temporalWorkflowId = `re-render-credential:${existing.id}:r${existing.revision}:${jobId}`;
+    }
+
+    return {
+      credentialId: existing.id,
+      jobId,
+      temporalWorkflowId,
+      designSource,
+      status: "QUEUED",
+    };
   }
 
   /**

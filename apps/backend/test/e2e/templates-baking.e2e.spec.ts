@@ -369,7 +369,7 @@ describe("F007/F030 Zero-Chromium Renderer, Designs & Starter Gallery, Dual-Arti
     expect(noExpCred.expiresAt).toBeNull();
 
     // Render & bake all 5 paired artifacts + og.png via CredentialArtifactService
-    const rendered = await artifactService.renderAndBakeAndStoreV2({
+    const rendered = await artifactService.renderAndBakeAndStore({
       organizationId: owner.orgId,
       workspaceId: owner.workspaceId,
       credentialId: issued.id,
@@ -464,7 +464,7 @@ describe("F007/F030 Zero-Chromium Renderer, Designs & Starter Gallery, Dual-Arti
     expect(badgeOnlyIssueRes.status).toBe(201);
     const badgeOnlyCred = (await badgeOnlyIssueRes.json()) as { id: string; revision: number };
 
-    const badgeOnlyRendered = await artifactService.renderAndBakeAndStoreV2({
+    const badgeOnlyRendered = await artifactService.renderAndBakeAndStore({
       organizationId: owner.orgId,
       workspaceId: owner.workspaceId,
       credentialId: badgeOnlyCred.id,

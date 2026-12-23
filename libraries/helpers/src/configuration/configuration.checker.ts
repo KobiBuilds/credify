@@ -12,6 +12,7 @@ import {
   validateSupportEmail,
   validateSupportUrl,
 } from "../contracts/runtime.contracts.js";
+import { isPrefixedId } from "../utils/prefixed-id.util.js";
 
 export type ConfigSeverity = "error" | "warning";
 
@@ -266,13 +267,30 @@ export class ConfigurationChecker {
       }
     }
 
-    const defaultOrgSlug = this.get("DEFAULT_ISSUER_ORG_SLUG");
-    if (defaultOrgSlug && !SLUG_REGEX.test(defaultOrgSlug)) {
+    const defaultOrgId = this.get("DEFAULT_ISSUER_ORG_ID");
+    if (defaultOrgId && !isPrefixedId(defaultOrgId, "org")) {
       this.addIssue(
-        "DEFAULT_ISSUER_ORG_SLUG",
+        "DEFAULT_ISSUER_ORG_ID",
         "error",
-        "DEFAULT_ISSUER_ORG_SLUG must be 3-63 lowercase alphanumeric characters or hyphens.",
+        'DEFAULT_ISSUER_ORG_ID must be a valid prefixed organization ID ("org_<26-char Base32 UUIDv7>").',
       );
+    }
+
+    const defaultOrgSlug = this.get("DEFAULT_ISSUER_ORG_SLUG");
+    if (defaultOrgSlug) {
+      if (!SLUG_REGEX.test(defaultOrgSlug)) {
+        this.addIssue(
+          "DEFAULT_ISSUER_ORG_SLUG",
+          "error",
+          "DEFAULT_ISSUER_ORG_SLUG must be 3-63 lowercase alphanumeric characters or hyphens.",
+        );
+      } else if (!defaultOrgId) {
+        this.addIssue(
+          "DEFAULT_ISSUER_ORG_SLUG",
+          "warning",
+          "DEFAULT_ISSUER_ORG_SLUG is deprecated; configure immutable DEFAULT_ISSUER_ORG_ID (org_...) instead.",
+        );
+      }
     }
 
     this.checkEnum("ALLOW_HTTP_DID_WEB", VALID_BOOLEAN_STRINGS, false);
@@ -1447,7 +1465,31 @@ export class ConfigurationChecker {
 
   private checkMaintenanceCleanup(): void {
     this.checkPositiveIntRange("RETENTION_WEBHOOK_DAYS", 7, 3650);
+    this.checkPositiveIntRange("RETENTION_WEBHOOK_DELETE_DAYS", 30, 3650);
     this.checkPositiveIntRange("RETENTION_JOBS_DAYS", 7, 3650);
+    this.checkPositiveIntRange("RETENTION_AUDIT_LOG_DAYS", 30, 3650);
+
+    const webhookDaysRaw = this.get("RETENTION_WEBHOOK_DAYS");
+    const webhookDeleteDaysRaw = this.get("RETENTION_WEBHOOK_DELETE_DAYS");
+    if (webhookDeleteDaysRaw && /^\d+$/.test(webhookDeleteDaysRaw)) {
+      const deleteDays = Number(webhookDeleteDaysRaw);
+      const compactDays =
+        webhookDaysRaw && /^\d+$/.test(webhookDaysRaw) ? Number(webhookDaysRaw) : 90;
+      if (
+        Number.isInteger(deleteDays) &&
+        deleteDays >= 30 &&
+        deleteDays <= 3650 &&
+        Number.isInteger(compactDays) &&
+        deleteDays < compactDays
+      ) {
+        this.addIssue(
+          "RETENTION_WEBHOOK_DELETE_DAYS",
+          "error",
+          `RETENTION_WEBHOOK_DELETE_DAYS (${deleteDays}) must be greater than or equal to RETENTION_WEBHOOK_DAYS (${compactDays}).`,
+        );
+      }
+    }
+
     this.checkEnum("MAINTENANCE_CLEANUP_ENABLED", VALID_BOOLEAN_STRINGS, false);
 
     const cronExpr = this.get("MAINTENANCE_CLEANUP_CRON");

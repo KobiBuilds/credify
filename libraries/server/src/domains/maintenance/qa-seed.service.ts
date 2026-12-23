@@ -1,6 +1,11 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { BadRequestException, Injectable, Optional } from "@nestjs/common";
-import { AUDIT_ACTIONS, SLUG_REGEX, type DesignOverlayElement } from "@credify/helpers";
+import {
+  AUDIT_ACTIONS,
+  SLUG_REGEX,
+  generatePrefixedId,
+  type DesignOverlayElement,
+} from "@credify/helpers";
 import { Prisma } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
 import { AchievementRepository } from "../../database/repositories/achievement.repository.js";
@@ -236,7 +241,7 @@ export class QaSeedService {
     const adminUser = existingAdmin;
 
     // 3. Idempotently ensure QA showcase organization & default workspace
-    const existingOrg = await this.organizationRepository.findAnyBySlug(orgSlug);
+    const existingOrg = await this.organizationRepository.findActiveBySlug(orgSlug);
     let organizationId: string;
     let workspaceId: string;
 
@@ -273,6 +278,7 @@ export class QaSeedService {
         },
         update: { roleId: ownerRole.id },
         create: {
+          id: generatePrefixedId("om"),
           organizationId,
           userId: adminUser.id,
           roleId: ownerRole.id,
@@ -375,7 +381,7 @@ export class QaSeedService {
     for (const spec of designSpecs) {
       if (!designByName.has(spec.name)) {
         const createdDesign = await this.designRepository.create({
-          id: randomUUID(),
+          id: generatePrefixedId("dsn"),
           organizationId,
           workspaceId,
           kind: spec.kind,
@@ -454,7 +460,7 @@ export class QaSeedService {
     for (const spec of achievementSpecs) {
       if (!achievementByName.has(spec.name)) {
         const createdAch = await this.achievementRepository.create({
-          id: randomUUID(),
+          id: generatePrefixedId("ach"),
           organizationId,
           workspaceId,
           name: spec.name,
@@ -590,7 +596,7 @@ export class QaSeedService {
         select: { id: true },
       });
       if (!existingBatch) {
-        const batchId = randomUUID();
+        const batchId = generatePrefixedId("bat");
         existingBatch = await this.prisma.issuanceBatch.create({
           data: {
             id: batchId,

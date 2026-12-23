@@ -138,7 +138,7 @@ export class AuthService {
       }
     }
 
-    const existing = await this.userRepository.findAnyByEmailIncludingDeleted(email);
+    const existing = await this.userRepository.findPublicByEmail(email);
     if (existing) {
       throw new ConflictException("An account with this email address already exists.");
     }
@@ -384,13 +384,9 @@ export class AuthService {
       const { deletedAt: _deletedAt, ...publicUser } = existingIdentity.user;
       user = publicUser;
     } else {
-      // 2. Existing User by normalized email
-      const existingUser =
-        await this.userRepository.findAnyByEmailIncludingDeleted(normalizedEmail);
+      // 2. Existing active User by normalized email (soft-deleted users can re-register cleanly)
+      const existingUser = await this.userRepository.findPublicByEmail(normalizedEmail);
       if (existingUser) {
-        if (existingUser.deletedAt !== null) {
-          throw new UnauthorizedException("This user account has been deactivated.");
-        }
         if (profile.emailVerified !== true) {
           throw new ConflictException(
             "Cannot automatically link an unverified external email to an existing account.",
@@ -411,8 +407,7 @@ export class AuthService {
           avatarUrl: profile.avatarUrl ?? null,
         });
 
-        const { deletedAt: _deletedAt, ...publicUser } = existingUser;
-        user = publicUser;
+        user = existingUser;
       } else {
         if (profile.emailVerified !== true) {
           throw new ConflictException(
@@ -599,6 +594,10 @@ export class AuthService {
         );
       }
     });
+  }
+
+  async softDeleteUser(userId: string): Promise<boolean> {
+    return this.userRepository.softDeleteUser(userId, new Date());
   }
 
   private async issueNewSession(

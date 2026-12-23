@@ -19,7 +19,7 @@ describe("WorkspacesService", () => {
   let workspaceRepo: {
     listVisibleForUser: ReturnType<typeof vi.fn>;
     findActiveByIdInOrg: ReturnType<typeof vi.fn>;
-    findAnyBySlugInOrg: ReturnType<typeof vi.fn>;
+    findActiveBySlugInOrg: ReturnType<typeof vi.fn>;
     countActiveInOrg: ReturnType<typeof vi.fn>;
     create: ReturnType<typeof vi.fn>;
     update: ReturnType<typeof vi.fn>;
@@ -54,7 +54,7 @@ describe("WorkspacesService", () => {
     workspaceRepo = {
       listVisibleForUser: vi.fn(),
       findActiveByIdInOrg: vi.fn(),
-      findAnyBySlugInOrg: vi.fn(),
+      findActiveBySlugInOrg: vi.fn(),
       countActiveInOrg: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),

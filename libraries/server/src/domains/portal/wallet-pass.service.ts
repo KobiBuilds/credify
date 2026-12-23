@@ -134,7 +134,7 @@ export class WalletPassService {
       forwardedPortalHostHeader,
       portalSecretHeader,
     );
-    const row = await this.issuedCredentialRepository.findPublicById(credentialId);
+    const row = await this.issuedCredentialRepository.findPublicByIdOrCode(credentialId);
     if (!row) {
       throw new NotFoundException("Credential not found.");
     }
@@ -184,7 +184,7 @@ export class WalletPassService {
     );
     const canonicalPortalUrl = this.portalUrlService.formatCredentialPortalUrl(
       portalOrigin,
-      row.id,
+      row.publicCode,
     );
 
     const apiBaseUrl = getConfiguredApiBaseUrl();
@@ -239,8 +239,10 @@ export class WalletPassService {
 
     const buffer = await this.applePassKitProvider.generatePkpassBuffer(renderInput);
 
-    // Authoritative server-side analytics recording strictly after generation succeeds (F017 §4.3)
-    await this.analyticsService.recordShare(credentialId, "apple_wallet").catch(() => undefined);
+    // Authoritative server-side analytics recording strictly after generation succeeds (F017 §4.3, F031 §4.2)
+    await this.analyticsService
+      .recordShare(renderInput.credentialId, "apple_wallet")
+      .catch(() => undefined);
 
     return {
       buffer,
@@ -270,8 +272,10 @@ export class WalletPassService {
 
     const redirectUrl = await this.googleWalletProvider.buildSaveToWalletUrl(renderInput);
 
-    // Authoritative server-side analytics recording strictly after JWT generation succeeds (F017 §4.3)
-    await this.analyticsService.recordShare(credentialId, "google_wallet").catch(() => undefined);
+    // Authoritative server-side analytics recording strictly after JWT generation succeeds (F017 §4.3, F031 §4.2)
+    await this.analyticsService
+      .recordShare(renderInput.credentialId, "google_wallet")
+      .catch(() => undefined);
 
     return { redirectUrl };
   }
@@ -398,7 +402,7 @@ export class WalletPassService {
     const portalOrigin = await this.portalUrlService.resolvePortalOrigin(org.id, null);
     const canonicalPortalUrl = this.portalUrlService.formatCredentialPortalUrl(
       portalOrigin,
-      row.id,
+      row.publicCode,
     );
 
     const effectiveStatus: CredentialStatusKey =

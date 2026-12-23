@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
+import { generatePrefixedId, type ReRenderDesignSource } from "@credify/helpers";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
 import type { CredentialAssetLifecyclePort } from "../credentials/credential-asset-lifecycle.port.js";
@@ -21,7 +22,9 @@ export class TemporalCredentialAssetLifecycleAdapter implements CredentialAssetL
     workspaceId: string;
     credentialId: string;
     revision: number;
+    designSource?: ReRenderDesignSource;
   }): Promise<void> {
+    const designSource: ReRenderDesignSource = input.designSource ?? "snapshot";
     let createdJobId: string | null = null;
     if (this.asyncJobsService) {
       try {
@@ -41,7 +44,7 @@ export class TemporalCredentialAssetLifecycleAdapter implements CredentialAssetL
           title: `Re-render (r${input.revision}) — ${credential?.achievementName ?? input.credentialId}`,
           progressCurrent: 0,
           progressTotal: 1,
-          metadataJson: { revision: input.revision },
+          metadataJson: { revision: input.revision, designSource },
         });
         createdJobId = job.id;
       } catch {
@@ -50,20 +53,85 @@ export class TemporalCredentialAssetLifecycleAdapter implements CredentialAssetL
     }
 
     try {
-      const { workflowId } = await this.temporalClient.startReRenderCredentialWorkflowV2({
+      const { workflowId } = await this.temporalClient.startReRenderCredentialWorkflow({
         organizationId: input.organizationId,
         workspaceId: input.workspaceId,
         credentialId: input.credentialId,
         revision: input.revision,
+        designSource,
       });
       if (createdJobId && this.asyncJobsService) {
         await this.asyncJobsService.setWorkflowId(createdJobId, workflowId).catch(() => undefined);
       }
     } catch (err) {
       this.logger.warn(
-        `Failed to dispatch reRenderCredentialWorkflowV2 for credential ${input.credentialId}: ${err instanceof Error ? err.message : String(err)}`,
+        `Failed to dispatch reRenderCredentialWorkflowV1 for credential ${input.credentialId}: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
+  }
+
+  async requestManualReRender(input: {
+    organizationId: string;
+    workspaceId: string;
+    credentialId: string;
+    revision: number;
+    isTest: boolean;
+    achievementName: string;
+    designSource: ReRenderDesignSource;
+    actorUserId?: string | null;
+  }): Promise<{ jobId: string; temporalWorkflowId: string }> {
+    const jobId = generatePrefixedId("job");
+    if (this.asyncJobsService) {
+      await this.asyncJobsService.createJob({
+        id: jobId,
+        organizationId: input.organizationId,
+        workspaceId: input.workspaceId,
+        type: "CREDENTIAL_RERENDER",
+        status: "QUEUED",
+        isTest: input.isTest,
+        resourceType: "credential",
+        resourceId: input.credentialId,
+        title: `Re-render (${input.designSource}, r${input.revision}) — ${input.achievementName}`,
+        progressCurrent: 0,
+        progressTotal: 1,
+        createdByUserId: input.actorUserId ?? null,
+        metadataJson: {
+          revision: input.revision,
+          designSource: input.designSource,
+          trigger: "manual",
+        },
+        initialStep: {
+          step: "queued",
+          status: "info",
+          message: `Queued manual re-render using "${input.designSource}" design configuration.`,
+        },
+      });
+    }
+
+    const expectedWorkflowId = `re-render-credential:${input.credentialId}:r${input.revision}:${jobId}`;
+    let temporalWorkflowId = expectedWorkflowId;
+    try {
+      const { workflowId } = await this.temporalClient.startReRenderCredentialWorkflow(
+        {
+          organizationId: input.organizationId,
+          workspaceId: input.workspaceId,
+          credentialId: input.credentialId,
+          revision: input.revision,
+          designSource: input.designSource,
+        },
+        { workflowIdSuffix: jobId },
+      );
+      temporalWorkflowId = workflowId;
+      if (this.asyncJobsService) {
+        await this.asyncJobsService.setWorkflowId(jobId, workflowId).catch(() => undefined);
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Manual re-render job ${jobId} persisted, but Temporal dispatch failed for credential ${input.credentialId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    return { jobId, temporalWorkflowId };
   }
 
   async onCredentialRevoked(input: {

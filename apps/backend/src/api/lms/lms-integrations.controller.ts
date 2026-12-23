@@ -34,6 +34,7 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 
 @Controller("lms")
 @UseGuards(JwtAuthGuard, OrgContextGuard, WorkspaceContextGuard, WorkspaceRolesGuard)
@@ -65,7 +66,7 @@ export class LmsIntegrationsController {
   async updateRegistration(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("lms")) id: string,
     @Body() dto: UpdateLmsRegistrationDto,
   ): Promise<LmsRegistrationDto> {
     return this.lmsConnectorService.updateRegistration(orgId, workspaceId, id, dto);
@@ -76,7 +77,7 @@ export class LmsIntegrationsController {
   async deleteRegistration(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("lms")) id: string,
   ): Promise<{ deleted: true }> {
     return this.lmsConnectorService.deleteRegistration(orgId, workspaceId, id);
   }
@@ -107,7 +108,7 @@ export class LmsIntegrationsController {
   async updateRule(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("lmr")) id: string,
     @Body() dto: UpdateLmsCourseRuleDto,
   ): Promise<LmsCourseRuleDto> {
     return this.lmsConnectorService.updateCourseRule(orgId, workspaceId, id, dto);
@@ -119,7 +120,7 @@ export class LmsIntegrationsController {
   async rotateRuleSecret(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("lmr")) id: string,
   ): Promise<CreateLmsCourseRuleResponseDto> {
     return this.lmsConnectorService.rotateCourseRuleSecret(orgId, workspaceId, id);
   }
@@ -129,7 +130,7 @@ export class LmsIntegrationsController {
   async deleteRule(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("lmr")) id: string,
   ): Promise<{ deleted: true }> {
     return this.lmsConnectorService.deleteCourseRule(orgId, workspaceId, id);
   }

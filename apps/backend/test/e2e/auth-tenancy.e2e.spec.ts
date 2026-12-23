@@ -5,6 +5,7 @@ import { type INestApplication, ValidationPipe } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import cookieParser from "cookie-parser";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { generatePrefixedId } from "@credify/helpers";
 import { PrismaService, RolesService } from "@credify/server";
 import { AppModule } from "../../src/app.module.js";
 import {
@@ -469,11 +470,13 @@ describe("F002 Tenancy, Auth & RBAC Live E2E (AppModule + PostgreSQL 18.7 + Redi
     await prisma.passwordResetToken.createMany({
       data: [
         {
+          id: generatePrefixedId("prt"),
           userId,
           tokenHash: createHash("sha256").update(rawReset1, "utf8").digest("hex"),
           expiresAt: new Date(Date.now() + 30 * 60_000),
         },
         {
+          id: generatePrefixedId("prt"),
           userId,
           tokenHash: createHash("sha256").update(rawReset2, "utf8").digest("hex"),
           expiresAt: new Date(Date.now() + 30 * 60_000),

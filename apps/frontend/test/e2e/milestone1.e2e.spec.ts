@@ -132,7 +132,7 @@ test.describe("Milestone 1 (F005–F008) Full-Stack Browser E2E", () => {
       expect(portalHref).toMatch(/^\/c\/[^/]+$/);
       const credentialId = portalHref!.replace("/c/", "");
 
-      // Wait for Temporal issueCredentialWorkflowV2 to finish baking BOTH Certificate PNG and Badge PNG
+      // Wait for Temporal issueCredentialWorkflow to finish baking BOTH Certificate PNG and Badge PNG
       let bakedCertPngBuffer: Buffer | null = null;
       let bakedBadgePngBuffer: Buffer | null = null;
       const dlDeadline = Date.now() + 30_000;

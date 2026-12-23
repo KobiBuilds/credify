@@ -76,7 +76,7 @@
 
 | Spec | Title | Wedge | License Zone | Depends On | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [F031](./features/F031-v1-spine-prefixed-ids-did-handles-and-clean-reset.md) | Pre-Launch `v1.0` Spine: Prefixed UUIDv7 IDs (`crd_`), Short `publicCode`, Immutable DID Handles, Soft-Delete Indexes, Design Snapshots, Retention Sweeps & Temporal `v1` / Migration Reset | Core | `AGPL-3.0` + `MIT` | `F030` | `approved` |
+| [F031](./features/F031-v1-spine-prefixed-ids-did-handles-and-clean-reset.md) | Pre-Launch `v1.0` Spine: Prefixed UUIDv7 IDs (`crd_`), Short `publicCode`, Immutable DID Handles, Soft-Delete Indexes, Design Snapshots, Retention Sweeps & Temporal `v1` / Migration Reset | Core | `AGPL-3.0` + `MIT` | `F030` | `verified` |
 | [F032](./features/F032-obv3-scheduled-valid-from-and-opt-in-suspension.md) | OBv3 Lifecycle Completeness: Scheduled `validFrom` & Opt-In `SUSPENDED` Bitstring Status Lists | W1 / Core | `AGPL-3.0` + `MIT` | `F026`, `F031` | `approved` |
 | [F033](./features/F033-b2b-api-2027-01-01-cursor-pagination.md) | B2B API `2027-01-01`: Keyset Cursor Pagination Across `/v1/*`, `@credify/sdk`, `@credify/cli`, MCP & OpenAPI | W3 | `AGPL-3.0` + `MIT` | `F031`, `F032` | `approved` |
 | [F034](./features/F034-experiment-ready-flexible-billing-engine.md) | Experiment-Ready Billing Engine (`planKey`, `visibility`, Multi-Interval Prices, Promo Codes, Credit Packs, Cloud Entitlements, `grace_buffer`, Org Overrides & `/billing` UI) | Cloud / W2 | `AGPL-3.0` | `F031`, `F033` | `approved` |

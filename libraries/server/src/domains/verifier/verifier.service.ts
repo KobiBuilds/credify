@@ -1831,20 +1831,20 @@ export class VerifierService {
     const match = parsed.pathname.match(/^\/orgs\/([^/]+)\/status-lists\/([^/]+)$/);
 
     if (match) {
-      const slug = decodeURIComponent(match[1]);
+      const orgId = decodeURIComponent(match[1]);
       const listId = decodeURIComponent(match[2]);
       const isExactPlatformOrigin = parsed.origin.toLowerCase() === configuredOrigin.toLowerCase();
 
-      let isVerifiedCustomDomainForSlug = false;
+      let isVerifiedCustomDomainForOrg = false;
       if (!isExactPlatformOrigin && this.domainResolver && parsed.protocol === "https:") {
         const customOrg = await this.domainResolver.resolveOrganizationByHost(parsed.host);
-        if (customOrg && customOrg.organizationSlug === slug) {
-          isVerifiedCustomDomainForSlug = true;
+        if (customOrg && customOrg.organizationId === orgId) {
+          isVerifiedCustomDomainForOrg = true;
         }
       }
 
-      if (isExactPlatformOrigin || isVerifiedCustomDomainForSlug) {
-        const localDoc = await this.statusListService.getSignedStatusListCredential(slug, listId);
+      if (isExactPlatformOrigin || isVerifiedCustomDomainForOrg) {
+        const localDoc = await this.statusListService.getSignedStatusListCredential(orgId, listId);
         return { rawList: localDoc, localStatusListId: listId };
       }
     }

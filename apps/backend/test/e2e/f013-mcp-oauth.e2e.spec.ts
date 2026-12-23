@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { generatePrefixedId } from "@credify/helpers";
 import { PrismaService, RolesService, WebhooksService } from "@credify/server";
 import {
   createLiveBackendApp,
@@ -666,6 +667,7 @@ describe("F013 Production MCP Server & OAuth 2.1 DCR Live E2E", () => {
 
     await prisma.orgMember.create({
       data: {
+        id: generatePrefixedId("om"),
         organizationId: owner.orgId,
         userId: memberJson.user.id,
         roleId: roleMap.get("MEMBER")!,
@@ -673,6 +675,7 @@ describe("F013 Production MCP Server & OAuth 2.1 DCR Live E2E", () => {
     });
     const wsMember = await prisma.workspaceMember.create({
       data: {
+        id: generatePrefixedId("wm"),
         workspaceId: owner.workspaceId,
         userId: memberJson.user.id,
         roleId: roleMap.get("MEMBER")!,

@@ -31,6 +31,7 @@ import { RequireScopes } from "../../common/decorators/scopes.decorator.js";
 import { CombinedAuthGuard } from "../../common/guards/combined-auth.guard.js";
 import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 
 @ApiTags("Webhooks")
@@ -70,7 +71,7 @@ export class V1WebhooksController {
   async update(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("whk")) id: string,
     @Body() dto: UpdateWebhookEndpointDto,
   ): Promise<WebhookEndpointDto> {
     return this.webhooksService.updateEndpoint(orgId, workspaceId, id, dto);
@@ -82,7 +83,7 @@ export class V1WebhooksController {
   async remove(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("whk")) id: string,
   ): Promise<{ deleted: true }> {
     return this.webhooksService.deleteEndpoint(orgId, workspaceId, id);
   }
@@ -94,7 +95,7 @@ export class V1WebhooksController {
     @Req() req: AuthenticatedRequest,
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("whk")) id: string,
     @Query() query: ListWebhookDeliveriesQueryDto,
   ): Promise<PaginatedWebhookDeliveriesDto> {
     const expectedIsTest = req.apiKeyMode !== undefined ? req.apiKeyMode === "TEST" : undefined;
@@ -109,7 +110,7 @@ export class V1WebhooksController {
     @Req() req: AuthenticatedRequest,
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("deliveryId") deliveryId: string,
+    @Param("deliveryId", new ParseEntityIdPipe("whd")) deliveryId: string,
   ): Promise<WebhookDeliveryDto> {
     const expectedIsTest = req.apiKeyMode !== undefined ? req.apiKeyMode === "TEST" : undefined;
     return this.webhooksService.replayDelivery(orgId, workspaceId, deliveryId, expectedIsTest);

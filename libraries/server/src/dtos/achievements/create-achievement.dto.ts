@@ -6,7 +6,6 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  IsUUID,
   Matches,
   Max,
   MaxLength,
@@ -17,6 +16,7 @@ import {
   ValidateNested,
 } from "class-validator";
 import type { CredentialCryptosuiteKey } from "@credify/helpers";
+import { IsEntityId } from "../common/is-entity-id.decorator.js";
 import {
   AchievementMetadataInputDto,
   IsObv3AchievementTypeConstraint,
@@ -43,12 +43,12 @@ export class CreateAchievementDto {
 
   @IsOptional()
   @ValidateIf((_obj, value) => value !== null && value !== undefined)
-  @IsUUID()
+  @IsEntityId("dsn")
   certificateDesignId?: string | null;
 
   @IsOptional()
   @ValidateIf((_obj, value) => value !== null && value !== undefined)
-  @IsUUID()
+  @IsEntityId("dsn")
   badgeDesignId?: string | null;
 
   @IsOptional()

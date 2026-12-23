@@ -8,6 +8,7 @@ import {
 } from "@nestjs/common";
 import {
   ALL_API_KEY_SCOPES,
+  generatePrefixedId,
   type ApiKeyModeValue,
   type ApiKeyScope,
   type McpAuthorizeContextDto,
@@ -1031,7 +1032,7 @@ export class McpOAuthService {
       );
     }
 
-    const newTokenId = randomUUID();
+    const newTokenId = generatePrefixedId("mot");
     const { rawAccess, rawRefresh, accessPrefix, accessHash, refreshHash } = this.generateTokenPair(
       token.mode as ApiKeyModeValue,
     );

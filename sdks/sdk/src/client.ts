@@ -15,6 +15,8 @@ export type EnqueueBatchResponse = Schemas["EnqueueBatchResponseDto"];
 export type IssuanceBatch = Schemas["IssuanceBatchDto"];
 export type PaginatedBatches = Schemas["PaginatedBatchesDto"];
 export type PatchCredentialInput = Schemas["PatchCredentialDto"];
+export type ReRenderCredentialInput = Schemas["ReRenderCredentialDto"];
+export type ReRenderCredentialResponse = Schemas["ReRenderCredentialResponseDto"];
 export type DesignTemplate = Schemas["DesignTemplateDto"];
 export type DesignSummary = Schemas["DesignSummaryDto"];
 export type DesignStarterCatalogItem = Schemas["DesignStarterCatalogItemDto"];
@@ -258,6 +260,11 @@ export class CredifyClient {
     list: (query?: ListCredentialsParams) => Promise<PaginatedCredentials>;
     get: (id: string) => Promise<IssuedCredential>;
     update: (id: string, patch: PatchCredentialInput) => Promise<IssuedCredential>;
+    reRender: (
+      id: string,
+      input?: ReRenderCredentialInput,
+      options?: { idempotencyKey?: string },
+    ) => Promise<ReRenderCredentialResponse>;
     revoke: (
       id: string,
       input: { reason: string; idempotencyKey?: string },
@@ -440,6 +447,13 @@ export class CredifyClient {
           method: "PATCH",
           path: `/credentials/${encodeURIComponent(id)}`,
           body: patch,
+        }),
+      reRender: (id, input = {}, opts) =>
+        this.request<ReRenderCredentialResponse>({
+          method: "POST",
+          path: `/credentials/${encodeURIComponent(id)}/re-render`,
+          body: input,
+          idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
         }),
       revoke: (id, input) =>
         this.request<IssuedCredential>({

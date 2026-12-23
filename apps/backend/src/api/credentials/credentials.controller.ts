@@ -8,15 +8,21 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   UseGuards,
 } from "@nestjs/common";
-import type { IssuedCredentialDto, PaginatedCredentialsDto } from "@credify/helpers";
+import type {
+  IssuedCredentialDto,
+  PaginatedCredentialsDto,
+  ReRenderCredentialResponseDto,
+} from "@credify/helpers";
 import {
   B2bCredentialsService,
   CreateCredentialDto,
   CredentialsService,
   ListCredentialsQueryDto,
   PatchCredentialDto,
+  ReRenderCredentialDto,
   RevokeCredentialDto,
 } from "@credify/server";
 import {
@@ -30,6 +36,8 @@ import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
+import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 
 @Controller("credentials")
 @UseGuards(JwtAuthGuard, OrgContextGuard, WorkspaceContextGuard, WorkspaceRolesGuard)
@@ -67,7 +75,7 @@ export class CredentialsController {
   async getById(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("crd")) id: string,
   ): Promise<IssuedCredentialDto> {
     return this.credentialsService.getCredential(orgId, workspaceId, id);
   }
@@ -77,10 +85,25 @@ export class CredentialsController {
   async patch(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("crd")) id: string,
     @Body() dto: PatchCredentialDto,
   ): Promise<IssuedCredentialDto> {
     return this.credentialsService.patchCredential(orgId, workspaceId, id, dto);
+  }
+
+  @Post(":id/re-render")
+  @HttpCode(HttpStatus.ACCEPTED)
+  @RequireWorkspacePermissions("workspace:credentials:write")
+  async reRender(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", new ParseEntityIdPipe("crd")) id: string,
+    @Body() dto: ReRenderCredentialDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ReRenderCredentialResponseDto> {
+    return this.credentialsService.reRenderCredential(orgId, workspaceId, id, dto, {
+      actorUserId: req.user?.id ?? null,
+    });
   }
 
   @Post(":id/revoke")
@@ -89,7 +112,7 @@ export class CredentialsController {
   async revoke(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("crd")) id: string,
     @Body() dto: RevokeCredentialDto,
   ): Promise<IssuedCredentialDto> {
     return this.credentialsService.revokeCredential(orgId, workspaceId, id, dto.reason);

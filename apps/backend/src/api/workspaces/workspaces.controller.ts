@@ -6,7 +6,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -36,6 +35,7 @@ import { OrgRolesGuard } from "../../common/guards/org-roles.guard.js";
 import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 
 @Controller("workspaces")
 @UseGuards(JwtAuthGuard, OrgContextGuard)
@@ -115,7 +115,7 @@ export class WorkspacesController {
   async removeCurrentWorkspaceMember(
     @GetOrgId() organizationId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("userId", ParseUUIDPipe) userId: string,
+    @Param("userId", new ParseEntityIdPipe("usr")) userId: string,
   ) {
     return this.workspacesService.removeWorkspaceMember(organizationId, workspaceId, userId);
   }

@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 import { ROLE_PUBLIC_SELECT, type RoleRecord } from "./role.repository.js";
@@ -80,14 +81,16 @@ export class WorkspaceRepository {
     });
   }
 
-  async findAnyBySlugInOrg(
+  async findActiveBySlugInOrg(
     organizationId: string,
     slug: string,
     tx: Prisma.TransactionClient | PrismaService = this.prisma,
   ): Promise<{ id: string } | null> {
-    return tx.workspace.findUnique({
+    return tx.workspace.findFirst({
       where: {
-        organizationId_slug: { organizationId, slug },
+        organizationId,
+        slug,
+        deletedAt: null,
       },
       select: { id: true },
     });
@@ -128,6 +131,7 @@ export class WorkspaceRepository {
 
   async create(
     input: {
+      id?: string;
       organizationId: string;
       name: string;
       slug: string;
@@ -137,6 +141,7 @@ export class WorkspaceRepository {
   ): Promise<WorkspaceRecord> {
     return tx.workspace.create({
       data: {
+        id: input.id ?? generatePrefixedId("ws"),
         organizationId: input.organizationId,
         name: input.name,
         slug: input.slug,

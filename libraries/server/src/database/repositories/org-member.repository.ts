@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 import { ROLE_PUBLIC_SELECT, type RoleRecord } from "./role.repository.js";
@@ -125,6 +126,7 @@ export class OrgMemberRepository {
   ): Promise<OrgMemberWithRole> {
     return tx.orgMember.create({
       data: {
+        id: generatePrefixedId("om"),
         organizationId: input.organizationId,
         userId: input.userId,
         roleId: input.roleId,

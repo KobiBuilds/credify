@@ -1,8 +1,9 @@
-import { IsIn, IsOptional, IsUUID } from "class-validator";
+import { IsIn, IsOptional } from "class-validator";
 import { SYSTEM_ROLE_KEYS, type SystemRoleKey } from "../../domains/rbac/rbac.constants.js";
+import { IsEntityId } from "../common/is-entity-id.decorator.js";
 
 export class AddWorkspaceMemberDto {
-  @IsUUID("4", { message: "userId must be a valid UUID." })
+  @IsEntityId("usr")
   userId!: string;
 
   @IsOptional()

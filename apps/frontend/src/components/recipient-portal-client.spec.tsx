@@ -16,6 +16,7 @@ function makePortalFixture(
   return {
     credential: {
       id: "cred-1",
+      publicCode: "7xKpQ9mN2bR4",
       organizationId: "org-1",
       workspaceId: "ws-1",
       standardType: "OBV3",

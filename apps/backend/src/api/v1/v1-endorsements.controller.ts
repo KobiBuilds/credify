@@ -28,6 +28,7 @@ import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
 import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.interceptor.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 
 function isTestEndorsementRequest(req: AuthenticatedRequest): boolean {
@@ -94,7 +95,7 @@ export class V1EndorsementsController {
   async getById(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("end")) id: string,
     @Req() req: AuthenticatedRequest,
   ): Promise<IssuedEndorsementDto> {
     return this.endorsementsService.getEndorsement(orgId, workspaceId, id, req.apiKeyMode);
@@ -116,7 +117,7 @@ export class V1EndorsementsController {
   async revoke(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("end")) id: string,
     @Body() dto: RevokeCredentialDto,
     @Req() req: AuthenticatedRequest,
   ): Promise<IssuedEndorsementDto> {

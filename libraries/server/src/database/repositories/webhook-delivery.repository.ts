@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import type { Prisma, WebhookDelivery, WebhookDeliveryStatus } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
@@ -23,6 +24,7 @@ export class WebhookDeliveryRepository {
   ): Promise<WebhookDelivery> {
     return db.webhookDelivery.create({
       data: {
+        id: generatePrefixedId("whd"),
         ...data,
         status: "PENDING",
       },

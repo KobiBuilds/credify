@@ -42,6 +42,7 @@ import {
   clearLearnerSessionCookie,
   setLearnerSessionCookie,
 } from "../../common/utils/auth-cookies.util.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 
 function pickQueryString(
   query: LearnerAuthenticatedRequest["query"],
@@ -117,7 +118,7 @@ export class LearnerBackpackController {
   @UseGuards(LearnerJwtGuard)
   async setVisibility(
     @Req() req: LearnerAuthenticatedRequest,
-    @Param("credentialId", ParseUUIDPipe) credentialId: string,
+    @Param("credentialId", new ParseEntityIdPipe("crd")) credentialId: string,
     @Body() dto: SetLearnerCredentialVisibilityDto,
   ): Promise<{ credentialId: string; isVisible: boolean; sortOrder: number }> {
     if (!req.learnerProfile) {
@@ -135,7 +136,7 @@ export class LearnerBackpackController {
   @UseGuards(LearnerJwtGuard)
   async deriveOwnCredential(
     @Req() req: LearnerAuthenticatedRequest,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("crd")) id: string,
     @Body() dto: DeriveSelectiveDisclosureDto,
   ): Promise<DeriveSelectiveDisclosureResponseDto> {
     if (!req.learnerProfile) {
@@ -153,7 +154,7 @@ export class LearnerBackpackController {
   @UseGuards(LearnerJwtGuard)
   async deriveExternalCredential(
     @Req() req: LearnerAuthenticatedRequest,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("lec")) id: string,
     @Body() dto: DeriveSelectiveDisclosureDto,
   ): Promise<DeriveSelectiveDisclosureResponseDto> {
     if (!req.learnerProfile) {
@@ -170,7 +171,7 @@ export class LearnerBackpackController {
   @UseGuards(LearnerJwtGuard)
   async deleteExternalCredential(
     @Req() req: LearnerAuthenticatedRequest,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("lec")) id: string,
   ): Promise<{ deleted: true }> {
     if (!req.learnerProfile) {
       throw new UnauthorizedException("Learner authentication required.");

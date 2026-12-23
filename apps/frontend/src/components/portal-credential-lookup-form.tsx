@@ -44,7 +44,7 @@ export function PortalCredentialLookupForm() {
             setCredentialId(e.target.value);
             if (error) setError(null);
           }}
-          placeholder="Enter a Credential ID (UUID)..."
+          placeholder="Enter a public code or Credential ID (crd_...)..."
           aria-invalid={error ? "true" : undefined}
           aria-describedby={error ? "credentialId-error" : undefined}
           className="h-11 flex-1 rounded-lg border border-border bg-bg px-3.5 text-sm text-fg placeholder:text-muted focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"

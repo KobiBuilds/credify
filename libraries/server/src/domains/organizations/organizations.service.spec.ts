@@ -23,7 +23,7 @@ describe("OrganizationsService & OrgInvitesService", () => {
   let orgRepo: {
     countActive: ReturnType<typeof vi.fn>;
     findActiveById: ReturnType<typeof vi.fn>;
-    findAnyBySlug: ReturnType<typeof vi.fn>;
+    findActiveBySlug: ReturnType<typeof vi.fn>;
     findBrandingInternalById: ReturnType<typeof vi.fn>;
     listActiveForUser: ReturnType<typeof vi.fn>;
     createWithDefaultWorkspaceAndOwner: ReturnType<typeof vi.fn>;
@@ -92,7 +92,7 @@ describe("OrganizationsService & OrgInvitesService", () => {
     orgRepo = {
       countActive: vi.fn(),
       findActiveById: vi.fn(),
-      findAnyBySlug: vi.fn(),
+      findActiveBySlug: vi.fn(),
       findBrandingInternalById: vi.fn().mockResolvedValue(null),
       listActiveForUser: vi.fn(),
       createWithDefaultWorkspaceAndOwner: vi.fn(),
@@ -151,7 +151,7 @@ describe("OrganizationsService & OrgInvitesService", () => {
 
     // Bootstrap orgCount === 0 allowed
     orgRepo.countActive.mockResolvedValueOnce(0);
-    orgRepo.findAnyBySlug.mockResolvedValueOnce(null);
+    orgRepo.findActiveBySlug.mockResolvedValueOnce(null);
     orgRepo.createWithDefaultWorkspaceAndOwner.mockResolvedValueOnce({
       organization: {
         id: "org-1",
@@ -178,7 +178,7 @@ describe("OrganizationsService & OrgInvitesService", () => {
     // Duplicate slug returns 409
     orgRepo.countActive.mockResolvedValueOnce(1);
     orgMemberRepo.hasAnyOwnerRole.mockResolvedValueOnce(true);
-    orgRepo.findAnyBySlug.mockResolvedValueOnce({ id: "org-1" });
+    orgRepo.findActiveBySlug.mockResolvedValueOnce({ id: "org-1" });
     await expect(
       orgsService.createOrganization("user-1", { name: "Acme 2", slug: "acme" }),
     ).rejects.toThrow(ConflictException);

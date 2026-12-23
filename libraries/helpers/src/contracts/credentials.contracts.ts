@@ -68,8 +68,19 @@ export interface CredentialEvidenceItem {
   narrative?: string;
 }
 
+export type ReRenderDesignSource = "live" | "snapshot";
+
+export interface ReRenderCredentialResponseDto {
+  credentialId: string;
+  jobId: string;
+  temporalWorkflowId: string;
+  designSource: ReRenderDesignSource;
+  status: "QUEUED";
+}
+
 export interface IssuedCredentialDto {
   id: string;
+  publicCode: string;
   organizationId: string;
   workspaceId: string;
   standardType: CredentialStandardKey;
@@ -127,6 +138,7 @@ export interface PaginatedCredentialsDto {
 
 export interface PublicCredentialResponseDto {
   id: string;
+  publicCode: string;
   organizationId: string;
   workspaceId: string;
   standardType: CredentialStandardKey;

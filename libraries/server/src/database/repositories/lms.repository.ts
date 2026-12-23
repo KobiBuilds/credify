@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import type { LmsIssuanceStatus, LmsTriggerSource, Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
@@ -436,7 +437,10 @@ export class LmsRepository {
     processedAt?: Date | null;
   }): Promise<LmsIssuanceEventRecord> {
     return this.prisma.lmsIssuanceEvent.create({
-      data,
+      data: {
+        id: generatePrefixedId("lme"),
+        ...data,
+      },
       select: LMS_ISSUANCE_EVENT_SELECT,
     });
   }

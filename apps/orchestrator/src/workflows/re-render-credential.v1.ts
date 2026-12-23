@@ -6,6 +6,7 @@ export interface ReRenderCredentialWorkflowInput {
   workspaceId: string;
   credentialId: string;
   revision: number;
+  designSource?: "live" | "snapshot";
 }
 
 interface RenderActivitiesProxy {
@@ -14,10 +15,13 @@ interface RenderActivitiesProxy {
     workspaceId: string;
     credentialId: string;
     revision: number;
+    designSource?: "live" | "snapshot";
   }): Promise<{
-    pdfKey: string;
-    pngKey: string;
-    svgKey: string;
+    certificatePdfKey: string | null;
+    certificatePngKey: string | null;
+    certificateSvgKey: string | null;
+    badgePngKey: string | null;
+    badgeSvgKey: string | null;
     ogImageKey: string;
     isTest: boolean;
     warnings: unknown[];
@@ -52,6 +56,10 @@ const webhookActivities = proxyActivities<WebhookEnqueueActivitiesProxy>({
   },
 });
 
+/**
+ * Clean v1.0 dual-artifact credential re-render workflow supporting live or snapshot
+ * design source (F031 §4.3 & §4.4, Law #7).
+ */
 export async function reRenderCredentialWorkflowV1(
   input: ReRenderCredentialWorkflowInput,
 ): Promise<{
@@ -64,6 +72,7 @@ export async function reRenderCredentialWorkflowV1(
     workspaceId: input.workspaceId,
     credentialId: input.credentialId,
     revision: input.revision,
+    ...(input.designSource ? { designSource: input.designSource } : {}),
   });
 
   const deliveryIds = await webhookActivities.enqueueWebhookDeliveriesV1({
@@ -75,9 +84,12 @@ export async function reRenderCredentialWorkflowV1(
       credentialId: input.credentialId,
       revision: input.revision,
       isTest: rendered.isTest,
-      pdfKey: rendered.pdfKey,
-      pngKey: rendered.pngKey,
-      svgKey: rendered.svgKey,
+      certificatePdfKey: rendered.certificatePdfKey,
+      certificatePngKey: rendered.certificatePngKey,
+      certificateSvgKey: rendered.certificateSvgKey,
+      badgePngKey: rendered.badgePngKey,
+      badgeSvgKey: rendered.badgeSvgKey,
+      ogImageKey: rendered.ogImageKey,
     },
   });
 

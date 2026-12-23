@@ -1,8 +1,9 @@
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
-import type {
-  CustomDomainStatusValue,
-  DnsInstructionRecord,
-  DomainProviderId,
+import {
+  generatePrefixedId,
+  type CustomDomainStatusValue,
+  type DnsInstructionRecord,
+  type DomainProviderId,
 } from "@credify/helpers";
 import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
@@ -172,6 +173,7 @@ export class CustomDomainRepository {
   }): Promise<CustomDomainRecord> {
     const row = await this.prisma.customDomain.create({
       data: {
+        id: generatePrefixedId("dom"),
         organizationId: input.organizationId,
         hostname: input.hostname,
         isPrimary: false,

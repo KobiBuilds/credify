@@ -6,7 +6,7 @@ import {
   NotFoundException,
   Optional,
 } from "@nestjs/common";
-import { AUDIT_ACTIONS } from "@credify/helpers";
+import { AUDIT_ACTIONS, generatePrefixedId } from "@credify/helpers";
 import type { Prisma } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
 import {
@@ -436,6 +436,7 @@ export class BillingService {
     if (org.stripeCustomerId && issuedEventName && tx.billingMeterDelivery) {
       await tx.billingMeterDelivery.create({
         data: {
+          id: generatePrefixedId("bmd"),
           organizationId,
           meterEventName: issuedEventName,
           idempotencyIdentifier: meterIdempotencyKey.slice(0, 100),
@@ -579,6 +580,7 @@ export class BillingService {
     }
 
     const entries: Array<{
+      id: string;
       organizationId: string;
       meterEventName: string;
       idempotencyIdentifier: string;
@@ -590,6 +592,7 @@ export class BillingService {
     for (const org of orgs) {
       const activeCount = await this.countActiveHostedCredentials(org.id, this.prisma, now);
       entries.push({
+        id: generatePrefixedId("bmd"),
         organizationId: org.id,
         meterEventName: activeHostedEventName,
         idempotencyIdentifier: `active:${org.id}:${bucket}`.slice(0, 100),

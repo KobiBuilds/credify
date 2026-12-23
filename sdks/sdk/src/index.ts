@@ -52,6 +52,8 @@ export {
   type PatchRosterRowInput,
   type PatchRosterRowResponse,
   type PreviewDesignInput,
+  type ReRenderCredentialInput,
+  type ReRenderCredentialResponse,
   type RosterPreflight,
   type SelectiveDisclosureVerificationSummary,
   type UpdateAchievementInput,

@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import { PrismaService } from "../prisma.service.js";
 import { USER_PUBLIC_SELECT, type PublicUser } from "./user.repository.js";
 
@@ -56,6 +57,7 @@ export class OAuthIdentityRepository {
   }): Promise<{ id: string; userId: string; provider: string; providerAccountId: string }> {
     return this.prisma.oAuthIdentity.create({
       data: {
+        id: generatePrefixedId("oai"),
         userId: input.userId,
         provider: input.provider,
         providerAccountId: input.providerAccountId,

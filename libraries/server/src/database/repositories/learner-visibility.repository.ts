@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import type { CredentialStatus, Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
@@ -28,6 +29,7 @@ export interface PublicVisibleCredentialRow {
   sortOrder: number;
   credential: {
     id: string;
+    publicCode: string;
     organizationId: string;
     achievementName: string;
     achievementDescription: string;
@@ -81,6 +83,7 @@ export class LearnerVisibilityRepository {
         },
       },
       create: {
+        id: generatePrefixedId("lcv"),
         learnerProfileId: input.learnerProfileId,
         credentialId: input.credentialId,
         isVisible: input.isVisible,
@@ -107,6 +110,7 @@ export class LearnerVisibilityRepository {
         },
       },
       create: {
+        id: generatePrefixedId("lcv"),
         learnerProfileId,
         credentialId,
         isVisible: false,
@@ -157,6 +161,7 @@ export class LearnerVisibilityRepository {
         credential: {
           select: {
             id: true,
+            publicCode: true,
             organizationId: true,
             achievementName: true,
             achievementDescription: true,

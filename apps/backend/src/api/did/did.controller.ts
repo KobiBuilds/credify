@@ -16,13 +16,13 @@ export class DidController {
     return this.didService.resolveRootDidDocument(host);
   }
 
-  @Get("orgs/:slug/did.json")
+  @Get("orgs/:orgId/did.json")
   @Header("Content-Type", "application/did+json; charset=utf-8")
   @Header("Cache-Control", "public, max-age=300")
   async getOrganizationDidDocument(
-    @Param("slug") slug: string,
+    @Param("orgId") orgId: string,
     @Headers("host") host?: string,
   ): Promise<DidDocument> {
-    return this.didService.resolveOrgPathDidDocument(slug, host);
+    return this.didService.resolveOrgPathDidDocument(orgId, host);
   }
 }

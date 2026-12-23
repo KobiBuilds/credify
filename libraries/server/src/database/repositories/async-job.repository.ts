@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import type { AsyncJobStatus, AsyncJobType, Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
@@ -75,7 +76,7 @@ export class AsyncJobRepository {
   ): Promise<AsyncJobRecord> {
     return db.asyncJob.create({
       data: {
-        ...(data.id ? { id: data.id } : {}),
+        id: data.id ?? generatePrefixedId("job"),
         organizationId: data.organizationId,
         workspaceId: data.workspaceId,
         type: data.type,
@@ -111,6 +112,7 @@ export class AsyncJobRepository {
   ): Promise<AsyncJobEventRecord> {
     return db.asyncJobEvent.create({
       data: {
+        id: generatePrefixedId("jbe"),
         jobId: data.jobId,
         step: data.step,
         status: data.status,

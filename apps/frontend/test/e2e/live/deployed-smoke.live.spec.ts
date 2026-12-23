@@ -193,11 +193,11 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
       "x-credify-workspace": workspaceId,
     };
 
-    // Negative cross-tenant isolation probe (random org UUID must return 403)
+    // Negative cross-tenant isolation probe (unknown prefixed org ID must return 403/404)
     const crossTenantProbe = await request.get(`${target.apiBaseUrl}/orgs/current`, {
       headers: {
         Cookie: authCookie,
-        "x-credify-org": "00000000-0000-4000-8000-000000000099",
+        "x-credify-org": "org_00000000000000000000000099",
       },
     });
     expect([403, 404]).toContain(crossTenantProbe.status());
@@ -210,7 +210,7 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
     expect(rotateRes.status()).toBe(201);
 
     const didDocRes = await request.get(
-      `${target.apiOrigin}/orgs/${encodeURIComponent(orgSlug)}/did.json`,
+      `${target.apiOrigin}/orgs/${encodeURIComponent(orgId)}/did.json`,
     );
     expect(didDocRes.status()).toBe(200);
     const didDoc = (await didDocRes.json()) as { verificationMethod?: unknown[] };

@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 import type { PlanTierKey } from "../../providers/billing/billing-provider.interface.js";
@@ -234,13 +235,6 @@ export class OrganizationRepository {
     });
   }
 
-  async findAnyBySlug(slug: string): Promise<{ id: string } | null> {
-    return this.prisma.organization.findUnique({
-      where: { slug },
-      select: { id: true },
-    });
-  }
-
   async findSoleActive(): Promise<OrganizationRecord | null> {
     const orgs = await this.prisma.organization.findMany({
       where: { deletedAt: null },
@@ -270,6 +264,7 @@ export class OrganizationRepository {
   }
 
   async createWithDefaultWorkspaceAndOwner(input: {
+    id?: string;
     name: string;
     slug: string;
     logoUrl?: string | null;
@@ -282,6 +277,7 @@ export class OrganizationRepository {
     return this.prisma.$transaction(async (tx) => {
       const organization = await tx.organization.create({
         data: {
+          id: input.id ?? generatePrefixedId("org"),
           name: input.name,
           slug: input.slug,
           logoUrl: input.logoUrl ?? null,
@@ -291,6 +287,7 @@ export class OrganizationRepository {
 
       const defaultWorkspace = await tx.workspace.create({
         data: {
+          id: generatePrefixedId("ws"),
           organizationId: organization.id,
           name: "Default",
           slug: "default",
@@ -306,6 +303,7 @@ export class OrganizationRepository {
 
       await tx.orgMember.create({
         data: {
+          id: generatePrefixedId("om"),
           organizationId: organization.id,
           userId: input.ownerUserId,
           roleId: input.ownerRoleId,

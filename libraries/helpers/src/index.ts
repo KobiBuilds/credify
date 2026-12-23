@@ -20,6 +20,17 @@ export {
 } from "./utils/safe-return-to.util.js";
 
 export {
+  ENTITY_ID_PREFIXES,
+  PUBLIC_CODE_REGEX,
+  generatePrefixedId,
+  generatePublicCode,
+  isPrefixedId,
+  isPublicCode,
+  type EntityIdPrefix,
+  type EntityModelName,
+} from "./utils/prefixed-id.util.js";
+
+export {
   SLUG_REGEX,
   type CredentialCryptosuiteKey,
   type CredentialEvidenceItem,
@@ -34,6 +45,8 @@ export {
   type PaginatedCredentialsDto,
   type PublicCredentialResponseDto,
   type PublicOrganizationKeyDto,
+  type ReRenderCredentialResponseDto,
+  type ReRenderDesignSource,
   type SigningKeyAlgorithm,
   type VerificationResultDto,
   type VerificationStatusKey,

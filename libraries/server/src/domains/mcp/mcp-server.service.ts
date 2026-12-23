@@ -113,7 +113,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["designId"],
       properties: {
-        designId: { type: "string", format: "uuid" },
+        designId: { type: "string" },
       },
     },
   },
@@ -135,7 +135,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["achievementId"],
       properties: {
-        achievementId: { type: "string", format: "uuid" },
+        achievementId: { type: "string" },
       },
     },
   },
@@ -154,7 +154,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "string",
           enum: ["PENDING", "PROCESSING", "ACTIVE", "REVOKED", "EXPIRED", "FAILED"],
         },
-        achievementId: { type: "string", format: "uuid" },
+        achievementId: { type: "string" },
         search: { type: "string" },
       },
     },
@@ -168,7 +168,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["credentialId"],
       properties: {
-        credentialId: { type: "string", format: "uuid" },
+        credentialId: { type: "string" },
       },
     },
   },
@@ -184,9 +184,9 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       properties: {
         dryRun: { type: "boolean" },
         idempotencyKey: { type: "string" },
-        achievementId: { type: "string", format: "uuid" },
-        certificateDesignId: { type: "string", format: "uuid" },
-        badgeDesignId: { type: "string", format: "uuid" },
+        achievementId: { type: "string" },
+        certificateDesignId: { type: "string" },
+        badgeDesignId: { type: "string" },
         recipientName: { type: "string" },
         recipientEmail: { type: "string", format: "email" },
         achievementName: { type: "string" },
@@ -211,7 +211,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["credentialId"],
       properties: {
-        credentialId: { type: "string", format: "uuid" },
+        credentialId: { type: "string" },
         recipientName: { type: "string" },
         recipientEmail: { type: "string", format: "email" },
         achievementName: { type: "string" },
@@ -236,7 +236,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["credentialId", "reason"],
       properties: {
-        credentialId: { type: "string", format: "uuid" },
+        credentialId: { type: "string" },
         reason: { type: "string", minLength: 1, maxLength: 500 },
         idempotencyKey: { type: "string" },
       },
@@ -289,7 +289,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["endorsementId", "reason"],
       properties: {
-        endorsementId: { type: "string", format: "uuid" },
+        endorsementId: { type: "string" },
         reason: { type: "string", minLength: 1, maxLength: 500 },
         idempotencyKey: { type: "string" },
       },
@@ -305,9 +305,9 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["items"],
       properties: {
-        achievementId: { type: "string", format: "uuid" },
-        certificateDesignId: { type: "string", format: "uuid" },
-        badgeDesignId: { type: "string", format: "uuid" },
+        achievementId: { type: "string" },
+        certificateDesignId: { type: "string" },
+        badgeDesignId: { type: "string" },
         sendRecipientEmail: { type: "boolean" },
         idempotencyKey: { type: "string" },
         items: { type: "array", minItems: 1, maxItems: 100 },
@@ -323,7 +323,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["batchId"],
       properties: {
-        batchId: { type: "string", format: "uuid" },
+        batchId: { type: "string" },
       },
     },
   },
@@ -338,7 +338,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       required: ["csvText"],
       properties: {
         csvText: { type: "string" },
-        achievementId: { type: "string", format: "uuid" },
+        achievementId: { type: "string" },
         fileName: { type: "string" },
       },
     },
@@ -352,7 +352,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["preflightId"],
       properties: {
-        preflightId: { type: "string", format: "uuid" },
+        preflightId: { type: "string" },
         skipInvalidRows: { type: "boolean" },
         deduplicateEmails: { type: "boolean" },
         sendRecipientEmail: { type: "boolean" },
@@ -369,7 +369,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
     inputSchema: {
       type: "object",
       properties: {
-        credentialId: { type: "string", format: "uuid" },
+        credentialId: { type: "string" },
         credentialJson: { type: "object" },
       },
     },
@@ -385,7 +385,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       properties: {
         from: { type: "string" },
         to: { type: "string" },
-        achievementId: { type: "string", format: "uuid" },
+        achievementId: { type: "string" },
       },
     },
   },
@@ -400,7 +400,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       properties: {
         page: { type: "integer", minimum: 1 },
         limit: { type: "integer", minimum: 1, maximum: 100 },
-        endpointId: { type: "string", format: "uuid" },
+        endpointId: { type: "string" },
         status: { type: "string", enum: ["PENDING", "SUCCEEDED", "FAILED"] },
         eventType: { type: "string" },
       },
@@ -415,7 +415,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["deliveryId"],
       properties: {
-        deliveryId: { type: "string", format: "uuid" },
+        deliveryId: { type: "string" },
       },
     },
   },
@@ -459,7 +459,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["jobId"],
       properties: {
-        jobId: { type: "string", format: "uuid" },
+        jobId: { type: "string" },
       },
     },
   },
@@ -473,7 +473,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["jobId"],
       properties: {
-        jobId: { type: "string", format: "uuid" },
+        jobId: { type: "string" },
         idempotencyKey: { type: "string" },
       },
     },
@@ -488,7 +488,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["jobId"],
       properties: {
-        jobId: { type: "string", format: "uuid" },
+        jobId: { type: "string" },
       },
     },
   },

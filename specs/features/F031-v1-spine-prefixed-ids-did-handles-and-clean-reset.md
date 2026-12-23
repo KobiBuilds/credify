@@ -4,7 +4,7 @@ title: Pre-Launch v1.0 Spine — Prefixed UUIDv7 IDs, Short publicCode, Immutabl
 milestone: M8
 wedge: Core
 license_zone: AGPL-3.0 + MIT
-status: approved
+status: verified
 depends_on: [F030]
 ---
 

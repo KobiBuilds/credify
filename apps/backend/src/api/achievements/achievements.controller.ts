@@ -6,7 +6,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -32,6 +31,7 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 
 @Controller("achievements")
 @UseGuards(JwtAuthGuard, OrgContextGuard, WorkspaceContextGuard, WorkspaceRolesGuard)
@@ -66,7 +66,7 @@ export class AchievementsController {
   async getById(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("ach")) id: string,
   ): Promise<AchievementDto> {
     return this.achievementsService.getAchievement(orgId, workspaceId, id);
   }
@@ -76,7 +76,7 @@ export class AchievementsController {
   async update(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("ach")) id: string,
     @Body() dto: UpdateAchievementDto,
   ): Promise<AchievementDto> {
     return this.achievementsService.updateAchievement(orgId, workspaceId, id, dto);
@@ -87,7 +87,7 @@ export class AchievementsController {
   async remove(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("ach")) id: string,
   ): Promise<{ deleted: true }> {
     return this.achievementsService.deleteAchievement(orgId, workspaceId, id);
   }
@@ -98,7 +98,7 @@ export class AchievementsController {
   async attachEndorsement(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("ach")) id: string,
     @Body() dto: AttachEndorsementDto,
   ): Promise<AttachEndorsementResponseDto> {
     return this.endorsementsService.attachAchievementEndorsement(
@@ -115,7 +115,7 @@ export class AchievementsController {
   async detachEndorsement(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("ach")) id: string,
     @Param("attachmentId") attachmentId: string,
   ): Promise<DetachEndorsementResponseDto> {
     return this.endorsementsService.detachAchievementEndorsement(

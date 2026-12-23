@@ -17,8 +17,8 @@ const SAFE_REQUEST_ID_REGEX = /^[a-zA-Z0-9._-]{1,64}$/;
 export const BACKEND_GLOBAL_PREFIX_EXCLUDES: string[] = [
   "/",
   "/.well-known/{*path}",
-  "/orgs/:slug/did.json",
-  "/orgs/:slug/status-lists/:listId",
+  "/orgs/:orgId/did.json",
+  "/orgs/:orgId/status-lists/:listId",
   "/ims/ob/v3p0/{*path}",
 ];
 

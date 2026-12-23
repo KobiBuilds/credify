@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
 import { forwardRef, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { generatePrefixedId, isPrefixedId } from "@credify/helpers";
 import type { Prisma } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
@@ -36,9 +36,9 @@ export class StatusListService implements KeyLifecyclePort {
     private readonly signingKeyService: SigningKeyService,
   ) {}
 
-  buildStatusListUrl(orgSlug: string, statusListId: string): string {
+  buildStatusListUrl(orgId: string, statusListId: string): string {
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
-    return `${baseOrigin}/orgs/${encodeURIComponent(orgSlug)}/status-lists/${encodeURIComponent(statusListId)}`;
+    return `${baseOrigin}/orgs/${encodeURIComponent(orgId)}/status-lists/${encodeURIComponent(statusListId)}`;
   }
 
   /**
@@ -53,7 +53,7 @@ export class StatusListService implements KeyLifecyclePort {
     const org = await tx.organization.update({
       where: { id: organizationId },
       data: { updatedAt: new Date() },
-      select: { id: true, slug: true, deletedAt: true },
+      select: { id: true, deletedAt: true },
     });
     if (org.deletedAt !== null) {
       throw new NotFoundException("Organization not found.");
@@ -76,13 +76,12 @@ export class StatusListService implements KeyLifecyclePort {
         tx,
       );
       const nextShardNumber = latestShard + 1;
-      const newListId = randomUUID();
+      const newListId = generatePrefixedId("stl");
       const bitLength = bitLengthOverride ?? DEFAULT_BITSTRING_LENGTH;
       const encodedList = createEmptyEncodedBitstring(bitLength);
       const { signedDocument, signingKeyId } = await this.signStatusListDocumentTx(
         tx,
         organizationId,
-        org.slug,
         newListId,
         encodedList,
       );
@@ -121,7 +120,7 @@ export class StatusListService implements KeyLifecyclePort {
       statusListId: shard.id,
       shardNumber: shard.shardNumber,
       statusListIndex: claimedIndex,
-      statusListUrl: this.buildStatusListUrl(org.slug, shard.id),
+      statusListUrl: this.buildStatusListUrl(org.id, shard.id),
     };
   }
 
@@ -148,7 +147,7 @@ export class StatusListService implements KeyLifecyclePort {
 
     const org = await tx.organization.findFirst({
       where: { id: locked.organizationId, deletedAt: null },
-      select: { id: true, slug: true },
+      select: { id: true },
     });
     if (!org) {
       throw new NotFoundException("Organization not found for status list.");
@@ -158,7 +157,6 @@ export class StatusListService implements KeyLifecyclePort {
     const { signedDocument, signingKeyId } = await this.signStatusListDocumentTx(
       tx,
       org.id,
-      org.slug,
       locked.id,
       updatedEncodedList,
     );
@@ -181,7 +179,7 @@ export class StatusListService implements KeyLifecyclePort {
   async onSigningKeyChanged(tx: Prisma.TransactionClient, organizationId: string): Promise<void> {
     const org = await tx.organization.findFirst({
       where: { id: organizationId, deletedAt: null },
-      select: { id: true, slug: true },
+      select: { id: true },
     });
     if (!org) {
       return;
@@ -192,7 +190,6 @@ export class StatusListService implements KeyLifecyclePort {
       const { signedDocument, signingKeyId } = await this.signStatusListDocumentTx(
         tx,
         org.id,
-        org.slug,
         shard.id,
         shard.encodedList,
       );
@@ -212,12 +209,16 @@ export class StatusListService implements KeyLifecyclePort {
    * Lazily re-signs if cached document is missing or signed by a non-ACTIVE key.
    */
   async getSignedStatusListCredential(
-    orgSlug: string,
+    orgId: string,
     statusListId: string,
   ): Promise<Record<string, unknown>> {
-    const org = await this.organizationRepository.findActiveBySlug(orgSlug);
+    if (!isPrefixedId(orgId, "org") || !isPrefixedId(statusListId, "stl")) {
+      throw new NotFoundException(`Status list "${statusListId}" not found.`);
+    }
+
+    const org = await this.organizationRepository.findActiveById(orgId);
     if (!org) {
-      throw new NotFoundException(`Organization "${orgSlug}" not found.`);
+      throw new NotFoundException(`Organization "${orgId}" not found.`);
     }
 
     const shard = await this.statusListRepository.findByIdInOrg(org.id, statusListId);
@@ -234,7 +235,6 @@ export class StatusListService implements KeyLifecyclePort {
       const { signedDocument, signingKeyId } = await this.signStatusListDocumentTx(
         tx,
         org.id,
-        org.slug,
         shard.id,
         shard.encodedList,
       );
@@ -253,7 +253,6 @@ export class StatusListService implements KeyLifecyclePort {
   private async signStatusListDocumentTx(
     tx: Prisma.TransactionClient,
     organizationId: string,
-    orgSlug: string,
     statusListId: string,
     encodedList: string,
   ): Promise<{ signedDocument: Record<string, unknown>; signingKeyId: string }> {
@@ -261,7 +260,7 @@ export class StatusListService implements KeyLifecyclePort {
       organizationId,
       tx,
     );
-    const listUrl = this.buildStatusListUrl(orgSlug, statusListId);
+    const listUrl = this.buildStatusListUrl(organizationId, statusListId);
     const nowIso = new Date().toISOString();
 
     const document: Record<string, unknown> = {

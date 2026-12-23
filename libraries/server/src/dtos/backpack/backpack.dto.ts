@@ -5,12 +5,12 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  IsUUID,
   Max,
   MaxLength,
   Min,
   MinLength,
 } from "class-validator";
+import { IsEntityId } from "../common/is-entity-id.decorator.js";
 
 function emptyStringToNull({ value }: { value: unknown }): unknown {
   if (typeof value === "string" && value.trim() === "") {
@@ -25,7 +25,7 @@ export class RequestLearnerMagicLinkDto {
   email!: string;
 
   @IsOptional()
-  @IsUUID("4", { message: "credentialId must be a valid UUID." })
+  @IsEntityId("crd")
   credentialId?: string;
 
   @IsOptional()

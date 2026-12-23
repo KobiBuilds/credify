@@ -491,18 +491,31 @@ describe("ConfigurationChecker", () => {
     expect(keys).toContain("TEMPORAL_WEBHOOKS_MAX_CONCURRENT");
   });
 
-  it("validates ISSUER_DID_BASE_URL, DEFAULT_ISSUER_ORG_SLUG, and ALLOW_HTTP_DID_WEB", () => {
+  it("validates ISSUER_DID_BASE_URL, DEFAULT_ISSUER_ORG_ID, DEFAULT_ISSUER_ORG_SLUG, and ALLOW_HTTP_DID_WEB", () => {
     const valid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      ISSUER_DID_BASE_URL: "https://certs.example.org",
+      DEFAULT_ISSUER_ORG_ID: "org_0123456789abcdefghjkmnpqrs",
+      ALLOW_HTTP_DID_WEB: "false",
+    });
+    expect(valid.check()).toEqual([]);
+
+    const deprecatedSlug = new ConfigurationChecker({
       ...VALID_SELFHOST_ENV,
       ISSUER_DID_BASE_URL: "https://certs.example.org",
       DEFAULT_ISSUER_ORG_SLUG: "acme-academy",
       ALLOW_HTTP_DID_WEB: "false",
     });
-    expect(valid.check()).toEqual([]);
+    const slugIssues = deprecatedSlug.check();
+    expect(deprecatedSlug.hasErrors()).toBe(false);
+    expect(slugIssues).toHaveLength(1);
+    expect(slugIssues[0]?.key).toBe("DEFAULT_ISSUER_ORG_SLUG");
+    expect(slugIssues[0]?.severity).toBe("warning");
 
     const invalid = new ConfigurationChecker({
       ...VALID_SELFHOST_ENV,
       ISSUER_DID_BASE_URL: "https://certs.example.org/with-path",
+      DEFAULT_ISSUER_ORG_ID: "550e8400-e29b-41d4-a716-446655440000",
       DEFAULT_ISSUER_ORG_SLUG: "INVALID_SLUG!",
       ALLOW_HTTP_DID_WEB: "yes",
     });
@@ -510,6 +523,7 @@ describe("ConfigurationChecker", () => {
     expect(invalid.hasErrors()).toBe(true);
     const keys = invalid.getIssues().map((i) => i.key);
     expect(keys).toContain("ISSUER_DID_BASE_URL");
+    expect(keys).toContain("DEFAULT_ISSUER_ORG_ID");
     expect(keys).toContain("DEFAULT_ISSUER_ORG_SLUG");
     expect(keys).toContain("ALLOW_HTTP_DID_WEB");
   });
@@ -829,11 +843,25 @@ describe("ConfigurationChecker", () => {
     const valid = new ConfigurationChecker({
       ...VALID_SELFHOST_ENV,
       RETENTION_WEBHOOK_DAYS: "90",
+      RETENTION_WEBHOOK_DELETE_DAYS: "180",
       RETENTION_JOBS_DAYS: "90",
+      RETENTION_AUDIT_LOG_DAYS: "365",
       MAINTENANCE_CLEANUP_ENABLED: "true",
       MAINTENANCE_CLEANUP_CRON: "0 3 * * *",
     });
     expect(valid.check()).toEqual([]);
+
+    const invalidDeleteOrder = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      RETENTION_WEBHOOK_DAYS: "120",
+      RETENTION_WEBHOOK_DELETE_DAYS: "90",
+      RETENTION_AUDIT_LOG_DAYS: "15",
+    });
+    invalidDeleteOrder.check();
+    expect(invalidDeleteOrder.hasErrors()).toBe(true);
+    const orderKeys = invalidDeleteOrder.getIssues().map((i) => i.key);
+    expect(orderKeys).toContain("RETENTION_WEBHOOK_DELETE_DAYS");
+    expect(orderKeys).toContain("RETENTION_AUDIT_LOG_DAYS");
   });
 
   it("validates F023 AUDIT_IP_HASH_SALT length when configured", () => {

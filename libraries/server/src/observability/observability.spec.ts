@@ -102,6 +102,64 @@ describe("F021 Observability Spine Unit Suite", () => {
     );
   });
 
+  it("preserves crd_* entity IDs and public cred_obv3_cli_* IDs while redacting all cred_* and cred_obv3 secret tokens (F031 AC-8)", () => {
+    const crdId = "crd_0196f8a2b3c47abc8def012345";
+    const orgId = "org_0196f8a2b3c47abc8def012345";
+    const achId = "ach_0196f8a2b3c47abc8def012345";
+    const dsnId = "dsn_0196f8a2b3c47abc8def012345";
+    const publicClientId = "cred_obv3_cli_public12345";
+
+    const msg = [
+      `entityIds=${crdId},${orgId},${achId},${dsnId}`,
+      `client=${publicClientId}`,
+      "secrets=",
+      "cred_live_secret01",
+      "cred_test_secret02",
+      "cred_whs_secret03",
+      "cred_mcp_live_secret04",
+      "cred_mcpr_secret05",
+      "cred_obv3_sec_secret06",
+      "cred_obv3_code_secret07",
+      "cred_obv3_at_secret08",
+      "cred_obv3_rt_secret09",
+    ].join(" ");
+
+    const redactedStr = redactString(msg);
+    expect(redactedStr).toContain(crdId);
+    expect(redactedStr).toContain(orgId);
+    expect(redactedStr).toContain(achId);
+    expect(redactedStr).toContain(dsnId);
+    expect(redactedStr).toContain(publicClientId);
+    for (const secret of [
+      "cred_live_secret01",
+      "cred_test_secret02",
+      "cred_whs_secret03",
+      "cred_mcp_live_secret04",
+      "cred_mcpr_secret05",
+      "cred_obv3_sec_secret06",
+      "cred_obv3_code_secret07",
+      "cred_obv3_at_secret08",
+      "cred_obv3_rt_secret09",
+    ]) {
+      expect(redactedStr).not.toContain(secret);
+    }
+
+    const redactedObj = redactSensitiveData({
+      credentialId: crdId,
+      organizationId: orgId,
+      achievementId: achId,
+      designId: dsnId,
+      clientId: publicClientId,
+      rawLine: msg,
+    });
+    expect(redactedObj.credentialId).toBe(crdId);
+    expect(redactedObj.organizationId).toBe(orgId);
+    expect(redactedObj.achievementId).toBe(achId);
+    expect(redactedObj.designId).toBe(dsnId);
+    expect(redactedObj.clientId).toBe(publicClientId);
+    expect(redactedObj.rawLine).not.toContain("cred_obv3_at_secret08");
+  });
+
   it("emits GCP Cloud Logging compatible single-line JSON with trace correlation and redaction (AC-1)", () => {
     const stdoutLines: string[] = [];
     const stderrLines: string[] = [];

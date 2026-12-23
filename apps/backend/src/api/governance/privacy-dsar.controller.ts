@@ -27,6 +27,7 @@ import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { OrgRolesGuard } from "../../common/guards/org-roles.guard.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 
 @Controller("orgs/current/privacy/dsar")
 @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
@@ -52,7 +53,7 @@ export class PrivacyDsarController {
   @Get(":id/download")
   async downloadExport(
     @GetOrgId() organizationId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("dsr")) id: string,
     @Res() res: Response,
   ): Promise<void> {
     const { filename, json } = await this.privacyDsarService.downloadExport(organizationId, id);

@@ -376,7 +376,7 @@ export default function IssuedCredentialsPage() {
             cell: (row) => (
               <div className="flex items-center gap-1.5">
                 <Link
-                  href={`/c/${row.id}`}
+                  href={`/c/${row.publicCode ?? row.id}`}
                   target="_blank"
                   className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-brand hover:bg-brand/10"
                 >

@@ -5,13 +5,13 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  IsUUID,
   Max,
   MaxLength,
   Min,
   MinLength,
 } from "class-validator";
 import type { LmsIssuanceStatusValue, LmsProviderId } from "@credify/helpers";
+import { IsEntityId } from "../common/is-entity-id.decorator.js";
 
 export class CreateLmsRegistrationDto {
   @IsOptional()
@@ -100,10 +100,10 @@ export class UpdateLmsRegistrationDto {
 }
 
 export class CreateLmsCourseRuleDto {
-  @IsUUID("4")
+  @IsEntityId("lms")
   registrationId!: string;
 
-  @IsUUID("4")
+  @IsEntityId("ach")
   achievementId!: string;
 
   @IsString()
@@ -144,7 +144,7 @@ export class CreateLmsCourseRuleDto {
 
 export class UpdateLmsCourseRuleDto {
   @IsOptional()
-  @IsUUID("4")
+  @IsEntityId("ach")
   achievementId?: string;
 
   @IsOptional()
@@ -183,7 +183,7 @@ export class UpdateLmsCourseRuleDto {
 }
 
 export class CompleteLtiDeepLinkDto {
-  @IsUUID("4")
+  @IsEntityId("ach")
   achievementId!: string;
 
   @IsOptional()
@@ -209,7 +209,7 @@ export class CompleteLtiDeepLinkDto {
 
 export class ListLmsEventsQueryDto {
   @IsOptional()
-  @IsUUID("4")
+  @IsEntityId("lmr")
   ruleId?: string;
 
   @IsOptional()

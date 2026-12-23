@@ -7,6 +7,7 @@ import { RequireScopes } from "../../common/decorators/scopes.decorator.js";
 import { CombinedAuthGuard } from "../../common/guards/combined-auth.guard.js";
 import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 
 @ApiTags("Batches")
@@ -36,7 +37,7 @@ export class V1BatchesController {
   async getById(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("bat")) id: string,
     @Req() req: AuthenticatedRequest,
   ): Promise<IssuanceBatchDto> {
     return this.b2bCredentialsService.getBatch(orgId, workspaceId, id, req.apiKeyMode);

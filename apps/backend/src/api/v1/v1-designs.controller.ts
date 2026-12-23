@@ -6,7 +6,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -36,6 +35,7 @@ import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
 import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.interceptor.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 
 @ApiTags("Designs")
 @ApiBearerAuth()
@@ -97,7 +97,7 @@ export class V1DesignsController {
   async getById(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("dsn")) id: string,
   ): Promise<DesignTemplateDto> {
     return this.designsService.getDesign(orgId, workspaceId, id);
   }
@@ -128,7 +128,7 @@ export class V1DesignsController {
   async update(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("dsn")) id: string,
     @Body() dto: UpdateDesignDto,
   ): Promise<DesignTemplateDto> {
     return this.designsService.updateDesign(orgId, workspaceId, id, dto);
@@ -140,7 +140,7 @@ export class V1DesignsController {
   async remove(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("dsn")) id: string,
   ): Promise<{ deleted: true }> {
     return this.designsService.deleteDesign(orgId, workspaceId, id);
   }
@@ -154,7 +154,7 @@ export class V1DesignsController {
   async preview(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("dsn")) id: string,
     @Body() dto: PreviewDesignDto,
   ): Promise<DesignPreviewResponseDto> {
     const result = await this.designsService.previewDesign(orgId, workspaceId, id, dto);

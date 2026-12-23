@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { generatePrefixedId } from "@credify/helpers";
 import {
   AsyncJobsService,
   B2bCredentialsService,
@@ -128,6 +129,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
     const memberRole = await prisma.role.findUniqueOrThrow({ where: { key: "MEMBER" } });
     await prisma.orgMember.create({
       data: {
+        id: generatePrefixedId("om"),
         organizationId: tenantA.orgId,
         userId: memberBody.user.id,
         roleId: memberRole.id,
@@ -135,6 +137,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
     });
     await prisma.workspaceMember.create({
       data: {
+        id: generatePrefixedId("wm"),
         workspaceId: tenantA.workspaceId,
         userId: memberBody.user.id,
         roleId: memberRole.id,
@@ -481,6 +484,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
     // Seed expired rows across every hygiene target
     await prisma.refreshToken.create({
       data: {
+        id: generatePrefixedId("rft"),
         userId: tenant.userId,
         familyId: randomUUID(),
         tokenHash: `expired-rt-${randomUUID()}`,
@@ -489,6 +493,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
     });
     await prisma.passwordResetToken.create({
       data: {
+        id: generatePrefixedId("prt"),
         userId: tenant.userId,
         tokenHash: `expired-prt-${randomUUID()}`,
         expiresAt: past10Days,
@@ -496,6 +501,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
     });
     await prisma.idempotencyRecord.create({
       data: {
+        id: generatePrefixedId("idr"),
         workspaceId: tenant.workspaceId,
         method: "POST",
         path: "/api/v1/credentials",
@@ -514,6 +520,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
     });
     const expiredPreflight = await prisma.rosterPreflight.create({
       data: {
+        id: generatePrefixedId("rst"),
         organizationId: tenant.orgId,
         workspaceId: tenant.workspaceId,
         fileName: "expired.csv",
@@ -530,6 +537,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
 
     const endpoint = await prisma.webhookEndpoint.create({
       data: {
+        id: generatePrefixedId("whk"),
         organizationId: tenant.orgId,
         workspaceId: tenant.workspaceId,
         url: "https://hooks.example.com/f022",
@@ -539,6 +547,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
     });
     const oldDelivery = await prisma.webhookDelivery.create({
       data: {
+        id: generatePrefixedId("whd"),
         organizationId: tenant.orgId,
         workspaceId: tenant.workspaceId,
         webhookEndpointId: endpoint.id,
@@ -553,6 +562,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
 
     const oldJob = await prisma.asyncJob.create({
       data: {
+        id: generatePrefixedId("job"),
         organizationId: tenant.orgId,
         workspaceId: tenant.workspaceId,
         type: "CREDENTIAL_RENDER",

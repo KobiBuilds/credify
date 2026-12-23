@@ -23,6 +23,10 @@ const STRING_SECRET_PATTERNS: Array<{ regex: RegExp; replacement: string }> = [
     replacement: "[REDACTED_CRED_MCPR_TOKEN]",
   },
   {
+    regex: /\bcred_obv3_(sec|code|at|rt)_[A-Za-z0-9_-]+/g,
+    replacement: "[REDACTED_OBV3_TOKEN]",
+  },
+  {
     regex: /\bcred_(live|test)_[A-Za-z0-9_-]+/g,
     replacement: "[REDACTED_CRED_API_KEY]",
   },

@@ -10,13 +10,45 @@ const DEFAULT_BATCH_SIZE = 500;
 const MAX_BATCH_SIZE = 5_000;
 const DEFAULT_RETENTION_DAYS = 90;
 const MIN_RETENTION_DAYS = 7;
+const DEFAULT_WEBHOOK_DELETE_DAYS = 180;
+const MIN_DELETE_RETENTION_DAYS = 30;
+const MAX_RETENTION_DAYS = 3650;
 
 function parseRetentionDays(envKey: string): number {
   const raw = process.env[envKey]?.trim();
   if (!raw) return DEFAULT_RETENTION_DAYS;
   const parsed = Number(raw);
-  if (!Number.isInteger(parsed) || parsed < MIN_RETENTION_DAYS || parsed > 3650) {
+  if (!Number.isInteger(parsed) || parsed < MIN_RETENTION_DAYS || parsed > MAX_RETENTION_DAYS) {
     return DEFAULT_RETENTION_DAYS;
+  }
+  return parsed;
+}
+
+function parseWebhookDeleteDays(webhookCompactDays: number): number {
+  const effectiveMin = Math.max(MIN_DELETE_RETENTION_DAYS, webhookCompactDays);
+  const raw = process.env["RETENTION_WEBHOOK_DELETE_DAYS"]?.trim();
+  if (!raw) return Math.max(DEFAULT_WEBHOOK_DELETE_DAYS, effectiveMin);
+  const parsed = Number(raw);
+  if (
+    !Number.isInteger(parsed) ||
+    parsed < MIN_DELETE_RETENTION_DAYS ||
+    parsed > MAX_RETENTION_DAYS
+  ) {
+    return Math.max(DEFAULT_WEBHOOK_DELETE_DAYS, effectiveMin);
+  }
+  return Math.max(parsed, effectiveMin);
+}
+
+function parseOptionalAuditLogRetentionDays(): number | null {
+  const raw = process.env["RETENTION_AUDIT_LOG_DAYS"]?.trim();
+  if (!raw) return null;
+  const parsed = Number(raw);
+  if (
+    !Number.isInteger(parsed) ||
+    parsed < MIN_DELETE_RETENTION_DAYS ||
+    parsed > MAX_RETENTION_DAYS
+  ) {
+    return null;
   }
   return parsed;
 }
@@ -34,10 +66,11 @@ export class MaintenanceCleanupService {
 
   /**
    * Bounded batched cleanup of expired tokens, idempotency rows, expired roster preflights
-   * (+ staged objects), aged webhook payloads, and terminal AsyncJob rows (F022 §4.3).
+   * (+ staged objects), aged webhook payloads & terminal deliveries, terminal AsyncJob rows,
+   * expired DSAR export archives, and optionally aged AuditLog rows (F022 §4.3, F031 §4.5).
    *
    * Strict Law #5 Data Safety Invariant: NEVER deletes or modifies IssuedCredential,
-   * StatusList, OrganizationKey, DesignTemplate, Achievement, Organization, Workspace, or AuditLog rows!
+   * StatusList, OrganizationKey, DesignTemplate, Achievement, Organization, or Workspace rows!
    */
   async runCleanup(options?: {
     dryRun?: boolean;
@@ -53,9 +86,16 @@ export class MaintenanceCleanupService {
     const cutoff1d = new Date(now.getTime() - 1 * DAY_MS);
     const cutoff30d = new Date(now.getTime() - 30 * DAY_MS);
     const webhookRetentionDays = parseRetentionDays("RETENTION_WEBHOOK_DAYS");
+    const webhookDeleteDays = parseWebhookDeleteDays(webhookRetentionDays);
     const jobsRetentionDays = parseRetentionDays("RETENTION_JOBS_DAYS");
+    const auditLogRetentionDays = parseOptionalAuditLogRetentionDays();
     const webhookCutoff = new Date(now.getTime() - webhookRetentionDays * DAY_MS);
+    const webhookDeleteCutoff = new Date(now.getTime() - webhookDeleteDays * DAY_MS);
     const jobsCutoff = new Date(now.getTime() - jobsRetentionDays * DAY_MS);
+    const auditLogCutoff =
+      auditLogRetentionDays !== null
+        ? new Date(now.getTime() - auditLogRetentionDays * DAY_MS)
+        : null;
 
     let refreshTokensDeleted = 0;
     let passwordResetTokensDeleted = 0;
@@ -68,6 +108,8 @@ export class MaintenanceCleanupService {
     let rosterPreflightObjectsDeleted = 0;
     let rosterPreflightsDeleted = 0;
     let webhookDeliveriesCompacted = 0;
+    let webhookDeliveriesDeleted = 0;
+    let auditLogsDeleted = 0;
     let dsarExportsDeleted = 0;
 
     // 1. RefreshToken: expiresAt < now - 7d OR revokedAt < now - 7d
@@ -287,10 +329,10 @@ export class MaintenanceCleanupService {
       }
     }
 
-    // 7. WebhookDelivery: strip responseBodyPreview & compact payloadJson older than RETENTION_WEBHOOK_DAYS
+    // 7a. WebhookDelivery: strip responseBodyPreview & compact payloadJson older than RETENTION_WEBHOOK_DAYS
     const agedWebhookWhere = {
       status: { in: ["SUCCEEDED" as const, "FAILED" as const] },
-      createdAt: { lt: webhookCutoff },
+      createdAt: { lt: webhookCutoff, gte: webhookDeleteCutoff },
       OR: [
         { responseBodyPreview: { not: null } },
         { NOT: { payloadJson: { equals: { compacted: true } } } },
@@ -315,6 +357,29 @@ export class MaintenanceCleanupService {
           },
         });
         webhookDeliveriesCompacted = res.count;
+      }
+    }
+
+    // 7b. WebhookDelivery: hard-delete terminal rows older than RETENTION_WEBHOOK_DELETE_DAYS (F031 §4.5)
+    const expiredWebhookWhere = {
+      status: { in: ["SUCCEEDED" as const, "FAILED" as const] },
+      createdAt: { lt: webhookDeleteCutoff },
+    };
+    if (dryRun) {
+      webhookDeliveriesDeleted = await this.prisma.webhookDelivery.count({
+        where: expiredWebhookWhere,
+      });
+    } else {
+      const rows = await this.prisma.webhookDelivery.findMany({
+        where: expiredWebhookWhere,
+        take: batchSize,
+        select: { id: true },
+      });
+      if (rows.length > 0) {
+        const res = await this.prisma.webhookDelivery.deleteMany({
+          where: { id: { in: rows.map((r) => r.id) } },
+        });
+        webhookDeliveriesDeleted = res.count;
       }
     }
 
@@ -347,6 +412,26 @@ export class MaintenanceCleanupService {
       }
     }
 
+    // 10. AuditLog: optional bounded deletion when RETENTION_AUDIT_LOG_DAYS is set (F031 §4.5)
+    if (auditLogCutoff && this.prisma.auditLog) {
+      const agedAuditLogWhere = { createdAt: { lt: auditLogCutoff } };
+      if (dryRun) {
+        auditLogsDeleted = await this.prisma.auditLog.count({ where: agedAuditLogWhere });
+      } else {
+        const rows = await this.prisma.auditLog.findMany({
+          where: agedAuditLogWhere,
+          take: batchSize,
+          select: { id: true },
+        });
+        if (rows.length > 0) {
+          const res = await this.prisma.auditLog.deleteMany({
+            where: { id: { in: rows.map((r) => r.id) } },
+          });
+          auditLogsDeleted = res.count;
+        }
+      }
+    }
+
     return {
       dryRun,
       batchSize,
@@ -362,8 +447,10 @@ export class MaintenanceCleanupService {
       rosterPreflightObjectsDeleted,
       rosterPreflightsDeleted,
       webhookDeliveriesCompacted,
+      webhookDeliveriesDeleted,
       asyncJobsDeleted,
       dsarExportsDeleted,
+      auditLogsDeleted,
     };
   }
 }

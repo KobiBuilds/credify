@@ -6,12 +6,12 @@ import {
   IsISO8601,
   IsOptional,
   IsString,
-  IsUUID,
   Max,
   MaxLength,
   Min,
 } from "class-validator";
 import { ALL_AUDIT_ACTOR_TYPES, type AuditActorTypeValue } from "@credify/helpers";
+import { IsEntityId } from "../common/is-entity-id.decorator.js";
 
 export class ListAuditLogsQueryDto {
   @IsOptional()
@@ -37,7 +37,7 @@ export class ListAuditLogsQueryDto {
   actorType?: AuditActorTypeValue;
 
   @IsOptional()
-  @IsUUID()
+  @IsEntityId("ws")
   workspaceId?: string;
 
   @IsOptional()
@@ -69,7 +69,7 @@ export class ExportAuditLogsQueryDto {
   actorType?: AuditActorTypeValue;
 
   @IsOptional()
-  @IsUUID()
+  @IsEntityId("ws")
   workspaceId?: string;
 
   @IsOptional()

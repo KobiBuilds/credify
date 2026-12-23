@@ -64,14 +64,40 @@ describe("@credify/sdk", () => {
         if (issueAttempts === 1) {
           return jsonResponse({ message: "Rate limited" }, 429, { "Retry-After": "0" });
         }
-        return jsonResponse({ id: "cred-1", status: "ACTIVE" }, 201);
+        return jsonResponse(
+          {
+            id: "crd_0196f8a2b3c47abc8def012345",
+            publicCode: "7xKpQ9mN2bR4",
+            status: "ACTIVE",
+          },
+          201,
+        );
+      }
+
+      if (
+        url.endsWith("/api/v1/credentials/crd_0196f8a2b3c47abc8def012345/re-render") &&
+        init.method === "POST"
+      ) {
+        return jsonResponse(
+          {
+            credentialId: "crd_0196f8a2b3c47abc8def012345",
+            jobId: "job_0196f8a2b3c47abc8def012399",
+            temporalWorkflowId: "re-render-credential:crd_0196f8a2b3c47abc8def012345:r1:job_01",
+            designSource: "snapshot",
+            status: "QUEUED",
+          },
+          202,
+        );
       }
 
       if (url.endsWith("/api/v1/rosters/preflight") && init.method === "POST") {
-        return jsonResponse({ id: "pf-1" }, 201);
+        return jsonResponse({ id: "rst_0196f8a2b3c47abc8def012346" }, 201);
       }
 
-      if (url.endsWith("/api/v1/rosters/pf-1/rows/0") && init.method === "PATCH") {
+      if (
+        url.endsWith("/api/v1/rosters/rst_0196f8a2b3c47abc8def012346/rows/0") &&
+        init.method === "PATCH"
+      ) {
         return jsonResponse({ row: { rowIndex: 0 }, summary: { totalRows: 1 } }, 200);
       }
 
@@ -96,12 +122,21 @@ describe("@credify/sdk", () => {
       achievementName: "Honors",
       achievementDescription: "Completed with honors.",
     });
-    expect(issued.id).toBe("cred-1");
+    expect(issued.id).toBe("crd_0196f8a2b3c47abc8def012345");
+    expect(issued.publicCode).toBe("7xKpQ9mN2bR4");
     expect(issueAttempts).toBe(2);
     const firstHeaders = calls[0]!.init.headers as Record<string, string>;
     const secondHeaders = calls[1]!.init.headers as Record<string, string>;
     expect(firstHeaders["Idempotency-Key"]).toMatch(/^cred_idem_/);
     expect(secondHeaders["Idempotency-Key"]).toBe(firstHeaders["Idempotency-Key"]);
+
+    // 1b. credentials.reRender dispatches POST /credentials/:id/re-render with designSource
+    const reRendered = await client.credentials.reRender(issued.id, {
+      designSource: "snapshot",
+    });
+    expect(reRendered.status).toBe("QUEUED");
+    expect(reRendered.designSource).toBe("snapshot");
+    expect(reRendered.credentialId).toBe(issued.id);
 
     // 2. FormData omits Content-Type header
     const form = new FormData();
@@ -111,12 +146,16 @@ describe("@credify/sdk", () => {
       "r.csv",
     );
     await client.rosters.preflight(form);
-    const formHeaders = calls[2]!.init.headers as Record<string, string>;
+    const formHeaders = calls[3]!.init.headers as Record<string, string>;
     expect(formHeaders["Content-Type"]).toBeUndefined();
 
     // 3. 0-based rowIndex on rosters.patchRow
-    await client.rosters.patchRow("pf-1", 0, { recipientName: "Grace Hopper" });
-    expect(calls[3]!.url).toBe("https://certs.example.edu/subpath/api/v1/rosters/pf-1/rows/0");
+    await client.rosters.patchRow("rst_0196f8a2b3c47abc8def012346", 0, {
+      recipientName: "Grace Hopper",
+    });
+    expect(calls[4]!.url).toBe(
+      "https://certs.example.edu/subpath/api/v1/rosters/rst_0196f8a2b3c47abc8def012346/rows/0",
+    );
 
     // 4. subpath-safe verify.json wraps payload in { credential } and supports VerifyJsonOptions + VC-JWT string (F026)
     const verifyRes = await client.verify.json(
@@ -124,8 +163,8 @@ describe("@credify/sdk", () => {
       { recipientIdentifier: "ada@example.edu", skipRefresh: true },
     );
     expect(verifyRes.valid).toBe(true);
-    expect(calls[4]!.url).toBe("https://certs.example.edu/subpath/api/verify");
-    expect(JSON.parse(String(calls[4]!.init.body))).toEqual({
+    expect(calls[5]!.url).toBe("https://certs.example.edu/subpath/api/verify");
+    expect(JSON.parse(String(calls[5]!.init.body))).toEqual({
       credential: { "@context": ["https://www.w3.org/ns/credentials/v2"] },
       skipRefresh: true,
       recipientIdentifier: "ada@example.edu",

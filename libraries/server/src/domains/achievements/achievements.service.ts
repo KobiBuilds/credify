@@ -8,6 +8,7 @@ import {
 } from "@nestjs/common";
 import {
   AUDIT_ACTIONS,
+  generatePrefixedId,
   type AchievementDto,
   type AchievementMetadataDto,
   type DesignKindValue,
@@ -301,7 +302,7 @@ export class AchievementsService {
     }
 
     const created = await this.achievementRepository.create({
-      id: randomUUID(),
+      id: generatePrefixedId("ach"),
       organizationId,
       workspaceId,
       name: dto.name.trim(),

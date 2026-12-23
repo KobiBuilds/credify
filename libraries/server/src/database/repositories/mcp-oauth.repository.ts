@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import type { ApiKeyMode, Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
@@ -130,7 +131,10 @@ export class McpOAuthRepository {
     db: DbClient = this.prisma,
   ): Promise<McpOAuthClientPublicRecord> {
     return db.mcpOAuthClient.create({
-      data,
+      data: {
+        id: generatePrefixedId("moc"),
+        ...data,
+      },
       select: MCP_OAUTH_CLIENT_PUBLIC_SELECT,
     });
   }
@@ -173,7 +177,10 @@ export class McpOAuthRepository {
     db: DbClient = this.prisma,
   ): Promise<{ id: string }> {
     return db.mcpOAuthAuthorizationCode.create({
-      data,
+      data: {
+        id: generatePrefixedId("moa"),
+        ...data,
+      },
       select: { id: true },
     });
   }
@@ -227,7 +234,10 @@ export class McpOAuthRepository {
     db: DbClient = this.prisma,
   ): Promise<McpOAuthTokenAuthRecord> {
     return db.mcpOAuthToken.create({
-      data,
+      data: {
+        ...data,
+        id: data.id ?? generatePrefixedId("mot"),
+      },
       select: MCP_OAUTH_TOKEN_AUTH_SELECT,
     });
   }

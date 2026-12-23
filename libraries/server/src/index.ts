@@ -243,23 +243,17 @@ export { CreateBillingPortalDto } from "./dtos/billing/create-billing-portal.dto
 export {
   DELIVER_WEBHOOK_WORKFLOW_V1,
   ISSUE_BATCH_WORKFLOW_V1,
-  ISSUE_BATCH_WORKFLOW_V5,
   ISSUE_CREDENTIAL_WORKFLOW_V1,
-  ISSUE_CREDENTIAL_WORKFLOW_V2,
   MAX_TEMPORAL_PAYLOAD_BYTES,
   RE_RENDER_CREDENTIAL_WORKFLOW_V1,
-  RE_RENDER_CREDENTIAL_WORKFLOW_V2,
   SYSTEM_PING_WORKFLOW_V1,
   TEMPORAL_TASK_QUEUES,
   type DeliverWebhookWorkflowInput,
   type EnqueueWebhookDeliveriesInput,
   type IssueBatchWorkflowInput,
-  type IssueBatchWorkflowV5Input,
   type IssueCredentialWorkflowInput,
-  type IssueCredentialWorkflowV2Input,
   type QueueProbeReport,
   type ReRenderCredentialWorkflowInput,
-  type ReRenderCredentialWorkflowV2Input,
   type SystemPingInput,
   type SystemPingResult,
   type TemporalTaskQueue,
@@ -426,6 +420,8 @@ export {
   CredentialEvidenceItemDto,
 } from "./dtos/credentials/create-credential.dto.js";
 export { PatchCredentialDto } from "./dtos/credentials/patch-credential.dto.js";
+export { ReRenderCredentialDto } from "./dtos/credentials/re-render-credential.dto.js";
+export { IsEntityId } from "./dtos/common/is-entity-id.decorator.js";
 export { RevokeCredentialDto } from "./dtos/credentials/revoke-credential.dto.js";
 export { ListCredentialsQueryDto } from "./dtos/credentials/list-credentials-query.dto.js";
 export {
@@ -476,13 +472,18 @@ export {
   type RenderedCredentialArtifacts,
 } from "./rendering/credential-render.service.js";
 export {
+  parseCredentialDesignSnapshot,
+  snapshotToRenderDesignConfig,
+  toDesignRenderSnapshot,
+  type CredentialDesignSnapshotJson,
+  type DesignRenderSnapshot,
+} from "./rendering/design-snapshot.util.js";
+export {
   CredentialArtifactService,
   toRenderDesignConfig,
   type DownloadArtifactFormat,
   type RenderCredentialInput,
   type RenderCredentialOutput,
-  type RenderCredentialV2Input,
-  type RenderCredentialV2Output,
 } from "./rendering/credential-artifact.service.js";
 export { DesignsService } from "./domains/designs/designs.service.js";
 export { AchievementsService } from "./domains/achievements/achievements.service.js";
@@ -529,7 +530,6 @@ export {
 export {
   B2bCredentialsService,
   type StoredBatchItem,
-  type StoredBatchItemV2,
 } from "./domains/b2b/b2b-credentials.service.js";
 export { TemporalCredentialAssetLifecycleAdapter } from "./domains/b2b/temporal-credential-asset-lifecycle.adapter.js";
 export { CreateApiKeyDto } from "./dtos/b2b/create-api-key.dto.js";
@@ -615,12 +615,8 @@ export { UploadOrgLogoDto } from "./dtos/organizations/upload-org-logo.dto.js";
 // F010 / F015 / F018 — Temporal Workflow Contracts
 export {
   FLUSH_BILLING_METERS_WORKFLOW_V1,
-  ISSUE_BATCH_WORKFLOW_V2,
-  ISSUE_BATCH_WORKFLOW_V3,
   type FlushBillingMetersWorkflowInput,
   type FlushBillingMetersWorkflowResult,
-  type IssueBatchWorkflowV2Input,
-  type IssueBatchWorkflowV3Input,
 } from "./temporal/temporal.contracts.js";
 export { RosterPreflightRepository } from "./database/repositories/roster-preflight.repository.js";
 export { escapeCsvCell, serializeCsvRows } from "./domains/rosters/csv-escape.util.js";
@@ -892,10 +888,8 @@ export { AsyncJobsService, type AsyncJobScopeContext } from "./domains/jobs/asyn
 export { MaintenanceCleanupService } from "./domains/maintenance/maintenance-cleanup.service.js";
 export {
   CANCEL_BATCH_SIGNAL,
-  ISSUE_BATCH_WORKFLOW_V4,
   MAINTENANCE_CLEANUP_SCHEDULE_ID,
   MAINTENANCE_CLEANUP_WORKFLOW_V1,
-  type IssueBatchWorkflowV4Input,
   type MaintenanceCleanupWorkflowInput,
 } from "./temporal/temporal.contracts.js";
 

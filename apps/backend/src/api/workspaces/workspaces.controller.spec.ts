@@ -29,9 +29,9 @@ import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.j
 
 describe("WorkspacesController (Workspace Headers, Isolation & RBAC)", () => {
   const jwtSecret = randomBytes(32).toString("hex");
-  const orgId = "22222222-2222-4222-8222-222222222222";
-  const wsId = "33333333-3333-4333-8333-333333333333";
-  const userId = "11111111-1111-4111-8111-111111111111";
+  const orgId = "org_0196f8a2b3c47abc8def012345";
+  const wsId = "ws_0196f8a2b3c47abc8def012346";
+  const userId = "usr_0196f8a2b3c47abc8def012344";
   const now = new Date();
   const user = {
     id: userId,

@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import { PrismaService } from "../prisma.service.js";
 
 export const REFRESH_TOKEN_SAFE_SELECT = {
@@ -40,6 +40,7 @@ export class RefreshTokenRepository {
   }): Promise<RefreshTokenRecord> {
     return this.prisma.refreshToken.create({
       data: {
+        id: generatePrefixedId("rft"),
         userId: input.userId,
         familyId: input.familyId,
         tokenHash: input.tokenHash,
@@ -68,7 +69,7 @@ export class RefreshTokenRepository {
     ipAddress?: string | null;
   }): Promise<RefreshTokenRecord | null> {
     const now = new Date();
-    const nextTokenId = randomUUID();
+    const nextTokenId = generatePrefixedId("rft");
 
     return this.prisma.$transaction(async (tx) => {
       const claimed = await tx.refreshToken.updateMany({

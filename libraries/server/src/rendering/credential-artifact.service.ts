@@ -11,6 +11,7 @@ import type {
   DesignPresetValue,
   DesignStarterKey,
   DesignTintModeValue,
+  ReRenderDesignSource,
   RenderWarningDto,
 } from "@credify/helpers";
 import {
@@ -29,36 +30,23 @@ import {
   type RenderDesignConfig,
   type RenderOrgBranding,
 } from "./credential-render.service.js";
+import {
+  parseCredentialDesignSnapshot,
+  snapshotToRenderDesignConfig,
+} from "./design-snapshot.util.js";
 
 export interface RenderCredentialInput {
   organizationId: string;
   workspaceId: string;
   credentialId: string;
   revision: number;
-  templateId?: string | null;
+  certificateDesignId?: string | null;
+  badgeDesignId?: string | null;
+  designSource?: ReRenderDesignSource;
   isTest?: boolean;
 }
 
 export interface RenderCredentialOutput {
-  pdfKey: string;
-  pngKey: string;
-  svgKey: string;
-  ogImageKey: string;
-  isTest: boolean;
-  warnings: RenderWarningDto[];
-}
-
-export interface RenderCredentialV2Input {
-  organizationId: string;
-  workspaceId: string;
-  credentialId: string;
-  revision: number;
-  certificateDesignId?: string | null;
-  badgeDesignId?: string | null;
-  isTest?: boolean;
-}
-
-export interface RenderCredentialV2Output {
   certificatePdfKey: string | null;
   certificatePngKey: string | null;
   certificateSvgKey: string | null;
@@ -106,36 +94,16 @@ export class CredentialArtifactService {
   ) {}
 
   /**
-   * Legacy V1 compatibility wrapper delegating cleanly to renderAndBakeAndStoreV2.
+   * Dual-artifact renderer (F030 §4.2, F031 §4.3): renders configured deliverables (Certificate
+   * PDF/PNG/SVG, transparent Badge PNG/SVG, or fallback default Certificate when neither design
+   * is configured) plus an emblem-enriched 1200x630 OpenGraph PNG. Honors `designSource`
+   * ("snapshot" vs "live") and returns ONLY storage keys + warnings (zero binary payloads across
+   * Temporal, CONSTITUTION.md Law #7).
    */
   async renderAndBakeAndStore(input: RenderCredentialInput): Promise<RenderCredentialOutput> {
-    const out = await this.renderAndBakeAndStoreV2({
-      organizationId: input.organizationId,
-      workspaceId: input.workspaceId,
-      credentialId: input.credentialId,
-      revision: input.revision,
-      isTest: input.isTest,
-    });
-    return {
-      pdfKey: out.certificatePdfKey ?? "",
-      pngKey: out.certificatePngKey ?? out.badgePngKey ?? "",
-      svgKey: out.certificateSvgKey ?? out.badgeSvgKey ?? "",
-      ogImageKey: out.ogImageKey,
-      isTest: out.isTest,
-      warnings: out.warnings,
-    };
-  }
-
-  /**
-   * Dual-artifact renderer (F030 §4.2): renders only configured deliverables (Certificate PDF/PNG/SVG,
-   * transparent Badge PNG/SVG, or fallback default Certificate when neither design is linked) plus
-   * an emblem-enriched 1200x630 OpenGraph PNG. Returns ONLY storage keys + warnings (zero binary
-   * payloads across Temporal, CONSTITUTION.md Law #7).
-   */
-  async renderAndBakeAndStoreV2(input: RenderCredentialV2Input): Promise<RenderCredentialV2Output> {
     const [org, credential] = await Promise.all([
       this.organizationRepository.findPortalProfileById(input.organizationId),
-      this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+      this.issuedCredentialRepository.findInternalForRender(
         input.organizationId,
         input.workspaceId,
         input.credentialId,
@@ -156,31 +124,36 @@ export class CredentialArtifactService {
     const effectiveBadgeDesignId =
       input.badgeDesignId !== undefined ? input.badgeDesignId : credential.badgeDesignId;
     const effectiveIsTest = input.isTest !== undefined ? input.isTest : credential.isTest;
+    const designSource: ReRenderDesignSource = input.designSource ?? "live";
 
     let trackedJobId: string | null = null;
     if (this.asyncJobsService) {
       try {
-        const existingJob =
-          (await this.asyncJobsService.findLatestByResource({
-            organizationId: input.organizationId,
-            workspaceId: input.workspaceId,
-            type: input.revision > 1 ? "CREDENTIAL_RERENDER" : "CREDENTIAL_RENDER",
-            resourceType: "credential",
-            resourceId: credential.id,
-          })) ??
-          (await this.asyncJobsService.findLatestByResource({
-            organizationId: input.organizationId,
-            workspaceId: input.workspaceId,
-            type: "CREDENTIAL_RERENDER",
-            resourceType: "credential",
-            resourceId: credential.id,
-          }));
+        const isActiveJob = (job: { status: string } | null | undefined): boolean =>
+          Boolean(job && (job.status === "QUEUED" || job.status === "RUNNING"));
 
-        if (existingJob && (existingJob.status === "QUEUED" || existingJob.status === "RUNNING")) {
+        const latestReRenderJob = await this.asyncJobsService.findLatestByResource({
+          organizationId: input.organizationId,
+          workspaceId: input.workspaceId,
+          type: "CREDENTIAL_RERENDER",
+          resourceType: "credential",
+          resourceId: credential.id,
+        });
+        const existingJob = isActiveJob(latestReRenderJob)
+          ? latestReRenderJob
+          : await this.asyncJobsService.findLatestByResource({
+              organizationId: input.organizationId,
+              workspaceId: input.workspaceId,
+              type: "CREDENTIAL_RENDER",
+              resourceType: "credential",
+              resourceId: credential.id,
+            });
+
+        if (existingJob && isActiveJob(existingJob)) {
           trackedJobId = existingJob.id;
           await this.asyncJobsService.markRunning(
             trackedJobId,
-            `Rendering artifacts for revision ${input.revision}.`,
+            `Rendering artifacts for revision ${input.revision} (${designSource}).`,
           );
         } else {
           const createdJob = await this.asyncJobsService.createJob({
@@ -197,11 +170,11 @@ export class CredentialArtifactService {
                 : `Render — ${credential.achievementName}`,
             progressCurrent: 0,
             progressTotal: 1,
-            metadataJson: { revision: input.revision },
+            metadataJson: { revision: input.revision, designSource },
             initialStep: {
               step: "queued",
               status: "info",
-              message: `Started rendering credential artifacts (r${input.revision}).`,
+              message: `Started rendering credential artifacts (r${input.revision}, ${designSource}).`,
             },
           });
           trackedJobId = createdJob.id;
@@ -212,30 +185,53 @@ export class CredentialArtifactService {
     }
 
     try {
-      const [certDesignRow, badgeDesignRow] = await Promise.all([
-        effectiveCertDesignId
-          ? this.designRepository.findByIdInWorkspaceIncludingDeleted(
-              input.organizationId,
-              input.workspaceId,
-              effectiveCertDesignId,
-            )
-          : Promise.resolve(null),
-        effectiveBadgeDesignId
-          ? this.designRepository.findByIdInWorkspaceIncludingDeleted(
-              input.organizationId,
-              input.workspaceId,
-              effectiveBadgeDesignId,
-            )
-          : Promise.resolve(null),
-      ]);
+      let certRenderConfig: RenderDesignConfig | null = null;
+      let badgeRenderConfig: RenderDesignConfig | null = null;
 
-      const shouldRenderBadge = Boolean(badgeDesignRow);
+      const parsedSnapshot =
+        designSource === "snapshot"
+          ? parseCredentialDesignSnapshot(credential.designSnapshotJson)
+          : null;
+
+      if (parsedSnapshot) {
+        certRenderConfig = parsedSnapshot.certificate
+          ? snapshotToRenderDesignConfig(parsedSnapshot.certificate)
+          : null;
+        badgeRenderConfig = parsedSnapshot.badge
+          ? snapshotToRenderDesignConfig(parsedSnapshot.badge)
+          : null;
+      } else {
+        const [certDesignRow, badgeDesignRow] = await Promise.all([
+          effectiveCertDesignId
+            ? this.designRepository.findByIdInWorkspaceIncludingDeleted(
+                input.organizationId,
+                input.workspaceId,
+                effectiveCertDesignId,
+              )
+            : Promise.resolve(null),
+          effectiveBadgeDesignId
+            ? this.designRepository.findByIdInWorkspaceIncludingDeleted(
+                input.organizationId,
+                input.workspaceId,
+                effectiveBadgeDesignId,
+              )
+            : Promise.resolve(null),
+        ]);
+        certRenderConfig = certDesignRow ? toRenderDesignConfig(certDesignRow) : null;
+        badgeRenderConfig = badgeDesignRow ? toRenderDesignConfig(badgeDesignRow) : null;
+      }
+
+      const shouldRenderBadge = Boolean(badgeRenderConfig);
       // Fallback to built-in default CERTIFICATE only when neither design resolved
-      const shouldRenderCertificate = Boolean(certDesignRow) || !shouldRenderBadge;
+      const shouldRenderCertificate = Boolean(certRenderConfig) || !shouldRenderBadge;
 
+      // F031 §4.2: Short Base58 publicCode URL for lower-density QR codes
       const verificationUrl = this.portalUrlService
-        ? await this.portalUrlService.buildCredentialPortalUrl(input.organizationId, credential.id)
-        : `${this.didService.getConfiguredBaseOrigin()}/c/${encodeURIComponent(credential.id)}`;
+        ? await this.portalUrlService.buildCredentialPortalUrl(
+            input.organizationId,
+            credential.publicCode,
+          )
+        : `${this.didService.getConfiguredBaseOrigin()}/c/${encodeURIComponent(credential.publicCode)}`;
 
       const orgBranding: RenderOrgBranding = {
         brandPrimaryColor: org.brandPrimaryColor,
@@ -265,7 +261,7 @@ export class CredentialArtifactService {
       if (shouldRenderCertificate) {
         const res = await this.renderService.renderCertificateArtifacts({
           organizationId: input.organizationId,
-          design: certDesignRow ? toRenderDesignConfig(certDesignRow) : null,
+          design: certRenderConfig,
           orgBranding,
           data: renderData,
           signedPayloadJson,
@@ -275,10 +271,10 @@ export class CredentialArtifactService {
         warnings.push(...res.warnings);
       }
 
-      if (shouldRenderBadge && badgeDesignRow) {
+      if (shouldRenderBadge && badgeRenderConfig) {
         const res = await this.renderService.renderBadgeArtifacts({
           organizationId: input.organizationId,
-          design: toRenderDesignConfig(badgeDesignRow),
+          design: badgeRenderConfig,
           orgBranding,
           data: renderData,
           signedPayloadJson,
@@ -398,10 +394,11 @@ export class CredentialArtifactService {
 
   /**
    * Public download handler for GET /api/public/credentials/:id/download?artifact=certificate|badge&format=pdf|png|svg.
-   * Enforces custom-domain isolation (404), revocation containment (409), and badge-PDF rejection (400).
+   * Accepts either `crd_...` or 12-char Base58 `publicCode`. Enforces custom-domain isolation (404),
+   * revocation containment (409), and badge-PDF rejection (400).
    */
   async loadPublicDownloadArtifact(
-    credentialId: string,
+    credentialIdOrCode: string,
     options: {
       artifact?: string;
       format?: string;
@@ -441,7 +438,8 @@ export class CredentialArtifactService {
       throw new BadRequestException("PDF format is not available for badge artifacts.");
     }
 
-    const credential = await this.issuedCredentialRepository.findPublicById(credentialId);
+    const credential =
+      await this.issuedCredentialRepository.findPublicByIdOrCode(credentialIdOrCode);
     if (!credential) {
       throw new NotFoundException("Credential not found.");
     }
@@ -518,7 +516,7 @@ export class CredentialArtifactService {
    * Revocation-gated inline PNG preview for GET /api/public/credentials/:id/preview?artifact=certificate|badge.
    */
   async loadPublicPreviewArtifact(
-    credentialId: string,
+    credentialIdOrCode: string,
     artifact?: string,
     effectiveHost?: string | null,
   ): Promise<{ body: Buffer; contentType: string }> {
@@ -532,7 +530,8 @@ export class CredentialArtifactService {
       throw new BadRequestException('artifact query parameter must be "certificate" or "badge".');
     }
 
-    const credential = await this.issuedCredentialRepository.findPublicById(credentialId);
+    const credential =
+      await this.issuedCredentialRepository.findPublicByIdOrCode(credentialIdOrCode);
     if (!credential) {
       throw new NotFoundException("Credential not found.");
     }
@@ -573,10 +572,11 @@ export class CredentialArtifactService {
    * Revocation-gated 1200x630 OpenGraph PNG for GET /api/public/credentials/:id/og-image.
    */
   async loadPublicOgImageArtifact(
-    credentialId: string,
+    credentialIdOrCode: string,
     effectiveHost?: string | null,
   ): Promise<{ body: Buffer; contentType: string }> {
-    const credential = await this.issuedCredentialRepository.findPublicById(credentialId);
+    const credential =
+      await this.issuedCredentialRepository.findPublicByIdOrCode(credentialIdOrCode);
     if (!credential) {
       throw new NotFoundException("Credential not found.");
     }

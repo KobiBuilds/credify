@@ -1,6 +1,7 @@
 import { Type } from "class-transformer";
-import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from "class-validator";
+import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from "class-validator";
 import type { CredentialStatusKey } from "@credify/helpers";
+import { IsEntityId } from "../common/is-entity-id.decorator.js";
 
 export class ListCredentialsQueryDto {
   @IsOptional()
@@ -30,11 +31,11 @@ export class ListCredentialsQueryDto {
   isTest?: "true" | "false";
 
   @IsOptional()
-  @IsUUID()
+  @IsEntityId("ach")
   achievementId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsEntityId("bat")
   batchId?: string;
 
   @IsOptional()

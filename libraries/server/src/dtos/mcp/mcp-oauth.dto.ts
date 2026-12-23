@@ -6,7 +6,6 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
-  IsUUID,
   Matches,
   MaxLength,
   MinLength,
@@ -17,6 +16,7 @@ import {
   type ApiKeyScope,
   type McpTokenEndpointAuthMethod,
 } from "@credify/helpers";
+import { IsEntityId } from "../common/is-entity-id.decorator.js";
 
 export class RegisterMcpOAuthClientDto {
   @IsOptional()
@@ -95,11 +95,11 @@ export class AuthorizeDecisionDto {
   decision!: "approve" | "deny";
 
   @IsOptional()
-  @IsUUID()
+  @IsEntityId("org")
   organizationId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsEntityId("ws")
   workspaceId?: string;
 
   @IsOptional()

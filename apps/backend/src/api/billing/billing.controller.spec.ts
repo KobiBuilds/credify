@@ -19,8 +19,8 @@ import { OrgRolesGuard } from "../../common/guards/org-roles.guard.js";
 
 describe("BillingController (Tenant Isolation & RBAC)", () => {
   const jwtSecret = randomBytes(32).toString("hex");
-  const orgId = "22222222-2222-4222-8222-222222222222";
-  const userId = "11111111-1111-4111-8111-111111111111";
+  const orgId = "org_0196f8a2b3c47abc8def012345";
+  const userId = "usr_0196f8a2b3c47abc8def012344";
   const now = new Date();
   const user = {
     id: userId,

@@ -1,4 +1,4 @@
-import { Controller, Get, Param, ParseUUIDPipe, Query, Res, UseGuards } from "@nestjs/common";
+import { Controller, Get, Param, Query, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
 import type { CredentialAnalyticsDetailDto, WorkspaceAnalyticsOverviewDto } from "@credify/helpers";
 import { AnalyticsDateRangeQueryDto, AnalyticsService } from "@credify/server";
@@ -11,6 +11,7 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 
 @Controller("analytics")
 @UseGuards(JwtAuthGuard, OrgContextGuard, WorkspaceContextGuard, WorkspaceRolesGuard)
@@ -32,7 +33,7 @@ export class AnalyticsController {
   async getCredentialAnalytics(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) credentialId: string,
+    @Param("id", new ParseEntityIdPipe("crd")) credentialId: string,
     @Query() query: AnalyticsDateRangeQueryDto,
   ): Promise<CredentialAnalyticsDetailDto> {
     return this.analyticsService.getCredentialAnalytics(orgId, workspaceId, credentialId, query);

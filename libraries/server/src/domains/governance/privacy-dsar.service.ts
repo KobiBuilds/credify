@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   BadRequestException,
   Injectable,
@@ -8,6 +8,7 @@ import {
 } from "@nestjs/common";
 import {
   AUDIT_ACTIONS,
+  generatePrefixedId,
   type CredentialStandardKey,
   type DsarErasureResultDto,
   type DsarExportPayloadDto,
@@ -130,7 +131,7 @@ export class PrivacyDsarService {
     }
 
     const subjectEmailHash = sha256Hex(normalizedEmail);
-    const requestId = randomUUID();
+    const requestId = generatePrefixedId("dsr");
     const exportStorageKey = `private/dsar/${organizationId}/${requestId}.enc`;
     const portalOrigin = await this.resolvePortalOrigin(organizationId);
 
@@ -138,11 +139,13 @@ export class PrivacyDsarService {
       this.prisma.issuedCredential.findMany({
         where: {
           organizationId,
+          recipientEmailHash: subjectEmailHash,
           recipientEmail: { equals: normalizedEmail, mode: "insensitive" },
         },
         orderBy: { createdAt: "desc" },
         select: {
           id: true,
+          publicCode: true,
           workspaceId: true,
           standardType: true,
           status: true,
@@ -235,7 +238,7 @@ export class PrivacyDsarService {
           !Array.isArray(c.subjectMetadataJson)
             ? (c.subjectMetadataJson as DsarExportPayloadDto["credentials"][number]["subjectMetadata"])
             : null,
-        portalUrl: `${portalOrigin}/c/${encodeURIComponent(c.id)}`,
+        portalUrl: `${portalOrigin}/c/${encodeURIComponent(c.publicCode)}`,
         issuedAt: c.issuedAt.toISOString(),
         expiresAt: c.expiresAt ? c.expiresAt.toISOString() : null,
         revokedAt: c.revokedAt ? c.revokedAt.toISOString() : null,
@@ -442,6 +445,7 @@ export class PrivacyDsarService {
         const credentials = await tx.issuedCredential.findMany({
           where: {
             organizationId,
+            recipientEmailHash: subjectEmailHash,
             recipientEmail: { equals: normalizedEmail, mode: "insensitive" },
             erasedAt: null,
           },
@@ -503,7 +507,7 @@ export class PrivacyDsarService {
             cred.standardType as CredentialStandardKey,
           );
           const statusListUrl = this.statusListService.buildStatusListUrl(
-            org.slug,
+            org.id,
             cred.statusListId,
           );
           const credentialUri = this.buildPublicCredentialUrl(cred.id);
@@ -601,13 +605,14 @@ export class PrivacyDsarService {
           });
 
           // Law #5: NEVER touch status, statusListId, statusListIndex, revokedAt, revocationReason, or deletedAt!
-          // F027 §4.2 / F028 §4.2 / F030 §5: Scrub recipient PII & all 6 artifact keys.
+          // F027 §4.2 / F028 §4.2 / F030 §5 / F031 §3.2: Scrub recipient PII, email hash & all 6 artifact keys.
           await tx.issuedCredential.update({
             where: { id: cred.id },
             data: {
               signingKeyId: signingKey.keyId,
               recipientName: anonymizedName,
               recipientEmail: anonymizedEmail,
+              recipientEmailHash: sha256Hex(`erased:${cred.id}`),
               identitySalt: envelope.identitySalt,
               customFieldsJson: Prisma.JsonNull,
               evidenceJson: Prisma.JsonNull,

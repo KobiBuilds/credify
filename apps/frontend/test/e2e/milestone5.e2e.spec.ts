@@ -62,7 +62,7 @@ test.describe("Milestone 5 (F025–F028) OB 3.0 Host OAuth & ecdsa-sd-2023 Brows
       .getByLabel("Description")
       .fill("Selective disclosure achievement credential.");
     await createCredDialog.getByTestId("submit-new-credential-button").click();
-    await expect(page).toHaveURL(/\/credentials\/[0-9a-f-]+$/);
+    await expect(page).toHaveURL(/\/credentials\/ach_[0-7][0-9a-hjkmnp-tv-z]{25}$/);
     await page.getByTestId("credential-hub-tab-obv3").click();
     await page.getByTestId("achievement-selective-disclosure-toggle").check();
     await page.getByTestId("save-achievement-button").click();

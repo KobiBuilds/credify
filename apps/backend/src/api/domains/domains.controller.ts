@@ -6,7 +6,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -21,6 +20,7 @@ import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { OrgRolesGuard } from "../../common/guards/org-roles.guard.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 
 @Controller("orgs/current/domains")
 @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
@@ -45,7 +45,10 @@ export class DomainsController {
   @RequireOrgPermissions("org:domains:manage")
   @UseGuards(AuthRateLimitGuard)
   @AuthRateLimit({ bucket: "domains:verify", limit: 20, windowSeconds: 60 })
-  async verifyDomain(@GetOrgId() organizationId: string, @Param("id", ParseUUIDPipe) id: string) {
+  async verifyDomain(
+    @GetOrgId() organizationId: string,
+    @Param("id", new ParseEntityIdPipe("dom")) id: string,
+  ) {
     return this.domainsService.verifyDomain(organizationId, id);
   }
 
@@ -53,14 +56,17 @@ export class DomainsController {
   @RequireOrgPermissions("org:domains:manage")
   async setPrimaryDomain(
     @GetOrgId() organizationId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("dom")) id: string,
   ) {
     return this.domainsService.setPrimaryDomain(organizationId, id);
   }
 
   @Delete(":id")
   @RequireOrgPermissions("org:domains:manage")
-  async deleteDomain(@GetOrgId() organizationId: string, @Param("id", ParseUUIDPipe) id: string) {
+  async deleteDomain(
+    @GetOrgId() organizationId: string,
+    @Param("id", new ParseEntityIdPipe("dom")) id: string,
+  ) {
     return this.domainsService.deleteDomain(organizationId, id);
   }
 }

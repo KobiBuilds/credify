@@ -394,8 +394,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             }
           },
           {
@@ -636,8 +635,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             }
           },
           {
@@ -645,8 +643,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             }
           },
           {
@@ -918,6 +915,70 @@
           }
         ],
         "summary": "Live-patch an active credential and trigger async re-rendering",
+        "tags": [
+          "Credentials"
+        ]
+      }
+    },
+    "/api/v1/credentials/{id}/re-render": {
+      "post": {
+        "operationId": "V1CredentialsController_reRender",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "24-hour idempotency key (1–128 URL-safe chars).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReRenderCredentialDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Asynchronous dual-artifact re-render queued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReRenderCredentialResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Enqueue an asynchronous dual-artifact re-render using live design templates or the issuance-time design snapshot",
         "tags": [
           "Credentials"
         ]
@@ -2090,7 +2151,7 @@
             "bearer": []
           }
         ],
-        "summary": "Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV5",
+        "summary": "Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV1",
         "tags": [
           "Rosters"
         ]
@@ -2753,16 +2814,13 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "name": {
             "type": "string"
@@ -2776,12 +2834,10 @@
           },
           "certificateDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "badgeDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "certificateDesign": {
@@ -3082,16 +3138,13 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "type": {
@@ -3147,7 +3200,6 @@
           },
           "createdByUserId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "errorSummary": {
@@ -3197,12 +3249,10 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "jobId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "step": {
             "type": "string"
@@ -3281,8 +3331,7 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "credentialId": {
             "type": "string"
@@ -3342,16 +3391,13 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "actorType": {
@@ -3413,16 +3459,13 @@
         ],
         "properties": {
           "achievementId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "certificateDesignId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "badgeDesignId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "isTest": {
             "type": "boolean"
@@ -3862,12 +3905,10 @@
           },
           "certificateDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "badgeDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "achievementType": {
@@ -4231,8 +4272,7 @@
             "type": "string"
           },
           "achievementId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "isTest": {
             "type": "boolean"
@@ -4694,8 +4734,7 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "name": {
             "type": "string"
@@ -4781,16 +4820,13 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "name": {
             "type": "string"
@@ -4928,12 +4964,10 @@
         ],
         "properties": {
           "preflightId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "batchId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "status": {
             "type": "string",
@@ -5003,17 +5037,14 @@
           },
           "achievementId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "certificateDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "badgeDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "warnings": {
@@ -5038,8 +5069,7 @@
         ],
         "properties": {
           "batchId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "status": {
             "type": "string",
@@ -5076,30 +5106,24 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "achievementId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "certificateDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "badgeDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "status": {
@@ -5181,16 +5205,13 @@
             ]
           },
           "achievementId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "certificateDesignId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "badgeDesignId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "recipientName": {
             "type": "string",
@@ -5595,6 +5616,7 @@
         "type": "object",
         "required": [
           "id",
+          "publicCode",
           "organizationId",
           "workspaceId",
           "standardType",
@@ -5632,16 +5654,16 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
+          },
+          "publicCode": {
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "standardType": {
             "type": "string",
@@ -6099,22 +6121,18 @@
           },
           "achievementId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "certificateDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "badgeDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "batchId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "externalId": {
@@ -6181,16 +6199,13 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "status": {
             "type": "string",
@@ -6469,8 +6484,7 @@
         ],
         "properties": {
           "preflightId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "items": {
             "type": "array",
@@ -6881,6 +6895,13 @@
               }
             },
             "nullable": true
+          },
+          "reRenderDesignSource": {
+            "type": "string",
+            "enum": [
+              "snapshot",
+              "live"
+            ]
           }
         }
       },
@@ -6974,6 +6995,52 @@
           },
           "isTest": {
             "type": "boolean"
+          }
+        }
+      },
+      "ReRenderCredentialDto": {
+        "type": "object",
+        "properties": {
+          "designSource": {
+            "type": "string",
+            "enum": [
+              "live",
+              "snapshot"
+            ]
+          }
+        }
+      },
+      "ReRenderCredentialResponseDto": {
+        "type": "object",
+        "required": [
+          "credentialId",
+          "jobId",
+          "temporalWorkflowId",
+          "designSource",
+          "status"
+        ],
+        "properties": {
+          "credentialId": {
+            "type": "string"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "temporalWorkflowId": {
+            "type": "string"
+          },
+          "designSource": {
+            "type": "string",
+            "enum": [
+              "live",
+              "snapshot"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "QUEUED"
+            ]
           }
         }
       },
@@ -7223,20 +7290,16 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "achievementId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "status": {
@@ -7294,7 +7357,6 @@
           },
           "dispatchedBatchId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "expiresAt": {
@@ -7392,12 +7454,10 @@
           },
           "certificateDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "badgeDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "achievementType": {
@@ -7708,7 +7768,6 @@
         "properties": {
           "achievementId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "isTest": {
@@ -7779,20 +7838,16 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "webhookEndpointId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "eventId": {
             "type": "string"
@@ -7876,16 +7931,13 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "url": {
             "type": "string",

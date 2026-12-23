@@ -119,7 +119,7 @@ export class OrganizationsService {
       }
     }
 
-    const existingSlug = await this.organizationRepository.findAnyBySlug(dto.slug);
+    const existingSlug = await this.organizationRepository.findActiveBySlug(dto.slug);
     if (existingSlug) {
       throw new ConflictException(`Organization slug "${dto.slug}" is already taken.`);
     }
@@ -155,7 +155,7 @@ export class OrganizationsService {
     dto: UpdateOrganizationDto,
   ): Promise<OrganizationRecord> {
     if (dto.slug) {
-      const existingSlug = await this.organizationRepository.findAnyBySlug(dto.slug);
+      const existingSlug = await this.organizationRepository.findActiveBySlug(dto.slug);
       if (existingSlug && existingSlug.id !== organizationId) {
         throw new ConflictException(`Organization slug "${dto.slug}" is already taken.`);
       }

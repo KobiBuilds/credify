@@ -15,6 +15,7 @@ import { Redis } from "ioredis";
 import { SignJWT, jwtVerify } from "jose";
 import {
   AUDIT_ACTIONS,
+  generatePrefixedId,
   trimTrailingSlashes,
   type CompleteLtiDeepLinkResponseDto,
   type CreateLmsCourseRuleResponseDto,
@@ -590,7 +591,7 @@ export class LmsConnectorService implements OnModuleDestroy {
       "platformInstanceOrigin",
     );
 
-    const id = randomUUID();
+    const id = generatePrefixedId("lms");
     const { kid, publicKeyJwk, privateKeyPem } = await provider.generateRegistrationKeypair();
     const encryptedToolPrivateKey = await this.encryptionService.encrypt(
       privateKeyPem,
@@ -757,7 +758,7 @@ export class LmsConnectorService implements OnModuleDestroy {
       ? validateLmsEndpointUrl(dto.agsLineItemUrl, "agsLineItemUrl")
       : null;
 
-    const ruleId = randomUUID();
+    const ruleId = generatePrefixedId("lmr");
     const rawWebhookSecret = randomBytes(32).toString("hex");
     const encryptedWebhookSecret = await this.encryptionService.encrypt(
       rawWebhookSecret,

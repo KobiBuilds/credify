@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   BadRequestException,
   ForbiddenException,
@@ -12,6 +12,7 @@ import {
   AUDIT_ACTIONS,
   BRAND_HEX_COLOR_REGEX,
   DESIGN_PRESET_DIMENSIONS,
+  generatePrefixedId,
   type DesignKindValue,
   type DesignOverlayElement,
   type DesignPresetValue,
@@ -393,7 +394,7 @@ export class DesignsService {
       dto.accentColorHex,
     );
 
-    const designId = randomUUID();
+    const designId = generatePrefixedId("dsn");
     const starterKey: string | null = starter ? starter.key : null;
     let backgroundStorageKey: string | null = null;
     let backgroundContentType: string | null = null;

@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
   BadRequestException,
@@ -12,6 +11,7 @@ import {
 import { Redis } from "ioredis";
 import {
   AUDIT_ACTIONS,
+  generatePrefixedId,
   type ApiKeyModeValue,
   type AsyncJobDetailDto,
   type AsyncJobDto,
@@ -42,7 +42,7 @@ import { RequestContextStore } from "../../observability/request-context.store.j
 import { StorageService } from "../../providers/storage/storage.service.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
 import { WebhooksService } from "../b2b/webhooks.service.js";
-import type { StoredBatchItemV2 } from "../b2b/b2b-credentials.service.js";
+import type { StoredBatchItem } from "../b2b/b2b-credentials.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { serializeCsvRows } from "../rosters/csv-escape.util.js";
 
@@ -868,7 +868,7 @@ export class AsyncJobsService implements OnModuleDestroy {
     }
 
     const itemsObj = await this.storageService.get(batch.itemsStorageKey);
-    const originalItems = JSON.parse(itemsObj.body.toString("utf8")) as StoredBatchItemV2[];
+    const originalItems = JSON.parse(itemsObj.body.toString("utf8")) as StoredBatchItem[];
     const failedIndexes = new Set(errors.map((e) => e.index));
     const retryItems = originalItems
       .filter((item) => failedIndexes.has(item.index))
@@ -878,7 +878,7 @@ export class AsyncJobsService implements OnModuleDestroy {
       throw new ConflictException("Unable to match failed rows in staged batch payload.");
     }
 
-    const newBatchId = randomUUID();
+    const newBatchId = generatePrefixedId("bat");
     const newItemsStorageKey = `batches/${ctx.organizationId}/${newBatchId}/items.json`;
 
     await this.storageService.upload({
@@ -928,7 +928,7 @@ export class AsyncJobsService implements OnModuleDestroy {
     });
 
     try {
-      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV5({
+      const { workflowId } = await this.temporalClient.startIssueBatchWorkflow({
         organizationId: ctx.organizationId,
         workspaceId: ctx.workspaceId,
         batchId: newBatchId,
@@ -942,7 +942,7 @@ export class AsyncJobsService implements OnModuleDestroy {
       return this.setWorkflowId(retryJob.id, workflowId);
     } catch (err) {
       this.logger.warn(
-        `Retry batch ${newBatchId} persisted, but Temporal V5 dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Retry batch ${newBatchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
       return retryJob;
     }
@@ -970,7 +970,7 @@ export class AsyncJobsService implements OnModuleDestroy {
       });
     }
 
-    const retryJobId = randomUUID();
+    const retryJobId = generatePrefixedId("job");
     const retryJob = await this.createJob({
       id: retryJobId,
       organizationId: ctx.organizationId,
@@ -996,13 +996,20 @@ export class AsyncJobsService implements OnModuleDestroy {
       },
     });
 
+    const jobMeta =
+      job.metadataJson && typeof job.metadataJson === "object" && !Array.isArray(job.metadataJson)
+        ? (job.metadataJson as Record<string, unknown>)
+        : null;
+    const designSource = jobMeta?.designSource === "snapshot" ? "snapshot" : "live";
+
     try {
-      const { workflowId } = await this.temporalClient.startReRenderCredentialWorkflowV2(
+      const { workflowId } = await this.temporalClient.startReRenderCredentialWorkflow(
         {
           organizationId: ctx.organizationId,
           workspaceId: ctx.workspaceId,
           credentialId: credential.id,
           revision: credential.revision,
+          designSource,
         },
         { workflowIdSuffix: `retry-${retryJobId}` },
       );

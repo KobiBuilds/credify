@@ -10,6 +10,7 @@ import {
 import {
   AUDIT_ACTIONS,
   BRAND_HEX_COLOR_REGEX,
+  generatePrefixedId,
   type AchievementMetadataDto,
   type AchievementSubjectMetadataDto,
   type ApiKeyModeValue,
@@ -21,6 +22,7 @@ import {
   type IssuanceBatchErrorItem,
   type IssuedCredentialDto,
   type PaginatedCredentialsDto,
+  type ReRenderCredentialResponseDto,
   type RenderWarningDto,
 } from "@credify/helpers";
 import { Prisma, type IssuanceBatch } from "../../database/generated/prisma/client.js";
@@ -44,6 +46,7 @@ import type { IssueV1CredentialDto } from "../../dtos/b2b/issue-v1-credential.dt
 import type { ListCredentialsQueryDto } from "../../dtos/credentials/list-credentials-query.dto.js";
 import { validateObv3RichInputs } from "../../dtos/credentials/obv3-rich.dto.js";
 import type { PatchCredentialDto } from "../../dtos/credentials/patch-credential.dto.js";
+import type { ReRenderCredentialDto } from "../../dtos/credentials/re-render-credential.dto.js";
 import { OBV3_ACHIEVEMENT_SCHEMA_URL } from "../../providers/credentials/obv3-schema-validator.util.js";
 import {
   OBV3_CONTEXT_3_0_3_URL,
@@ -117,9 +120,6 @@ export interface StoredBatchItem {
   customFields?: Record<string, string | number | boolean>;
   evidence?: Array<{ id?: string; name?: string; narrative?: string }>;
   sendRecipientEmail: boolean;
-}
-
-export interface StoredBatchItemV2 extends StoredBatchItem {
   externalId?: string;
   issuedAt?: string;
   revokedAt?: string;
@@ -743,7 +743,7 @@ export class B2bCredentialsService {
     }
 
     try {
-      const { workflowId } = await this.temporalClient.startIssueCredentialWorkflowV2({
+      const { workflowId } = await this.temporalClient.startIssueCredentialWorkflow({
         organizationId,
         workspaceId,
         credentialId: issued.id,
@@ -761,7 +761,7 @@ export class B2bCredentialsService {
       return { credential: { ...issued, temporalWorkflowId: workflowId }, deduplicated: false };
     } catch (err) {
       this.logger.warn(
-        `Credential ${issued.id} issued synchronously, but Temporal V2 workflow dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Credential ${issued.id} issued synchronously, but Temporal workflow dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
       return { credential: issued, deduplicated: false };
     }
@@ -817,7 +817,7 @@ export class B2bCredentialsService {
 
     const defaultSendEmail = isTest ? false : (dto.sendRecipientEmail ?? true);
     const seenExternalIds = new Set<string>();
-    const normalizedItems: StoredBatchItemV2[] = dto.items.map(
+    const normalizedItems: StoredBatchItem[] = dto.items.map(
       (item: BatchCredentialItemDto, index: number) => {
         validateObv3RichInputs({
           achievementType: item.achievementType,
@@ -920,7 +920,7 @@ export class B2bCredentialsService {
     }
     const netNewCount = Math.max(0, normalizedItems.length - existingMatches.length);
 
-    const batchId = randomUUID();
+    const batchId = generatePrefixedId("bat");
     RequestContextStore.patch({ batchId });
     const itemsStorageKey = `batches/${organizationId}/${batchId}/items.json`;
 
@@ -993,7 +993,7 @@ export class B2bCredentialsService {
     }
 
     try {
-      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV5({
+      const { workflowId } = await this.temporalClient.startIssueBatchWorkflow({
         organizationId,
         workspaceId,
         batchId,
@@ -1010,7 +1010,7 @@ export class B2bCredentialsService {
       }
     } catch (err) {
       this.logger.warn(
-        `Batch ${batchId} persisted, but Temporal V5 dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Batch ${batchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
 
@@ -1067,7 +1067,7 @@ export class B2bCredentialsService {
       );
     }
 
-    const batchId = randomUUID();
+    const batchId = generatePrefixedId("bat");
     RequestContextStore.patch({ batchId });
     const itemsStorageKey = `batches/${input.organizationId}/${batchId}/items.json`;
 
@@ -1157,7 +1157,7 @@ export class B2bCredentialsService {
     }
 
     try {
-      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV5({
+      const { workflowId } = await this.temporalClient.startIssueBatchWorkflow({
         organizationId: input.organizationId,
         workspaceId: input.workspaceId,
         batchId,
@@ -1174,7 +1174,7 @@ export class B2bCredentialsService {
       }
     } catch (err) {
       this.logger.warn(
-        `Batch V5 ${batchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Batch ${batchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
 
@@ -1328,6 +1328,24 @@ export class B2bCredentialsService {
     );
   }
 
+  async reRenderCredentialV1(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+    dto: ReRenderCredentialDto = {},
+    apiKeyMode?: ApiKeyModeValue,
+    actorUserId?: string | null,
+  ): Promise<ReRenderCredentialResponseDto> {
+    const isTestFilter = this.resolveReadIsTestFilter(undefined, apiKeyMode);
+    return this.credentialsService.reRenderCredential(
+      organizationId,
+      workspaceId,
+      credentialId,
+      dto,
+      { isTestFilter, actorUserId: actorUserId ?? null },
+    );
+  }
+
   async revokeCredentialV1(
     organizationId: string,
     workspaceId: string,
@@ -1382,94 +1400,11 @@ export class B2bCredentialsService {
     organizationId: string;
     workspaceId: string;
     batchId: string;
-    templateId?: string | null;
     achievementId?: string | null;
     certificateDesignId?: string | null;
     badgeDesignId?: string | null;
     isTest: boolean;
     item: StoredBatchItem;
-  }): Promise<{ credentialId: string; revision: number; sendRecipientEmail: boolean }> {
-    const issued = await this.credentialsService.issueDirectCredential(
-      input.organizationId,
-      input.workspaceId,
-      {
-        standardType: "OBV3",
-        recipientName: input.item.recipientName,
-        recipientEmail: input.item.recipientEmail,
-        achievementName: input.item.achievementName,
-        achievementDescription: input.item.achievementDescription,
-        achievementCriteriaNarrative: input.item.achievementCriteriaNarrative,
-        achievementImageUrl: input.item.achievementImageUrl,
-        expiresAt: input.item.expiresAt,
-        customFields: input.item.customFields,
-        evidence: input.item.evidence,
-      },
-      {
-        achievementId: input.achievementId ?? input.templateId ?? null,
-        certificateDesignId: input.certificateDesignId ?? null,
-        badgeDesignId: input.badgeDesignId ?? null,
-        batchId: input.batchId,
-        isTest: input.isTest,
-        sendRecipientEmail: input.isTest ? false : input.item.sendRecipientEmail,
-        skipQuotaReservation: true,
-      },
-    );
-
-    return {
-      credentialId: issued.id,
-      revision: issued.revision,
-      sendRecipientEmail: issued.sendRecipientEmail ?? false,
-    };
-  }
-
-  async loadBatchSliceV2(
-    itemsStorageKey: string,
-    offset: number,
-    limit: number,
-  ): Promise<StoredBatchItemV2[]> {
-    const obj = await this.storageService.get(itemsStorageKey);
-    const items = JSON.parse(obj.body.toString("utf8")) as StoredBatchItemV2[];
-    return items.slice(offset, offset + limit);
-  }
-
-  async signSingleBatchItemV2(input: {
-    organizationId: string;
-    workspaceId: string;
-    batchId: string;
-    templateId?: string | null;
-    isTest: boolean;
-    item: StoredBatchItemV2;
-  }): Promise<{
-    credentialId: string;
-    revision: number;
-    sendRecipientEmail: boolean;
-    skipChildWorkflow: boolean;
-  }> {
-    const out = await this.signSingleBatchItemV3({
-      organizationId: input.organizationId,
-      workspaceId: input.workspaceId,
-      batchId: input.batchId,
-      achievementId: input.templateId ?? null,
-      isTest: input.isTest,
-      item: input.item,
-    });
-    return {
-      credentialId: out.credentialId,
-      revision: out.revision,
-      sendRecipientEmail: out.sendRecipientEmail,
-      skipChildWorkflow: out.skipChildWorkflow,
-    };
-  }
-
-  async signSingleBatchItemV3(input: {
-    organizationId: string;
-    workspaceId: string;
-    batchId: string;
-    achievementId?: string | null;
-    certificateDesignId?: string | null;
-    badgeDesignId?: string | null;
-    isTest: boolean;
-    item: StoredBatchItemV2;
   }): Promise<{
     credentialId: string;
     revision: number;
@@ -1795,8 +1730,11 @@ export class B2bCredentialsService {
 
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
     const basePortalUrl = this.portalUrlService
-      ? await this.portalUrlService.buildCredentialPortalUrl(input.organizationId, credential.id)
-      : `${baseOrigin}/c/${encodeURIComponent(credential.id)}`;
+      ? await this.portalUrlService.buildCredentialPortalUrl(
+          input.organizationId,
+          credential.publicCode,
+        )
+      : `${baseOrigin}/c/${encodeURIComponent(credential.publicCode)}`;
     const claimToken = generateCredentialClaimToken(credential.id, credential.identitySalt);
     const portalUrl = `${basePortalUrl}?claim=${encodeURIComponent(claimToken)}`;
 

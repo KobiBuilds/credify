@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import type { AuditActorType, Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
@@ -64,6 +65,7 @@ export class AuditLogRepository {
   ): Promise<AuditLogRecord> {
     return db.auditLog.create({
       data: {
+        id: generatePrefixedId("aud"),
         organizationId: data.organizationId,
         workspaceId: data.workspaceId ?? null,
         actorType: data.actorType,

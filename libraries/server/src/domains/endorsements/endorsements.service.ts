@@ -11,6 +11,7 @@ import { validateSync } from "class-validator";
 import jsonld from "jsonld";
 import {
   AUDIT_ACTIONS,
+  generatePrefixedId,
   type AchievementMetadataDto,
   type ApiKeyModeValue,
   type AttachEndorsementResponseDto,
@@ -322,7 +323,7 @@ export class EndorsementsService {
         sanitizeIssuerProfileUrl(this.getFallbackPortalOrigin()));
     const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin);
 
-    const endorsementId = randomUUID();
+    const endorsementId = generatePrefixedId("end");
     const endorsementUri = this.buildPublicEndorsementUrl(endorsementId);
     const trimmedName = rawDto.name.trim();
     const trimmedDescription = rawDto.description?.trim() || null;

@@ -27,7 +27,7 @@ function createFakeActivityContext(overrides?: {
             },
           }),
       activityId: overrides?.activityId ?? "act-1",
-      activityType: overrides?.activityType ?? "signSingleBatchItemV2",
+      activityType: overrides?.activityType ?? "signSingleBatchItemV1",
       taskQueue: overrides?.taskQueue ?? "main",
       attempt: overrides?.attempt ?? 2,
     },
@@ -212,7 +212,7 @@ describe("CredifyActivityContextInterceptor (F029 AC-4)", () => {
     ).rejects.toBe(rangeErr);
 
     expect(sentrySpy).toHaveBeenCalledWith(rangeErr, {
-      activityType: "signSingleBatchItemV2",
+      activityType: "signSingleBatchItemV1",
       taskQueue: "main",
       attempt: 2,
       errorCode: "RangeError",
@@ -225,7 +225,7 @@ describe("CredifyActivityContextInterceptor (F029 AC-4)", () => {
     ).rejects.toBe("raw-failure");
 
     expect(sentrySpy).toHaveBeenCalledWith("raw-failure", {
-      activityType: "signSingleBatchItemV2",
+      activityType: "signSingleBatchItemV1",
       taskQueue: "main",
       attempt: 2,
       errorCode: "UNKNOWN_ERROR",

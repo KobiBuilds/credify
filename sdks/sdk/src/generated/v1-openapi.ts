@@ -179,6 +179,23 @@ export interface paths {
         patch: operations["V1CredentialsController_patch"];
         trace?: never;
     };
+    "/api/v1/credentials/{id}/re-render": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enqueue an asynchronous dual-artifact re-render using live design templates or the issuance-time design snapshot */
+        post: operations["V1CredentialsController_reRender"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/credentials/{id}/revoke": {
         parameters: {
             query?: never;
@@ -481,7 +498,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV5 */
+        /** Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV1 */
         post: operations["V1RostersController_dispatch"];
         delete?: never;
         options?: never;
@@ -649,18 +666,13 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         AchievementDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string;
             name: string;
             description: string;
             criteriaNarrative: string | null;
-            /** Format: uuid */
             certificateDesignId: string | null;
-            /** Format: uuid */
             badgeDesignId: string | null;
             certificateDesign: components["schemas"]["DesignSummaryDto"];
             badgeDesign: components["schemas"]["DesignSummaryDto"];
@@ -729,11 +741,8 @@ export interface components {
             events: components["schemas"]["AsyncJobEventDto"][];
         };
         AsyncJobDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string | null;
             /** @enum {string} */
             type: "BATCH_ISSUANCE" | "CREDENTIAL_RENDER" | "CREDENTIAL_RERENDER" | "RECIPIENT_EMAIL" | "WEBHOOK_DELIVERY" | "LMS_ISSUANCE" | "DATA_EXPORT";
@@ -748,7 +757,6 @@ export interface components {
             failedCount: number;
             attemptCount: number;
             temporalWorkflowId: string | null;
-            /** Format: uuid */
             createdByUserId: string | null;
             errorSummary: string | null;
             metadataJson: {
@@ -766,9 +774,7 @@ export interface components {
             updatedAt: string;
         };
         AsyncJobEventDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             jobId: string;
             step: string;
             /** @enum {string} */
@@ -790,7 +796,6 @@ export interface components {
             items: components["schemas"]["AttachedEndorsementRecordDto"][];
         };
         AttachedEndorsementRecordDto: {
-            /** Format: uuid */
             id: string;
             credentialId: string;
             /** @enum {string} */
@@ -805,11 +810,8 @@ export interface components {
             attachedAt: string;
         };
         AuditLogDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string | null;
             /** @enum {string} */
             actorType: "USER" | "API_KEY" | "MCP_OAUTH" | "SYSTEM" | "LMS" | "WEBHOOK";
@@ -828,11 +830,8 @@ export interface components {
             createdAt: string;
         };
         BatchIssueCredentialsDto: {
-            /** Format: uuid */
             achievementId?: string;
-            /** Format: uuid */
             certificateDesignId?: string;
-            /** Format: uuid */
             badgeDesignId?: string;
             isTest?: boolean;
             sendRecipientEmail?: boolean;
@@ -942,9 +941,7 @@ export interface components {
             name: string;
             description: string;
             criteriaNarrative?: string;
-            /** Format: uuid */
             certificateDesignId?: string | null;
-            /** Format: uuid */
             badgeDesignId?: string | null;
             achievementType?: string;
             achievementMetadata?: {
@@ -1030,7 +1027,6 @@ export interface components {
         CreateRosterPreflightDto: {
             fileName?: string;
             csvText?: string;
-            /** Format: uuid */
             achievementId?: string;
             isTest?: boolean;
             sheetName?: string;
@@ -1126,7 +1122,6 @@ export interface components {
             defaultElements: components["schemas"]["DesignOverlayElementDto"][];
         };
         DesignSummaryDto: {
-            /** Format: uuid */
             id: string;
             name: string;
             /** @enum {string} */
@@ -1143,11 +1138,8 @@ export interface components {
             backgroundUrl: string | null;
         };
         DesignTemplateDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string;
             name: string;
             description: string | null;
@@ -1183,9 +1175,7 @@ export interface components {
             sendRecipientEmail?: boolean;
         };
         DispatchRosterResponseDto: {
-            /** Format: uuid */
             preflightId: string;
-            /** Format: uuid */
             batchId: string;
             /** @enum {string} */
             status: "QUEUED";
@@ -1205,11 +1195,8 @@ export interface components {
             /** @enum {string} */
             cryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
             issuerDid: string;
-            /** Format: uuid */
             achievementId: string | null;
-            /** Format: uuid */
             certificateDesignId: string | null;
-            /** Format: uuid */
             badgeDesignId: string | null;
             warnings: components["schemas"]["RenderWarningDto"][];
             previewPayloadJson: {
@@ -1217,7 +1204,6 @@ export interface components {
             };
         };
         EnqueueBatchResponseDto: {
-            /** Format: uuid */
             batchId: string;
             /** @enum {string} */
             status: "QUEUED";
@@ -1225,17 +1211,11 @@ export interface components {
             isTest: boolean;
         };
         IssuanceBatchDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string;
-            /** Format: uuid */
             achievementId: string | null;
-            /** Format: uuid */
             certificateDesignId: string | null;
-            /** Format: uuid */
             badgeDesignId: string | null;
             /** @enum {string} */
             status: "QUEUED" | "PROCESSING" | "COMPLETED" | "PARTIAL_FAILURE" | "FAILED" | "CANCELLED";
@@ -1259,11 +1239,8 @@ export interface components {
         IssueV1CredentialDto: {
             /** @enum {string} */
             standardType?: "OBV3";
-            /** Format: uuid */
             achievementId?: string;
-            /** Format: uuid */
             certificateDesignId?: string;
-            /** Format: uuid */
             badgeDesignId?: string;
             recipientName: string;
             /** Format: email */
@@ -1367,11 +1344,9 @@ export interface components {
             sendRecipientEmail?: boolean;
         };
         IssuedCredentialDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
+            publicCode: string;
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string;
             /** @enum {string} */
             standardType: "OBV3";
@@ -1492,13 +1467,9 @@ export interface components {
             badgePngKey: string | null;
             badgeSvgKey: string | null;
             ogImageKey: string | null;
-            /** Format: uuid */
             achievementId?: string | null;
-            /** Format: uuid */
             certificateDesignId?: string | null;
-            /** Format: uuid */
             badgeDesignId?: string | null;
-            /** Format: uuid */
             batchId?: string | null;
             externalId?: string | null;
             isTest?: boolean;
@@ -1516,11 +1487,8 @@ export interface components {
             updatedAt: string;
         };
         IssuedEndorsementDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string;
             /** @enum {string} */
             status: "PENDING" | "PROCESSING" | "ACTIVE" | "REVOKED" | "EXPIRED" | "FAILED";
@@ -1593,7 +1561,6 @@ export interface components {
             totalPages: number;
         };
         PaginatedRosterRowsDto: {
-            /** Format: uuid */
             preflightId: string;
             items: components["schemas"]["RosterNormalizedRowDto"][];
             total: number;
@@ -1696,6 +1663,8 @@ export interface components {
                 name?: string;
                 narrative?: string;
             }[] | null;
+            /** @enum {string} */
+            reRenderDesignSource?: "snapshot" | "live";
         };
         PatchRosterRowDto: {
             recipientName?: string;
@@ -1722,6 +1691,19 @@ export interface components {
             /** @enum {string} */
             format?: "png" | "svg" | "pdf";
             isTest?: boolean;
+        };
+        ReRenderCredentialDto: {
+            /** @enum {string} */
+            designSource?: "live" | "snapshot";
+        };
+        ReRenderCredentialResponseDto: {
+            credentialId: string;
+            jobId: string;
+            temporalWorkflowId: string;
+            /** @enum {string} */
+            designSource: "live" | "snapshot";
+            /** @enum {string} */
+            status: "QUEUED";
         };
         RenderWarningDto: {
             elementId: string;
@@ -1776,13 +1758,9 @@ export interface components {
             previewDataUrl: string;
         };
         RosterPreflightDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string;
-            /** Format: uuid */
             achievementId: string | null;
             /** @enum {string} */
             status: "STAGED" | "DISPATCHED" | "EXPIRED";
@@ -1796,7 +1774,6 @@ export interface components {
             mappings: components["schemas"]["RosterColumnMappingDto"][];
             summary: components["schemas"]["RosterPreflightSummaryDto"];
             overflowPreviews: components["schemas"]["RosterOverflowPreviewDto"][];
-            /** Format: uuid */
             dispatchedBatchId: string | null;
             /** Format: date-time */
             expiresAt: string;
@@ -1825,9 +1802,7 @@ export interface components {
             name?: string;
             description?: string;
             criteriaNarrative?: string | null;
-            /** Format: uuid */
             certificateDesignId?: string | null;
-            /** Format: uuid */
             badgeDesignId?: string | null;
             achievementType?: string | null;
             achievementMetadata?: {
@@ -1897,7 +1872,6 @@ export interface components {
             elements?: components["schemas"]["DesignOverlayElementDto"][];
         };
         UpdateRosterMappingDto: {
-            /** Format: uuid */
             achievementId?: string | null;
             isTest?: boolean;
             mappings: components["schemas"]["RosterMappingEntryDto"][];
@@ -1910,13 +1884,9 @@ export interface components {
             isActive?: boolean;
         };
         WebhookDeliveryDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string;
-            /** Format: uuid */
             webhookEndpointId: string;
             eventId: string;
             /** @enum {string} */
@@ -1942,11 +1912,8 @@ export interface components {
             updatedAt: string;
         };
         WebhookEndpointDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string;
             /** Format: uri */
             url: string;
@@ -2379,6 +2346,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IssuedCredentialDto"];
+                };
+            };
+        };
+    };
+    V1CredentialsController_reRender: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                "Credify-Version"?: string;
+                /** @description 24-hour idempotency key (1–128 URL-safe chars). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReRenderCredentialDto"];
+            };
+        };
+        responses: {
+            /** @description Asynchronous dual-artifact re-render queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReRenderCredentialResponseDto"];
                 };
             };
         };

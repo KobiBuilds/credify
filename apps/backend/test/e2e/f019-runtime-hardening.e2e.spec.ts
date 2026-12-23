@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { generatePrefixedId } from "@credify/helpers";
 import {
   HealthProbeService,
   PrismaService,
@@ -190,15 +191,20 @@ describe("F019 Production Runtime Hardening, Probes, Rate Limits & Runtime Flags
 
   it("enforces feature kill-switches and preserves DISABLE_REGISTRATION=true 403 precedence (AC-8)", async () => {
     // Ensure at least 1 active user exists so registration guards apply
-    await prisma.user.upsert({
-      where: { email: "f019-seed@example.com" },
-      update: { deletedAt: null },
-      create: {
-        email: "f019-seed@example.com",
-        name: "F019 Seed User",
-        passwordHash: "scrypt:stub",
-      },
+    const existingSeed = await prisma.user.findFirst({
+      where: { email: "f019-seed@example.com", deletedAt: null },
+      select: { id: true },
     });
+    if (!existingSeed) {
+      await prisma.user.create({
+        data: {
+          id: generatePrefixedId("usr"),
+          email: "f019-seed@example.com",
+          name: "F019 Seed User",
+          passwordHash: "scrypt:stub",
+        },
+      });
+    }
 
     // 1. public_registration_enabled=false returns 503 FEATURE_DISABLED
     await runtimeFlags.setFlag("public_registration_enabled", false);

@@ -7,7 +7,6 @@ import {
   HttpStatus,
   Param,
   ParseIntPipe,
-  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -49,6 +48,7 @@ import { IdempotencyGuard } from "../../common/guards/idempotency.guard.js";
 import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
 import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.interceptor.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 
 @ApiTags("Rosters")
@@ -106,7 +106,7 @@ export class V1RostersController {
   async getById(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("rst")) id: string,
     @Req() req: AuthenticatedRequest,
   ): Promise<RosterPreflightDto> {
     return this.rosterPreflightService.getPreflight(orgId, workspaceId, id, req.apiKeyMode);
@@ -118,7 +118,7 @@ export class V1RostersController {
   async listRows(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("rst")) id: string,
     @Query() query: ListRosterRowsQueryDto,
     @Req() req: AuthenticatedRequest,
   ): Promise<PaginatedRosterRowsDto> {
@@ -133,7 +133,7 @@ export class V1RostersController {
   async updateMapping(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("rst")) id: string,
     @Body() dto: UpdateRosterMappingDto,
     @Req() req: AuthenticatedRequest,
   ): Promise<RosterPreflightDto> {
@@ -148,7 +148,7 @@ export class V1RostersController {
   async patchRow(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("rst")) id: string,
     @Param("rowIndex", ParseIntPipe) rowIndex: number,
     @Body() dto: PatchRosterRowDto,
     @Req() req: AuthenticatedRequest,
@@ -177,7 +177,7 @@ export class V1RostersController {
   async getRowPreview(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("rst")) id: string,
     @Param("rowIndex", ParseIntPipe) rowIndex: number,
     @Query("format") format: string | undefined,
     @Req() req: AuthenticatedRequest,
@@ -203,7 +203,7 @@ export class V1RostersController {
   async exportErrorsCsv(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("rst")) id: string,
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
   ): Promise<void> {
@@ -227,12 +227,12 @@ export class V1RostersController {
   @ApiHeader({ name: "Idempotency-Key", required: false })
   @ApiOperation({
     summary:
-      "Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV5",
+      "Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV1",
   })
   async dispatch(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("rst")) id: string,
     @Body() dto: DispatchRosterDto,
     @Req() req: AuthenticatedRequest,
   ): Promise<DispatchRosterResponseDto> {

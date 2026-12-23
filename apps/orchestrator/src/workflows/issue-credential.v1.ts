@@ -6,7 +6,8 @@ export interface IssueCredentialWorkflowInput {
   workspaceId: string;
   credentialId: string;
   revision: number;
-  templateId?: string | null;
+  certificateDesignId?: string | null;
+  badgeDesignId?: string | null;
   isTest: boolean;
   sendRecipientEmail: boolean;
 }
@@ -17,12 +18,16 @@ interface RenderActivitiesProxy {
     workspaceId: string;
     credentialId: string;
     revision: number;
-    templateId?: string | null;
+    certificateDesignId?: string | null;
+    badgeDesignId?: string | null;
     isTest?: boolean;
+    designSource?: "live" | "snapshot";
   }): Promise<{
-    pdfKey: string;
-    pngKey: string;
-    svgKey: string;
+    certificatePdfKey: string | null;
+    certificatePngKey: string | null;
+    certificateSvgKey: string | null;
+    badgePngKey: string | null;
+    badgeSvgKey: string | null;
     ogImageKey: string;
     isTest: boolean;
     warnings: unknown[];
@@ -74,10 +79,20 @@ const webhookActivities = proxyActivities<WebhookEnqueueActivitiesProxy>({
   },
 });
 
+/**
+ * Clean v1.0 dual-artifact credential issuance workflow (F031 §4.4, Law #7).
+ */
 export async function issueCredentialWorkflowV1(input: IssueCredentialWorkflowInput): Promise<{
   credentialId: string;
   revision: number;
-  rendered: { pdfKey: string; pngKey: string; svgKey: string; ogImageKey: string };
+  rendered: {
+    certificatePdfKey: string | null;
+    certificatePngKey: string | null;
+    certificateSvgKey: string | null;
+    badgePngKey: string | null;
+    badgeSvgKey: string | null;
+    ogImageKey: string;
+  };
   emailSent: boolean;
   webhookDeliveryCount: number;
 }> {
@@ -86,7 +101,8 @@ export async function issueCredentialWorkflowV1(input: IssueCredentialWorkflowIn
     workspaceId: input.workspaceId,
     credentialId: input.credentialId,
     revision: input.revision,
-    templateId: input.templateId ?? null,
+    certificateDesignId: input.certificateDesignId ?? null,
+    badgeDesignId: input.badgeDesignId ?? null,
     isTest: input.isTest,
   });
 
@@ -100,19 +116,24 @@ export async function issueCredentialWorkflowV1(input: IssueCredentialWorkflowIn
     emailSent = emailRes.sent;
   }
 
+  const artifactPayload = {
+    credentialId: input.credentialId,
+    revision: input.revision,
+    isTest: input.isTest,
+    certificatePdfKey: rendered.certificatePdfKey,
+    certificatePngKey: rendered.certificatePngKey,
+    certificateSvgKey: rendered.certificateSvgKey,
+    badgePngKey: rendered.badgePngKey,
+    badgeSvgKey: rendered.badgeSvgKey,
+    ogImageKey: rendered.ogImageKey,
+  };
+
   const issuedDeliveryIds = await webhookActivities.enqueueWebhookDeliveriesV1({
     organizationId: input.organizationId,
     workspaceId: input.workspaceId,
     eventType: "credential.issued",
     isTest: input.isTest,
-    payload: {
-      credentialId: input.credentialId,
-      revision: input.revision,
-      isTest: input.isTest,
-      pdfKey: rendered.pdfKey,
-      pngKey: rendered.pngKey,
-      svgKey: rendered.svgKey,
-    },
+    payload: artifactPayload,
   });
 
   const renderedDeliveryIds = await webhookActivities.enqueueWebhookDeliveriesV1({
@@ -120,15 +141,7 @@ export async function issueCredentialWorkflowV1(input: IssueCredentialWorkflowIn
     workspaceId: input.workspaceId,
     eventType: "credential.rendered",
     isTest: input.isTest,
-    payload: {
-      credentialId: input.credentialId,
-      revision: input.revision,
-      isTest: input.isTest,
-      pdfKey: rendered.pdfKey,
-      pngKey: rendered.pngKey,
-      svgKey: rendered.svgKey,
-      ogImageKey: rendered.ogImageKey,
-    },
+    payload: artifactPayload,
   });
 
   const allDeliveryIds = [...issuedDeliveryIds, ...renderedDeliveryIds];
@@ -145,9 +158,11 @@ export async function issueCredentialWorkflowV1(input: IssueCredentialWorkflowIn
     credentialId: input.credentialId,
     revision: input.revision,
     rendered: {
-      pdfKey: rendered.pdfKey,
-      pngKey: rendered.pngKey,
-      svgKey: rendered.svgKey,
+      certificatePdfKey: rendered.certificatePdfKey,
+      certificatePngKey: rendered.certificatePngKey,
+      certificateSvgKey: rendered.certificateSvgKey,
+      badgePngKey: rendered.badgePngKey,
+      badgeSvgKey: rendered.badgeSvgKey,
       ogImageKey: rendered.ogImageKey,
     },
     emailSent,

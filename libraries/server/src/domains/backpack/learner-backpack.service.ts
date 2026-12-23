@@ -430,7 +430,7 @@ export class LearnerBackpackService {
         disclosablePointers,
         issuedAt: cred.issuedAt.toISOString(),
         expiresAt: cred.expiresAt ? cred.expiresAt.toISOString() : null,
-        portalUrl: this.portalUrlService.formatCredentialPortalUrl(portalOrigin, cred.id),
+        portalUrl: this.portalUrlService.formatCredentialPortalUrl(portalOrigin, cred.publicCode),
         ...deliverables,
         isVisible: vis?.isVisible ?? false,
         sortOrder: vis?.sortOrder ?? 0,
@@ -815,7 +815,10 @@ export class LearnerBackpackService {
         effectiveStatus: effective === "EXPIRED" ? "EXPIRED" : "ACTIVE",
         issuedAt: credential.issuedAt.toISOString(),
         expiresAt: credential.expiresAt ? credential.expiresAt.toISOString() : null,
-        portalUrl: this.portalUrlService.formatCredentialPortalUrl(portalOrigin, credential.id),
+        portalUrl: this.portalUrlService.formatCredentialPortalUrl(
+          portalOrigin,
+          credential.publicCode,
+        ),
         ...deliverables,
       };
     });

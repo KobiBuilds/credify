@@ -261,7 +261,7 @@ describe("F006 Bitstring Revocation, Live PATCH & Public Verifier E2E (live PG 1
 
     // Status list endpoint serves signed BitstringStatusListCredential
     const listRes = await fetch(
-      `${live.baseUrl}/orgs/${owner.orgSlug}/status-lists/${dbRow!.statusListId}`,
+      `${live.baseUrl}/orgs/${owner.orgId}/status-lists/${dbRow!.statusListId}`,
     );
     expect(listRes.status).toBe(200);
     expect(listRes.headers.get("content-type")).toContain("application/vc+ld+json");

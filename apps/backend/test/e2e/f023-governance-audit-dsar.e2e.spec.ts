@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   AUDIT_ACTIONS,
+  generatePrefixedId,
   type AuditLogDto,
   type DsarErasureResultDto,
   type DsarExportPayloadDto,
@@ -127,6 +128,7 @@ describe("F023 Enterprise Governance — Immutable AuditLog & GDPR DSAR Export /
     const adminRole = await rolesService.getRequiredRoleByKey("ADMIN");
     await prisma.orgMember.create({
       data: {
+        id: generatePrefixedId("om"),
         organizationId: orgA.orgId,
         userId: escalatedMember.userId,
         roleId: memberRole.id,
@@ -134,6 +136,7 @@ describe("F023 Enterprise Governance — Immutable AuditLog & GDPR DSAR Export /
     });
     await prisma.workspaceMember.create({
       data: {
+        id: generatePrefixedId("wm"),
         workspaceId: orgA.workspaceId,
         userId: escalatedMember.userId,
         roleId: adminRole.id,
@@ -391,6 +394,7 @@ describe("F023 Enterprise Governance — Immutable AuditLog & GDPR DSAR Export /
     const memberRole = await rolesService.getRequiredRoleByKey("MEMBER");
     const invite = await prisma.orgInvite.create({
       data: {
+        id: generatePrefixedId("ogi"),
         organizationId: orgA.orgId,
         email: targetEmail,
         roleId: memberRole.id,
@@ -402,6 +406,7 @@ describe("F023 Enterprise Governance — Immutable AuditLog & GDPR DSAR Export /
     });
     const batch = await prisma.issuanceBatch.create({
       data: {
+        id: generatePrefixedId("bat"),
         organizationId: orgA.orgId,
         workspaceId: orgA.workspaceId,
         status: "PARTIAL_FAILURE",

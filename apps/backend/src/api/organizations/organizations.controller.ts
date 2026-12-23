@@ -6,7 +6,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -45,6 +44,7 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { OrgRolesGuard } from "../../common/guards/org-roles.guard.js";
 import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 
 @Controller("orgs")
 export class OrganizationsController {
@@ -161,7 +161,7 @@ export class OrganizationsController {
   @RequireOrgRoles("OWNER", "ADMIN")
   async updateCurrentOrgMemberRole(
     @OrgContext() ctx: OrganizationContext,
-    @Param("userId", ParseUUIDPipe) userId: string,
+    @Param("userId", new ParseEntityIdPipe("usr")) userId: string,
     @Body() dto: UpdateOrgMemberRoleDto,
   ) {
     return this.organizationsService.updateMemberRole(
@@ -177,7 +177,7 @@ export class OrganizationsController {
   @RequireOrgRoles("OWNER", "ADMIN")
   async removeCurrentOrgMember(
     @OrgContext() ctx: OrganizationContext,
-    @Param("userId", ParseUUIDPipe) userId: string,
+    @Param("userId", new ParseEntityIdPipe("usr")) userId: string,
   ) {
     return this.organizationsService.removeMember(ctx.organization.id, ctx.role.key, userId);
   }
@@ -207,7 +207,7 @@ export class OrganizationsController {
   @RequireOrgRoles("OWNER", "ADMIN")
   async revokeCurrentOrgInvite(
     @GetOrgId() organizationId: string,
-    @Param("inviteId", ParseUUIDPipe) inviteId: string,
+    @Param("inviteId", new ParseEntityIdPipe("ogi")) inviteId: string,
   ) {
     return this.orgInvitesService.revokeInvite(organizationId, inviteId);
   }

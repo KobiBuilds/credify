@@ -1,13 +1,15 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId, isPrefixedId, isPublicCode } from "@credify/helpers";
 import type { CredentialStandard, CredentialStatus, Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
 /**
  * Issuer-visible projection for authenticated workspace members.
- * Explicitly omits `identitySalt`.
+ * Explicitly omits `identitySalt`, `recipientEmailHash`, and `designSnapshotJson`.
  */
 export const ISSUED_CREDENTIAL_ISSUER_SELECT = {
   id: true,
+  publicCode: true,
   organizationId: true,
   workspaceId: true,
   signingKeyId: true,
@@ -59,10 +61,12 @@ export const ISSUED_CREDENTIAL_ISSUER_SELECT = {
 
 /**
  * Unauthenticated public verification projection.
- * Strictly omits `recipientEmail`, `identitySalt`, `firstViewedAt`, and `claimedAt`.
+ * Strictly omits `recipientEmail`, `recipientEmailHash`, `identitySalt`, `designSnapshotJson`,
+ * `firstViewedAt`, and `claimedAt`.
  */
 export const ISSUED_CREDENTIAL_PUBLIC_SELECT = {
   id: true,
+  publicCode: true,
   organizationId: true,
   workspaceId: true,
   standardType: true,
@@ -103,16 +107,19 @@ export const ISSUED_CREDENTIAL_PUBLIC_SELECT = {
 } as const;
 
 /**
- * Internal projection used strictly inside CredentialsService during PATCH re-signing.
+ * Internal projection used strictly inside CredentialsService / CredentialArtifactService
+ * during PATCH re-signing and dual-artifact rendering/re-rendering.
  * Never returned to HTTP controllers.
  */
 const ISSUED_CREDENTIAL_INTERNAL_SIGN_SELECT = {
   ...ISSUED_CREDENTIAL_ISSUER_SELECT,
   identitySalt: true,
+  designSnapshotJson: true,
 } as const;
 
 const ISSUED_CREDENTIAL_CLAIM_EMAIL_SELECT = {
   id: true,
+  publicCode: true,
   organizationId: true,
   workspaceId: true,
   recipientName: true,
@@ -141,6 +148,7 @@ const ISSUED_CREDENTIAL_ANALYTICS_INTERNAL_SELECT = {
 
 export const ISSUED_CREDENTIAL_LEARNER_SELECT = {
   id: true,
+  publicCode: true,
   organizationId: true,
   workspaceId: true,
   recipientName: true,
@@ -174,6 +182,7 @@ export const ISSUED_CREDENTIAL_LEARNER_SELECT = {
 
 export interface IssuedCredentialClaimEmailRecord {
   id: string;
+  publicCode: string;
   organizationId: string;
   workspaceId: string;
   recipientName: string;
@@ -202,6 +211,7 @@ export interface IssuedCredentialAnalyticsInternalRecord {
 
 export interface IssuedCredentialLearnerRecord {
   id: string;
+  publicCode: string;
   organizationId: string;
   workspaceId: string;
   recipientName: string;
@@ -231,6 +241,7 @@ export interface IssuedCredentialLearnerRecord {
 
 export interface IssuedCredentialIssuerRecord {
   id: string;
+  publicCode: string;
   organizationId: string;
   workspaceId: string;
   signingKeyId: string | null;
@@ -282,6 +293,7 @@ export interface IssuedCredentialIssuerRecord {
 
 export interface IssuedCredentialPublicRecord {
   id: string;
+  publicCode: string;
   organizationId: string;
   workspaceId: string;
   standardType: CredentialStandard;
@@ -323,6 +335,7 @@ export interface IssuedCredentialPublicRecord {
 
 export interface IssuedCredentialInternalSignRecord extends IssuedCredentialIssuerRecord {
   identitySalt: string;
+  designSnapshotJson: Prisma.JsonValue | null;
 }
 
 type DbClient = PrismaService | Prisma.TransactionClient;
@@ -333,7 +346,8 @@ export class IssuedCredentialRepository {
 
   async create(
     data: {
-      id: string;
+      id?: string;
+      publicCode: string;
       organizationId: string;
       workspaceId: string;
       signingKeyId: string | null;
@@ -342,6 +356,7 @@ export class IssuedCredentialRepository {
       revision: number;
       recipientName: string;
       recipientEmail: string;
+      recipientEmailHash: string;
       identitySalt: string;
       achievementName: string;
       achievementDescription: string;
@@ -363,6 +378,7 @@ export class IssuedCredentialRepository {
       expiresAt: Date | null;
       revokedAt?: Date | null;
       revocationReason?: string | null;
+      designSnapshotJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       achievementId?: string | null;
       certificateDesignId?: string | null;
       badgeDesignId?: string | null;
@@ -375,7 +391,10 @@ export class IssuedCredentialRepository {
     db: DbClient = this.prisma,
   ): Promise<IssuedCredentialIssuerRecord> {
     return db.issuedCredential.create({
-      data,
+      data: {
+        ...data,
+        id: data.id ?? generatePrefixedId("crd"),
+      },
       select: ISSUED_CREDENTIAL_ISSUER_SELECT,
     });
   }
@@ -459,6 +478,23 @@ export class IssuedCredentialRepository {
     });
   }
 
+  async findInternalForRender(
+    organizationId: string,
+    workspaceId: string,
+    id: string,
+    db: DbClient = this.prisma,
+  ): Promise<IssuedCredentialInternalSignRecord | null> {
+    return db.issuedCredential.findFirst({
+      where: {
+        id,
+        organizationId,
+        workspaceId,
+        deletedAt: null,
+      },
+      select: ISSUED_CREDENTIAL_INTERNAL_SIGN_SELECT,
+    });
+  }
+
   async findPublicById(
     id: string,
     db: DbClient = this.prisma,
@@ -467,6 +503,30 @@ export class IssuedCredentialRepository {
       where: { id, deletedAt: null },
       select: ISSUED_CREDENTIAL_PUBLIC_SELECT,
     });
+  }
+
+  /**
+   * Resolves a public credential by either its 12-char Base58 `publicCode` or its prefixed
+   * `crd_...` entity ID (F031 §4.2). Returns `null` immediately for unrecognized formats.
+   */
+  async findPublicByIdOrCode(
+    idOrCode: string,
+    db: DbClient = this.prisma,
+  ): Promise<IssuedCredentialPublicRecord | null> {
+    const trimmed = idOrCode.trim();
+    if (isPublicCode(trimmed)) {
+      return db.issuedCredential.findFirst({
+        where: { publicCode: trimmed, deletedAt: null },
+        select: ISSUED_CREDENTIAL_PUBLIC_SELECT,
+      });
+    }
+    if (isPrefixedId(trimmed, "crd")) {
+      return db.issuedCredential.findFirst({
+        where: { id: trimmed, deletedAt: null },
+        select: ISSUED_CREDENTIAL_PUBLIC_SELECT,
+      });
+    }
+    return null;
   }
 
   async findPublicByStatusListEntry(
@@ -611,6 +671,7 @@ export class IssuedCredentialRepository {
       revision: number;
       recipientName: string;
       recipientEmail: string;
+      recipientEmailHash?: string;
       identitySalt: string;
       achievementName: string;
       achievementDescription: string;

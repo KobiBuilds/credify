@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import type { IdempotencyRecord, Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
@@ -40,6 +41,7 @@ export class IdempotencyRecordRepository {
   ): Promise<IdempotencyRecord> {
     return db.idempotencyRecord.create({
       data: {
+        id: generatePrefixedId("idr"),
         ...data,
         statusCode: null,
       },

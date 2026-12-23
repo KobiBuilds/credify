@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { generatePrefixedId } from "@credify/helpers";
 import {
   BillingProviderManager,
   BillingService,
@@ -124,6 +125,7 @@ describe("F003 Billing & Infra Live Integration (PostgreSQL 18.7)", () => {
   it("atomically reserves credentials quota under concurrent Promise.all without over-allocating (AC-6)", async () => {
     const org = await prisma.organization.create({
       data: {
+        id: generatePrefixedId("org"),
         name: "Concurrent Org",
         slug: "concurrent-org",
         planTier: "FREE",
@@ -158,6 +160,7 @@ describe("F003 Billing & Infra Live Integration (PostgreSQL 18.7)", () => {
   it("enforces unique stripeEventId on BillingWebhookEvent", async () => {
     await prisma.billingWebhookEvent.create({
       data: {
+        id: generatePrefixedId("bwe"),
         stripeEventId: "evt_unique_test_1",
         type: "invoice.paid",
         status: "PROCESSED",
@@ -167,6 +170,7 @@ describe("F003 Billing & Infra Live Integration (PostgreSQL 18.7)", () => {
     await expect(
       prisma.billingWebhookEvent.create({
         data: {
+          id: generatePrefixedId("bwe"),
           stripeEventId: "evt_unique_test_1",
           type: "invoice.paid",
           status: "PROCESSED",
@@ -181,6 +185,7 @@ describe("F003 Billing & Infra Live Integration (PostgreSQL 18.7)", () => {
 
     const org = await prisma.organization.create({
       data: {
+        id: generatePrefixedId("org"),
         name: "Webhook Concurrency Org",
         slug: "webhook-concurrency-org",
         planTier: "FREE",

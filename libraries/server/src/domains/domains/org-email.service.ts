@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
@@ -10,6 +10,7 @@ import {
 } from "@nestjs/common";
 import {
   AUDIT_ACTIONS,
+  generatePrefixedId,
   trimTrailingDots,
   type DnsInstructionRecord,
   type OrgEmailConfigDto,
@@ -184,7 +185,7 @@ export class OrgEmailService {
 
     const existing =
       await this.orgEmailConfigRepository.findInternalByOrganizationId(organizationId);
-    const configId = existing?.id ?? randomUUID();
+    const configId = existing?.id ?? generatePrefixedId("smt");
 
     // Anti-exfiltration rule: only allow preserving stored encryptedPassword if
     // host, port, secure, and username are 100% identical to the stored values.
@@ -369,7 +370,7 @@ export class OrgEmailService {
 
     const existing =
       await this.orgEmailConfigRepository.findInternalByOrganizationId(organizationId);
-    const configId = existing?.id ?? randomUUID();
+    const configId = existing?.id ?? generatePrefixedId("smt");
     const isSameOrgReinit = existing?.sesDomain === sesDomain;
     const sesOwnershipToken = `credify-email-verify=${randomBytes(16).toString("hex")}`;
 

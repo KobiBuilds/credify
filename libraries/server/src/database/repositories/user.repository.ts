@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import { PrismaService } from "../prisma.service.js";
 
 export const USER_PUBLIC_SELECT = {
@@ -51,32 +52,13 @@ export class UserRepository {
     });
   }
 
-  async findAnyByEmailIncludingDeleted(email: string): Promise<{
-    id: string;
-    email: string;
-    name: string;
-    avatarUrl: string | null;
-    emailVerifiedAt: Date | null;
-    deletedAt: Date | null;
-    createdAt: Date;
-    updatedAt: Date;
-  } | null> {
-    return this.prisma.user.findUnique({
-      where: { email },
-      select: {
-        ...USER_PUBLIC_SELECT,
-        deletedAt: true,
-      },
-    });
-  }
-
   /**
    * Internal-only credential lookup for AuthService password verification.
    * Return value must NEVER be exposed outside AuthService.
    */
   async findAuthCredentialsByEmail(email: string): Promise<AuthUserCredentials | null> {
-    return this.prisma.user.findUnique({
-      where: { email },
+    return this.prisma.user.findFirst({
+      where: { email, deletedAt: null },
       select: {
         ...USER_PUBLIC_SELECT,
         passwordHash: true,
@@ -92,6 +74,7 @@ export class UserRepository {
   }
 
   async createUser(input: {
+    id?: string;
     email: string;
     name: string;
     passwordHash: string | null;
@@ -100,6 +83,7 @@ export class UserRepository {
   }): Promise<PublicUser> {
     return this.prisma.user.create({
       data: {
+        id: input.id ?? generatePrefixedId("usr"),
         email: input.email,
         name: input.name,
         passwordHash: input.passwordHash,
@@ -123,6 +107,39 @@ export class UserRepository {
       where: { id: userId },
       data: { passwordHash },
       select: USER_PUBLIC_SELECT,
+    });
+  }
+
+  /**
+   * Operational soft-delete (F031 §3.3): atomically marks user deleted, revokes all active
+   * refresh tokens, removes OAuth identities, and invalidates unused password reset tokens
+   * so the email can cleanly re-register as a fresh usr_... account with zero inherited state.
+   */
+  async softDeleteUser(userId: string, now: Date = new Date()): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.user.updateMany({
+        where: { id: userId, deletedAt: null },
+        data: { deletedAt: now },
+      });
+      if (updated.count === 0) {
+        return false;
+      }
+
+      await tx.refreshToken.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+
+      await tx.oAuthIdentity.deleteMany({
+        where: { userId },
+      });
+
+      await tx.passwordResetToken.updateMany({
+        where: { userId, usedAt: null },
+        data: { usedAt: now },
+      });
+
+      return true;
     });
   }
 }

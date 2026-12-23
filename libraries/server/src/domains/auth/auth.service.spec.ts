@@ -33,7 +33,6 @@ describe("AuthService", () => {
   let userRepo: {
     findPublicById: ReturnType<typeof vi.fn>;
     findPublicByEmail: ReturnType<typeof vi.fn>;
-    findAnyByEmailIncludingDeleted: ReturnType<typeof vi.fn>;
     findAuthCredentialsByEmail: ReturnType<typeof vi.fn>;
     countActiveUsers: ReturnType<typeof vi.fn>;
     createUser: ReturnType<typeof vi.fn>;
@@ -107,7 +106,6 @@ describe("AuthService", () => {
     userRepo = {
       findPublicById: vi.fn(),
       findPublicByEmail: vi.fn(),
-      findAnyByEmailIncludingDeleted: vi.fn(),
       findAuthCredentialsByEmail: vi.fn(),
       countActiveUsers: vi.fn(),
       createUser: vi.fn(),
@@ -237,7 +235,7 @@ describe("AuthService", () => {
   });
 
   it("registers and logs in a user with scrypt + HS256 JWT without exposing passwordHash or tokenHash (AC-1)", async () => {
-    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValue(null);
+    userRepo.findPublicByEmail.mockResolvedValue(null);
     userRepo.createUser.mockResolvedValue(baseUser);
     refreshTokenRepo.create.mockResolvedValue({ id: "rt-1" });
 
@@ -323,7 +321,7 @@ describe("AuthService", () => {
 
     // Bootstrap (userCount === 0) allowed
     userRepo.countActiveUsers.mockResolvedValueOnce(0);
-    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValue(null);
+    userRepo.findPublicByEmail.mockResolvedValue(null);
     userRepo.createUser.mockResolvedValue(baseUser);
     refreshTokenRepo.create.mockResolvedValue({ id: "rt-1" });
 
@@ -386,7 +384,7 @@ describe("AuthService", () => {
       name: "JIT User",
     });
     oauthIdentityRepo.findByProviderAccount.mockResolvedValueOnce(null);
-    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValueOnce(null);
+    userRepo.findPublicByEmail.mockResolvedValueOnce(null);
     userRepo.createUser.mockResolvedValueOnce({
       ...baseUser,
       id: "user-jit",
@@ -451,7 +449,7 @@ describe("AuthService", () => {
       name: "Alice GH",
     });
     oauthIdentityRepo.findByProviderAccount.mockResolvedValueOnce(null);
-    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValueOnce({
+    userRepo.findPublicByEmail.mockResolvedValueOnce({
       ...baseUser,
       deletedAt: null,
     });
@@ -543,7 +541,7 @@ describe("AuthService", () => {
       name: "Victim",
     });
     oauthIdentityRepo.findByProviderAccount.mockResolvedValueOnce(null);
-    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValueOnce({
+    userRepo.findPublicByEmail.mockResolvedValueOnce({
       ...baseUser,
       email: "victim@example.com",
       emailVerifiedAt: null,
@@ -568,7 +566,7 @@ describe("AuthService", () => {
       name: "Verified User",
     });
     oauthIdentityRepo.findByProviderAccount.mockResolvedValueOnce(null);
-    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValueOnce({
+    userRepo.findPublicByEmail.mockResolvedValueOnce({
       ...baseUser,
       id: "user-verified",
       email: "verified@example.com",
@@ -600,7 +598,7 @@ describe("AuthService", () => {
       name: "Unverified New",
     });
     oauthIdentityRepo.findByProviderAccount.mockResolvedValueOnce(null);
-    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValueOnce(null);
+    userRepo.findPublicByEmail.mockResolvedValueOnce(null);
 
     await expect(
       service.completeOAuthCallback(
@@ -614,7 +612,7 @@ describe("AuthService", () => {
     // 4. Invite-based password register MUST NOT set emailVerifiedAt because createInvite returns inviteUrl
     //    directly to org admins (preventing self-issued org-invite pre-ATO before OAuth linking).
     orgInvitesService.validatePendingInviteForEmail.mockResolvedValueOnce({ id: "inv-sec-h1" });
-    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValueOnce(null);
+    userRepo.findPublicByEmail.mockResolvedValueOnce(null);
     userRepo.createUser.mockResolvedValueOnce({
       ...baseUser,
       id: "user-invited-unverified",

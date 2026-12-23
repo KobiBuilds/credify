@@ -22,6 +22,7 @@ import type {
   EnqueueBatchResponseDto,
   IssuedCredentialDto,
   PaginatedCredentialsDto,
+  ReRenderCredentialResponseDto,
 } from "@credify/helpers";
 import {
   B2bCredentialsService,
@@ -29,6 +30,7 @@ import {
   IssueV1CredentialDto,
   ListCredentialsQueryDto,
   PatchCredentialDto,
+  ReRenderCredentialDto,
   RevokeCredentialDto,
 } from "@credify/server";
 import { GetOrgId, GetWorkspaceId } from "../../common/decorators/auth.decorators.js";
@@ -40,6 +42,7 @@ import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
 import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.interceptor.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 
 function isTestIssuanceRequest(req: AuthenticatedRequest): boolean {
@@ -232,7 +235,7 @@ export class V1CredentialsController {
   async getById(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("crd")) id: string,
     @Req() req: AuthenticatedRequest,
   ): Promise<IssuedCredentialDto> {
     return this.b2bCredentialsService.getCredentialV1(orgId, workspaceId, id, req.apiKeyMode);
@@ -245,7 +248,7 @@ export class V1CredentialsController {
   async patch(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("crd")) id: string,
     @Body() dto: PatchCredentialDto,
     @Req() req: AuthenticatedRequest,
   ): Promise<IssuedCredentialDto> {
@@ -255,6 +258,37 @@ export class V1CredentialsController {
       id,
       dto,
       req.apiKeyMode,
+    );
+  }
+
+  @Post(":id/re-render")
+  @HttpCode(HttpStatus.ACCEPTED)
+  @UseGuards(CombinedAuthGuard, ScopesGuard, IdempotencyGuard)
+  @UseInterceptors(IdempotencyInterceptor)
+  @RequireScopes("credentials:write")
+  @ApiOperation({
+    summary:
+      "Enqueue an asynchronous dual-artifact re-render using live design templates or the issuance-time design snapshot",
+  })
+  @ApiHeader({
+    name: "Idempotency-Key",
+    required: false,
+    description: "24-hour idempotency key (1–128 URL-safe chars).",
+  })
+  async reRender(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", new ParseEntityIdPipe("crd")) id: string,
+    @Body() dto: ReRenderCredentialDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ReRenderCredentialResponseDto> {
+    return this.b2bCredentialsService.reRenderCredentialV1(
+      orgId,
+      workspaceId,
+      id,
+      dto,
+      req.apiKeyMode,
+      req.user?.id ?? null,
     );
   }
 
@@ -275,7 +309,7 @@ export class V1CredentialsController {
   async revoke(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("crd")) id: string,
     @Body() dto: RevokeCredentialDto,
     @Req() req: AuthenticatedRequest,
   ): Promise<IssuedCredentialDto> {

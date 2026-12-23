@@ -219,10 +219,10 @@ export class PublicPortalService {
   }
 
   async getPortalCredential(
-    credentialId: string,
+    credentialIdOrCode: string,
     effectiveHost: string | null,
   ): Promise<PublicPortalCredentialDto> {
-    const row = await this.issuedCredentialRepository.findPublicById(credentialId);
+    const row = await this.issuedCredentialRepository.findPublicByIdOrCode(credentialIdOrCode);
     if (!row) {
       throw new NotFoundException("Credential not found.");
     }
@@ -241,7 +241,7 @@ export class PublicPortalService {
     );
     const canonicalPortalUrl = this.portalUrlService.formatCredentialPortalUrl(
       portalOrigin,
-      row.id,
+      row.publicCode,
     );
 
     const issuer =

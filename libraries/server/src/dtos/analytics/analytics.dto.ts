@@ -1,14 +1,15 @@
-import { IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength } from "class-validator";
+import { IsIn, IsOptional, IsString, Matches, MaxLength } from "class-validator";
 import type {
   AnalyticsClientDownloadFormat,
   AnalyticsEventType,
   AnalyticsShareChannel,
 } from "@credify/helpers";
+import { IsEntityId } from "../common/is-entity-id.decorator.js";
 
 const DATE_YYYY_MM_DD_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 export class RecordAnalyticsEventDto {
-  @IsUUID("4", { message: "credentialId must be a valid UUID." })
+  @IsEntityId("crd")
   credentialId!: string;
 
   @IsIn(["VIEW", "CLAIM", "DOWNLOAD", "SHARE", "VERIFY"], {
@@ -57,6 +58,6 @@ export class AnalyticsDateRangeQueryDto {
   to?: string;
 
   @IsOptional()
-  @IsUUID("4", { message: "achievementId must be a valid UUID." })
+  @IsEntityId("ach")
   achievementId?: string;
 }

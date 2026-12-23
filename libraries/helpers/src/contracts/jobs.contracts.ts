@@ -110,8 +110,10 @@ export interface MaintenanceCleanupResultDto {
   rosterPreflightObjectsDeleted: number;
   rosterPreflightsDeleted: number;
   webhookDeliveriesCompacted: number;
+  webhookDeliveriesDeleted: number;
   asyncJobsDeleted: number;
   dsarExportsDeleted: number;
+  auditLogsDeleted: number;
   obv3AuthCodesDeleted?: number;
   obv3TokensDeleted?: number;
 }

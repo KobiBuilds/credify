@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
@@ -8,25 +7,26 @@ import {
   Optional,
   UnprocessableEntityException,
 } from "@nestjs/common";
-import type {
-  AchievementMetadataDto,
-  ApiKeyModeValue,
-  CredentialCryptosuiteKey,
-  DesignOverlayElement,
-  DesignPreviewResponseDto,
-  DispatchRosterResponseDto,
-  PaginatedRosterRowsDto,
-  RenderWarningDto,
-  RosterColumnMappingDto,
-  RosterFileFormatValue,
-  RosterNormalizedRowDto,
-  RosterOverflowPreviewDto,
-  RosterPreflightDto,
-  RosterPreflightStatusValue,
-  RosterPreflightSummaryDto,
-  RosterRowIssueDto,
-  RosterRowOverrideInput,
-  RosterTargetField,
+import {
+  generatePrefixedId,
+  type AchievementMetadataDto,
+  type ApiKeyModeValue,
+  type CredentialCryptosuiteKey,
+  type DesignOverlayElement,
+  type DesignPreviewResponseDto,
+  type DispatchRosterResponseDto,
+  type PaginatedRosterRowsDto,
+  type RenderWarningDto,
+  type RosterColumnMappingDto,
+  type RosterFileFormatValue,
+  type RosterNormalizedRowDto,
+  type RosterOverflowPreviewDto,
+  type RosterPreflightDto,
+  type RosterPreflightStatusValue,
+  type RosterPreflightSummaryDto,
+  type RosterRowIssueDto,
+  type RosterRowOverrideInput,
+  type RosterTargetField,
 } from "@credify/helpers";
 import type { Prisma, RosterPreflight } from "../../database/generated/prisma/client.js";
 import {
@@ -56,7 +56,7 @@ import {
   type RenderDesignConfig,
   type RenderOrgBranding,
 } from "../../rendering/credential-render.service.js";
-import { B2bCredentialsService, type StoredBatchItemV2 } from "../b2b/b2b-credentials.service.js";
+import { B2bCredentialsService, type StoredBatchItem } from "../b2b/b2b-credentials.service.js";
 import { DidService } from "../keys/did.service.js";
 import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 import { serializeCsvRows } from "./csv-escape.util.js";
@@ -893,7 +893,7 @@ export class RosterPreflightService {
       mappings = this.mergeManualMappings(mappings, initialOverrides);
     }
 
-    const preflightId = randomUUID();
+    const preflightId = generatePrefixedId("rst");
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
     const evaluated = this.evaluateRows({
       rawRows: parsedTable.rows,
@@ -1402,7 +1402,7 @@ export class RosterPreflightService {
     const defaultSendEmail = input.dto.sendRecipientEmail ?? true;
     const deduplicateEmails = input.dto.deduplicateEmails === true;
     const seenEmails = new Set<string>();
-    const dispatchableItems: StoredBatchItemV2[] = [];
+    const dispatchableItems: StoredBatchItem[] = [];
     let skippedErrorCount = 0;
     let skippedDuplicateCount = 0;
 

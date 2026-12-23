@@ -2,6 +2,7 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { Inject, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import {
   AUDIT_ACTIONS,
+  generatePrefixedId,
   type CreateWebhookEndpointResponseDto,
   type PaginatedWebhookDeliveriesDto,
   type WebhookDeliveryDto,
@@ -135,7 +136,7 @@ export class WebhooksService {
     dto: CreateWebhookEndpointDto,
   ): Promise<CreateWebhookEndpointResponseDto> {
     const validatedUrl = await this.validateWebhookUrl(dto.url);
-    const id = randomUUID();
+    const id = generatePrefixedId("whk");
     const rawSecret = `cred_whs_${randomBytes(16).toString("hex")}`;
     const encryptedSecret = await this.encryptionService.encrypt(
       rawSecret,

@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
@@ -139,6 +140,7 @@ export class LearnerProfileRepository {
   ): Promise<LearnerProfileSelfRecord> {
     return db.learnerProfile.create({
       data: {
+        id: generatePrefixedId("lrn"),
         email: input.email,
         displayName: input.displayName,
         isPublic: true,

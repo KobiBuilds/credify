@@ -7,7 +7,6 @@ import {
   IsObject,
   IsOptional,
   IsString,
-  IsUUID,
   Max,
   MaxLength,
   Min,
@@ -15,6 +14,7 @@ import {
   ValidateNested,
 } from "class-validator";
 import type { RosterTargetField } from "@credify/helpers";
+import { IsEntityId } from "../common/is-entity-id.decorator.js";
 
 function parseStrictBoolean({ value }: { value: unknown }): unknown {
   if (value === undefined || value === null || value === "") {
@@ -59,7 +59,7 @@ export class CreateRosterPreflightDto {
 
   @IsOptional()
   @Transform(({ value }) => (typeof value === "string" && value.trim() === "" ? undefined : value))
-  @IsUUID("4", { message: "achievementId must be a valid UUID." })
+  @IsEntityId("ach")
   achievementId?: string;
 
   @IsOptional()
@@ -87,7 +87,7 @@ export class UpdateRosterMappingDto {
   @IsOptional()
   @Transform(({ value }) => (typeof value === "string" && value.trim() === "" ? null : value))
   @ValidateIf((_obj, value) => value !== null && value !== undefined)
-  @IsUUID("4", { message: "achievementId must be a valid UUID or null." })
+  @IsEntityId("ach")
   achievementId?: string | null;
 
   @IsOptional()

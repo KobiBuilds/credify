@@ -9,6 +9,7 @@ import { type INestApplication, ValidationPipe } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import cookieParser from "cookie-parser";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { generatePrefixedId } from "@credify/helpers";
 import { PrismaService, RolesService, StorageService } from "@credify/server";
 import { AppModule } from "../../src/app.module.js";
 import {
@@ -392,6 +393,7 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
     const viewerRole = await prisma.role.findUniqueOrThrow({ where: { key: "VIEWER" } });
     await prisma.orgMember.create({
       data: {
+        id: generatePrefixedId("om"),
         organizationId: orgId,
         userId: String((memberReg.json.user as { id: string }).id),
         roleId: viewerRole.id,

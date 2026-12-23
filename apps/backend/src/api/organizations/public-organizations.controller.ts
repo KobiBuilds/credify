@@ -1,8 +1,9 @@
-import { Controller, Get, Headers, Param, ParseUUIDPipe, Res, UseGuards } from "@nestjs/common";
+import { Controller, Get, Headers, Param, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
 import { OrganizationsService, PublicPortalService } from "@credify/server";
 import { AuthRateLimit } from "../../common/decorators/auth.decorators.js";
 import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 
 @Controller("public/orgs")
 export class PublicOrganizationsController {
@@ -15,7 +16,7 @@ export class PublicOrganizationsController {
   @UseGuards(AuthRateLimitGuard)
   @AuthRateLimit({ bucket: "public:org-logo", limit: 180, windowSeconds: 60 })
   async getPublicOrgLogo(
-    @Param("orgId", ParseUUIDPipe) orgId: string,
+    @Param("orgId", new ParseEntityIdPipe("org")) orgId: string,
     @Headers("host") hostHeader: string | undefined,
     @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
     @Headers("x-credify-portal-secret") portalSecret: string | undefined,
