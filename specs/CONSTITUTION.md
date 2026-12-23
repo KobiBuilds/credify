@@ -11,7 +11,7 @@ No feature code may be implemented without an `approved` specification under `sp
 - Code under `sdks/*` must **never** import from `apps/*` or `libraries/server/*`. ESLint (`no-restricted-imports`) and CI enforce this boundary mechanically.
 
 ## 3. Zero-Fork Self-Hosted Parity
-Every product feature works identically whether billing is disabled (self-hosted default) or enabled (`BILLING_ENABLED="true"`). When `BILLING_ENABLED !== "true"` (or Stripe is not configured), all plan limits and quota gates are completely bypassed. Paid billing tiers (`STARTER`, `GROWTH`, `SCALE`) unlock **all features** (CNAME white-labeling, custom SMTP/DKIM, OIDC/SAML SSO, MCP, unlimited workspaces) and scale solely by operator-configured runtime plan quotas and issuance volume.
+Every product feature works identically in self-hosted mode (`BILLING_ENABLED !== "true"` or Stripe unconfigured): all commercial plan limits, quota gates, and feature entitlements are completely bypassed (resolving to unlimited / enabled), and only generous env-overridable anti-abuse safety ceilings apply to protect host stability. When `BILLING_ENABLED === "true"` (Credify Cloud), the operator's runtime billing catalog (`BILLING_PLANS_JSON` / `BILLING_PLANS_FILE`) governs arbitrary `planKey` tiers, optional composable resource/volume quotas, overage policies, safety ceilings, and Cloud feature entitlements (defaulting to enabled when omitted, e.g., reserving Credify branding removal or custom-domain volume on Cloud plans) with zero hardcoded pricing or paywall logic in application source code.
 
 ## 4. Three-Layer Backend & Explicit `select` Projections
 - Backend requests follow `DTO → Controller → Service → Repository`. Controllers stay thin HTTP/auth adapters; business logic and Prisma access live in `libraries/server`.
@@ -19,7 +19,7 @@ Every product feature works identically whether billing is disabled (self-hosted
 - Repositories reading or updating secret-bearing models (`User`, `OrganizationKey`, `ApiKey`, `WebhookEndpoint`, `SmtpConfig`) must use explicit `select` projections and never return raw unprojected rows to controllers. Secrets at rest use `EncryptionService`.
 
 ## 5. Decoupled Revocation vs. Soft-Delete
-Revoking a credential sets `status = "REVOKED"`, `revokedAt`, `revocationReason`, and flips its index in the W3C Bitstring Status List. Revocation must **never** set `deletedAt`. Public verification endpoints and JSON-LD resolvers must continue serving revoked credentials with an explicit `"REVOKED"` status rather than returning `404`.
+Revoking a credential sets `status = "REVOKED"`, `revokedAt`, `revocationReason`, and flips its index in the W3C Bitstring Status List; suspending an eligible credential (`F032`) sets `status = "SUSPENDED"`, `suspendedAt`, `suspensionReason`, and flips its suspension Bitstring index. Neither revocation nor suspension may **ever** set `deletedAt`. Public verification endpoints and JSON-LD resolvers must continue serving revoked and suspended credentials with their explicit `"REVOKED"` or `"SUSPENDED"` status rather than returning `404`.
 
 ## 6. Deterministic Zero-Chromium Rendering
 Production credential rendering (PDF, PNG, SVG, OpenGraph) must never spawn headless Chrome/Puppeteer/Playwright. All rendering uses deterministic `satori` + `@resvg/resvg-js` + `pdf-lib` + bundled Unicode/RTL/CJK Noto fonts with `<AutoShrinkText>` bounding-box fitting.
