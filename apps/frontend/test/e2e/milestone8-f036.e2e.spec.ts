@@ -6,6 +6,7 @@ import {
   resetFrontendE2eState,
   seedFrontendE2eVerificationToken,
 } from "./helpers/db-reset";
+import { setE2eTheme } from "./helpers/theme";
 
 test.describe("Milestone 8 — F036 Email Verification Soft-Gate, Trust Badge Wizard & Verified Domain Portal E2E", () => {
   test.beforeEach(async () => {
@@ -73,10 +74,7 @@ test.describe("Milestone 8 — F036 Email Verification Soft-Gate, Trust Badge Wi
     expect(domainsLightAxe.violations).toEqual([]);
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(() => {
-      document.documentElement.classList.add("dark");
-      document.documentElement.dataset.theme = "dark";
-    });
+    await setE2eTheme(page, "dark");
     const domainsMobileDarkAxe = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
       .analyze();
@@ -84,10 +82,7 @@ test.describe("Milestone 8 — F036 Email Verification Soft-Gate, Trust Badge Wi
 
     // Restore desktop light
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.evaluate(() => {
-      document.documentElement.classList.remove("dark");
-      document.documentElement.dataset.theme = "light";
-    });
+    await setE2eTheme(page, "light");
 
     // 5. Issue a live external credential (now unlocked!) & check /c/<code> before & after domain verification
     await page.goto("/credentials");
@@ -151,10 +146,7 @@ test.describe("Milestone 8 — F036 Email Verification Soft-Gate, Trust Badge Wi
     expect(portalLightAxe.violations).toEqual([]);
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(() => {
-      document.documentElement.classList.add("dark");
-      document.documentElement.dataset.theme = "dark";
-    });
+    await setE2eTheme(page, "dark");
     const portalMobileDarkAxe = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
       .analyze();

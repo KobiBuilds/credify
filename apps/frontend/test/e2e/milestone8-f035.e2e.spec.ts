@@ -6,6 +6,7 @@ import {
   resetFrontendE2eState,
   verifyFrontendE2eUserEmail,
 } from "./helpers/db-reset";
+import { setE2eTheme } from "./helpers/theme";
 
 test.describe("Milestone 8 — F035 Quotas Disclosure, Over-Quota Banner & Quarantined Portal E2E (AC-7, AC-8)", () => {
   test.beforeEach(async () => {
@@ -156,10 +157,7 @@ test.describe("Milestone 8 — F035 Quotas Disclosure, Over-Quota Banner & Quara
 
     // WCAG 2.1 AA on /billing (mobile dark)
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(() => {
-      document.documentElement.classList.add("dark");
-      document.documentElement.dataset.theme = "dark";
-    });
+    await setE2eTheme(page, "dark");
     const billingMobileDarkAxe = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
       .analyze();
@@ -167,10 +165,7 @@ test.describe("Milestone 8 — F035 Quotas Disclosure, Over-Quota Banner & Quara
 
     // Restore desktop light viewport & issue a credential via dashboard UI to get a real publicCode
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.evaluate(() => {
-      document.documentElement.classList.remove("dark");
-      document.documentElement.dataset.theme = "light";
-    });
+    await setE2eTheme(page, "light");
 
     await page.goto("/credentials");
     await page.getByTestId("new-credential-button").click();
@@ -227,10 +222,7 @@ test.describe("Milestone 8 — F035 Quotas Disclosure, Over-Quota Banner & Quara
     expect(portalLightAxe.violations).toEqual([]);
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(() => {
-      document.documentElement.classList.add("dark");
-      document.documentElement.dataset.theme = "dark";
-    });
+    await setE2eTheme(page, "dark");
     const portalDarkAxe = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
       .analyze();

@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { resetFrontendE2eState, verifyFrontendE2eUserEmail } from "./helpers/db-reset";
+import { setE2eTheme } from "./helpers/theme";
 
 test.describe("Milestone 8 — F034 Flexible Billing & Branding Entitlements Browser E2E (AC-8)", () => {
   test.beforeEach(async () => {
@@ -82,10 +83,7 @@ test.describe("Milestone 8 — F034 Flexible Billing & Branding Entitlements Bro
 
     // WCAG 2.1 AA audit on /domains (mobile dark mode)
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(() => {
-      document.documentElement.classList.add("dark");
-      document.documentElement.dataset.theme = "dark";
-    });
+    await setE2eTheme(page, "dark");
     const domainsMobileDarkAxe = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
       .analyze();

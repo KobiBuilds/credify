@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { resetFrontendE2eState } from "./helpers/db-reset";
+import { setE2eTheme } from "./helpers/theme";
 
 test.describe("Milestone 8 — F037 PLG /try Playground, 60s Activation Dashboard, Portal Attribution & /integrations Hub E2E", () => {
   test.beforeEach(async () => {
@@ -51,20 +52,14 @@ test.describe("Milestone 8 — F037 PLG /try Playground, 60s Activation Dashboar
     expect(tryLightAxe.violations).toEqual([]);
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(() => {
-      document.documentElement.classList.add("dark");
-      document.documentElement.dataset.theme = "dark";
-    });
+    await setE2eTheme(page, "dark");
     const tryMobileDarkAxe = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
       .analyze();
     expect(tryMobileDarkAxe.violations).toEqual([]);
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.evaluate(() => {
-      document.documentElement.classList.remove("dark");
-      document.documentElement.dataset.theme = "light";
-    });
+    await setE2eTheme(page, "light");
 
     // 2. Click "Save & Issue Free" -> /register?from=try -> /onboarding?from=try -> /designs?from=try
     await page.getByTestId("try-save-issue-cta").click();
@@ -115,20 +110,14 @@ test.describe("Milestone 8 — F037 PLG /try Playground, 60s Activation Dashboar
     expect(homeLightAxe.violations).toEqual([]);
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(() => {
-      document.documentElement.classList.add("dark");
-      document.documentElement.dataset.theme = "dark";
-    });
+    await setE2eTheme(page, "dark");
     const homeMobileDarkAxe = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
       .analyze();
     expect(homeMobileDarkAxe.violations).toEqual([]);
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.evaluate(() => {
-      document.documentElement.classList.remove("dark");
-      document.documentElement.dataset.theme = "light";
-    });
+    await setE2eTheme(page, "light");
 
     // Click 1-click "Send myself a verified credential" (works before email verification!)
     await page.getByTestId("quick-issue-self-button").click();
@@ -168,20 +157,14 @@ test.describe("Milestone 8 — F037 PLG /try Playground, 60s Activation Dashboar
     expect(portalLightAxe.violations).toEqual([]);
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(() => {
-      document.documentElement.classList.add("dark");
-      document.documentElement.dataset.theme = "dark";
-    });
+    await setE2eTheme(page, "dark");
     const portalMobileDarkAxe = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
       .analyze();
     expect(portalMobileDarkAxe.violations).toEqual([]);
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.evaluate(() => {
-      document.documentElement.classList.remove("dark");
-      document.documentElement.dataset.theme = "light";
-    });
+    await setE2eTheme(page, "light");
 
     // Reload portal with ?embed=1 -> BOTH attribution footer & CTA card hidden
     await page.goto(`${portalHref!}?embed=1`);
@@ -253,10 +236,7 @@ test.describe("Milestone 8 — F037 PLG /try Playground, 60s Activation Dashboar
     expect(intLightAxe.violations).toEqual([]);
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(() => {
-      document.documentElement.classList.add("dark");
-      document.documentElement.dataset.theme = "dark";
-    });
+    await setE2eTheme(page, "dark");
     const intMobileDarkAxe = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
       .analyze();
