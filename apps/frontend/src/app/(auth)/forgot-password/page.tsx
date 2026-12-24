@@ -2,11 +2,20 @@
 
 import { type FormEvent, useState } from "react";
 import Link from "next/link";
-import { ApiError, Button, Input, forgotPassword, useVariables } from "@credify/react-shared";
+import {
+  ApiError,
+  Button,
+  Input,
+  TurnstileWidget,
+  forgotPassword,
+  useVariables,
+} from "@credify/react-shared";
 
 export default function ForgotPasswordPage() {
-  const { apiBaseUrl } = useVariables();
+  const { apiBaseUrl, turnstileSiteKey } = useVariables();
   const [email, setEmail] = useState("");
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaResetSignal, setCaptchaResetSignal] = useState(0);
   const [submitted, setSubmitted] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -17,9 +26,18 @@ export default function ForgotPasswordPage() {
     setSubmitting(true);
 
     try {
-      await forgotPassword({ email: email.trim() }, apiBaseUrl);
+      await forgotPassword(
+        {
+          email: email.trim(),
+          ...(captchaToken ? { captchaToken } : {}),
+        },
+        apiBaseUrl,
+      );
       setSubmitted(true);
     } catch (err) {
+      if (turnstileSiteKey) {
+        setCaptchaResetSignal((prev) => prev + 1);
+      }
       setErrorMessage(
         err instanceof ApiError
           ? err.message
@@ -70,6 +88,12 @@ export default function ForgotPasswordPage() {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="you@organization.edu"
+          />
+
+          <TurnstileWidget
+            siteKey={turnstileSiteKey}
+            onToken={setCaptchaToken}
+            resetSignal={captchaResetSignal}
           />
 
           <Button type="submit" loading={submitting} className="w-full">

@@ -119,6 +119,23 @@ export class OrgMemberRepository {
     });
   }
 
+  async hasActiveMemberEmail(organizationId: string, email: string): Promise<boolean> {
+    const normalized = email.trim().toLowerCase();
+    if (!normalized) {
+      return false;
+    }
+    const count = await this.prisma.orgMember.count({
+      where: {
+        organizationId,
+        user: {
+          deletedAt: null,
+          email: { equals: normalized, mode: "insensitive" },
+        },
+      },
+    });
+    return count > 0;
+  }
+
   async create(
     input: {
       organizationId: string;

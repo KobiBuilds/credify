@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { resetFrontendE2eState } from "./helpers/db-reset";
+import { resetFrontendE2eState, verifyFrontendE2eUserEmail } from "./helpers/db-reset";
 import { isExpectedUnauthConsoleError } from "./live/live-safety.util";
 
 const API_BASE = (process.env.API_BASE_URL ?? "http://localhost:4000/api").replace(/\/+$/, "");
@@ -129,6 +129,7 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
     await page.getByLabel("Password").fill("SuperSecret123!");
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page).toHaveURL(/\/onboarding/);
+    await verifyFrontendE2eUserEmail("a11y-owner@acme.edu");
 
     await page.getByLabel("Organization name").fill("Accessibility Academy");
     await page.getByRole("button", { name: "Create organization" }).click();

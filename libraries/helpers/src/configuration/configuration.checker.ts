@@ -12,6 +12,7 @@ import {
   validateSupportUrl,
 } from "../contracts/runtime.contracts.js";
 import { isPrefixedId } from "../utils/prefixed-id.util.js";
+import { EXTRA_RESERVED_SLUG_REGEX } from "../utils/reserved-slugs.util.js";
 
 export type ConfigSeverity = "error" | "warning";
 
@@ -52,6 +53,8 @@ const VALID_LOG_LEVELS = new Set(["debug", "info", "warn", "error"]);
 const VALID_LOG_FORMATS = new Set(["json", "pretty"]);
 const GCP_PROJECT_ID_REGEX = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const TEMPORAL_NAMESPACE_REGEX = /^[a-zA-Z0-9._-]{1,128}$/;
+const RESEND_WEBHOOK_SECRET_REGEX = /^whsec_[A-Za-z0-9+/=_-]{16,}$/;
+const AWS_SNS_TOPIC_ARN_REGEX = /^arn:aws[a-z-]*:sns:[a-z0-9-]+:\d{12}:[A-Za-z0-9_-]{1,256}$/;
 
 export class ConfigurationChecker {
   private readonly env: Record<string, string | undefined>;
@@ -97,6 +100,7 @@ export class ConfigurationChecker {
     this.checkRuntimeHardening();
     this.checkObservability();
     this.checkSupportChannel();
+    this.checkTrustAndDeliverability();
 
     return this.getIssues();
   }
@@ -1520,6 +1524,95 @@ export class ConfigurationChecker {
     const emailCheck = validateSupportEmail(this.env["SUPPORT_EMAIL"]);
     if (!emailCheck.valid && emailCheck.error) {
       this.addIssue("SUPPORT_EMAIL", "error", emailCheck.error);
+    }
+  }
+
+  private checkTrustAndDeliverability(): void {
+    const turnstileSiteKey = this.get("TURNSTILE_SITE_KEY");
+    const turnstileSecretKey = this.get("TURNSTILE_SECRET_KEY");
+    if (Boolean(turnstileSiteKey) !== Boolean(turnstileSecretKey)) {
+      if (!turnstileSiteKey) {
+        this.addIssue(
+          "TURNSTILE_SITE_KEY",
+          "error",
+          "TURNSTILE_SITE_KEY is required when TURNSTILE_SECRET_KEY is configured.",
+        );
+      }
+      if (!turnstileSecretKey) {
+        this.addIssue(
+          "TURNSTILE_SECRET_KEY",
+          "error",
+          "TURNSTILE_SECRET_KEY is required when TURNSTILE_SITE_KEY is configured.",
+        );
+      }
+    } else if (turnstileSiteKey && turnstileSecretKey) {
+      if (/\s/.test(turnstileSiteKey)) {
+        this.addIssue(
+          "TURNSTILE_SITE_KEY",
+          "error",
+          "TURNSTILE_SITE_KEY must not contain whitespace.",
+        );
+      }
+      if (/\s/.test(turnstileSecretKey)) {
+        this.addIssue(
+          "TURNSTILE_SECRET_KEY",
+          "error",
+          "TURNSTILE_SECRET_KEY must not contain whitespace.",
+        );
+      }
+    }
+
+    const extraReservedSlugs = this.get("EXTRA_RESERVED_SLUGS");
+    if (extraReservedSlugs) {
+      const parts = extraReservedSlugs
+        .split(",")
+        .map((part) => part.trim().toLowerCase())
+        .filter(Boolean);
+      for (const slug of parts) {
+        if (!EXTRA_RESERVED_SLUG_REGEX.test(slug)) {
+          this.addIssue(
+            "EXTRA_RESERVED_SLUGS",
+            "error",
+            `EXTRA_RESERVED_SLUGS contains invalid slug "${slug}". Each slug must match /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.`,
+          );
+          break;
+        }
+      }
+    }
+
+    const resendWebhookSecret = this.get("RESEND_WEBHOOK_SECRET");
+    if (resendWebhookSecret && !RESEND_WEBHOOK_SECRET_REGEX.test(resendWebhookSecret)) {
+      this.addIssue(
+        "RESEND_WEBHOOK_SECRET",
+        "error",
+        "RESEND_WEBHOOK_SECRET must start with 'whsec_' followed by at least 16 Base64/token characters.",
+      );
+    }
+
+    const sesSnsTopicArn = this.get("SES_SNS_TOPIC_ARN");
+    if (sesSnsTopicArn && !AWS_SNS_TOPIC_ARN_REGEX.test(sesSnsTopicArn)) {
+      this.addIssue(
+        "SES_SNS_TOPIC_ARN",
+        "error",
+        "SES_SNS_TOPIC_ARN must be a valid AWS SNS topic ARN (arn:aws:sns:<region>:<account-id>:<topic>).",
+      );
+    }
+
+    this.checkPositiveIntRange("NEW_ORG_EMAIL_RAMP_DAY1", 1, 100_000);
+    this.checkPositiveIntRange("NEW_ORG_EMAIL_RAMP_DAY7", 1, 1_000_000);
+
+    const day1Raw = this.get("NEW_ORG_EMAIL_RAMP_DAY1");
+    const day7Raw = this.get("NEW_ORG_EMAIL_RAMP_DAY7");
+    if (day1Raw && day7Raw && /^\d+$/.test(day1Raw) && /^\d+$/.test(day7Raw)) {
+      const day1 = Number(day1Raw);
+      const day7 = Number(day7Raw);
+      if (Number.isInteger(day1) && Number.isInteger(day7) && day7 < day1) {
+        this.addIssue(
+          "NEW_ORG_EMAIL_RAMP_DAY7",
+          "error",
+          `NEW_ORG_EMAIL_RAMP_DAY7 (${day7}) must be greater than or equal to NEW_ORG_EMAIL_RAMP_DAY1 (${day1}).`,
+        );
+      }
     }
   }
 }

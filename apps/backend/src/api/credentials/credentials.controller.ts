@@ -67,8 +67,12 @@ export class CredentialsController {
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
     @Body() dto: CreateCredentialDto,
+    @Req() req: AuthenticatedRequest,
   ): Promise<IssuedCredentialDto> {
-    return this.b2bCredentialsService.issueCredentialV1(orgId, workspaceId, dto);
+    return this.b2bCredentialsService.issueCredentialV1(orgId, workspaceId, dto, undefined, {
+      actorUser: req.user ?? null,
+      authKind: "jwt",
+    });
   }
 
   @Get(":id")

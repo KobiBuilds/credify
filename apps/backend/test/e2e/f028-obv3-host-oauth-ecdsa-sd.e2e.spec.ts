@@ -13,6 +13,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 function extractCookieValue(setCookieHeader: string | null, cookieName: string): string {
@@ -139,6 +140,7 @@ describe("F028 OB 3.0 Host/Wallet OAuth 2.0 API & W3C ecdsa-sd-2023 E2E", () => 
       body: JSON.stringify({ email, name: `Owner ${slug}`, password: "Password123!" }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const regJson = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {

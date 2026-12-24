@@ -33,7 +33,11 @@ function isAlwaysExemptPath(path: string): boolean {
 }
 
 function isNoThrowWebhookPath(path: string): boolean {
-  return path === "/api/webhooks/stripe" || path.startsWith("/api/lms/webhooks/");
+  return (
+    path === "/api/webhooks/stripe" ||
+    path.startsWith("/api/webhooks/mail/") ||
+    path.startsWith("/api/lms/webhooks/")
+  );
 }
 
 @Injectable()

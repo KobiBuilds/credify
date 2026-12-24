@@ -44,6 +44,10 @@ import type {
   UpdateLmsRegistrationDto,
 } from "../../dtos/lms/lms.dto.js";
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
+import {
+  EmailVerificationGateService,
+  type EmailVerificationActorUser,
+} from "../auth/email-verification-gate.service.js";
 import { BillingService } from "../billing/billing.service.js";
 import { createOrganizationSuspendedException } from "../billing/suspension.exceptions.js";
 import { LmsProviderManager } from "../../providers/lms/lms-provider.manager.js";
@@ -211,6 +215,7 @@ export class LmsConnectorService implements OnModuleDestroy {
     @Optional() private readonly auditLogService?: AuditLogService,
     @Optional() private readonly billingService?: BillingService,
     @Optional() private readonly organizationRepository?: OrganizationRepository,
+    @Optional() private readonly emailVerificationGate?: EmailVerificationGateService,
   ) {
     const redisUrl = process.env.REDIS_URL?.trim();
     const disableRedisInTests =
@@ -743,7 +748,13 @@ export class LmsConnectorService implements OnModuleDestroy {
     organizationId: string,
     workspaceId: string,
     dto: CreateLmsCourseRuleDto,
+    actorUser?: EmailVerificationActorUser | null,
   ): Promise<CreateLmsCourseRuleResponseDto> {
+    this.emailVerificationGate?.assertCanSaveLiveEmailLmsRule(
+      actorUser,
+      dto.isTest ?? false,
+      dto.sendRecipientEmail ?? true,
+    );
     if (this.billingService && typeof this.billingService.assertPlanLimit === "function") {
       await this.billingService.assertPlanLimit(organizationId, "lmsCourseRules", 1);
     }
@@ -805,6 +816,7 @@ export class LmsConnectorService implements OnModuleDestroy {
     workspaceId: string,
     id: string,
     dto: UpdateLmsCourseRuleDto,
+    actorUser?: EmailVerificationActorUser | null,
   ): Promise<LmsCourseRuleDto> {
     const existing = await this.lmsRepository.findRuleByIdInWorkspace(
       organizationId,
@@ -814,6 +826,14 @@ export class LmsConnectorService implements OnModuleDestroy {
     if (!existing) {
       throw new NotFoundException("LMS course rule not found.");
     }
+
+    const mergedIsTest = dto.isTest ?? existing.isTest;
+    const mergedSendRecipientEmail = dto.sendRecipientEmail ?? existing.sendRecipientEmail;
+    this.emailVerificationGate?.assertCanSaveLiveEmailLmsRule(
+      actorUser,
+      mergedIsTest,
+      mergedSendRecipientEmail,
+    );
 
     if (dto.achievementId !== undefined) {
       const achievement = await this.achievementRepository.findActiveByIdInWorkspace(

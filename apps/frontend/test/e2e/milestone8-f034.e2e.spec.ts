@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { resetFrontendE2eState } from "./helpers/db-reset";
+import { resetFrontendE2eState, verifyFrontendE2eUserEmail } from "./helpers/db-reset";
 
 test.describe("Milestone 8 — F034 Flexible Billing & Branding Entitlements Browser E2E (AC-8)", () => {
   test.beforeEach(async () => {
@@ -17,6 +17,7 @@ test.describe("Milestone 8 — F034 Flexible Billing & Branding Entitlements Bro
     await page.getByLabel("Password").fill("SuperSecret123!");
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page).toHaveURL(/\/onboarding/);
+    await verifyFrontendE2eUserEmail("grace-f034@acme.test");
 
     await page.getByLabel("Organization name").fill("F034 Flexible Cloud Org");
     await page.getByRole("button", { name: "Create organization" }).click();

@@ -233,10 +233,16 @@ export class QaSeedService {
         email: adminEmail,
         name: "Credify QA Admin",
         passwordHash,
+        emailVerifiedAt: new Date(),
       });
       createdAdminUser = true;
       generatedPassword =
         configuredPassword && configuredPassword.length >= 12 ? null : rawPassword;
+    } else if (
+      existingAdmin.emailVerifiedAt === null &&
+      typeof this.userRepository.markEmailVerified === "function"
+    ) {
+      existingAdmin = await this.userRepository.markEmailVerified(existingAdmin.id, new Date());
     }
     const adminUser = existingAdmin;
 

@@ -10,6 +10,18 @@ import { UserRepository } from "./database/repositories/user.repository.js";
 import { OAuthIdentityRepository } from "./database/repositories/oauth-identity.repository.js";
 import { RefreshTokenRepository } from "./database/repositories/refresh-token.repository.js";
 import { PasswordResetTokenRepository } from "./database/repositories/password-reset-token.repository.js";
+import { EmailVerificationTokenRepository } from "./database/repositories/email-verification-token.repository.js";
+import { EmailSuppressionRepository } from "./database/repositories/email-suppression.repository.js";
+import {
+  CAPTCHA_VERIFIER_PORT,
+  CloudflareTurnstileProvider,
+  EnvAwareCaptchaVerifier,
+  NoopCaptchaProvider,
+} from "./providers/auth/captcha-verifier.port.js";
+import { EmailVerificationGateService } from "./domains/auth/email-verification-gate.service.js";
+import { OrgDomainVerificationService } from "./domains/domains/org-domain-verification.service.js";
+import { EmailVelocityRampService } from "./domains/mail/email-velocity-ramp.service.js";
+import { MailWebhooksService } from "./domains/mail/mail-webhooks.service.js";
 import { OrganizationRepository } from "./database/repositories/organization.repository.js";
 import { OrgMemberRepository } from "./database/repositories/org-member.repository.js";
 import { OrgInviteRepository } from "./database/repositories/org-invite.repository.js";
@@ -153,6 +165,8 @@ const REPOSITORIES = [
   OAuthIdentityRepository,
   RefreshTokenRepository,
   PasswordResetTokenRepository,
+  EmailVerificationTokenRepository,
+  EmailSuppressionRepository,
   OrganizationRepository,
   OrgMemberRepository,
   OrgInviteRepository,
@@ -206,6 +220,13 @@ const PROVIDERS = [
   GitHubOAuthProvider,
   GenericOidcProvider,
   AuthProviderManager,
+  NoopCaptchaProvider,
+  CloudflareTurnstileProvider,
+  EnvAwareCaptchaVerifier,
+  {
+    provide: CAPTCHA_VERIFIER_PORT,
+    useExisting: EnvAwareCaptchaVerifier,
+  },
   LocalAesGcmProvider,
   AwsKmsProvider,
   GcpKmsProvider,
@@ -285,10 +306,14 @@ const SERVICES = [
     useExisting: DomainsResolverAdapter,
   },
   DomainsService,
+  OrgDomainVerificationService,
   OrgEmailService,
+  EmailVelocityRampService,
+  MailWebhooksService,
   OrgInvitesService,
   OrganizationsService,
   WorkspacesService,
+  EmailVerificationGateService,
   AuthService,
   DidService,
   SigningKeyService,

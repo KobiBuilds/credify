@@ -114,12 +114,28 @@ export {
   type DnsRecordPurpose,
   type DomainProviderId,
   type EmailConfigModeValue,
+  type EmailSuppressionDto,
+  type EmailSuppressionReasonValue,
   type EmailVerificationStatusValue,
+  type InitOrgDomainVerificationResponseDto,
   type ListOrgDomainsResponseDto,
+  type OrgDomainVerificationStatusDto,
   type OrgEmailConfigDto,
   type OrganizationBrandingDto,
   type TestOrgSmtpResponseDto,
+  type VerifiedDomainSourceValue,
 } from "./contracts/domains.contracts.js";
+
+export {
+  EXTRA_RESERVED_SLUG_REGEX,
+  FREEMAIL_DOMAINS,
+  RESERVED_ORG_SLUGS,
+  isFreemailDomain,
+  isReservedOrgSlug,
+  parseExtraReservedSlugs,
+  resolveNewOrgEmailRampDay1,
+  resolveNewOrgEmailRampDay7,
+} from "./utils/reserved-slugs.util.js";
 
 export {
   ROSTER_MAX_CELL_CHARS,

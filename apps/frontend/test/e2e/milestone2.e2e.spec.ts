@@ -1,7 +1,11 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import pg from "pg";
-import { assertSafeE2eDatabaseUrl, resetFrontendE2eState } from "./helpers/db-reset";
+import {
+  assertSafeE2eDatabaseUrl,
+  resetFrontendE2eState,
+  verifyFrontendE2eUserEmail,
+} from "./helpers/db-reset";
 
 function computeClaimTokenForTest(credentialId: string, identitySalt: string): string {
   const jwtSecret = process.env.JWT_SECRET?.trim();
@@ -40,6 +44,7 @@ test.describe("Milestone 2 (F009–F012) Full-Stack Browser E2E", () => {
     await page.getByLabel("Password").fill("SuperSecret123!");
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page).toHaveURL(/\/onboarding/);
+    await verifyFrontendE2eUserEmail("issuer-m2@acme.test");
 
     await page.getByLabel("Organization name").fill("Acme Academy");
     await page.getByRole("button", { name: "Create organization" }).click();

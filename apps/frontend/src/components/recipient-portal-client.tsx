@@ -1049,7 +1049,24 @@ export function RecipientPortalClient({
 
             {/* Issuer Identity */}
             <div className="border-t border-border pt-4">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted">Issued By</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                  Issued By
+                </p>
+                {issuer.isDomainVerified && issuer.verifiedDomain ? (
+                  <span
+                    data-testid="issuer-domain-verified-badge"
+                    className="inline-flex items-center gap-1 rounded-full border border-success/40 bg-success/10 px-2.5 py-0.5 text-xs font-semibold text-success"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Verified Domain · {issuer.verifiedDomain}</span>
+                  </span>
+                ) : (
+                  <Badge variant="neutral" data-testid="issuer-self-declared-badge">
+                    Self-Declared Issuer
+                  </Badge>
+                )}
+              </div>
               <div className="mt-2.5 flex items-center gap-3">
                 {safeLogoUrl ? (
                   <img

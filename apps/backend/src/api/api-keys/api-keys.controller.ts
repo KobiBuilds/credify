@@ -53,6 +53,7 @@ export class ApiKeysController {
       req.user?.id ?? null,
       dto,
       req.orgContext?.permissions,
+      req.user ?? null,
     );
   }
 

@@ -26,6 +26,7 @@ import {
   Dialog,
   EmptyState,
   Input,
+  TurnstileWidget,
   deleteExternalCredential,
   deleteLearnerProfile,
   deriveSelectiveDisclosureCredential,
@@ -72,7 +73,7 @@ interface DeriveModalTarget {
 }
 
 function BackpackInner() {
-  const { apiBaseUrl } = useVariables();
+  const { apiBaseUrl, turnstileSiteKey } = useVariables();
   const { toast } = useToast();
   const searchParams = useSearchParams();
   const initialCredentialId = searchParams.get("credentialId") || undefined;
@@ -82,6 +83,8 @@ function BackpackInner() {
 
   // Magic-link form state (signed out)
   const [emailInput, setEmailInput] = useState("");
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaResetSignal, setCaptchaResetSignal] = useState(0);
   const [sendingLink, setSendingLink] = useState(false);
   const [magicLinkSentMessage, setMagicLinkSentMessage] = useState<string | null>(null);
 
@@ -211,6 +214,7 @@ function BackpackInner() {
         {
           email: trimmed,
           ...(initialCredentialId ? { credentialId: initialCredentialId } : {}),
+          ...(captchaToken ? { captchaToken } : {}),
         },
         apiBaseUrl,
       );
@@ -227,6 +231,10 @@ function BackpackInner() {
         variant: "error",
       });
     } finally {
+      if (turnstileSiteKey) {
+        setCaptchaToken(null);
+        setCaptchaResetSignal((prev) => prev + 1);
+      }
       setSendingLink(false);
     }
   }
@@ -467,6 +475,11 @@ function BackpackInner() {
                 onChange={(e) => setEmailInput(e.target.value)}
                 placeholder="you@example.com"
                 hint="No password required. We will email a one-time magic sign-in link."
+              />
+              <TurnstileWidget
+                siteKey={turnstileSiteKey}
+                onToken={setCaptchaToken}
+                resetSignal={captchaResetSignal}
               />
               <Button type="submit" variant="primary" loading={sendingLink} className="w-full">
                 <Mail className="h-4 w-4" aria-hidden="true" />

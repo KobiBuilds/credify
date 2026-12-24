@@ -51,6 +51,7 @@ export class MetricsService {
   private readonly renderDurationSeconds: Histogram<"format">;
   private readonly renderErrorsTotal: Counter<"format">;
   private readonly emailDeliveriesTotal: Counter<"provider" | "status">;
+  private readonly emailSuppressedTotal: Counter<"reason" | "provider">;
   private readonly webhookDeliveriesTotal: Counter<"status">;
   private readonly billingMeterDeliveriesTotal: Counter<"status">;
   private readonly quotaRejectionsTotal: Counter<"code" | "metric">;
@@ -112,6 +113,13 @@ export class MetricsService {
       name: "credify_email_deliveries_total",
       help: "Total email delivery attempts by provider and status",
       labelNames: ["provider", "status"],
+      registers: [this.registry],
+    });
+
+    this.emailSuppressedTotal = new Counter({
+      name: "credify_email_suppressed_total",
+      help: "Total suppressed outbound email recipients by suppression reason and provider",
+      labelNames: ["reason", "provider"],
       registers: [this.registry],
     });
 
@@ -181,6 +189,13 @@ export class MetricsService {
     this.emailDeliveriesTotal.inc({
       provider: provider || "unknown",
       status,
+    });
+  }
+
+  recordEmailSuppressed(reason: string, provider: string): void {
+    this.emailSuppressedTotal.inc({
+      reason: reason || "UNKNOWN",
+      provider: provider || "unknown",
     });
   }
 

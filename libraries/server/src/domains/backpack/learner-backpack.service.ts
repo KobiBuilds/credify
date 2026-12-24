@@ -4,6 +4,7 @@ import {
   ConflictException,
   HttpException,
   HttpStatus,
+  Inject,
   Injectable,
   NotFoundException,
   Optional,
@@ -40,6 +41,11 @@ import type {
   SetLearnerCredentialVisibilityDto,
   UpdateLearnerProfileDto,
 } from "../../dtos/backpack/backpack.dto.js";
+import {
+  CAPTCHA_VERIFIER_PORT,
+  assertCaptchaVerified,
+  type CaptchaVerifierPort,
+} from "../../providers/auth/captcha-verifier.port.js";
 import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
 import {
   isEcdsaSd2023BaseProof,
@@ -202,6 +208,9 @@ export class LearnerBackpackService {
     private readonly obv3OAuthService?: Obv3OAuthService,
     @Optional()
     private readonly credentialStandardManager?: CredentialStandardManager,
+    @Optional()
+    @Inject(CAPTCHA_VERIFIER_PORT)
+    private readonly captchaVerifier?: CaptchaVerifierPort,
   ) {}
 
   toSelfDto(record: LearnerProfileSelfRecord): LearnerProfileSelfDto {
@@ -224,7 +233,10 @@ export class LearnerBackpackService {
 
   async requestMagicLink(
     dto: RequestLearnerMagicLinkDto,
+    clientIp?: string,
   ): Promise<{ sent: true; message: string }> {
+    await assertCaptchaVerified(this.captchaVerifier, dto.captchaToken, clientIp);
+
     const normalizedEmail = normalizeEmail(dto.email);
     const emailHash = sha256Hex(normalizedEmail);
 

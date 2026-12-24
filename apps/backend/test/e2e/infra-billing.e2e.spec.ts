@@ -16,6 +16,7 @@ import {
   assertSafeE2eDatabaseUrl,
   flushE2eRedis,
   resolveE2eDatabaseSchema,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7 + Redis 8)", () => {
@@ -108,6 +109,7 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
       body: { email, password: "Password123!", name: "E2E User" },
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(app, email);
     const accessToken = String(reg.json.accessToken);
 
     const orgRes = await api("POST", "/orgs", {

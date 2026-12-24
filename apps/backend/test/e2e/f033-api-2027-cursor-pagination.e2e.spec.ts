@@ -14,6 +14,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 function makePkce(verifier: string): string {
@@ -79,6 +80,7 @@ describe("F033 Live E2E: B2B API 2027-01-01, Keyset Cursor Pagination, Internal 
       body: JSON.stringify({ email, name: `Owner ${slug}`, password: "Password123!" }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const regJson = (await reg.json()) as { accessToken: string; user: { id: string } };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {

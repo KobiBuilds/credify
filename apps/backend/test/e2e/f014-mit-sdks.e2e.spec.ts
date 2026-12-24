@@ -20,6 +20,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -91,6 +92,7 @@ describe("F014/F030 MIT SDKs, /api/v1/designs CRUD & Cookie-Free Embed CORS Live
       }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, "sdk-owner@example.edu");
     const { accessToken } = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {

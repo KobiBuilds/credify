@@ -1,7 +1,11 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import pg from "pg";
-import { assertSafeE2eDatabaseUrl, resetFrontendE2eState } from "./helpers/db-reset";
+import {
+  assertSafeE2eDatabaseUrl,
+  resetFrontendE2eState,
+  verifyFrontendE2eUserEmail,
+} from "./helpers/db-reset";
 
 test.describe("Milestone 8 — F035 Quotas Disclosure, Over-Quota Banner & Quarantined Portal E2E (AC-7, AC-8)", () => {
   test.beforeEach(async () => {
@@ -18,6 +22,7 @@ test.describe("Milestone 8 — F035 Quotas Disclosure, Over-Quota Banner & Quara
     await page.getByLabel("Password").fill("SuperSecret123!");
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page).toHaveURL(/\/onboarding/);
+    await verifyFrontendE2eUserEmail("f035-admin@acme.test");
 
     await page.getByLabel("Organization name").fill("F035 Safety Org");
     await page.getByRole("button", { name: "Create organization" }).click();

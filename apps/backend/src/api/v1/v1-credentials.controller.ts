@@ -176,6 +176,10 @@ export class V1CredentialsController {
       workspaceId,
       dto,
       req.apiKeyMode,
+      {
+        actorUser: req.user ?? null,
+        authKind: req.authKind === "api-key" ? "api_key" : "jwt",
+      },
     );
     if (result.deduplicated) {
       res.setHeader("X-Credify-External-Deduplicated", "true");
@@ -235,6 +239,11 @@ export class V1CredentialsController {
       req.user?.id ?? null,
       dto,
       req.apiKeyMode,
+      500,
+      {
+        actorUser: req.user ?? null,
+        authKind: req.authKind === "api-key" ? "api_key" : "jwt",
+      },
     );
   }
 

@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { resetFrontendE2eState } from "./helpers/db-reset";
+import { resetFrontendE2eState, verifyFrontendE2eUserEmail } from "./helpers/db-reset";
 
 test.describe("Milestone 8 — F032 Scheduled validFrom & Opt-In Suspension Browser E2E", () => {
   test.beforeEach(async () => {
@@ -17,6 +17,7 @@ test.describe("Milestone 8 — F032 Scheduled validFrom & Opt-In Suspension Brow
     await page.getByLabel("Password").fill("SuperSecret123!");
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page).toHaveURL(/\/onboarding/);
+    await verifyFrontendE2eUserEmail("ada-f032@acme.test");
 
     await page.getByLabel("Organization name").fill("F032 Licensing Board");
     await page.getByRole("button", { name: "Create organization" }).click();

@@ -69,6 +69,7 @@ export class AwsSesV2DkimProvider implements EmailProvider {
     return {
       provider: this.id,
       messageId: result.MessageId || `ses-${Date.now()}`,
+      accepted: true,
     };
   }
 

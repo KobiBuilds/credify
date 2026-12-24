@@ -125,6 +125,7 @@ describe("OrganizationsService & OrgInvitesService", () => {
     mailer = {
       sendPasswordResetEmail: vi.fn().mockResolvedValue(undefined),
       sendOrgInviteEmail: vi.fn().mockResolvedValue(undefined),
+      sendEmailVerificationEmail: vi.fn().mockResolvedValue(undefined),
     };
 
     rolesService = new RolesService(roleRepo as never);

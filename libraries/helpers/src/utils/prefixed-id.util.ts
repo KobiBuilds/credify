@@ -4,6 +4,8 @@ export const ENTITY_ID_PREFIXES = {
   OAuthIdentity: "oai",
   RefreshToken: "rft",
   PasswordResetToken: "prt",
+  EmailVerificationToken: "evt",
+  EmailSuppression: "sup",
   Organization: "org",
   BillingWebhookEvent: "bwe",
   BillingMeterDelivery: "bmd",

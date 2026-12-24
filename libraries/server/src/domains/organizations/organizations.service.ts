@@ -11,6 +11,7 @@ import {
 import {
   AUDIT_ACTIONS,
   BRAND_HEX_COLOR_REGEX,
+  isReservedOrgSlug,
   resolveMaxFreeOrgsPerUser,
   resolveMaxUploadLogoBytes,
   type OrganizationBrandingDto,
@@ -140,6 +141,13 @@ export class OrganizationsService {
       }
     }
 
+    if (isReservedOrgSlug(dto.slug, process.env.EXTRA_RESERVED_SLUGS)) {
+      throw new BadRequestException({
+        code: "RESERVED_ORGANIZATION_SLUG",
+        message: `Organization slug "${dto.slug}" is reserved and cannot be used.`,
+      });
+    }
+
     const existingSlug = await this.organizationRepository.findActiveBySlug(dto.slug);
     if (existingSlug) {
       throw new ConflictException(`Organization slug "${dto.slug}" is already taken.`);
@@ -214,6 +222,12 @@ export class OrganizationsService {
     dto: UpdateOrganizationDto,
   ): Promise<OrganizationRecord> {
     if (dto.slug) {
+      if (isReservedOrgSlug(dto.slug, process.env.EXTRA_RESERVED_SLUGS)) {
+        throw new BadRequestException({
+          code: "RESERVED_ORGANIZATION_SLUG",
+          message: `Organization slug "${dto.slug}" is reserved and cannot be used.`,
+        });
+      }
       const existingSlug = await this.organizationRepository.findActiveBySlug(dto.slug);
       if (existingSlug && existingSlug.id !== organizationId) {
         throw new ConflictException(`Organization slug "${dto.slug}" is already taken.`);

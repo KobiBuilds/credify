@@ -12,6 +12,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 function derLen(len: number): Buffer {
@@ -158,6 +159,7 @@ describe("F017 Live E2E: Apple .pkpass, Google Wallet JWT, PassKit Live Refresh 
       }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, "wallet-owner@acme.edu");
     const { accessToken } = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {

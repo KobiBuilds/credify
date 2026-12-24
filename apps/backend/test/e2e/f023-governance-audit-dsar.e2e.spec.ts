@@ -15,6 +15,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 function extractCookieHeader(res: Response): string {
@@ -82,6 +83,7 @@ describe("F023 Enterprise Governance — Immutable AuditLog & GDPR DSAR Export /
       }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const cookie = extractCookieHeader(reg);
     const payload = (await reg.json()) as { user: { id: string; email: string } };
     return { userId: payload.user.id, email: payload.user.email, cookie };

@@ -1,6 +1,6 @@
 import { createHash, createHmac, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { resetFrontendE2eState } from "./helpers/db-reset";
+import { resetFrontendE2eState, verifyFrontendE2eUserEmail } from "./helpers/db-reset";
 
 const API_BASE = (process.env.API_BASE_URL ?? "http://localhost:4000/api").replace(/\/+$/, "");
 
@@ -51,6 +51,7 @@ test.describe("Milestone 3 (F013–F018) Full-Stack Browser E2E", () => {
     await page.getByLabel("Password").fill("SuperSecret123!");
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page).toHaveURL(/\/onboarding/);
+    await verifyFrontendE2eUserEmail("grace-m3@acme.test");
 
     await page.getByLabel("Organization name").fill("Milestone 3 University");
     await page.getByRole("button", { name: "Create organization" }).click();

@@ -16,6 +16,7 @@ export interface CredifyRuntimeVars {
   version: string;
   supportUrl?: string | null;
   supportEmail?: string | null;
+  turnstileSiteKey?: string | null;
 }
 
 const DEFAULT_VARS: CredifyRuntimeVars = {
@@ -31,6 +32,7 @@ const DEFAULT_VARS: CredifyRuntimeVars = {
   version: DEFAULT_APP_VERSION,
   supportUrl: null,
   supportEmail: null,
+  turnstileSiteKey: null,
 };
 
 const VariableContext = createContext<CredifyRuntimeVars>(DEFAULT_VARS);

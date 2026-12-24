@@ -102,7 +102,11 @@ describe("EmailService", () => {
       fromName: "Acme\r\nBcc: evil@attacker.test",
     });
 
-    expect(res).toEqual({ provider: "nodemailer", messageId: "<smtp-msg-1@example.com>" });
+    expect(res).toEqual({
+      provider: "nodemailer",
+      messageId: "<smtp-msg-1@example.com>",
+      accepted: true,
+    });
     expect(factory).toHaveBeenCalledWith(
       expect.objectContaining({
         host: "smtp.example.com",
@@ -151,7 +155,11 @@ describe("EmailService", () => {
       ],
     });
 
-    expect(res).toEqual({ provider: "resend", messageId: "email_resend_123" });
+    expect(res).toEqual({
+      provider: "resend",
+      messageId: "email_resend_123",
+      accepted: true,
+    });
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.resend.com/emails",
       expect.objectContaining({
@@ -189,7 +197,7 @@ describe("EmailService", () => {
       html: "<p>Simple</p>",
       text: "Simple",
     });
-    expect(simpleRes).toEqual({ provider: "ses", messageId: "ses-1" });
+    expect(simpleRes).toEqual({ provider: "ses", messageId: "ses-1", accepted: true });
     expect(sentCommands[0]?.input.Content?.Simple).toBeDefined();
 
     const rawRes = await service.send({
@@ -206,7 +214,7 @@ describe("EmailService", () => {
         },
       ],
     });
-    expect(rawRes).toEqual({ provider: "ses", messageId: "ses-2" });
+    expect(rawRes).toEqual({ provider: "ses", messageId: "ses-2", accepted: true });
     const rawData = sentCommands[1]?.input.Content?.Raw?.Data;
     expect(rawData).toBeDefined();
     const mimeStr = Buffer.from(rawData!).toString("utf8");

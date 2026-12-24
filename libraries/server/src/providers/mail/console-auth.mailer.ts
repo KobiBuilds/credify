@@ -1,6 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import type {
   AuthMailerPort,
+  EmailVerificationEmailInput,
   OrgInviteEmailInput,
   PasswordResetEmailInput,
 } from "./auth-mailer.port.js";
@@ -33,6 +34,19 @@ export class ConsoleAuthMailer implements AuthMailerPort {
         roleName: input.roleName,
         ...(isProd ? { inviteUrlRedacted: true } : { inviteUrl: input.inviteUrl }),
         expiresAt: input.expiresAt.toISOString(),
+      }),
+    );
+  }
+
+  async sendEmailVerificationEmail(input: EmailVerificationEmailInput): Promise<void> {
+    const isProd = process.env.NODE_ENV === "production";
+    this.logger.log(
+      JSON.stringify({
+        event: "auth.email_verification_email",
+        to: input.to,
+        name: input.name,
+        ...(isProd ? { verifyUrlRedacted: true } : { verifyUrl: input.verifyUrl }),
+        expiresInHours: input.expiresInHours,
       }),
     );
   }

@@ -8,6 +8,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 describe("F008 Idempotent B2B API (/api/v1/*), Scoped Keys, Batch Quota Guard, Webhooks & OpenAPI E2E", () => {
@@ -59,6 +60,7 @@ describe("F008 Idempotent B2B API (/api/v1/*), Scoped Keys, Batch Quota Guard, W
       body: JSON.stringify({ email, name: "B2B Owner", password: "Password123!" }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const regJson = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {

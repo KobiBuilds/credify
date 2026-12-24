@@ -1,5 +1,10 @@
 import { Injectable } from "@nestjs/common";
-import { generatePrefixedId } from "@credify/helpers";
+import {
+  generatePrefixedId,
+  type EmailConfigModeValue,
+  type EmailVerificationStatusValue,
+  type VerifiedDomainSourceValue,
+} from "@credify/helpers";
 import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 import { ROLE_PUBLIC_SELECT, type RoleRecord } from "./role.repository.js";
@@ -10,6 +15,9 @@ export const ORGANIZATION_PUBLIC_SELECT = {
   slug: true,
   logoUrl: true,
   issuerWebsiteUrl: true,
+  verifiedDomain: true,
+  verifiedDomainSource: true,
+  domainVerifiedAt: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -75,13 +83,49 @@ export const ORGANIZATION_PORTAL_SELECT = {
   portalSupportEmail: true,
   portalFooterText: true,
   linkedinOrganizationId: true,
+  verifiedDomain: true,
+  verifiedDomainSource: true,
+  domainVerifiedAt: true,
   quarantinePublicPortal: true,
+} as const;
+
+/**
+ * Internal/admin-only select including pending domain verification token.
+ * Strictly excluded from ORGANIZATION_PUBLIC_SELECT and ORGANIZATION_PORTAL_SELECT (F036 §3.1).
+ */
+export const ORGANIZATION_DOMAIN_VERIFICATION_SELECT = {
+  id: true,
+  verifiedDomain: true,
+  verifiedDomainSource: true,
+  domainVerifiedAt: true,
+  pendingDomainVerificationHost: true,
+  pendingDomainVerificationToken: true,
 } as const;
 
 export const ORGANIZATION_CONTEXT_SELECT = {
   ...ORGANIZATION_PUBLIC_SELECT,
   suspendedAt: true,
 } as const;
+
+export interface OrganizationDomainVerificationRecord {
+  id: string;
+  verifiedDomain: string | null;
+  verifiedDomainSource: string | null;
+  domainVerifiedAt: Date | null;
+  pendingDomainVerificationHost: string | null;
+  pendingDomainVerificationToken: string | null;
+}
+
+export interface OrganizationEmailRampState {
+  id: string;
+  planKey: string;
+  verifiedDomain: string | null;
+  createdAt: Date;
+  smtpConfig: {
+    activeMode: EmailConfigModeValue;
+    verificationStatus: EmailVerificationStatusValue;
+  } | null;
+}
 
 export interface OrganizationBrandingRecord {
   logoUrl: string | null;
@@ -103,6 +147,9 @@ export interface OrganizationPortalRecord extends OrganizationBrandingRecord {
   name: string;
   slug: string;
   logoStorageKey: string | null;
+  verifiedDomain?: string | null;
+  verifiedDomainSource?: string | null;
+  domainVerifiedAt?: Date | null;
   quarantinePublicPortal?: boolean;
 }
 
@@ -112,6 +159,9 @@ export interface OrganizationRecord {
   slug: string;
   logoUrl: string | null;
   issuerWebsiteUrl?: string | null;
+  verifiedDomain?: string | null;
+  verifiedDomainSource?: string | null;
+  domainVerifiedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -171,6 +221,203 @@ export class OrganizationRepository {
     return this.prisma.organization.count({
       where: { deletedAt: null },
     });
+  }
+
+  async findDomainVerificationById(
+    id: string,
+  ): Promise<OrganizationDomainVerificationRecord | null> {
+    return this.prisma.organization.findFirst({
+      where: { id, deletedAt: null },
+      select: ORGANIZATION_DOMAIN_VERIFICATION_SELECT,
+    });
+  }
+
+  async setPendingDomainVerification(
+    organizationId: string,
+    host: string,
+    token: string,
+  ): Promise<OrganizationDomainVerificationRecord> {
+    return this.prisma.organization.update({
+      where: { id: organizationId },
+      data: {
+        pendingDomainVerificationHost: host,
+        pendingDomainVerificationToken: token,
+      },
+      select: ORGANIZATION_DOMAIN_VERIFICATION_SELECT,
+    });
+  }
+
+  async markDomainVerified(
+    organizationId: string,
+    domain: string,
+    source: VerifiedDomainSourceValue,
+    verifiedAt: Date = new Date(),
+  ): Promise<OrganizationDomainVerificationRecord> {
+    return this.prisma.organization.update({
+      where: { id: organizationId },
+      data: {
+        verifiedDomain: domain,
+        verifiedDomainSource: source,
+        domainVerifiedAt: verifiedAt,
+        ...(source === "dns_txt"
+          ? {
+              pendingDomainVerificationHost: null,
+              pendingDomainVerificationToken: null,
+            }
+          : {}),
+      },
+      select: ORGANIZATION_DOMAIN_VERIFICATION_SELECT,
+    });
+  }
+
+  async setVerifiedDomainIfUnset(
+    organizationId: string,
+    domain: string,
+    source: "custom_domain" | "ses_dkim",
+    verifiedAt: Date = new Date(),
+  ): Promise<boolean> {
+    const res = await this.prisma.organization.updateMany({
+      where: {
+        id: organizationId,
+        deletedAt: null,
+        verifiedDomain: null,
+      },
+      data: {
+        verifiedDomain: domain,
+        verifiedDomainSource: source,
+        domainVerifiedAt: verifiedAt,
+      },
+    });
+    return res.count > 0;
+  }
+
+  async recomputeVerifiedDomain(organizationId: string): Promise<void> {
+    const org = await this.prisma.organization.findFirst({
+      where: { id: organizationId, deletedAt: null },
+      select: {
+        id: true,
+        verifiedDomain: true,
+        verifiedDomainSource: true,
+      },
+    });
+    if (!org) {
+      return;
+    }
+
+    // Preserve standalone DNS TXT verification when backing custom domain or SES DKIM is removed (F036 §4.2)
+    if (org.verifiedDomainSource === "dns_txt" && org.verifiedDomain) {
+      return;
+    }
+
+    const activeCustomDomains = await this.prisma.customDomain.findMany({
+      where: {
+        organizationId,
+        status: "ACTIVE",
+        deletedAt: null,
+      },
+      select: {
+        hostname: true,
+        isPrimary: true,
+        verifiedAt: true,
+      },
+      orderBy: [{ isPrimary: "desc" }, { verifiedAt: "asc" }],
+    });
+
+    if (
+      org.verifiedDomainSource === "custom_domain" &&
+      org.verifiedDomain &&
+      activeCustomDomains.some((d) => d.hostname === org.verifiedDomain)
+    ) {
+      return;
+    }
+
+    if (activeCustomDomains.length > 0) {
+      const chosen = activeCustomDomains[0]!;
+      await this.prisma.organization.update({
+        where: { id: organizationId },
+        data: {
+          verifiedDomain: chosen.hostname,
+          verifiedDomainSource: "custom_domain",
+          domainVerifiedAt: chosen.verifiedAt ?? new Date(),
+        },
+        select: { id: true },
+      });
+      return;
+    }
+
+    const verifiedSes = await this.prisma.smtpConfig.findUnique({
+      where: { organizationId },
+      select: {
+        configuredMode: true,
+        activeMode: true,
+        verificationStatus: true,
+        sesDomain: true,
+        verifiedAt: true,
+      },
+    });
+
+    if (
+      verifiedSes &&
+      verifiedSes.sesDomain &&
+      verifiedSes.verificationStatus === "VERIFIED" &&
+      (verifiedSes.activeMode === "SES_DKIM" || verifiedSes.configuredMode === "SES_DKIM")
+    ) {
+      await this.prisma.organization.update({
+        where: { id: organizationId },
+        data: {
+          verifiedDomain: verifiedSes.sesDomain,
+          verifiedDomainSource: "ses_dkim",
+          domainVerifiedAt: verifiedSes.verifiedAt ?? new Date(),
+        },
+        select: { id: true },
+      });
+      return;
+    }
+
+    if (org.verifiedDomain !== null || org.verifiedDomainSource !== null) {
+      await this.prisma.organization.update({
+        where: { id: organizationId },
+        data: {
+          verifiedDomain: null,
+          verifiedDomainSource: null,
+          domainVerifiedAt: null,
+        },
+        select: { id: true },
+      });
+    }
+  }
+
+  async findEmailRampStateById(id: string): Promise<OrganizationEmailRampState | null> {
+    const row = await this.prisma.organization.findFirst({
+      where: { id, deletedAt: null },
+      select: {
+        id: true,
+        planKey: true,
+        verifiedDomain: true,
+        createdAt: true,
+        smtpConfig: {
+          select: {
+            activeMode: true,
+            verificationStatus: true,
+          },
+        },
+      },
+    });
+    if (!row) {
+      return null;
+    }
+    return {
+      id: row.id,
+      planKey: row.planKey,
+      verifiedDomain: row.verifiedDomain,
+      createdAt: row.createdAt,
+      smtpConfig: row.smtpConfig
+        ? {
+            activeMode: row.smtpConfig.activeMode as EmailConfigModeValue,
+            verificationStatus: row.smtpConfig.verificationStatus as EmailVerificationStatusValue,
+          }
+        : null,
+    };
   }
 
   async findActiveById(id: string): Promise<OrganizationRecord | null> {

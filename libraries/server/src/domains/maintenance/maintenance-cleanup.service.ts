@@ -124,6 +124,7 @@ export class MaintenanceCleanupService {
 
     let refreshTokensDeleted = 0;
     let passwordResetTokensDeleted = 0;
+    let emailVerificationTokensDeleted = 0;
     let idempotencyRecordsDeleted = 0;
     let learnerMagicLinksDeleted = 0;
     let mcpAuthCodesDeleted = 0;
@@ -180,6 +181,30 @@ export class MaintenanceCleanupService {
           where: { id: { in: rows.map((r) => r.id) } },
         });
         passwordResetTokensDeleted = res.count;
+      }
+    }
+
+    // 2b. EmailVerificationToken: expiresAt < now - 7d OR usedAt < now - 7d (F036 §3.1)
+    if (this.prisma.emailVerificationToken) {
+      const emailVerifyWhere = {
+        OR: [{ expiresAt: { lt: cutoff7d } }, { usedAt: { lt: cutoff7d } }],
+      };
+      if (dryRun) {
+        emailVerificationTokensDeleted = await this.prisma.emailVerificationToken.count({
+          where: emailVerifyWhere,
+        });
+      } else {
+        const rows = await this.prisma.emailVerificationToken.findMany({
+          where: emailVerifyWhere,
+          take: batchSize,
+          select: { id: true },
+        });
+        if (rows.length > 0) {
+          const res = await this.prisma.emailVerificationToken.deleteMany({
+            where: { id: { in: rows.map((r) => r.id) } },
+          });
+          emailVerificationTokensDeleted = res.count;
+        }
       }
     }
 
@@ -572,6 +597,7 @@ export class MaintenanceCleanupService {
       executedAt: now.toISOString(),
       refreshTokensDeleted,
       passwordResetTokensDeleted,
+      emailVerificationTokensDeleted,
       idempotencyRecordsDeleted,
       learnerMagicLinksDeleted,
       mcpAuthCodesDeleted,

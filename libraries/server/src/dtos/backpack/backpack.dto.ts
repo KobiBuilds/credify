@@ -37,6 +37,11 @@ export class RequestLearnerMagicLinkDto {
   @IsString({ message: "returnTo must be a string." })
   @MaxLength(2048, { message: "returnTo must be at most 2048 characters." })
   returnTo?: string;
+
+  @IsOptional()
+  @IsString({ message: "captchaToken must be a string." })
+  @MaxLength(4096, { message: "captchaToken must be at most 4096 characters." })
+  captchaToken?: string;
 }
 
 export class VerifyLearnerMagicLinkDto {

@@ -62,6 +62,7 @@ describe("OrgInvitesService (Quota Enforcement)", () => {
     mailer = {
       sendPasswordResetEmail: vi.fn().mockResolvedValue(undefined),
       sendOrgInviteEmail: vi.fn().mockResolvedValue(undefined),
+      sendEmailVerificationEmail: vi.fn().mockResolvedValue(undefined),
     };
 
     const roleRepo = {

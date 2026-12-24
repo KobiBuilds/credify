@@ -17,6 +17,7 @@ import {
   LayoutDashboard,
   LifeBuoy,
   LogOut,
+  Mail,
   Menu,
   Palette,
   Plus,
@@ -37,6 +38,7 @@ import {
   createOrganization,
   createWorkspace,
   logout,
+  resendVerificationEmail,
   useToast,
   useVariables,
 } from "@credify/react-shared";
@@ -108,6 +110,32 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const [creatingWs, setCreatingWs] = useState(false);
 
   const [signingOut, setSigningOut] = useState(false);
+  const [resendingVerification, setResendingVerification] = useState(false);
+
+  async function handleResendVerification() {
+    setResendingVerification(true);
+    try {
+      const res = await resendVerificationEmail(apiBaseUrl);
+      if (res.alreadyVerified) {
+        await refreshSession();
+        toast({ title: "Your email is already verified", variant: "success" });
+      } else {
+        toast({
+          title: "Verification email sent",
+          description: `Check ${user.email} for your 24-hour verification link.`,
+          variant: "success",
+        });
+      }
+    } catch (err) {
+      toast({
+        title: "Could not resend verification email",
+        description: err instanceof ApiError ? err.message : "Please try again shortly.",
+        variant: "error",
+      });
+    } finally {
+      setResendingVerification(false);
+    }
+  }
 
   async function handleCreateOrg(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -349,7 +377,38 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           <ThemeToggle />
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-8">{children}</main>
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-8">
+          {user.emailVerifiedAt === null ? (
+            <div
+              role="status"
+              data-testid="unverified-email-banner"
+              className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-fg"
+            >
+              <div className="flex items-start gap-2.5">
+                <Mail className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+                <div>
+                  <p className="font-semibold text-fg">Verify your email address ({user.email})</p>
+                  <p className="text-xs text-muted">
+                    Test credentials, TEST API keys, and live previews to your own email work right
+                    away. Verify your email to send live credentials to external recipients, invite
+                    teammates, or create LIVE API keys.
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={resendingVerification}
+                onClick={() => void handleResendVerification()}
+                data-testid="resend-verification-button"
+              >
+                Resend verification email
+              </Button>
+            </div>
+          ) : null}
+          {children}
+        </main>
       </div>
 
       {/* Mobile Navigation Drawer built on owned native <dialog> */}

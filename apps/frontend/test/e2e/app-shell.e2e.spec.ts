@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { resetFrontendE2eState } from "./helpers/db-reset";
+import { resetFrontendE2eState, verifyFrontendE2eUserEmail } from "./helpers/db-reset";
 
 test.describe("F004 Frontend App Shell Browser E2E", () => {
   test.beforeEach(async () => {
@@ -37,6 +37,7 @@ test.describe("F004 Frontend App Shell Browser E2E", () => {
     await page.getByRole("button", { name: "Create account" }).click();
 
     await expect(page).toHaveURL(/\/onboarding/);
+    await verifyFrontendE2eUserEmail("ada@acme.edu");
 
     // 3. Complete 0-org onboarding -> lands on Dashboard Overview /
     await page.getByLabel("Organization name").fill("Acme University");

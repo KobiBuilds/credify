@@ -1129,3 +1129,49 @@ export {
   V1ListWebhookDeliveriesQueryDto,
   V1ListWebhooksQueryDto,
 } from "./dtos/b2b/v1-cursor-query.dtos.js";
+
+// F036 — Day-1 Trust, Email Verification Soft-Gate, Domain-Verified Badges, Turnstile & Deliverability Spine
+export {
+  EMAIL_VERIFICATION_TOKEN_SAFE_SELECT,
+  EmailVerificationTokenRepository,
+  type EmailVerificationTokenRecord,
+} from "./database/repositories/email-verification-token.repository.js";
+export {
+  EMAIL_SUPPRESSION_SELECT,
+  EmailSuppressionRepository,
+  extractEmailDomainPreview,
+  hashSuppressedEmail,
+  type EmailSuppressionRecord,
+} from "./database/repositories/email-suppression.repository.js";
+export {
+  ORGANIZATION_DOMAIN_VERIFICATION_SELECT,
+  type OrganizationDomainVerificationRecord,
+  type OrganizationEmailRampState,
+} from "./database/repositories/organization.repository.js";
+export type { EmailVerificationEmailInput } from "./providers/mail/auth-mailer.port.js";
+export {
+  CAPTCHA_VERIFIER_PORT,
+  CloudflareTurnstileProvider,
+  EnvAwareCaptchaVerifier,
+  NoopCaptchaProvider,
+  assertCaptchaVerified,
+  type CaptchaVerificationResult,
+  type CaptchaVerifierPort,
+  type TurnstileFetchFn,
+} from "./providers/auth/captcha-verifier.port.js";
+export {
+  EmailVerificationGateService,
+  type EmailVerificationActorUser,
+} from "./domains/auth/email-verification-gate.service.js";
+export { OrgDomainVerificationService } from "./domains/domains/org-domain-verification.service.js";
+export {
+  EmailVelocityRampExceededError,
+  EmailVelocityRampService,
+} from "./domains/mail/email-velocity-ramp.service.js";
+export {
+  MailWebhooksService,
+  buildSnsCanonicalStringToSign,
+  type MailWebhookResult,
+} from "./domains/mail/mail-webhooks.service.js";
+export { VerifyEmailDto } from "./dtos/auth/verify-email.dto.js";
+export { InitOrgDomainVerificationDto } from "./dtos/domains/org-domain-verification.dto.js";

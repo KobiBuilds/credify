@@ -31,6 +31,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const supportEmailCheck = validateSupportEmail(process.env.SUPPORT_EMAIL);
   const supportUrl = supportUrlCheck.valid ? (supportUrlCheck.normalized ?? null) : null;
   const supportEmail = supportEmailCheck.valid ? (supportEmailCheck.normalized ?? null) : null;
+  const turnstileSiteKey = process.env.TURNSTILE_SITE_KEY?.trim() || null;
 
   return (
     <html lang="en" suppressHydrationWarning>
@@ -51,6 +52,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           version={resolveAppVersion()}
           supportUrl={supportUrl}
           supportEmail={supportEmail}
+          turnstileSiteKey={turnstileSiteKey}
         >
           <ThemeProvider>
             <ToastProvider>{children}</ToastProvider>

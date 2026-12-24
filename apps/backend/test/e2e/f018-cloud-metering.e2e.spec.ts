@@ -10,6 +10,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 describe("F018 Live E2E: Dual-Axis Cloud Metering, Law #5 Revocation Free Slot & Stripe Meter Outbox", () => {
@@ -162,6 +163,7 @@ describe("F018 Live E2E: Dual-Axis Cloud Metering, Law #5 Revocation Free Slot &
       }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, "cloud-owner@acme.edu");
     const { accessToken } = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {

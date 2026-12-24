@@ -16,6 +16,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 const F035_E2E_CATALOG: BillingCatalogV2 = {
@@ -167,6 +168,7 @@ describe("F035 Universal Resource Quotas & Anti-Abuse Safety Engine Live E2E (PG
       }),
     });
     expect(regRes.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const regBody = (await regRes.json()) as {
       accessToken: string;
       user: { id: string };

@@ -7,6 +7,7 @@ import {
   BillingService,
   CredentialArtifactService,
   EmailProviderManager,
+  EmailVelocityRampExceededError,
   MaintenanceCleanupService,
   OrganizationSuspendedError,
   RoleRepository,
@@ -251,6 +252,65 @@ describe("Orchestrator DI Activity Classes", () => {
       expect(failure.type).toBe("ORGANIZATION_SUSPENDED");
       expect(failure.nonRetryable).toBe(true);
     }
+
+    await moduleRef.close();
+  });
+
+  it("translates EmailVelocityRampExceededError to non-retryable ApplicationFailure and returns suppressed email cleanly (F036 AC-5, AC-6)", async () => {
+    const sendCredentialEmail = vi
+      .fn()
+      .mockResolvedValueOnce({
+        sent: false,
+        suppressed: true,
+        suppressionReason: "HARD_BOUNCE",
+        messageId: null,
+      })
+      .mockRejectedValueOnce(new EmailVelocityRampExceededError("org_ramp_1", 25, 3600));
+
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        EmailQueueActivities,
+        {
+          provide: B2bCredentialsService,
+          useValue: { sendCredentialEmail },
+        },
+        {
+          provide: EmailProviderManager,
+          useValue: { getActiveProvider: () => ({ id: "console" }) },
+        },
+      ],
+    }).compile();
+
+    const emailActs = moduleRef.get(EmailQueueActivities);
+
+    // Full suppression returns cleanly without throwing or triggering Temporal retries
+    const suppressedRes = await emailActs.sendCredentialEmailV1({
+      organizationId: "org_ramp_1",
+      workspaceId: "ws_1",
+      credentialId: "crd_1",
+    });
+    expect(suppressedRes).toEqual({
+      sent: false,
+      suppressed: true,
+      suppressionReason: "HARD_BOUNCE",
+      messageId: null,
+    });
+
+    // Velocity ramp exceeded translates to non-retryable ApplicationFailure
+    let caught: unknown;
+    try {
+      await emailActs.sendCredentialEmailV1({
+        organizationId: "org_ramp_1",
+        workspaceId: "ws_1",
+        credentialId: "crd_2",
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ApplicationFailure);
+    const failure = caught as ApplicationFailure;
+    expect(failure.type).toBe("EMAIL_VELOCITY_RAMP_EXCEEDED");
+    expect(failure.nonRetryable).toBe(true);
 
     await moduleRef.close();
   });

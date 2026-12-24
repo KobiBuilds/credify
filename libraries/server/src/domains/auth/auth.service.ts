@@ -14,12 +14,18 @@ import { UserRepository, type PublicUser } from "../../database/repositories/use
 import { OAuthIdentityRepository } from "../../database/repositories/oauth-identity.repository.js";
 import { RefreshTokenRepository } from "../../database/repositories/refresh-token.repository.js";
 import { PasswordResetTokenRepository } from "../../database/repositories/password-reset-token.repository.js";
+import { EmailVerificationTokenRepository } from "../../database/repositories/email-verification-token.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { OrgMemberRepository } from "../../database/repositories/org-member.repository.js";
 import { WorkspaceRepository } from "../../database/repositories/workspace.repository.js";
 import { WorkspaceMemberRepository } from "../../database/repositories/workspace-member.repository.js";
 import { AuthProviderManager } from "../../providers/auth/auth-provider.manager.js";
 import type { PublicAuthProviderInfo } from "../../providers/auth/auth-provider.interface.js";
+import {
+  CAPTCHA_VERIFIER_PORT,
+  assertCaptchaVerified,
+  type CaptchaVerifierPort,
+} from "../../providers/auth/captcha-verifier.port.js";
 import { AUTH_MAILER_PORT, type AuthMailerPort } from "../../providers/mail/auth-mailer.port.js";
 import { OrgInvitesService } from "../organizations/org-invites.service.js";
 import { WorkspacesService } from "../workspaces/workspaces.service.js";
@@ -41,10 +47,13 @@ import type { RegisterDto } from "../../dtos/auth/register.dto.js";
 import type { LoginDto } from "../../dtos/auth/login.dto.js";
 import type { ForgotPasswordDto } from "../../dtos/auth/forgot-password.dto.js";
 import type { ResetPasswordDto } from "../../dtos/auth/reset-password.dto.js";
+import type { VerifyEmailDto } from "../../dtos/auth/verify-email.dto.js";
 import type { OAuthStartQueryDto } from "../../dtos/auth/oauth-start-query.dto.js";
 
 export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+const EMAIL_VERIFICATION_TTL_HOURS = 24;
+const EMAIL_VERIFICATION_TTL_MS = EMAIL_VERIFICATION_TTL_HOURS * 60 * 60 * 1000;
 
 export interface SessionClientMeta {
   userAgent?: string;
@@ -96,6 +105,11 @@ export class AuthService {
     private readonly billingService: BillingService,
     @Inject(AUTH_MAILER_PORT) private readonly authMailer: AuthMailerPort,
     @Optional() private readonly runtimeFlagsService?: RuntimeFlagsService,
+    @Optional()
+    private readonly emailVerificationTokenRepository?: EmailVerificationTokenRepository,
+    @Optional()
+    @Inject(CAPTCHA_VERIFIER_PORT)
+    private readonly captchaVerifier?: CaptchaVerifierPort,
   ) {}
 
   async getProvidersInfo(): Promise<{
@@ -113,6 +127,8 @@ export class AuthService {
   }
 
   async register(dto: RegisterDto, meta: SessionClientMeta = {}): Promise<AuthSessionResult> {
+    await assertCaptchaVerified(this.captchaVerifier, dto.captchaToken, meta.ipAddress);
+
     const email = normalizeEmail(dto.email);
 
     if (dto.inviteToken) {
@@ -159,6 +175,9 @@ export class AuthService {
       const accepted = await this.orgInvitesService.acceptInvite(dto.inviteToken, user);
       organizationId = accepted.organizationId;
     }
+
+    // Best-effort 24h email verification token & dispatch (never fails registration if mail lags; F036 §4.3)
+    await this.dispatchEmailVerificationBestEffort(user);
 
     const session = await this.issueNewSession(user, meta);
     return {
@@ -533,7 +552,9 @@ export class AuthService {
     };
   }
 
-  async forgotPassword(dto: ForgotPasswordDto): Promise<{ accepted: true }> {
+  async forgotPassword(dto: ForgotPasswordDto, clientIp?: string): Promise<{ accepted: true }> {
+    await assertCaptchaVerified(this.captchaVerifier, dto.captchaToken, clientIp);
+
     const email = normalizeEmail(dto.email);
     const user =
       typeof this.userRepository.findAuthStateByEmail === "function"
@@ -572,6 +593,131 @@ export class AuthService {
     }
 
     return { accepted: true };
+  }
+
+  async verifyEmail(dto: VerifyEmailDto): Promise<{ verified: true }> {
+    if (!this.emailVerificationTokenRepository) {
+      throw new BadRequestException({
+        code: "INVALID_EMAIL_VERIFICATION_TOKEN",
+        message: "Email verification token is invalid, expired, or already used.",
+      });
+    }
+
+    const tokenHash = hashOpaqueToken(dto.token.trim());
+    const tokenRecord = await this.emailVerificationTokenRepository.findByTokenHash(tokenHash);
+    if (
+      !tokenRecord ||
+      tokenRecord.usedAt !== null ||
+      tokenRecord.expiresAt.getTime() <= Date.now()
+    ) {
+      throw new BadRequestException({
+        code: "INVALID_EMAIL_VERIFICATION_TOKEN",
+        message: "Email verification token is invalid, expired, or already used.",
+      });
+    }
+
+    const outcome = await this.emailVerificationTokenRepository.consumeAndVerifyEmail({
+      tokenId: tokenRecord.id,
+      userId: tokenRecord.userId,
+      email: tokenRecord.email,
+    });
+
+    if (outcome === "suspended") {
+      throw createUserSuspendedException();
+    }
+    if (outcome !== "verified") {
+      throw new BadRequestException({
+        code: "INVALID_EMAIL_VERIFICATION_TOKEN",
+        message: "Email verification token is invalid, expired, or already used.",
+      });
+    }
+
+    return { verified: true };
+  }
+
+  async resendVerificationEmail(
+    userId: string,
+  ): Promise<{ sent: true; alreadyVerified?: boolean }> {
+    const userRecord =
+      typeof this.userRepository.findAuthStateById === "function"
+        ? await this.userRepository.findAuthStateById(userId)
+        : await this.userRepository.findPublicById(userId);
+    if (!userRecord) {
+      throw new UnauthorizedException("Authenticated user not found.");
+    }
+    if (
+      "suspendedAt" in userRecord &&
+      userRecord.suspendedAt !== null &&
+      userRecord.suspendedAt !== undefined
+    ) {
+      throw createUserSuspendedException();
+    }
+    if (userRecord.emailVerifiedAt !== null) {
+      return { sent: true, alreadyVerified: true };
+    }
+
+    if (this.emailVerificationTokenRepository) {
+      await this.emailVerificationTokenRepository.invalidateUnusedForUser(userRecord.id);
+      const rawToken = generateOpaqueToken(32);
+      const tokenHash = hashOpaqueToken(rawToken);
+      const expiresAt = new Date(Date.now() + EMAIL_VERIFICATION_TTL_MS);
+
+      await this.emailVerificationTokenRepository.create({
+        userId: userRecord.id,
+        email: userRecord.email,
+        tokenHash,
+        expiresAt,
+      });
+
+      const frontendUrl = (process.env.FRONTEND_URL ?? "http://localhost:3000").replace(/\/+$/, "");
+      const verifyUrl = `${frontendUrl}/verify-email?token=${encodeURIComponent(rawToken)}`;
+
+      if (typeof this.authMailer.sendEmailVerificationEmail === "function") {
+        await this.authMailer.sendEmailVerificationEmail({
+          to: userRecord.email,
+          name: userRecord.name,
+          verifyUrl,
+          expiresInHours: EMAIL_VERIFICATION_TTL_HOURS,
+        });
+      }
+    }
+
+    return { sent: true };
+  }
+
+  private async dispatchEmailVerificationBestEffort(
+    user: Pick<PublicUser, "id" | "email" | "name">,
+  ): Promise<void> {
+    if (!this.emailVerificationTokenRepository) {
+      return;
+    }
+
+    try {
+      const rawToken = generateOpaqueToken(32);
+      const tokenHash = hashOpaqueToken(rawToken);
+      const expiresAt = new Date(Date.now() + EMAIL_VERIFICATION_TTL_MS);
+
+      await this.emailVerificationTokenRepository.create({
+        userId: user.id,
+        email: user.email,
+        tokenHash,
+        expiresAt,
+      });
+
+      const frontendUrl = (process.env.FRONTEND_URL ?? "http://localhost:3000").replace(/\/+$/, "");
+      const verifyUrl = `${frontendUrl}/verify-email?token=${encodeURIComponent(rawToken)}`;
+
+      if (typeof this.authMailer.sendEmailVerificationEmail === "function") {
+        await this.authMailer.sendEmailVerificationEmail({
+          to: user.email,
+          name: user.name,
+          verifyUrl,
+          expiresInHours: EMAIL_VERIFICATION_TTL_HOURS,
+        });
+      }
+    } catch {
+      // Best-effort: never fail signup if outbound verification email lags (F036 §4.3)
+    }
   }
 
   async resetPassword(dto: ResetPasswordDto): Promise<{ reset: true }> {

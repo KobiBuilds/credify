@@ -42,6 +42,7 @@ export const AUDIT_ACTIONS = {
   MEMBER_ROLE_UPDATED: "member.role_updated",
   MEMBER_REMOVED: "member.removed",
   ORG_UPDATED: "org.updated",
+  ORG_DOMAIN_VERIFIED: "org.domain_verified",
   DOMAIN_CREATED: "domain.created",
   DOMAIN_VERIFIED: "domain.verified",
   DOMAIN_DELETED: "domain.deleted",

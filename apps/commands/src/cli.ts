@@ -10,10 +10,12 @@ import {
   RUNTIME_FLAG_KEYS,
   isRuntimeFlagKey,
   resolveAppVersion,
+  type EmailSuppressionReasonValue,
 } from "@credify/helpers";
 import {
   AuditLogService,
   BillingService,
+  EmailSuppressionRepository,
   MaintenanceCleanupService,
   McpSessionService,
   OrganizationRepository,
@@ -943,6 +945,135 @@ export async function runUserUnsuspend(args: string[] = []): Promise<number> {
   }
 }
 
+export function parseMailSuppressionListArgs(args: string[]): {
+  limit?: number;
+  reason?: EmailSuppressionReasonValue;
+  domain?: string;
+} {
+  let limit: number | undefined;
+  let reason: EmailSuppressionReasonValue | undefined;
+  let domain: string | undefined;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i];
+    if (token === "--") continue;
+    if (token === "--limit") {
+      const next = args[++i]?.trim();
+      const parsed = next ? Number(next) : Number.NaN;
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 500) {
+        throw new Error("--limit must be an integer between 1 and 500.");
+      }
+      limit = parsed;
+    } else if (token === "--reason") {
+      const next = args[++i]?.trim().toUpperCase();
+      if (next !== "HARD_BOUNCE" && next !== "COMPLAINT" && next !== "MANUAL") {
+        throw new Error("--reason must be HARD_BOUNCE, COMPLAINT, or MANUAL.");
+      }
+      reason = next;
+    } else if (token === "--domain") {
+      const next = args[++i]?.trim().toLowerCase();
+      if (!next) {
+        throw new Error("--domain requires a domain value.");
+      }
+      domain = next;
+    } else {
+      throw new Error(`Unknown argument "${token}".`);
+    }
+  }
+
+  return { limit, reason, domain };
+}
+
+export async function runMailSuppressionList(args: string[] = []): Promise<number> {
+  let parsed: ReturnType<typeof parseMailSuppressionListArgs>;
+  try {
+    parsed = parseMailSuppressionListArgs(args);
+  } catch (err) {
+    console.error(
+      `Usage: mail:suppression:list [--limit <1-500>] [--reason HARD_BOUNCE|COMPLAINT|MANUAL] [--domain <host>]\n${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  }
+
+  const appCtx = await NestFactory.createApplicationContext(ServerModule, {
+    logger: ["error", "warn"],
+  });
+
+  try {
+    const repo = appCtx.get(EmailSuppressionRepository);
+    const items = await repo.listSuppressions({
+      limit: parsed.limit,
+      reason: parsed.reason,
+      domainPreview: parsed.domain,
+    });
+    console.log(
+      JSON.stringify(
+        {
+          count: items.length,
+          items: items.map((row) => ({
+            id: row.id,
+            emailHash: row.emailHash,
+            domainPreview: row.domainPreview,
+            reason: row.reason,
+            provider: row.provider,
+            sourceEventId: row.sourceEventId,
+            diagnosticCode: row.diagnosticCode,
+            createdAt: row.createdAt.toISOString(),
+            expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
+          })),
+        },
+        null,
+        2,
+      ),
+    );
+    return 0;
+  } catch (err) {
+    console.error(
+      `[credify-commands v${resolveAppVersion()}] mail:suppression:list failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  } finally {
+    await appCtx.close();
+  }
+}
+
+export async function runMailSuppressionRemove(args: string[] = []): Promise<number> {
+  const positional = args.filter((a) => a !== "--");
+  if (positional.length !== 1 || !positional[0]?.trim()) {
+    console.error("Usage: mail:suppression:remove <email-or-sha256-hash>");
+    return 1;
+  }
+  const target = positional[0].trim();
+
+  const appCtx = await NestFactory.createApplicationContext(ServerModule, {
+    logger: ["error", "warn"],
+  });
+
+  try {
+    const repo = appCtx.get(EmailSuppressionRepository);
+    const result = await repo.removeByEmailOrHash(target);
+    console.log(
+      JSON.stringify(
+        {
+          removed: result.deletedCount > 0,
+          deletedCount: result.deletedCount,
+          emailHash: result.emailHash,
+        },
+        null,
+        2,
+      ),
+    );
+    return 0;
+  } catch (err) {
+    console.error(
+      `[credify-commands v${resolveAppVersion()}] mail:suppression:remove failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  } finally {
+    await appCtx.close();
+  }
+}
+
 export async function runCli(argv: string[] = process.argv): Promise<number> {
   const [, , command = "config:check", ...restArgs] = argv;
   const [arg1, arg2] = restArgs;
@@ -972,6 +1103,10 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
       return runUserSuspend(restArgs);
     case "user:unsuspend":
       return runUserUnsuspend(restArgs);
+    case "mail:suppression:list":
+      return runMailSuppressionList(restArgs);
+    case "mail:suppression:remove":
+      return runMailSuppressionRemove(restArgs);
     case "flags:list":
       return runFlagsList();
     case "flags:set":
@@ -982,7 +1117,7 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
       return runQaSeed(restArgs);
     default:
       console.error(
-        `Unknown command "${command}". Available commands: config:check, temporal:ping, billing:sync-meters, billing:org:show, billing:org:set-plan, billing:org:set-overrides, billing:org:grant-credits, billing:org:set-trial, org:suspend, org:unsuspend, user:suspend, user:unsuspend, flags:list, flags:set, maintenance:cleanup, qa:seed`,
+        `Unknown command "${command}". Available commands: config:check, temporal:ping, billing:sync-meters, billing:org:show, billing:org:set-plan, billing:org:set-overrides, billing:org:grant-credits, billing:org:set-trial, org:suspend, org:unsuspend, user:suspend, user:unsuspend, mail:suppression:list, mail:suppression:remove, flags:list, flags:set, maintenance:cleanup, qa:seed`,
       );
       return 1;
   }

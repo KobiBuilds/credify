@@ -163,6 +163,7 @@ describe("AuthService", () => {
     mailer = {
       sendPasswordResetEmail: vi.fn().mockResolvedValue(undefined),
       sendOrgInviteEmail: vi.fn().mockResolvedValue(undefined),
+      sendEmailVerificationEmail: vi.fn().mockResolvedValue(undefined),
     };
     prismaMock = {
       $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})),

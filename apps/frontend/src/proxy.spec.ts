@@ -237,4 +237,57 @@ describe("F011 Next.js 16 Host-Aware proxy.ts (AC-3)", () => {
     expect(httpCsp).toContain("connect-src 'self' http://localhost:4000");
     expect(httpRes.headers.get("strict-transport-security")).toBeNull();
   });
+
+  it("conditionally scopes Cloudflare Turnstile CSP strictly when TURNSTILE_SITE_KEY is set and only on Turnstile routes (F036 AC-4)", () => {
+    delete process.env.TURNSTILE_SITE_KEY;
+
+    // Unset: zero Cloudflare directives anywhere, frame-src 'none' preserved (Law #3)
+    for (const path of [
+      "/register",
+      "/forgot-password",
+      "/backpack",
+      "/backpack/oauth/authorize",
+      "/login",
+    ]) {
+      const res = proxy(
+        new NextRequest(`https://app.credify.io${path}`, {
+          headers: { host: "app.credify.io" },
+        }),
+      );
+      const csp = res.headers.get("content-security-policy") ?? "";
+      expect(csp).not.toContain("challenges.cloudflare.com");
+      expect(csp).toContain("frame-src 'none'");
+    }
+
+    // Set: allowed strictly on /register, /forgot-password, /backpack, and /backpack/*
+    process.env.TURNSTILE_SITE_KEY = "1x00000000000000000000AA";
+    for (const allowedPath of [
+      "/register",
+      "/forgot-password",
+      "/backpack",
+      "/backpack/oauth/authorize",
+    ]) {
+      const res = proxy(
+        new NextRequest(`https://app.credify.io${allowedPath}`, {
+          headers: { host: "app.credify.io" },
+        }),
+      );
+      const csp = res.headers.get("content-security-policy") ?? "";
+      expect(csp).toMatch(/script-src [^;]*https:\/\/challenges\.cloudflare\.com/);
+      expect(csp).toContain("frame-src https://challenges.cloudflare.com");
+      expect(csp).toMatch(/connect-src [^;]*https:\/\/challenges\.cloudflare\.com/);
+    }
+
+    // Non-Turnstile routes still get zero Cloudflare directives and frame-src 'none'
+    for (const otherPath of ["/login", "/", "/c/cred-1", "/verify"]) {
+      const res = proxy(
+        new NextRequest(`https://app.credify.io${otherPath}`, {
+          headers: { host: "app.credify.io" },
+        }),
+      );
+      const csp = res.headers.get("content-security-policy") ?? "";
+      expect(csp).not.toContain("challenges.cloudflare.com");
+      expect(csp).toContain("frame-src 'none'");
+    }
+  });
 });

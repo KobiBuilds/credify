@@ -25,10 +25,17 @@ vi.mock("next/link", () => ({
   ),
 }));
 
+let mockedEmailVerifiedAt: string | null = "2026-12-01T00:00:00.000Z";
+
 vi.mock("../context/tenant-context", () => ({
   persistActiveTenantSelection: vi.fn(),
   useTenant: () => ({
-    user: { id: "u-1", name: "Operator", email: "ops@example.com" },
+    user: {
+      id: "u-1",
+      name: "Operator",
+      email: "ops@example.com",
+      emailVerifiedAt: mockedEmailVerifiedAt,
+    },
     organizations: [
       {
         id: "org-1",
@@ -56,9 +63,10 @@ import { DashboardShell } from "./dashboard-shell";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-describe("DashboardShell support link (F029 AC-6)", () => {
+describe("DashboardShell support link & verification banner (F029 AC-6, F036 AC-3)", () => {
   let container: HTMLDivElement | null = null;
   let root: Root | null = null;
+  const originalFetch = globalThis.fetch;
 
   afterEach(async () => {
     if (root) {
@@ -70,6 +78,9 @@ describe("DashboardShell support link (F029 AC-6)", () => {
     container?.remove();
     container = null;
     delete window.__CREDIFY_VARS__;
+    mockedEmailVerifiedAt = "2026-12-01T00:00:00.000Z";
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
   });
 
   async function renderShell(support?: {
@@ -112,6 +123,7 @@ describe("DashboardShell support link (F029 AC-6)", () => {
       a.textContent?.includes("Help & Support"),
     );
     expect(links).toHaveLength(0);
+    expect(el.querySelector('[data-testid="unverified-email-banner"]')).toBeNull();
   });
 
   it("renders Help & Support external link with rel=noopener noreferrer when supportUrl is configured (taking precedence over supportEmail)", async () => {
@@ -159,5 +171,35 @@ describe("DashboardShell support link (F029 AC-6)", () => {
     expect(hrefs).toContain("/designs");
     expect(hrefs).toContain("/issued");
     expect(hrefs).not.toContain("/templates");
+  });
+
+  it("renders non-blocking verification banner with 1-click resend when user.emailVerifiedAt is null (F036 AC-3)", async () => {
+    mockedEmailVerifiedAt = null;
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ sent: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const el = await renderShell();
+    const banner = el.querySelector('[data-testid="unverified-email-banner"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.textContent).toContain("Verify your email address (ops@example.com)");
+
+    const resendBtn = el.querySelector(
+      '[data-testid="resend-verification-button"]',
+    ) as HTMLButtonElement | null;
+    expect(resendBtn).not.toBeNull();
+
+    await act(async () => {
+      resendBtn!.click();
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://localhost:4000/api/auth/resend-verification",
+      expect.objectContaining({ method: "POST" }),
+    );
   });
 });

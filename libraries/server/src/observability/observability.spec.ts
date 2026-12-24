@@ -467,4 +467,21 @@ describe("F021 Observability Spine Unit Suite", () => {
       expect(sentryCloseMock).toHaveBeenCalled();
     }
   });
+
+  it("redacts full Base64 Svix whsec_ secrets with +/=_- characters and tracks credify_email_suppressed_total (F036 AC-5, AC-6)", async () => {
+    const svixSecret = ["whsec", "ab+CD/ef-GH_1234=="].join("_");
+    const redacted = redactString(`Configured secret=${svixSecret} for webhook`);
+    expect(redacted).toBe("Configured secret=[REDACTED_WEBHOOK_SECRET] for webhook");
+    expect(redacted).not.toContain("ab+CD");
+    expect(redacted).not.toContain("1234==");
+
+    const metrics = new MetricsService();
+    metrics.recordEmailSuppressed("HARD_BOUNCE", "resend");
+    metrics.recordEmailSuppressed("COMPLAINT", "ses");
+    const output = await metrics.getMetricsText();
+    expect(output).toContain(
+      'credify_email_suppressed_total{reason="HARD_BOUNCE",provider="resend"} 1',
+    );
+    expect(output).toContain('credify_email_suppressed_total{reason="COMPLAINT",provider="ses"} 1');
+  });
 });

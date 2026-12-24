@@ -19,6 +19,7 @@ import {
   type CredentialStatusMode,
   type CursorPaginatedResponseDto,
   type DryRunCredentialResponseDto,
+  type EmailSuppressionReasonValue,
   type EnqueueBatchResponseDto,
   type IssuanceBatchDto,
   type IssuanceBatchErrorItem,
@@ -44,6 +45,7 @@ import {
 } from "../../database/repositories/design-template.repository.js";
 import { IssuanceBatchRepository } from "../../database/repositories/issuance-batch.repository.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
+import { OrgMemberRepository } from "../../database/repositories/org-member.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import type {
   BatchCredentialItemDto,
@@ -75,9 +77,14 @@ import {
 import { RequestContextStore } from "../../observability/request-context.store.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
 import { normalizeEmail } from "../auth/auth.crypto.js";
+import {
+  EmailVerificationGateService,
+  type EmailVerificationActorUser,
+} from "../auth/email-verification-gate.service.js";
 import { BillingService } from "../billing/billing.service.js";
 import { OrganizationSuspendedError } from "../billing/suspension.exceptions.js";
 import { CredentialsService } from "../credentials/credentials.service.js";
+import { EmailVelocityRampService } from "../mail/email-velocity-ramp.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
 import {
@@ -170,6 +177,12 @@ export class B2bCredentialsService {
     private readonly auditLogService?: AuditLogService,
     @Optional()
     private readonly orgStorageAccounting?: OrgStorageAccountingService,
+    @Optional()
+    private readonly emailVerificationGate?: EmailVerificationGateService,
+    @Optional()
+    private readonly emailVelocityRampService?: EmailVelocityRampService,
+    @Optional()
+    private readonly orgMemberRepository?: OrgMemberRepository,
   ) {}
 
   private async uploadBatchObject(input: {
@@ -702,12 +715,17 @@ export class B2bCredentialsService {
     workspaceId: string,
     dto: IssueV1CredentialDto,
     apiKeyMode?: ApiKeyModeValue,
+    actorOptions?: {
+      actorUser?: EmailVerificationActorUser | null;
+      authKind?: "jwt" | "api_key" | "mcp_oauth";
+    },
   ): Promise<IssuedCredentialDto> {
     const result = await this.issueCredentialV1WithMeta(
       organizationId,
       workspaceId,
       dto,
       apiKeyMode,
+      actorOptions,
     );
     return result.credential;
   }
@@ -717,6 +735,10 @@ export class B2bCredentialsService {
     workspaceId: string,
     dto: IssueV1CredentialDto,
     apiKeyMode?: ApiKeyModeValue,
+    actorOptions?: {
+      actorUser?: EmailVerificationActorUser | null;
+      authKind?: "jwt" | "api_key" | "mcp_oauth";
+    },
   ): Promise<{ credential: IssuedCredentialDto; deduplicated: boolean }> {
     validateObv3RichInputs({
       achievementType: dto.achievementType,
@@ -731,6 +753,38 @@ export class B2bCredentialsService {
     });
     const isPreRevoked = dto.revokedAt !== undefined || dto.revocationReason !== undefined;
     const sendRecipientEmail = isTest || isPreRevoked ? false : (dto.sendRecipientEmail ?? true);
+
+    if (sendRecipientEmail) {
+      await this.emailVerificationGate?.assertCanSendLiveSingleCredentialEmail(
+        actorOptions?.actorUser,
+        dto.recipientEmail,
+      );
+
+      let isExistingDedup = false;
+      const trimmedExternalId = dto.externalId?.trim();
+      if (trimmedExternalId) {
+        const matches = await this.issuedCredentialRepository.findExistingExternalIdsInWorkspace(
+          organizationId,
+          workspaceId,
+          [trimmedExternalId],
+        );
+        isExistingDedup = matches.length > 0;
+      }
+
+      if (!isExistingDedup) {
+        if (typeof this.billingService.assertPlanLimit === "function") {
+          await this.billingService.assertPlanLimit(organizationId, "credentials", 1);
+        }
+        await this.emailVelocityRampService?.assertWithinVelocityRamp(
+          organizationId,
+          [dto.recipientEmail],
+          {
+            mode: "sync",
+            excludeEmail: actorOptions?.actorUser?.email ?? null,
+          },
+        );
+      }
+    }
 
     const { credential: issued, deduplicated } =
       await this.credentialsService.issueDirectCredentialWithMeta(
@@ -847,6 +901,10 @@ export class B2bCredentialsService {
     dto: BatchIssueCredentialsDto,
     apiKeyMode?: ApiKeyModeValue,
     surfaceCap = 500,
+    actorOptions?: {
+      actorUser?: EmailVerificationActorUser | null;
+      authKind?: "jwt" | "api_key" | "mcp_oauth";
+    },
   ): Promise<EnqueueBatchResponseDto> {
     await this.runtimeFlagsService?.assertFeatureEnabled("batch_ingestion_enabled");
     const isTest = this.resolveIsTestFlag(dto.isTest, apiKeyMode);
@@ -1000,6 +1058,13 @@ export class B2bCredentialsService {
       },
     );
 
+    // F036 §4.3 Vector #2: block ALL live batch rows with sendRecipientEmail !== false for unverified users
+    this.emailVerificationGate?.assertCanDispatchLiveBatchEmails(
+      actorOptions?.actorUser,
+      isTest,
+      normalizedItems,
+    );
+
     const existingMatches =
       await this.issuedCredentialRepository.findExistingExternalIdsInWorkspace(
         organizationId,
@@ -1013,7 +1078,29 @@ export class B2bCredentialsService {
         );
       }
     }
+    const existingExternalIdSet = new Set(existingMatches.map((m) => m.externalId));
     const netNewCount = Math.max(0, normalizedItems.length - existingMatches.length);
+
+    if (!isTest && netNewCount > 0) {
+      await this.billingService.assertPlanLimit(organizationId, "credentials", netNewCount);
+    }
+
+    if (!isTest) {
+      const emailRecipients = normalizedItems
+        .filter(
+          (item) =>
+            item.sendRecipientEmail &&
+            !(item.externalId && existingExternalIdSet.has(item.externalId)),
+        )
+        .map((item) => item.recipientEmail);
+      if (emailRecipients.length > 0) {
+        await this.emailVelocityRampService?.assertWithinVelocityRamp(
+          organizationId,
+          emailRecipients,
+          { mode: "sync" },
+        );
+      }
+    }
 
     const batchId = generatePrefixedId("bat");
     RequestContextStore.patch({ batchId });
@@ -1191,6 +1278,16 @@ export class B2bCredentialsService {
         "credentials",
         input.items.length,
       );
+      const emailRecipients = input.items
+        .filter((item) => item.sendRecipientEmail)
+        .map((item) => item.recipientEmail);
+      if (emailRecipients.length > 0) {
+        await this.emailVelocityRampService?.assertWithinVelocityRamp(
+          input.organizationId,
+          emailRecipients,
+          { mode: "sync" },
+        );
+      }
     }
 
     const batchId = generatePrefixedId("bat");
@@ -1883,7 +1980,12 @@ export class B2bCredentialsService {
     organizationId: string;
     workspaceId: string;
     credentialId: string;
-  }): Promise<{ sent: boolean; messageId?: string }> {
+  }): Promise<{
+    sent: boolean;
+    suppressed?: boolean;
+    suppressionReason?: EmailSuppressionReasonValue;
+    messageId?: string | null;
+  }> {
     if (typeof this.organizationRepository.findSuspensionStateById === "function") {
       const susp = await this.organizationRepository.findSuspensionStateById(input.organizationId);
       if (susp?.suspendedAt) {
@@ -1907,6 +2009,23 @@ export class B2bCredentialsService {
     if (credential.isTest || !credential.sendRecipientEmail) {
       return { sent: false };
     }
+
+    const isSelfMemberEmail =
+      this.orgMemberRepository &&
+      typeof this.orgMemberRepository.hasActiveMemberEmail === "function"
+        ? await this.orgMemberRepository.hasActiveMemberEmail(
+            input.organizationId,
+            credential.recipientEmail,
+          )
+        : false;
+    await this.emailVelocityRampService?.assertWithinVelocityRamp(
+      input.organizationId,
+      [credential.recipientEmail],
+      {
+        mode: "async",
+        excludeEmail: isSelfMemberEmail ? credential.recipientEmail : null,
+      },
+    );
 
     const achievement =
       credential.achievementId && this.achievementRepository
@@ -2082,6 +2201,46 @@ export class B2bCredentialsService {
           }
         }
         return { sent: false };
+      }
+
+      if ("suppressed" in result && result.suppressed === true) {
+        const suppressionDetail = result.suppressionReason
+          ? `Recipient email suppressed (${result.suppressionReason}).`
+          : "Recipient email suppressed.";
+        if (this.asyncJobsService) {
+          if (emailJobId) {
+            await this.asyncJobsService
+              .recordStep(emailJobId, "email_suppressed", "warning", suppressionDetail)
+              .catch(() => undefined);
+            await this.asyncJobsService
+              .markSucceeded(emailJobId, {
+                progressCurrent: 1,
+                progressTotal: 1,
+                message: suppressionDetail,
+              })
+              .catch(() => undefined);
+          }
+          const renderJob = await this.asyncJobsService
+            .findLatestByResource({
+              organizationId: input.organizationId,
+              workspaceId: input.workspaceId,
+              type: "CREDENTIAL_RENDER",
+              resourceType: "credential",
+              resourceId: credential.id,
+            })
+            .catch(() => null);
+          if (renderJob) {
+            await this.asyncJobsService
+              .recordStep(renderJob.id, "email_suppressed", "warning", suppressionDetail)
+              .catch(() => undefined);
+          }
+        }
+        return {
+          sent: false,
+          suppressed: true,
+          ...(result.suppressionReason ? { suppressionReason: result.suppressionReason } : {}),
+          messageId: null,
+        };
       }
 
       if (this.asyncJobsService) {

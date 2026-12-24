@@ -172,6 +172,8 @@ export class PublicPortalService {
       portalFooterText: org.portalFooterText,
       linkedinOrganizationId: org.linkedinOrganizationId,
       activeDidUri,
+      isDomainVerified: Boolean(org.verifiedDomain),
+      verifiedDomain: org.verifiedDomain ?? null,
     };
   }
 

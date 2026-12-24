@@ -4,7 +4,7 @@ title: Day-1 Trust, Email Verification Soft-Gate, Reserved Slugs, Domain-Verifie
 milestone: M8
 wedge: Core / W2
 license_zone: AGPL-3.0
-status: approved
+status: verified
 depends_on: [F031, F035]
 ---
 

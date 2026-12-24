@@ -9,6 +9,7 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   UseGuards,
 } from "@nestjs/common";
 import type {
@@ -37,6 +38,7 @@ import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
 import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
+import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 
 @Controller("lms")
 @UseGuards(JwtAuthGuard, OrgContextGuard, WorkspaceContextGuard, WorkspaceRolesGuard)
@@ -107,8 +109,9 @@ export class LmsIntegrationsController {
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
     @Body() dto: CreateLmsCourseRuleDto,
+    @Req() req: AuthenticatedRequest,
   ): Promise<CreateLmsCourseRuleResponseDto> {
-    return this.lmsConnectorService.createCourseRule(orgId, workspaceId, dto);
+    return this.lmsConnectorService.createCourseRule(orgId, workspaceId, dto, req.user ?? null);
   }
 
   @Patch("rules/:id")
@@ -120,8 +123,9 @@ export class LmsIntegrationsController {
     @GetWorkspaceId() workspaceId: string,
     @Param("id", new ParseEntityIdPipe("lmr")) id: string,
     @Body() dto: UpdateLmsCourseRuleDto,
+    @Req() req: AuthenticatedRequest,
   ): Promise<LmsCourseRuleDto> {
-    return this.lmsConnectorService.updateCourseRule(orgId, workspaceId, id, dto);
+    return this.lmsConnectorService.updateCourseRule(orgId, workspaceId, id, dto, req.user ?? null);
   }
 
   @Post("rules/:id/rotate-secret")

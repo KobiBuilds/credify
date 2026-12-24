@@ -12,6 +12,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 const F034_E2E_CATALOG: BillingCatalogV2 = {
@@ -194,6 +195,7 @@ describe("F034 Experiment-Ready Flexible Billing Engine Live E2E (PostgreSQL 18.
       }),
     });
     expect(regRes.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const { accessToken } = (await regRes.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {

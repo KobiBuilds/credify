@@ -307,6 +307,8 @@ describe("F012 Analytics & Learner Backpack UI", () => {
         portalFooterText: null,
         linkedinOrganizationId: null,
         activeDidUri: "did:web:certs.acme.edu",
+        isDomainVerified: true,
+        verifiedDomain: "certs.acme.edu",
       },
       credentials: [
         {

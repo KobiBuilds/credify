@@ -33,6 +33,7 @@ export class ConsoleEmailProvider implements EmailProvider {
     return {
       provider: this.id,
       messageId,
+      accepted: true,
     };
   }
 }

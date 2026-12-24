@@ -28,7 +28,13 @@ export function login(
 }
 
 export function register(
-  input: { email: string; password: string; name: string; inviteToken?: string },
+  input: {
+    email: string;
+    password: string;
+    name: string;
+    inviteToken?: string;
+    captchaToken?: string;
+  },
   baseUrl?: string,
 ): Promise<AuthSessionResponse> {
   return apiFetch<AuthSessionResponse>("/auth/register", {
@@ -49,13 +55,35 @@ export function logout(baseUrl?: string): Promise<{ loggedOut: true }> {
 }
 
 export function forgotPassword(
-  input: { email: string },
+  input: { email: string; captchaToken?: string },
   baseUrl?: string,
 ): Promise<{ accepted: true }> {
   return apiFetch<{ accepted: true }>("/auth/forgot-password", {
     method: "POST",
     body: input,
     skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function verifyEmail(
+  input: { token: string },
+  baseUrl?: string,
+): Promise<{ verified: true }> {
+  return apiFetch<{ verified: true }>("/auth/verify-email", {
+    method: "POST",
+    body: input,
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function resendVerificationEmail(
+  baseUrl?: string,
+): Promise<{ sent: true; alreadyVerified?: boolean }> {
+  return apiFetch<{ sent: true; alreadyVerified?: boolean }>("/auth/resend-verification", {
+    method: "POST",
+    body: {},
     baseUrl,
   });
 }
@@ -1012,6 +1040,36 @@ export function deleteOrgDomain(
   });
 }
 
+export function initOrgDomainVerification(
+  orgId: string,
+  input: { domain: string },
+  baseUrl?: string,
+): Promise<import("./types.js").InitOrgDomainVerificationResponseDto> {
+  return apiFetch<import("./types.js").InitOrgDomainVerificationResponseDto>(
+    "/orgs/current/domain-verification/init",
+    {
+      method: "POST",
+      orgId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function verifyOrgDomainVerification(
+  orgId: string,
+  baseUrl?: string,
+): Promise<import("./types.js").OrgDomainVerificationStatusDto> {
+  return apiFetch<import("./types.js").OrgDomainVerificationStatusDto>(
+    "/orgs/current/domain-verification/verify",
+    {
+      method: "POST",
+      orgId,
+      baseUrl,
+    },
+  );
+}
+
 export function updateOrgBranding(
   orgId: string,
   input: Partial<Omit<import("./types.js").OrganizationBrandingDto, "canHideCredifyBranding">>,
@@ -1364,6 +1422,7 @@ export function requestLearnerMagicLink(
     credentialId?: string;
     oauthClientId?: string;
     returnTo?: string;
+    captchaToken?: string;
   },
   baseUrl?: string,
 ): Promise<{ sent: true; message: string }> {

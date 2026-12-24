@@ -12,6 +12,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 describe("F012 Live E2E: Privacy Analytics, Claims, HKDF Learner Auth Isolation & Public Backpack", () => {
@@ -51,6 +52,7 @@ describe("F012 Live E2E: Privacy Analytics, Claims, HKDF Learner Auth Isolation 
       }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const { accessToken } = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {

@@ -247,6 +247,7 @@ export class NodemailerSmtpProvider implements EmailProvider {
     return {
       provider: this.id,
       messageId: info.messageId || `smtp-${Date.now()}`,
+      accepted: true,
     };
   }
 }

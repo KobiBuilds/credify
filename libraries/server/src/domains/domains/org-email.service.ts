@@ -20,6 +20,7 @@ import {
   OrgEmailConfigRepository,
   type SafeOrgEmailConfigRecord,
 } from "../../database/repositories/org-email-config.repository.js";
+import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import type {
   InitOrgSesDkimDto,
   RevertOrgEmailDto,
@@ -93,6 +94,7 @@ export class OrgEmailService {
     private readonly emailIdentityProvider: EmailIdentityProvider,
     @Optional() private readonly auditLogService?: AuditLogService,
     @Optional() @Inject(BILLING_EMAIL_PORT) private readonly billingEmailPort?: BillingEmailPort,
+    @Optional() private readonly organizationRepository?: OrganizationRepository,
   ) {}
 
   private toDto(
@@ -234,6 +236,8 @@ export class OrgEmailService {
       smtpUsername,
       encryptedPassword,
     });
+
+    await this.organizationRepository?.recomputeVerifiedDomain?.(organizationId);
 
     await this.auditLogService?.recordBestEffort({
       organizationId,
@@ -403,6 +407,8 @@ export class OrgEmailService {
         sesDkimRecords: provisioned.dnsRecords,
       });
 
+      await this.organizationRepository?.recomputeVerifiedDomain?.(organizationId);
+
       await this.auditLogService?.recordBestEffort({
         organizationId,
         workspaceId: null,
@@ -461,6 +467,20 @@ export class OrgEmailService {
       lastError: check.errorMessage,
     });
 
+    if (
+      updated.verificationStatus === "VERIFIED" &&
+      config.sesDomain &&
+      this.organizationRepository &&
+      typeof this.organizationRepository.setVerifiedDomainIfUnset === "function"
+    ) {
+      await this.organizationRepository.setVerifiedDomainIfUnset(
+        organizationId,
+        config.sesDomain,
+        "ses_dkim",
+        updated.verifiedAt ?? new Date(),
+      );
+    }
+
     await this.auditLogService?.recordBestEffort({
       organizationId,
       workspaceId: null,
@@ -492,6 +512,13 @@ export class OrgEmailService {
       organizationId,
       clearSavedConfig,
     );
+
+    if (
+      this.organizationRepository &&
+      typeof this.organizationRepository.recomputeVerifiedDomain === "function"
+    ) {
+      await this.organizationRepository.recomputeVerifiedDomain(organizationId);
+    }
 
     const platformEmailDomain = extractEmailDomain(
       process.env.EMAIL_FROM_ADDRESS?.trim().toLowerCase() ?? "",

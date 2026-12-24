@@ -283,6 +283,8 @@ export class V1RostersController {
       preflightId: id,
       dto,
       apiKeyMode: req.apiKeyMode,
+      actorUser: req.user ?? null,
+      authKind: req.authKind === "api-key" ? "api_key" : "jwt",
     });
   }
 }

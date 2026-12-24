@@ -10,6 +10,7 @@ const SKIP_REFRESH_PATHS = new Set([
   "/auth/logout",
   "/auth/forgot-password",
   "/auth/reset-password",
+  "/auth/verify-email",
 ]);
 
 export class ApiError extends Error {

@@ -1,7 +1,11 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import pg from "pg";
-import { assertSafeE2eDatabaseUrl, resetFrontendE2eState } from "./helpers/db-reset";
+import {
+  assertSafeE2eDatabaseUrl,
+  resetFrontendE2eState,
+  verifyFrontendE2eUserEmail,
+} from "./helpers/db-reset";
 
 const API_BASE = (process.env.API_BASE_URL ?? "http://localhost:4000/api").replace(/\/+$/, "");
 const API_ORIGIN = API_BASE.replace(/\/api$/, "");
@@ -33,6 +37,7 @@ test.describe("Milestone 5 (F025–F028) OB 3.0 Host OAuth & ecdsa-sd-2023 Brows
     await page.getByLabel("Password").fill("SuperSecret123!");
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page).toHaveURL(/\/onboarding/);
+    await verifyFrontendE2eUserEmail("ada-m5@acme.test");
 
     await page.getByLabel("Organization name").fill("Milestone 5 Academy");
     await page.getByRole("button", { name: "Create organization" }).click();

@@ -1064,4 +1064,54 @@ describe("ConfigurationChecker", () => {
       "SUPPORT_EMAIL",
     ]);
   });
+
+  it("validates F036 paired Turnstile keys, EXTRA_RESERVED_SLUGS, mail webhook secrets, and email ramp bounds (AC-4, AC-5, AC-6)", () => {
+    // Valid paired config passes
+    const valid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
+      TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA",
+      EXTRA_RESERVED_SLUGS: "stanford,mit-ocw",
+      RESEND_WEBHOOK_SECRET: `whsec_${Buffer.from("synthetic-resend-test-secret").toString("base64")}`,
+      SES_SNS_TOPIC_ARN: "arn:aws:sns:us-east-1:123456789012:credify-ses-events",
+      NEW_ORG_EMAIL_RAMP_DAY1: "25",
+      NEW_ORG_EMAIL_RAMP_DAY7: "100",
+    });
+    expect(valid.check()).toEqual([]);
+
+    // Unpaired TURNSTILE_SITE_KEY without TURNSTILE_SECRET_KEY fails fast
+    const onlySite = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
+    });
+    onlySite.check();
+    expect(onlySite.hasErrors()).toBe(true);
+    expect(onlySite.getIssues().map((i) => i.key)).toContain("TURNSTILE_SECRET_KEY");
+
+    // Unpaired TURNSTILE_SECRET_KEY without TURNSTILE_SITE_KEY fails fast
+    const onlySecret = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA",
+    });
+    onlySecret.check();
+    expect(onlySecret.hasErrors()).toBe(true);
+    expect(onlySecret.getIssues().map((i) => i.key)).toContain("TURNSTILE_SITE_KEY");
+
+    // Invalid EXTRA_RESERVED_SLUGS, RESEND_WEBHOOK_SECRET, SES_SNS_TOPIC_ARN, and day7 < day1
+    const invalid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      EXTRA_RESERVED_SLUGS: "ok-slug,bad_slug!",
+      RESEND_WEBHOOK_SECRET: "not-a-svix-secret",
+      SES_SNS_TOPIC_ARN: "not-an-arn",
+      NEW_ORG_EMAIL_RAMP_DAY1: "120",
+      NEW_ORG_EMAIL_RAMP_DAY7: "50",
+    });
+    invalid.check();
+    expect(invalid.hasErrors()).toBe(true);
+    const keys = invalid.getIssues().map((i) => i.key);
+    expect(keys).toContain("EXTRA_RESERVED_SLUGS");
+    expect(keys).toContain("RESEND_WEBHOOK_SECRET");
+    expect(keys).toContain("SES_SNS_TOPIC_ARN");
+    expect(keys).toContain("NEW_ORG_EMAIL_RAMP_DAY7");
+  });
 });

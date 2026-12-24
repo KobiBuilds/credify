@@ -4,6 +4,7 @@ import { AUDIT_ACTIONS } from "@credify/helpers";
 import {
   AuditLogService,
   BillingService,
+  EmailSuppressionRepository,
   MaintenanceCleanupService,
   McpSessionService,
   OrganizationRepository,
@@ -18,6 +19,7 @@ import {
   parseBillingOrgGrantCreditsArgs,
   parseBillingOrgSetPlanArgs,
   parseBillingOrgSetTrialArgs,
+  parseMailSuppressionListArgs,
   parseMaintenanceCleanupArgs,
   parseOrgSuspendArgs,
   parseQaSeedArgs,
@@ -471,5 +473,81 @@ describe("apps/commands CLI", () => {
     expect(errorSpy).toHaveBeenCalled();
     expect(logSpy).toHaveBeenCalledTimes(4);
     expect(close).toHaveBeenCalledTimes(4);
+  });
+
+  it("parses and executes F036 mail:suppression:list and mail:suppression:remove via ServerModule (AC-5)", async () => {
+    expect(
+      parseMailSuppressionListArgs([
+        "--limit",
+        "25",
+        "--reason",
+        "HARD_BOUNCE",
+        "--domain",
+        "Example.EDU",
+      ]),
+    ).toEqual({
+      limit: 25,
+      reason: "HARD_BOUNCE",
+      domain: "example.edu",
+    });
+    expect(() => parseMailSuppressionListArgs(["--limit", "0"])).toThrow();
+    expect(() => parseMailSuppressionListArgs(["--reason", "BOGUS"])).toThrow();
+
+    const suppressionRepo = {
+      listSuppressions: vi.fn().mockResolvedValue([
+        {
+          id: "sup_1",
+          emailHash: "a".repeat(64),
+          domainPreview: "example.edu",
+          reason: "HARD_BOUNCE",
+          provider: "resend",
+          sourceEventId: "ev_1",
+          diagnosticCode: "550 5.1.1",
+          createdAt: new Date("2026-12-20T00:00:00.000Z"),
+          expiresAt: null,
+        },
+      ]),
+      removeByEmailOrHash: vi.fn().mockResolvedValue({
+        deletedCount: 1,
+        emailHash: "a".repeat(64),
+      }),
+    };
+    const close = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(NestFactory, "createApplicationContext").mockResolvedValue({
+      get: (token: unknown) => {
+        expect(token).toBe(EmailSuppressionRepository);
+        return suppressionRepo;
+      },
+      close,
+    } as never);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    expect(
+      await runCli([
+        "node",
+        "cli.js",
+        "mail:suppression:list",
+        "--limit",
+        "25",
+        "--reason",
+        "HARD_BOUNCE",
+      ]),
+    ).toBe(0);
+    expect(suppressionRepo.listSuppressions).toHaveBeenCalledWith({
+      limit: 25,
+      reason: "HARD_BOUNCE",
+      domainPreview: undefined,
+    });
+
+    expect(await runCli(["node", "cli.js", "mail:suppression:remove", "bounced@example.edu"])).toBe(
+      0,
+    );
+    expect(suppressionRepo.removeByEmailOrHash).toHaveBeenCalledWith("bounced@example.edu");
+
+    expect(await runCli(["node", "cli.js", "mail:suppression:remove"])).toBe(1);
+    expect(errorSpy).toHaveBeenCalled();
+    expect(logSpy).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledTimes(2);
   });
 });

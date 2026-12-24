@@ -18,6 +18,7 @@ import {
   CustomDomainRepository,
   type CustomDomainRecord,
 } from "../../database/repositories/custom-domain.repository.js";
+import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import type { CreateCustomDomainDto } from "../../dtos/domains/create-custom-domain.dto.js";
 import { DomainProviderManager } from "../../providers/domains/domain-provider.manager.js";
 import { BillingService } from "../billing/billing.service.js";
@@ -72,6 +73,7 @@ export class DomainsService {
     @Optional() private readonly auditLogService?: AuditLogService,
     @Optional() private readonly prisma?: PrismaService,
     @Optional() private readonly billingService?: BillingService,
+    @Optional() private readonly organizationRepository?: OrganizationRepository,
   ) {}
 
   async listDomains(organizationId: string): Promise<ListOrgDomainsResponseDto> {
@@ -196,6 +198,19 @@ export class DomainsService {
 
     await this.domainsResolverAdapter.invalidateDomainCache(organizationId, [domain.hostname]);
 
+    if (
+      updated.status === "ACTIVE" &&
+      this.organizationRepository &&
+      typeof this.organizationRepository.setVerifiedDomainIfUnset === "function"
+    ) {
+      await this.organizationRepository.setVerifiedDomainIfUnset(
+        organizationId,
+        updated.hostname,
+        "custom_domain",
+        updated.verifiedAt ?? new Date(),
+      );
+    }
+
     await this.auditLogService?.recordBestEffort({
       organizationId,
       workspaceId: null,
@@ -251,6 +266,13 @@ export class DomainsService {
 
     await this.customDomainRepository.softDelete(organizationId, domain.id);
     await this.domainsResolverAdapter.invalidateDomainCache(organizationId, [domain.hostname]);
+
+    if (
+      this.organizationRepository &&
+      typeof this.organizationRepository.recomputeVerifiedDomain === "function"
+    ) {
+      await this.organizationRepository.recomputeVerifiedDomain(organizationId);
+    }
 
     await this.auditLogService?.recordBestEffort({
       organizationId,

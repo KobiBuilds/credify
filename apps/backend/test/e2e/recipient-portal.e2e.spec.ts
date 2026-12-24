@@ -7,6 +7,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 describe("F011 Live E2E: Login-Free White-Label Recipient Portal, Custom-Host Isolation & Revocation Gates", () => {
@@ -46,6 +47,7 @@ describe("F011 Live E2E: Login-Free White-Label Recipient Portal, Custom-Host Is
       }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const { accessToken } = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {

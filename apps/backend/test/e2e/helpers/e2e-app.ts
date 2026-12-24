@@ -240,3 +240,22 @@ export async function createLiveBackendApp(): Promise<LiveBackendApp> {
     },
   };
 }
+
+/**
+ * Marks a test user's emailVerifiedAt timestamp directly in the isolated E2E test DB
+ * for pre-existing suites that exercise post-verification live issuance flows (F036 §4.3).
+ */
+export async function verifyE2eUserEmail(
+  app: INestApplication,
+  emailOrUserId: string,
+): Promise<void> {
+  const { PrismaService } = await import("@credify/server");
+  const prisma = app.get(PrismaService);
+  const where = emailOrUserId.includes("@")
+    ? { email: emailOrUserId.trim().toLowerCase() }
+    : { id: emailOrUserId };
+  await prisma.user.updateMany({
+    where,
+    data: { emailVerifiedAt: new Date() },
+  });
+}

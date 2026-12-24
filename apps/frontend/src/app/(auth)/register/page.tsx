@@ -9,6 +9,7 @@ import {
   Badge,
   Button,
   Input,
+  TurnstileWidget,
   inspectInvite,
   register,
   useAuthProviders,
@@ -21,7 +22,7 @@ function RegisterForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { mutate: globalMutate } = useSWRConfig();
-  const { apiBaseUrl, disableRegistration } = useVariables();
+  const { apiBaseUrl, disableRegistration, turnstileSiteKey } = useVariables();
   const { data: providersData } = useAuthProviders();
 
   const inviteToken = searchParams.get("inviteToken");
@@ -34,6 +35,8 @@ function RegisterForm() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaResetSignal, setCaptchaResetSignal] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -89,6 +92,7 @@ function RegisterForm() {
           email: email.trim(),
           password,
           ...(inviteToken ? { inviteToken } : {}),
+          ...(captchaToken ? { captchaToken } : {}),
         },
         apiBaseUrl,
       );
@@ -99,6 +103,9 @@ function RegisterForm() {
       await globalMutate(["/auth/me", apiBaseUrl]);
       router.replace(result.organizationId ? "/" : "/onboarding");
     } catch (err) {
+      if (turnstileSiteKey) {
+        setCaptchaResetSignal((prev) => prev + 1);
+      }
       if (err instanceof ApiError) {
         setErrorMessage(err.message);
       } else {
@@ -213,6 +220,12 @@ function RegisterForm() {
           onChange={(e) => setPassword(e.target.value)}
           placeholder="At least 8 characters"
           hint="Use between 8 and 128 characters."
+        />
+
+        <TurnstileWidget
+          siteKey={turnstileSiteKey}
+          onToken={setCaptchaToken}
+          resetSignal={captchaResetSignal}
         />
 
         <Button type="submit" loading={submitting} className="w-full">

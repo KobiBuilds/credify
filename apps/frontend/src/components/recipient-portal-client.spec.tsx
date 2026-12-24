@@ -73,6 +73,8 @@ function makePortalFixture(
       portalFooterText: "Acme Verification",
       linkedinOrganizationId: "1441",
       activeDidUri: "did:web:certs.acme.edu",
+      isDomainVerified: true,
+      verifiedDomain: "acme.edu",
     },
     verification: {
       valid: true,
@@ -653,5 +655,38 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
       a.textContent?.includes("Raw OBv3 JSON-LD"),
     );
     expect(jsonLdLink?.getAttribute("href")).toContain("?format=jsonld&download=1");
+  });
+
+  it("displays emerald Verified Domain badge when issuer is domain-verified and Self-Declared Issuer when unverified (F036 AC-2)", async () => {
+    const verifiedEl = await mountPortal(<RecipientPortalClient portal={makePortalFixture()} />);
+    const verifiedBadge = verifiedEl.querySelector('[data-testid="issuer-domain-verified-badge"]');
+    expect(verifiedBadge?.textContent).toContain("Verified Domain · acme.edu");
+    expect(verifiedEl.querySelector('[data-testid="issuer-self-declared-badge"]')).toBeNull();
+
+    // Unmount and render unverified org
+    if (root) {
+      await act(async () => {
+        root?.unmount();
+      });
+      root = null;
+    }
+    container?.remove();
+    container = null;
+
+    const base = makePortalFixture();
+    const unverifiedEl = await mountPortal(
+      <RecipientPortalClient
+        portal={makePortalFixture({
+          issuer: {
+            ...base.issuer,
+            isDomainVerified: false,
+            verifiedDomain: null,
+          },
+        })}
+      />,
+    );
+    expect(unverifiedEl.querySelector('[data-testid="issuer-domain-verified-badge"]')).toBeNull();
+    const selfDeclared = unverifiedEl.querySelector('[data-testid="issuer-self-declared-badge"]');
+    expect(selfDeclared?.textContent).toContain("Self-Declared Issuer");
   });
 });

@@ -14,6 +14,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 describe("F031 Pre-Launch v1.0 Spine E2E (live PG 18.7 + Redis 8)", () => {
@@ -75,6 +76,7 @@ describe("F031 Pre-Launch v1.0 Spine E2E (live PG 18.7 + Redis 8)", () => {
       body: JSON.stringify({ email, name: "Spine Owner", password: "Password123!" }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const regBody = (await reg.json()) as {
       accessToken: string;
       refreshToken: string;

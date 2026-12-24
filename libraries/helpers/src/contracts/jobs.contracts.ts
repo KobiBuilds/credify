@@ -103,6 +103,7 @@ export interface MaintenanceCleanupResultDto {
   executedAt: string;
   refreshTokensDeleted: number;
   passwordResetTokensDeleted: number;
+  emailVerificationTokensDeleted?: number;
   idempotencyRecordsDeleted: number;
   learnerMagicLinksDeleted: number;
   mcpAuthCodesDeleted: number;

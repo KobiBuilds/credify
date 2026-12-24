@@ -7,6 +7,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 describe("F005 did:web Discovery & Org Signing Keys E2E (live PG 18.7 + Redis 8)", () => {
@@ -53,6 +54,7 @@ describe("F005 did:web Discovery & Org Signing Keys E2E (live PG 18.7 + Redis 8)
       body: JSON.stringify({ email, name, password: "Password123!" }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const regJson = (await reg.json()) as { accessToken: string; user: { id: string } };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {

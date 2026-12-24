@@ -67,8 +67,9 @@ export class LearnerBackpackController {
   @AuthRateLimit({ bucket: "learner:magic-link:ip", limit: 5, windowSeconds: 60 })
   async requestMagicLink(
     @Body() dto: RequestLearnerMagicLinkDto,
+    @Req() req: LearnerAuthenticatedRequest,
   ): Promise<{ sent: true; message: string }> {
-    return this.learnerBackpackService.requestMagicLink(dto);
+    return this.learnerBackpackService.requestMagicLink(dto, req.ip);
   }
 
   @Post("auth/verify-magic-link")

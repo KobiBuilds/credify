@@ -14,6 +14,7 @@ import { WorkspacesController } from "./api/workspaces/workspaces.controller.js"
 import { StorageController } from "./api/storage/storage.controller.js";
 import { BillingController } from "./api/billing/billing.controller.js";
 import { StripeWebhookController } from "./api/webhooks/stripe-webhook.controller.js";
+import { MailWebhooksController } from "./api/webhooks/mail-webhooks.controller.js";
 import { DidController } from "./api/did/did.controller.js";
 import { OrgKeysController } from "./api/keys/org-keys.controller.js";
 import { StatusListsController } from "./api/status-lists/status-lists.controller.js";
@@ -44,6 +45,7 @@ import { V1WebhooksController } from "./api/v1/v1-webhooks.controller.js";
 import { V1OpenApiController } from "./api/v1/v1-openapi.controller.js";
 import { V1RostersController } from "./api/v1/v1-rosters.controller.js";
 import { DomainsController } from "./api/domains/domains.controller.js";
+import { OrgDomainVerificationController } from "./api/domains/org-domain-verification.controller.js";
 import { CaddyAskController } from "./api/domains/caddy-ask.controller.js";
 import { OrgEmailController } from "./api/domains/org-email.controller.js";
 import { PublicPortalController } from "./api/portal/public-portal.controller.js";
@@ -101,6 +103,7 @@ const ENV_FILE_PATHS = [
     StorageController,
     BillingController,
     StripeWebhookController,
+    MailWebhooksController,
     DidController,
     OrgKeysController,
     StatusListsController,
@@ -148,6 +151,7 @@ const ENV_FILE_PATHS = [
     V1OpenApiController,
     V1RostersController,
     DomainsController,
+    OrgDomainVerificationController,
     CaddyAskController,
     OrgEmailController,
   ],

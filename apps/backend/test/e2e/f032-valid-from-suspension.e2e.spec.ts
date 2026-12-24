@@ -11,6 +11,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 describe("F032 Scheduled validFrom & Opt-In SUSPENDED Bitstring Status Lists E2E (live PG 18.7 + Redis 8)", () => {
@@ -61,6 +62,7 @@ describe("F032 Scheduled validFrom & Opt-In SUSPENDED Bitstring Status Lists E2E
       body: JSON.stringify({ email, name: "F032 Owner", password: "Password123!" }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const regJson = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {

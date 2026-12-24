@@ -12,6 +12,7 @@ import {
   assertSafeE2eDatabaseUrl,
   flushE2eRedis,
   resolveE2eDatabaseSchema,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 interface ParsedCookie {
@@ -301,6 +302,8 @@ describe("F002 Tenancy, Auth & RBAC Live E2E (AppModule + PostgreSQL 18.7 + Redi
     });
     expect(crossTenant.status).toBe(403);
 
+    await verifyE2eUserEmail(app, "owner@example.com");
+
     // Invite Bob as ADMIN
     const inviteRes = await api("POST", "/orgs/current/invites", {
       headers: {
@@ -384,6 +387,8 @@ describe("F002 Tenancy, Auth & RBAC Live E2E (AppModule + PostgreSQL 18.7 + Redi
     });
     expect(orgRes.status).toBe(201);
     const orgId = (orgRes.json as { organization: { id: string } }).organization.id;
+
+    await verifyE2eUserEmail(app, "bootstrap@example.com");
 
     const inviteRes = await api("POST", "/orgs/current/invites", {
       headers: {

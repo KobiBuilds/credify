@@ -58,6 +58,10 @@ import type {
 import { RequestContextStore } from "../../observability/request-context.store.js";
 import { OrgStorageAccountingService } from "../../providers/storage/org-storage-accounting.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
+import {
+  EmailVerificationGateService,
+  type EmailVerificationActorUser,
+} from "../auth/email-verification-gate.service.js";
 import { toRenderDesignConfig } from "../../rendering/credential-artifact.service.js";
 import {
   CredentialRenderService,
@@ -143,6 +147,8 @@ export class RosterPreflightService {
     private readonly billingService?: BillingService,
     @Optional()
     private readonly orgStorageAccounting?: OrgStorageAccountingService,
+    @Optional()
+    private readonly emailVerificationGate?: EmailVerificationGateService,
   ) {}
 
   private async uploadRosterObject(input: {
@@ -1455,6 +1461,8 @@ export class RosterPreflightService {
     preflightId: string;
     dto: DispatchRosterDto;
     apiKeyMode?: ApiKeyModeValue;
+    actorUser?: EmailVerificationActorUser | null;
+    authKind?: "jwt" | "api_key" | "mcp_oauth";
   }): Promise<DispatchRosterResponseDto> {
     await this.runtimeFlagsService?.assertFeatureEnabled("batch_ingestion_enabled");
     const preflight = await this.loadPreflightOrThrow(
@@ -1574,6 +1582,13 @@ export class RosterPreflightService {
         message: "Zero valid rows remain to dispatch after applying skip/deduplication filters.",
       });
     }
+
+    // F036 §4.3 Vector #3: block ALL live roster rows with sendRecipientEmail !== false for unverified users
+    this.emailVerificationGate?.assertCanDispatchLiveRosterEmails(
+      input.actorUser,
+      preflight.isTest,
+      dispatchableItems,
+    );
 
     const enqueued = await this.b2bCredentialsService.enqueuePreparedBatchV2({
       organizationId: input.organizationId,

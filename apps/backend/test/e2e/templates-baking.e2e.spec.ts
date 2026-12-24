@@ -5,6 +5,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 describe("F007/F030 Zero-Chromium Renderer, Designs & Starter Gallery, Dual-Artifact Baking, Org Logo & Download Gate E2E", () => {
@@ -54,6 +55,7 @@ describe("F007/F030 Zero-Chromium Renderer, Designs & Starter Gallery, Dual-Arti
       body: JSON.stringify({ email, name: "Design Owner", password: "Password123!" }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const regJson = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {

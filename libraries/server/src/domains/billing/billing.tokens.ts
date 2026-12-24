@@ -13,6 +13,7 @@ export interface EmailDailyQuotaOutcome {
 
 export interface BillingEmailPort {
   isBillingEnabled(): boolean;
+  getDefaultPlanKey?(): string;
   getEffectiveEntitlements(organizationId: string): Promise<CloudEntitlementsMap>;
   consumeEmailDailyQuota?(
     organizationId: string,

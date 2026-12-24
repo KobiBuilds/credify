@@ -1,5 +1,9 @@
-import { Inject, Injectable, Optional } from "@nestjs/common";
-import { trimTrailingDots } from "@credify/helpers";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import { trimTrailingDots, type EmailSuppressionReasonValue } from "@credify/helpers";
+import {
+  EmailSuppressionRepository,
+  hashSuppressedEmail,
+} from "../../database/repositories/email-suppression.repository.js";
 import { OrgEmailConfigRepository } from "../../database/repositories/org-email-config.repository.js";
 import { BILLING_EMAIL_PORT, type BillingEmailPort } from "../../domains/billing/billing.tokens.js";
 import { buildOrgSmtpAad } from "../../domains/domains/org-email.service.js";
@@ -7,6 +11,7 @@ import { MetricsService } from "../../observability/metrics.service.js";
 import { EncryptionService } from "../encryption/encryption.service.js";
 import type {
   AuthMailerPort,
+  EmailVerificationEmailInput,
   OrgInviteEmailInput,
   PasswordResetEmailInput,
 } from "./auth-mailer.port.js";
@@ -51,6 +56,8 @@ function isDomainEqualOrSubdomain(candidate: string, parent: string): boolean {
 
 @Injectable()
 export class EmailService implements AuthMailerPort {
+  private readonly logger = new Logger(EmailService.name);
+
   constructor(
     private readonly providerManager: EmailProviderManager,
     @Optional()
@@ -66,7 +73,57 @@ export class EmailService implements AuthMailerPort {
     @Optional()
     @Inject(BILLING_EMAIL_PORT)
     private readonly billingService?: BillingEmailPort,
+    @Optional()
+    private readonly emailSuppressionRepository?: EmailSuppressionRepository,
   ) {}
+
+  private async filterSuppressedRecipients(
+    recipients: string[],
+    providerLabel: string,
+  ): Promise<{
+    allowed: string[];
+    firstSuppressionReason?: EmailSuppressionReasonValue;
+  }> {
+    if (!this.emailSuppressionRepository || recipients.length === 0) {
+      return { allowed: recipients };
+    }
+
+    const recipientHashes = recipients.map((addr) => hashSuppressedEmail(addr));
+    const suppressions =
+      await this.emailSuppressionRepository.findActiveByEmailHashes(recipientHashes);
+    if (suppressions.length === 0) {
+      return { allowed: recipients };
+    }
+
+    const byHash = new Map(suppressions.map((row) => [row.emailHash, row]));
+    const allowed: string[] = [];
+    let firstSuppressionReason: EmailSuppressionReasonValue | undefined;
+
+    for (let i = 0; i < recipients.length; i += 1) {
+      const addr = recipients[i]!;
+      const hash = recipientHashes[i]!;
+      const match = byHash.get(hash);
+      if (match) {
+        if (!firstSuppressionReason) {
+          firstSuppressionReason = match.reason;
+        }
+        this.metricsService?.recordEmailSuppressed(match.reason, providerLabel);
+        this.logger.warn("Suppressed outbound email recipient.", {
+          errorCode: "EMAIL_SUPPRESSED",
+          reason: match.reason,
+          provider: providerLabel,
+          domainPreview: match.domainPreview,
+        });
+      } else {
+        allowed.push(addr);
+      }
+    }
+
+    return {
+      allowed,
+      ...(firstSuppressionReason ? { firstSuppressionReason } : {}),
+    };
+  }
 
   private buildResolvedMessage(
     input: SendEmailInput,
@@ -118,10 +175,31 @@ export class EmailService implements AuthMailerPort {
   async send(input: SendEmailInput): Promise<EmailDeliveryResult> {
     const message = this.buildResolvedMessage(input);
     const provider = this.providerManager.getActiveProvider();
+    const filtered = await this.filterSuppressedRecipients(message.to, provider.id);
+    if (filtered.allowed.length === 0) {
+      return {
+        provider: provider.id,
+        messageId: null,
+        accepted: false,
+        suppressed: true,
+        ...(filtered.firstSuppressionReason
+          ? { suppressionReason: filtered.firstSuppressionReason }
+          : {}),
+      };
+    }
+
+    const effectiveMessage: ResolvedEmailMessage =
+      filtered.allowed.length === message.to.length
+        ? message
+        : { ...message, to: filtered.allowed };
+
     try {
-      const result = await provider.send(message);
+      const result = await provider.send(effectiveMessage);
       this.metricsService?.recordEmailDelivery(provider.id, "succeeded");
-      return result;
+      return {
+        ...result,
+        accepted: result.accepted ?? true,
+      };
     } catch (err) {
       this.metricsService?.recordEmailDelivery(provider.id, "failed");
       throw err;
@@ -137,7 +215,9 @@ export class EmailService implements AuthMailerPort {
     organizationId: string,
     input: SendEmailInput,
     options?: { quotaMode?: "sync" | "async" },
-  ): Promise<EmailDeliveryResult | { provider: "rate_limited_skip"; messageId: string }> {
+  ): Promise<
+    EmailDeliveryResult | { provider: "rate_limited_skip"; messageId: string; accepted: false }
+  > {
     const quotaMode = options?.quotaMode ?? "sync";
     const recipientCount = Array.isArray(input.to) ? Math.max(1, input.to.length) : 1;
     if (this.billingService && typeof this.billingService.consumeEmailDailyQuota === "function") {
@@ -150,6 +230,7 @@ export class EmailService implements AuthMailerPort {
         return {
           provider: "rate_limited_skip",
           messageId: "skipped:emails_per_day",
+          accepted: false,
         };
       }
     }
@@ -184,6 +265,23 @@ export class EmailService implements AuthMailerPort {
     });
 
     if (config.activeMode === "CUSTOM_SMTP") {
+      const filtered = await this.filterSuppressedRecipients(message.to, "org_custom_smtp");
+      if (filtered.allowed.length === 0) {
+        return {
+          provider: "nodemailer",
+          messageId: null,
+          accepted: false,
+          suppressed: true,
+          ...(filtered.firstSuppressionReason
+            ? { suppressionReason: filtered.firstSuppressionReason }
+            : {}),
+        };
+      }
+      const effectiveMessage: ResolvedEmailMessage =
+        filtered.allowed.length === message.to.length
+          ? message
+          : { ...message, to: filtered.allowed };
+
       if (!this.nodemailerSmtpProvider) {
         this.metricsService?.recordEmailDelivery("org_custom_smtp", "failed");
         throw new Error("NodemailerSmtpProvider is not available.");
@@ -205,7 +303,7 @@ export class EmailService implements AuthMailerPort {
           );
         }
 
-        const result = await this.nodemailerSmtpProvider.sendWithConfig(message, {
+        const result = await this.nodemailerSmtpProvider.sendWithConfig(effectiveMessage, {
           host: config.smtpHost,
           port: config.smtpPort,
           secure: config.smtpSecure,
@@ -213,7 +311,10 @@ export class EmailService implements AuthMailerPort {
           password: decryptedPassword,
         });
         this.metricsService?.recordEmailDelivery("org_custom_smtp", "succeeded");
-        return result;
+        return {
+          ...result,
+          accepted: result.accepted ?? true,
+        };
       } catch (err) {
         this.metricsService?.recordEmailDelivery("org_custom_smtp", "failed");
         throw err;
@@ -221,6 +322,23 @@ export class EmailService implements AuthMailerPort {
     }
 
     if (config.activeMode === "SES_DKIM") {
+      const filtered = await this.filterSuppressedRecipients(message.to, "org_ses_dkim");
+      if (filtered.allowed.length === 0) {
+        return {
+          provider: "ses",
+          messageId: null,
+          accepted: false,
+          suppressed: true,
+          ...(filtered.firstSuppressionReason
+            ? { suppressionReason: filtered.firstSuppressionReason }
+            : {}),
+        };
+      }
+      const effectiveMessage: ResolvedEmailMessage =
+        filtered.allowed.length === message.to.length
+          ? message
+          : { ...message, to: filtered.allowed };
+
       if (!this.awsSesV2DkimProvider) {
         this.metricsService?.recordEmailDelivery("org_ses_dkim", "failed");
         throw new Error("AwsSesV2DkimProvider is not available.");
@@ -229,20 +347,23 @@ export class EmailService implements AuthMailerPort {
         this.metricsService?.recordEmailDelivery("org_ses_dkim", "failed");
         throw new Error("Organization SES_DKIM configuration is missing sesDomain.");
       }
-      const fromDomain = extractEmailDomain(message.fromAddress);
+      const fromDomain = extractEmailDomain(effectiveMessage.fromAddress);
       if (!fromDomain || !isDomainEqualOrSubdomain(fromDomain, config.sesDomain)) {
         this.metricsService?.recordEmailDelivery("org_ses_dkim", "failed");
         throw new Error(
-          `Organization SES_DKIM fromAddress "${message.fromAddress}" does not match verified sesDomain "${config.sesDomain}".`,
+          `Organization SES_DKIM fromAddress "${effectiveMessage.fromAddress}" does not match verified sesDomain "${config.sesDomain}".`,
         );
       }
 
       try {
-        const result = await this.awsSesV2DkimProvider.send(message, {
+        const result = await this.awsSesV2DkimProvider.send(effectiveMessage, {
           ...(config.sesRegion ? { regionOverride: config.sesRegion } : {}),
         });
         this.metricsService?.recordEmailDelivery("org_ses_dkim", "succeeded");
-        return result;
+        return {
+          ...result,
+          accepted: result.accepted ?? true,
+        };
       } catch (err) {
         this.metricsService?.recordEmailDelivery("org_ses_dkim", "failed");
         throw err;
@@ -273,6 +394,31 @@ export class EmailService implements AuthMailerPort {
         input.resetUrl,
         "",
         "If you did not request this change, you can safely ignore this email.",
+      ].join("\n"),
+    });
+  }
+
+  async sendEmailVerificationEmail(input: EmailVerificationEmailInput): Promise<void> {
+    const safeName = escapeHtml(input.name);
+    const safeUrl = escapeHtml(input.verifyUrl);
+    const hoursLabel = `${input.expiresInHours} hour${input.expiresInHours === 1 ? "" : "s"}`;
+
+    await this.send({
+      to: input.to,
+      subject: "Verify your Credify email address",
+      html: [
+        `<p>Hello ${safeName},</p>`,
+        `<p>Please verify your email address to unlock live credential emails, team invites, and LIVE API keys on Credify:</p>`,
+        `<p><a href="${safeUrl}">Verify Email Address</a></p>`,
+        `<p>This verification link expires in ${escapeHtml(hoursLabel)}.</p>`,
+      ].join("\n"),
+      text: [
+        `Hello ${input.name},`,
+        "",
+        "Verify your Credify email address to unlock live credential emails, team invites, and LIVE API keys:",
+        input.verifyUrl,
+        "",
+        `This verification link expires in ${hoursLabel}.`,
       ].join("\n"),
     });
   }

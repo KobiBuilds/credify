@@ -131,10 +131,13 @@ export {
   type DomainProviderId,
   type EmailConfigModeValue,
   type EmailVerificationStatusValue,
+  type InitOrgDomainVerificationResponseDto,
   type ListOrgDomainsResponseDto,
+  type OrgDomainVerificationStatusDto,
   type OrgEmailConfigDto,
   type OrganizationBrandingDto,
   type TestOrgSmtpResponseDto,
+  type VerifiedDomainSourceValue,
   ROSTER_MAX_CELL_CHARS,
   ROSTER_MAX_COLUMNS,
   ROSTER_MAX_FILE_BYTES,
@@ -268,6 +271,7 @@ export {
   fetchStarterPreviewBlobUrl,
   forgotPassword,
   importOrgSigningKey,
+  initOrgDomainVerification,
   initOrgSesDkim,
   inspectInvite,
   issueEndorsement,
@@ -285,6 +289,7 @@ export {
   removeWorkspaceMember,
   replayWebhookDelivery,
   requestLearnerMagicLink,
+  resendVerificationEmail,
   resetPassword,
   revertOrgEmailToDefault,
   revokeApiKey,
@@ -314,8 +319,10 @@ export {
   upsertOrgSmtpConfig,
   verifyCredentialFile,
   verifyCredentialJson,
+  verifyEmail,
   verifyLearnerMagicLink,
   verifyOrgDomain,
+  verifyOrgDomainVerification,
   verifyOrgSesDkim,
 } from "./api/mutations.js";
 
@@ -349,7 +356,12 @@ export {
   useWebhookDeliveries,
   useWebhookEndpoints,
 } from "./hooks/b2b.hooks.js";
-export { useOrgBranding, useOrgDomains, useOrgEmailConfig } from "./hooks/domains.hooks.js";
+export {
+  useOrgBranding,
+  useOrgDomainVerification,
+  useOrgDomains,
+  useOrgEmailConfig,
+} from "./hooks/domains.hooks.js";
 export {
   useBatches,
   useRosterPreflight,
@@ -472,3 +484,4 @@ export {
 export { Badge, type BadgeProps, type BadgeVariant } from "./components/badge.js";
 export { DataTable, type DataTableColumn, type DataTableProps } from "./components/data-table.js";
 export { EmptyState, type EmptyStateProps } from "./components/empty-state.js";
+export { TurnstileWidget, type TurnstileWidgetProps } from "./components/turnstile-widget.js";

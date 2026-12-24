@@ -33,6 +33,7 @@ import type {
   RegisterMcpOAuthClientDto,
 } from "../../dtos/mcp/mcp-oauth.dto.js";
 import { API_KEY_SCOPE_TO_PERMISSION } from "../b2b/api-keys.service.js";
+import { EmailVerificationGateService } from "../auth/email-verification-gate.service.js";
 import { BillingService } from "../billing/billing.service.js";
 import { createUserSuspendedException } from "../billing/suspension.exceptions.js";
 import {
@@ -290,6 +291,7 @@ export class McpOAuthService {
     private readonly workspacesService: WorkspacesService,
     private readonly mcpSessionService: McpSessionService,
     @Optional() private readonly billingService?: BillingService,
+    @Optional() private readonly emailVerificationGate?: EmailVerificationGateService,
   ) {}
 
   getApiBaseUrl(): string {
@@ -591,12 +593,19 @@ export class McpOAuthService {
       throw new BadRequestException("At least one scope must be granted.");
     }
 
+    let actorUser = null;
     if (typeof this.userRepository.findAuthStateById === "function") {
       const authState = await this.userRepository.findAuthStateById(userId);
       if (authState?.suspendedAt) {
         throw createUserSuspendedException();
       }
+      actorUser = authState;
+    } else if (typeof this.userRepository.findPublicById === "function") {
+      actorUser = await this.userRepository.findPublicById(userId);
     }
+
+    const mode: ApiKeyMode = dto.mode === "LIVE" ? "LIVE" : "TEST";
+    this.emailVerificationGate?.assertCanCreateLiveApiKeyOrMcpGrant(actorUser, mode);
 
     const orgCtx = await this.organizationsService.getOrganizationContext(
       dto.organizationId,
@@ -626,7 +635,6 @@ export class McpOAuthService {
 
     const rawCode = `mcp_code_${randomBytes(24).toString("hex")}`;
     const codeHash = hashMcpToken(rawCode);
-    const mode: ApiKeyMode = dto.mode === "LIVE" ? "LIVE" : "TEST";
 
     await this.mcpOAuthRepository.createAuthorizationCode({
       codeHash,

@@ -6,6 +6,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 function escapeXml(text: string): string {
@@ -133,6 +134,7 @@ describe("F010 Live E2E: Fuzzy Roster Preflight, Inline Fixes, Errors CSV & Batc
       }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, "roster-admin@acme.edu");
     const { accessToken } = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {

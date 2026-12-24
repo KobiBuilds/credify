@@ -9,15 +9,17 @@ import {
 } from "./prefixed-id.util.js";
 
 describe("prefixed-id.util (F031 §3.1)", () => {
-  it("registers all 45 UUID-keyed models with unique prefixes and crd disjoint from cred_*", () => {
+  it("registers all 47 UUID-keyed models with unique prefixes and crd disjoint from cred_*", () => {
     const entries = Object.entries(ENTITY_ID_PREFIXES);
-    expect(entries).toHaveLength(45);
+    expect(entries).toHaveLength(47);
     expect(ENTITY_ID_PREFIXES.IssuedCredential).toBe("crd");
     expect(ENTITY_ID_PREFIXES.Organization).toBe("org");
     expect(ENTITY_ID_PREFIXES.Workspace).toBe("ws");
+    expect(ENTITY_ID_PREFIXES.EmailVerificationToken).toBe("evt");
+    expect(ENTITY_ID_PREFIXES.EmailSuppression).toBe("sup");
 
     const prefixes = entries.map(([, prefix]) => prefix);
-    expect(new Set(prefixes).size).toBe(45);
+    expect(new Set(prefixes).size).toBe(47);
     for (const prefix of prefixes) {
       expect(prefix.startsWith("cred")).toBe(false);
     }

@@ -17,6 +17,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 function buildStoredZipBuffer(entries: Record<string, Buffer>): Buffer {
@@ -118,6 +119,7 @@ describe("F015 Live E2E: Migration CLI, Historical/Pre-Revoked Import, Cloud Quo
       }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, "mig-admin@acme.edu");
     const { accessToken } = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {

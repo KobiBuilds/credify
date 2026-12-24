@@ -1,7 +1,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test } from "@playwright/test";
-import { resetFrontendE2eState } from "./helpers/db-reset";
+import { resetFrontendE2eState, verifyFrontendE2eUserEmail } from "./helpers/db-reset";
 
 test.describe("Milestone 1 (F005–F008) Full-Stack Browser E2E", () => {
   test.beforeEach(async () => {
@@ -29,6 +29,7 @@ test.describe("Milestone 1 (F005–F008) Full-Stack Browser E2E", () => {
       await page.getByLabel("Password").fill("SuperSecret123!");
       await page.getByRole("button", { name: "Create account" }).click();
       await expect(page).toHaveURL(/\/onboarding/);
+      await verifyFrontendE2eUserEmail("ada-m1@acme.edu");
 
       await page.getByLabel("Organization name").fill("Veritas Institute");
       await page.getByRole("button", { name: "Create organization" }).click();

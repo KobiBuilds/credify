@@ -20,6 +20,7 @@ import {
   RefreshTokenDto,
   RegisterDto,
   ResetPasswordDto,
+  VerifyEmailDto,
   type PublicUser,
 } from "@credify/server";
 import { AuthRateLimit, CurrentUser } from "../../common/decorators/auth.decorators.js";
@@ -185,8 +186,24 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(AuthRateLimitGuard)
   @AuthRateLimit({ bucket: "auth:forgot-password", limit: 10, windowSeconds: 60 })
-  async forgotPassword(@Body() dto: ForgotPasswordDto) {
-    return this.authService.forgotPassword(dto);
+  async forgotPassword(@Body() dto: ForgotPasswordDto, @Req() req: AuthenticatedRequest) {
+    return this.authService.forgotPassword(dto, req.ip);
+  }
+
+  @Post("verify-email")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "auth:verify-email", limit: 20, windowSeconds: 60 })
+  async verifyEmail(@Body() dto: VerifyEmailDto) {
+    return this.authService.verifyEmail(dto);
+  }
+
+  @Post("resend-verification")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "auth:resend-verification", limit: 3, windowSeconds: 900 })
+  async resendVerification(@CurrentUser() user: PublicUser) {
+    return this.authService.resendVerificationEmail(user.id);
   }
 
   @Post("reset-password")

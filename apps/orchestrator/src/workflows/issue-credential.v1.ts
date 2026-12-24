@@ -39,7 +39,12 @@ interface EmailActivitiesProxy {
     organizationId: string;
     workspaceId: string;
     credentialId: string;
-  }): Promise<{ sent: boolean; messageId?: string }>;
+  }): Promise<{
+    sent: boolean;
+    suppressed?: boolean;
+    suppressionReason?: string;
+    messageId?: string | null;
+  }>;
 }
 
 interface WebhookEnqueueActivitiesProxy {

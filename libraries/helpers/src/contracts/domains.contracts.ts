@@ -76,8 +76,39 @@ export interface OrgEmailConfigDto {
 
 export interface TestOrgSmtpResponseDto {
   ok: true;
-  messageId: string;
+  messageId: string | null;
   config: OrgEmailConfigDto;
+}
+
+export type VerifiedDomainSourceValue = "dns_txt" | "custom_domain" | "ses_dkim";
+
+export interface OrgDomainVerificationStatusDto {
+  verifiedDomain: string | null;
+  verifiedDomainSource: VerifiedDomainSourceValue | null;
+  domainVerifiedAt: string | null;
+  pendingDomain: string | null;
+  txtHost: string | null;
+  txtValue: string | null;
+}
+
+export interface InitOrgDomainVerificationResponseDto {
+  domain: string;
+  txtHost: string;
+  txtValue: string;
+}
+
+export type EmailSuppressionReasonValue = "HARD_BOUNCE" | "COMPLAINT" | "MANUAL";
+
+export interface EmailSuppressionDto {
+  id: string;
+  emailHash: string;
+  domainPreview: string | null;
+  reason: EmailSuppressionReasonValue;
+  provider: string;
+  sourceEventId: string | null;
+  diagnosticCode: string | null;
+  createdAt: string;
+  expiresAt: string | null;
 }
 
 export const DOMAIN_HOSTNAME_REGEX =

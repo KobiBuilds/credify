@@ -16,4 +16,9 @@ export class RegisterDto {
   @IsOptional()
   @IsString({ message: "inviteToken must be a string." })
   inviteToken?: string;
+
+  @IsOptional()
+  @IsString({ message: "captchaToken must be a string." })
+  @MaxLength(4096, { message: "captchaToken must be at most 4096 characters." })
+  captchaToken?: string;
 }

@@ -9,6 +9,7 @@ import {
   Button,
   Input,
   OBV3_OAUTH_SCOPES,
+  TurnstileWidget,
   fetchObv3AuthorizeContext,
   requestLearnerMagicLink,
   submitObv3AuthorizeDecision,
@@ -51,7 +52,7 @@ function extractOrigin(rawUrl: string): string {
 }
 
 function Obv3OAuthAuthorizeInner() {
-  const { apiBaseUrl } = useVariables();
+  const { apiBaseUrl, turnstileSiteKey } = useVariables();
   const { toast } = useToast();
   const searchParams = useSearchParams();
 
@@ -81,6 +82,8 @@ function Obv3OAuthAuthorizeInner() {
 
   // Integrated magic-link sign-in state
   const [emailInput, setEmailInput] = useState("");
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaResetSignal, setCaptchaResetSignal] = useState(0);
   const [sendingLink, setSendingLink] = useState(false);
   const [magicLinkSentMessage, setMagicLinkSentMessage] = useState<string | null>(null);
 
@@ -142,6 +145,7 @@ function Obv3OAuthAuthorizeInner() {
           email: trimmed,
           ...(oauthParams.client_id ? { oauthClientId: oauthParams.client_id } : {}),
           ...(returnTo.startsWith("/backpack/oauth/authorize?") ? { returnTo } : {}),
+          ...(captchaToken ? { captchaToken } : {}),
         },
         apiBaseUrl,
       );
@@ -154,6 +158,10 @@ function Obv3OAuthAuthorizeInner() {
         variant: "error",
       });
     } finally {
+      if (turnstileSiteKey) {
+        setCaptchaToken(null);
+        setCaptchaResetSignal((prev) => prev + 1);
+      }
       setSendingLink(false);
     }
   }
@@ -253,6 +261,11 @@ function Obv3OAuthAuthorizeInner() {
                 onChange={(e) => setEmailInput(e.target.value)}
                 placeholder="learner@example.com"
                 hint="Works for existing and new Credify Backpack accounts."
+              />
+              <TurnstileWidget
+                siteKey={turnstileSiteKey}
+                onToken={setCaptchaToken}
+                resetSignal={captchaResetSignal}
               />
               <Button type="submit" variant="primary" loading={sendingLink} className="w-full">
                 <Mail className="h-4 w-4" aria-hidden="true" />

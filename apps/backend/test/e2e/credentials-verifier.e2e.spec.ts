@@ -5,6 +5,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 describe("F006 Bitstring Revocation, Live PATCH & Public Verifier E2E (live PG 18.7 + Redis 8)", () => {
@@ -52,6 +53,7 @@ describe("F006 Bitstring Revocation, Live PATCH & Public Verifier E2E (live PG 1
       body: JSON.stringify({ email, name: "Issuer Owner", password: "Password123!" }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const regJson = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {

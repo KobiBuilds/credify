@@ -43,8 +43,8 @@ const STRING_SECRET_PATTERNS: Array<{ regex: RegExp; replacement: string }> = [
     replacement: "[REDACTED_STRIPE_KEY]",
   },
   {
-    regex: /\bwhsec_[A-Za-z0-9]+/g,
-    replacement: "[REDACTED_STRIPE_WEBHOOK_SECRET]",
+    regex: /\bwhsec_[A-Za-z0-9+/=_-]+/g,
+    replacement: "[REDACTED_WEBHOOK_SECRET]",
   },
   {
     regex: /([?&](?:token|claim)=)[^&\s"'#<>\\]+/gi,

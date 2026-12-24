@@ -47,19 +47,20 @@ model User {
   createdAt        DateTime  @default(now()) @map("created_at")
   updatedAt        DateTime  @updatedAt @map("updated_at")
 
-  oauthIdentities     OAuthIdentity[]
-  refreshTokens       RefreshToken[]
-  passwordResetTokens PasswordResetToken[]
-  orgMembers          OrgMember[]
-  workspaceMembers    WorkspaceMember[]
-  sentOrgInvites      OrgInvite[]          @relation("OrgInvitesSentBy")
-  issuanceBatches     IssuanceBatch[]
-  createdApiKeys      ApiKey[]
-  rosterPreflights    RosterPreflight[]
-  mcpOAuthCodes       McpOAuthAuthorizationCode[]
-  mcpOAuthTokens      McpOAuthToken[]
-  asyncJobs           AsyncJob[]
-  dataSubjectRequests DataSubjectRequest[]
+  oauthIdentities         OAuthIdentity[]
+  refreshTokens           RefreshToken[]
+  passwordResetTokens     PasswordResetToken[]
+  emailVerificationTokens EmailVerificationToken[]
+  orgMembers              OrgMember[]
+  workspaceMembers        WorkspaceMember[]
+  sentOrgInvites          OrgInvite[]                 @relation("OrgInvitesSentBy")
+  issuanceBatches         IssuanceBatch[]
+  createdApiKeys          ApiKey[]
+  rosterPreflights        RosterPreflight[]
+  mcpOAuthCodes           McpOAuthAuthorizationCode[]
+  mcpOAuthTokens          McpOAuthToken[]
+  asyncJobs               AsyncJob[]
+  dataSubjectRequests     DataSubjectRequest[]
 
   @@index([email, deletedAt])
   @@index([suspendedAt])
@@ -119,6 +120,46 @@ model PasswordResetToken {
   @@map("password_reset_tokens")
 }
 
+model EmailVerificationToken {
+  id        String    @id
+  userId    String    @map("user_id")
+  email     String
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([expiresAt])
+  @@map("email_verification_tokens")
+}
+
+enum EmailSuppressionReason {
+  HARD_BOUNCE
+  COMPLAINT
+  MANUAL
+
+  @@map("email_suppression_reason")
+}
+
+model EmailSuppression {
+  id             String                 @id
+  emailHash      String                 @unique @map("email_hash")
+  domainPreview  String?                @map("domain_preview")
+  reason         EmailSuppressionReason
+  provider       String
+  sourceEventId  String?                @map("source_event_id")
+  diagnosticCode String?                @map("diagnostic_code")
+  createdAt      DateTime               @default(now()) @map("created_at")
+  expiresAt      DateTime?              @map("expires_at")
+
+  @@index([reason, createdAt])
+  @@index([expiresAt])
+  @@map("email_suppressions")
+}
+
 enum BillingWebhookStatus {
   PROCESSING
   PROCESSED
@@ -129,44 +170,49 @@ enum BillingWebhookStatus {
 }
 
 model Organization {
-  id                          String    @id
-  name                        String
-  slug                        String
-  logoUrl                     String?   @map("logo_url")
-  logoStorageKey              String?   @map("logo_storage_key")
-  brandPrimaryColor           String?   @map("brand_primary_color")
-  faviconUrl                  String?   @map("favicon_url")
-  hideCredifyBranding         Boolean   @default(false) @map("hide_credify_branding")
-  issuerWebsiteUrl            String?   @map("issuer_website_url")
-  portalSupportEmail          String?   @map("portal_support_email")
-  portalFooterText            String?   @map("portal_footer_text")
-  linkedinOrganizationId      String?   @map("linkedin_organization_id")
-  attachedEndorsementsJson    Json?     @map("attached_endorsements_json")
-  planKey                     String    @default("free") @map("plan_key")
-  billingInterval             String?   @map("billing_interval")
-  hasHadSubscription          Boolean   @default(false) @map("has_had_subscription")
-  trialEndsAt                 DateTime? @map("trial_ends_at")
-  planOverridesJson           Json?     @map("plan_overrides_json")
-  quotaGraceAlertedAt         DateTime? @map("quota_grace_alerted_at")
-  stripeCustomerId            String?   @unique @map("stripe_customer_id")
-  stripeSubscriptionId        String?   @unique @map("stripe_subscription_id")
-  extraCredits                Int       @default(0) @map("extra_credits")
-  periodCredentialsIssued     Int       @default(0) @map("period_credentials_issued")
-  periodTestCredentialsIssued Int       @default(0) @map("period_test_credentials_issued")
-  testPeriodStart             DateTime? @map("test_period_start")
-  annualCredentialsIssued     Int       @default(0) @map("annual_credentials_issued")
-  annualPeriodStart           DateTime? @map("annual_period_start")
-  annualPeriodEnd             DateTime? @map("annual_period_end")
-  activeDesignsCount          Int       @default(0) @map("active_designs_count")
-  storageUsedBytes            BigInt    @default(0) @map("storage_used_bytes")
-  billingPeriodStart          DateTime? @map("billing_period_start")
-  billingPeriodEnd            DateTime? @map("billing_period_end")
-  suspendedAt                 DateTime? @map("suspended_at")
-  suspensionReason            String?   @map("suspension_reason")
-  quarantinePublicPortal      Boolean   @default(false) @map("quarantine_public_portal")
-  deletedAt                   DateTime? @map("deleted_at")
-  createdAt                   DateTime  @default(now()) @map("created_at")
-  updatedAt                   DateTime  @updatedAt @map("updated_at")
+  id                               String    @id
+  name                             String
+  slug                             String
+  logoUrl                          String?   @map("logo_url")
+  logoStorageKey                   String?   @map("logo_storage_key")
+  brandPrimaryColor                String?   @map("brand_primary_color")
+  faviconUrl                       String?   @map("favicon_url")
+  hideCredifyBranding              Boolean   @default(false) @map("hide_credify_branding")
+  issuerWebsiteUrl                 String?   @map("issuer_website_url")
+  portalSupportEmail               String?   @map("portal_support_email")
+  portalFooterText                 String?   @map("portal_footer_text")
+  linkedinOrganizationId           String?   @map("linkedin_organization_id")
+  verifiedDomain                   String?   @map("verified_domain")
+  verifiedDomainSource             String?   @map("verified_domain_source")
+  domainVerifiedAt                 DateTime? @map("domain_verified_at")
+  pendingDomainVerificationHost    String?   @map("pending_domain_verification_host")
+  pendingDomainVerificationToken   String?   @map("pending_domain_verification_token")
+  attachedEndorsementsJson         Json?     @map("attached_endorsements_json")
+  planKey                          String    @default("free") @map("plan_key")
+  billingInterval                  String?   @map("billing_interval")
+  hasHadSubscription               Boolean   @default(false) @map("has_had_subscription")
+  trialEndsAt                      DateTime? @map("trial_ends_at")
+  planOverridesJson                Json?     @map("plan_overrides_json")
+  quotaGraceAlertedAt              DateTime? @map("quota_grace_alerted_at")
+  stripeCustomerId                 String?   @unique @map("stripe_customer_id")
+  stripeSubscriptionId             String?   @unique @map("stripe_subscription_id")
+  extraCredits                     Int       @default(0) @map("extra_credits")
+  periodCredentialsIssued          Int       @default(0) @map("period_credentials_issued")
+  periodTestCredentialsIssued      Int       @default(0) @map("period_test_credentials_issued")
+  testPeriodStart                  DateTime? @map("test_period_start")
+  annualCredentialsIssued          Int       @default(0) @map("annual_credentials_issued")
+  annualPeriodStart                DateTime? @map("annual_period_start")
+  annualPeriodEnd                  DateTime? @map("annual_period_end")
+  activeDesignsCount               Int       @default(0) @map("active_designs_count")
+  storageUsedBytes                 BigInt    @default(0) @map("storage_used_bytes")
+  billingPeriodStart               DateTime? @map("billing_period_start")
+  billingPeriodEnd                 DateTime? @map("billing_period_end")
+  suspendedAt                      DateTime? @map("suspended_at")
+  suspensionReason                 String?   @map("suspension_reason")
+  quarantinePublicPortal           Boolean   @default(false) @map("quarantine_public_portal")
+  deletedAt                        DateTime? @map("deleted_at")
+  createdAt                        DateTime  @default(now()) @map("created_at")
+  updatedAt                        DateTime  @updatedAt @map("updated_at")
 
   members                OrgMember[]
   workspaces             Workspace[]
@@ -201,6 +247,7 @@ model Organization {
   @@index([deletedAt])
   @@index([planKey, deletedAt])
   @@index([suspendedAt])
+  @@index([verifiedDomain])
   @@map("organizations")
 }
 

@@ -422,6 +422,15 @@ export function configureBackendApp(app: INestApplication): void {
     }),
   );
 
+  app.use(
+    "/api/webhooks/mail/ses",
+    express.json({
+      type: ["application/json", "text/plain"],
+      limit: "256kb",
+      verify: captureRawBody,
+    }),
+  );
+
   app.use(express.json({ limit: "100kb", verify: captureRawBody }));
 
   // Route-scoped URL-encoded form parsing strictly on LTI 1.3 & OAuth 2.0/2.1 token/revoke endpoints (SEC-M1)
@@ -535,6 +544,7 @@ export function configureBackendApp(app: INestApplication): void {
       isLtiIframeExemptPath(rawUrl) ||
       isCookieFreePublicCorsPath(rawUrl) ||
       normalizedPath === "/api/webhooks/stripe" ||
+      normalizedPath.startsWith("/api/webhooks/mail/") ||
       normalizedPath.startsWith("/api/lms/webhooks/")
     ) {
       next();
