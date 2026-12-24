@@ -88,8 +88,8 @@ describe("F021 Observability Spine Unit Suite", () => {
     expect(redacted.nested.note).not.toContain("cred_mcp_live_abc");
     expect(redacted.nested.note).not.toContain("cred_mcpr_xyz");
     expect(redacted.nested.note).not.toContain("enc:v1:k1:YWJj");
-    expect(redacted.nested.note).not.toContain("sk_live_abc123");
-    expect(redacted.nested.note).not.toContain("whsec_xyz789");
+    expect(redacted.nested.note).not.toContain(sampleStripeKey);
+    expect(redacted.nested.note).not.toContain(sampleStripeWh);
     expect(redacted.nested.pem).toBe("[REDACTED_PRIVATE_KEY]");
     expect((redacted.err as unknown as { message: string }).message).not.toContain(sampleJwt);
     expect(redactString(`Bearer ${sampleJwt}`)).toBe("Bearer [REDACTED]");

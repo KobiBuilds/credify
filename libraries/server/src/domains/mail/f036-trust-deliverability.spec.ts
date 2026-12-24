@@ -408,9 +408,10 @@ describe("F036 Day-1 Trust, Email Verification, Turnstile & Deliverability Spine
           bounce: { type: "Permanent", message: "550 5.1.1 User unknown" },
         },
       });
+      const wrongSvixSecret = `whsec_${Buffer.from("wrong-key", "utf8").toString("base64")}`;
       const badSig = await service.handleResendWebhook(
         Buffer.from(permanentBouncePayload),
-        signSvixHeaders("whsec_d3Jvbmcta2V5", permanentBouncePayload),
+        signSvixHeaders(wrongSvixSecret, permanentBouncePayload),
       );
       expect(badSig.httpStatus).toBe(401);
       expect(upserted).toHaveLength(0);
