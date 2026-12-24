@@ -1,4 +1,12 @@
-import { Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
+import {
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+  type OnModuleInit,
+} from "@nestjs/common";
+import { isPrefixedId } from "@credify/helpers";
 import {
   OrganizationRepository,
   type OrganizationRecord,
@@ -27,6 +35,7 @@ export interface DidDocument {
 
 export interface ValidatedDidHost {
   hostAuthority: string;
+  customOrgId: string | null;
   customOrgSlug: string | null;
 }
 
@@ -45,7 +54,9 @@ function isLocalhostAuthority(authority: string): boolean {
 }
 
 @Injectable()
-export class DidService {
+export class DidService implements OnModuleInit {
+  private readonly logger = new Logger(DidService.name);
+
   constructor(
     private readonly organizationRepository: OrganizationRepository,
     private readonly organizationKeyRepository: OrganizationKeyRepository,
@@ -53,6 +64,16 @@ export class DidService {
     @Inject(DOMAIN_RESOLVER_PORT)
     private readonly domainResolver?: DomainResolverPort,
   ) {}
+
+  onModuleInit(): void {
+    const defaultOrgId = process.env.DEFAULT_ISSUER_ORG_ID?.trim();
+    const defaultSlug = process.env.DEFAULT_ISSUER_ORG_SLUG?.trim();
+    if (!defaultOrgId && defaultSlug) {
+      this.logger.warn(
+        "DEFAULT_ISSUER_ORG_SLUG is deprecated and will be removed in a future release. Set DEFAULT_ISSUER_ORG_ID to an immutable org_... identifier instead.",
+      );
+    }
+  }
 
   getConfiguredBaseOrigin(): string {
     const explicit = process.env.ISSUER_DID_BASE_URL?.trim();
@@ -103,6 +124,7 @@ export class DidService {
     if (!rawHostHeader || rawHostHeader.trim().length === 0) {
       return {
         hostAuthority: configuredAuthority,
+        customOrgId: null,
         customOrgSlug: null,
       };
     }
@@ -118,6 +140,7 @@ export class DidService {
         if (resolved) {
           return {
             hostAuthority: resolved.hostname,
+            customOrgId: resolved.organizationId,
             customOrgSlug: resolved.organizationSlug,
           };
         }
@@ -127,47 +150,51 @@ export class DidService {
           const hostWithoutPort = candidate.startsWith("[")
             ? candidate.replace(/:\d+$/, "")
             : candidate.split(":")[0];
-          return { hostAuthority: hostWithoutPort, customOrgSlug };
+          return { hostAuthority: hostWithoutPort, customOrgId: null, customOrgSlug };
         }
       }
     }
 
     if (candidate === configuredAuthority) {
-      return { hostAuthority: candidate, customOrgSlug: null };
+      return { hostAuthority: candidate, customOrgId: null, customOrgSlug: null };
     }
 
     const apiBaseAuthority = process.env.API_BASE_URL?.trim()
       ? normalizeAuthority(new URL(process.env.API_BASE_URL.trim()).host)
       : null;
     if (apiBaseAuthority && candidate === apiBaseAuthority) {
-      return { hostAuthority: candidate, customOrgSlug: null };
+      return { hostAuthority: candidate, customOrgId: null, customOrgSlug: null };
     }
 
     if (this.isHttpDidWebAllowed() && isLocalhostAuthority(candidate)) {
-      return { hostAuthority: candidate, customOrgSlug: null };
+      return { hostAuthority: candidate, customOrgId: null, customOrgSlug: null };
     }
 
     throw new NotFoundException("Unrecognized DID host.");
   }
 
   async resolveRootDidDocument(rawHostHeader?: string): Promise<DidDocument> {
-    const { hostAuthority, customOrgSlug } = await this.validateRequestHost(rawHostHeader);
+    const { hostAuthority, customOrgId, customOrgSlug } =
+      await this.validateRequestHost(rawHostHeader);
 
-    let org: OrganizationRecord | null;
-    if (customOrgSlug) {
+    let org: OrganizationRecord | null = null;
+    if (customOrgId) {
+      org = await this.organizationRepository.findActiveById(customOrgId);
+    } else if (customOrgSlug) {
       org = await this.organizationRepository.findActiveBySlug(customOrgSlug);
     } else {
+      const defaultOrgId = process.env.DEFAULT_ISSUER_ORG_ID?.trim();
       const defaultSlug = process.env.DEFAULT_ISSUER_ORG_SLUG?.trim();
-      if (defaultSlug) {
+      if (defaultOrgId) {
+        org = await this.organizationRepository.findActiveById(defaultOrgId);
+      } else if (defaultSlug) {
         org = await this.organizationRepository.findActiveBySlug(defaultSlug);
-      } else {
-        org = await this.organizationRepository.findSoleActive();
       }
     }
 
     if (!org) {
       throw new NotFoundException(
-        "Root DID document could not be resolved for this host. Use /orgs/<slug>/did.json or configure DEFAULT_ISSUER_ORG_SLUG.",
+        "Root DID document could not be resolved for this host. Use /orgs/<orgId>/did.json or configure DEFAULT_ISSUER_ORG_ID.",
       );
     }
 
@@ -175,24 +202,33 @@ export class DidService {
     return this.buildDidDocument(org.id, didUri);
   }
 
-  async resolveOrgPathDidDocument(slug: string, rawHostHeader?: string): Promise<DidDocument> {
-    const { hostAuthority } = await this.validateRequestHost(rawHostHeader);
-    const org = await this.organizationRepository.findActiveBySlug(slug);
+  async resolveOrgPathDidDocument(orgId: string, rawHostHeader?: string): Promise<DidDocument> {
+    if (!isPrefixedId(orgId, "org")) {
+      throw new NotFoundException(`Organization "${orgId}" not found.`);
+    }
+    const { hostAuthority, customOrgId } = await this.validateRequestHost(rawHostHeader);
+    if (customOrgId && customOrgId !== orgId) {
+      throw new NotFoundException(`Organization "${orgId}" not found.`);
+    }
+    const org = await this.organizationRepository.findActiveById(orgId);
     if (!org) {
-      throw new NotFoundException(`Organization "${slug}" not found.`);
+      throw new NotFoundException(`Organization "${orgId}" not found.`);
     }
 
-    const didUri = this.buildDidWebFromAuthority(hostAuthority, ["orgs", org.slug]);
+    const didUri = this.buildDidWebFromAuthority(hostAuthority, ["orgs", org.id]);
     return this.buildDidDocument(org.id, didUri);
   }
 
   async isRootDidActiveForOrganization(org: OrganizationRecord): Promise<boolean> {
+    const defaultOrgId = process.env.DEFAULT_ISSUER_ORG_ID?.trim();
+    if (defaultOrgId) {
+      return defaultOrgId === org.id;
+    }
     const defaultSlug = process.env.DEFAULT_ISSUER_ORG_SLUG?.trim();
     if (defaultSlug) {
       return defaultSlug === org.slug;
     }
-    const activeCount = await this.organizationRepository.countActive();
-    return activeCount === 1;
+    return false;
   }
 
   async resolveActiveIssuerDid(organizationId: string, requestHost?: string): Promise<string> {
@@ -205,7 +241,7 @@ export class DidService {
       const normalizedHost = normalizeAuthority(requestHost);
       if (typeof this.domainResolver.resolveOrganizationByHost === "function") {
         const resolved = await this.domainResolver.resolveOrganizationByHost(normalizedHost);
-        if (resolved && resolved.organizationSlug === org.slug) {
+        if (resolved && resolved.organizationId === org.id) {
           return this.buildDidWebFromAuthority(resolved.hostname);
         }
       } else {
@@ -234,7 +270,7 @@ export class DidService {
     const useRoot = await this.isRootDidActiveForOrganization(org);
     return useRoot
       ? this.buildDidWebForHostAndPath(baseOrigin)
-      : this.buildDidWebForHostAndPath(baseOrigin, ["orgs", org.slug]);
+      : this.buildDidWebForHostAndPath(baseOrigin, ["orgs", org.id]);
   }
 
   async resolveLocalDidDocumentByDidUri(didUri: string): Promise<DidDocument | null> {
@@ -271,14 +307,14 @@ export class DidService {
     }
 
     if (segments.length === 3 && segments[1] === "orgs" && segments[2]) {
-      let slug: string;
+      let orgId: string;
       try {
-        slug = decodeURIComponent(segments[2]);
+        orgId = decodeURIComponent(segments[2]);
       } catch {
         return null;
       }
       try {
-        return await this.resolveOrgPathDidDocument(slug, authority);
+        return await this.resolveOrgPathDidDocument(orgId, authority);
       } catch {
         return null;
       }

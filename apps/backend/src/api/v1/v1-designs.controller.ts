@@ -6,7 +6,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -17,6 +16,7 @@ import {
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiQuery, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
 import type {
+  CursorPaginatedResponseDto,
   DesignPreviewResponseDto,
   DesignStarterCatalogItemDto,
   DesignTemplateDto,
@@ -26,22 +26,30 @@ import {
   DesignsService,
   PreviewDesignDto,
   UpdateDesignDto,
+  V1ListDesignsQueryDto,
 } from "@credify/server";
 import { GetOrgId, GetWorkspaceId } from "../../common/decorators/auth.decorators.js";
 import { RequiresPlanLimit } from "../../common/decorators/plan-limit.decorator.js";
 import { RequireScopes } from "../../common/decorators/scopes.decorator.js";
 import { CombinedAuthGuard } from "../../common/guards/combined-auth.guard.js";
 import { IdempotencyGuard } from "../../common/guards/idempotency.guard.js";
+import { OrgRateLimitGuard } from "../../common/guards/org-rate-limit.guard.js";
 import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
 import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.interceptor.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
+import { setNextPageLinkHeader } from "../../common/utils/cursor-link-header.util.js";
 
 @ApiTags("Designs")
 @ApiBearerAuth()
-@ApiHeader({ name: "Credify-Version", required: false })
+@ApiHeader({
+  name: "Credify-Version",
+  required: false,
+  description: "Pinned Credify B2B API version (default: 2027-01-01).",
+})
 @Controller("v1/designs")
-@UseGuards(CombinedAuthGuard, ScopesGuard)
+@UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard)
 @UseInterceptors(CredifyVersionInterceptor)
 export class V1DesignsController {
   constructor(private readonly designsService: DesignsService) {}
@@ -81,14 +89,28 @@ export class V1DesignsController {
 
   @Get()
   @RequireScopes("designs:read")
-  @ApiOperation({ summary: "List active Certificate and Badge visual designs in the workspace" })
+  @ApiOperation({
+    summary:
+      "List active Certificate and Badge visual designs in the workspace with cursor pagination",
+  })
   @ApiQuery({ name: "kind", required: false, enum: ["CERTIFICATE", "BADGE"] })
   async list(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Query("kind") kind?: string,
-  ): Promise<{ items: DesignTemplateDto[] }> {
-    return this.designsService.listDesigns(orgId, workspaceId, kind);
+    @Query() query: V1ListDesignsQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<CursorPaginatedResponseDto<DesignTemplateDto>> {
+    const page = await this.designsService.listDesignsCursor(orgId, workspaceId, query);
+    setNextPageLinkHeader(
+      res,
+      "/designs",
+      {
+        limit: query.limit,
+        kind: query.kind,
+      },
+      page.nextCursor,
+    );
+    return page;
   }
 
   @Get(":id")
@@ -97,17 +119,17 @@ export class V1DesignsController {
   async getById(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("dsn")) id: string,
   ): Promise<DesignTemplateDto> {
     return this.designsService.getDesign(orgId, workspaceId, id);
   }
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  @UseGuards(CombinedAuthGuard, ScopesGuard, IdempotencyGuard, PlanGateGuard)
+  @UseGuards(IdempotencyGuard, PlanGateGuard)
   @UseInterceptors(IdempotencyInterceptor)
   @RequireScopes("designs:manage")
-  @RequiresPlanLimit("templates", () => 1)
+  @RequiresPlanLimit("designs", () => 1)
   @ApiHeader({
     name: "Idempotency-Key",
     required: false,
@@ -128,7 +150,7 @@ export class V1DesignsController {
   async update(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("dsn")) id: string,
     @Body() dto: UpdateDesignDto,
   ): Promise<DesignTemplateDto> {
     return this.designsService.updateDesign(orgId, workspaceId, id, dto);
@@ -140,7 +162,7 @@ export class V1DesignsController {
   async remove(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("dsn")) id: string,
   ): Promise<{ deleted: true }> {
     return this.designsService.deleteDesign(orgId, workspaceId, id);
   }
@@ -154,7 +176,7 @@ export class V1DesignsController {
   async preview(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("dsn")) id: string,
     @Body() dto: PreviewDesignDto,
   ): Promise<DesignPreviewResponseDto> {
     const result = await this.designsService.previewDesign(orgId, workspaceId, id, dto);

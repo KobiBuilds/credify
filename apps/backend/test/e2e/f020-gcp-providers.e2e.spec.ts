@@ -16,6 +16,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 const MOCK_KMS_KEY_NAME =
@@ -195,6 +196,7 @@ describe("F020 GCP-Native Cloud KMS & Keyless GCS Providers (Live E2E)", () => {
       }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, "gcp-owner@example.com");
     const { accessToken } = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {

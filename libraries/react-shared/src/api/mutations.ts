@@ -1,4 +1,10 @@
-import { CREDIFY_API_VERSION, apiFetch, refreshAuthSession } from "./api-client.js";
+import {
+  ApiError,
+  CREDIFY_API_VERSION,
+  apiFetch,
+  extractResponseRequestId,
+  refreshAuthSession,
+} from "./api-client.js";
 import { loadVars } from "../context/variable-context.js";
 import type {
   AcceptOrgInviteResultDto,
@@ -10,7 +16,8 @@ import type {
   InspectOrgInviteResultDto,
   OrgMemberDto,
   OrganizationDto,
-  PaidPlanTierKey,
+  PlaygroundPreviewRequestDto,
+  QuickIssueSelfResponseDto,
   SystemRoleKey,
   WorkspaceDto,
   WorkspaceMemberDto,
@@ -29,7 +36,13 @@ export function login(
 }
 
 export function register(
-  input: { email: string; password: string; name: string; inviteToken?: string },
+  input: {
+    email: string;
+    password: string;
+    name: string;
+    inviteToken?: string;
+    captchaToken?: string;
+  },
   baseUrl?: string,
 ): Promise<AuthSessionResponse> {
   return apiFetch<AuthSessionResponse>("/auth/register", {
@@ -50,13 +63,35 @@ export function logout(baseUrl?: string): Promise<{ loggedOut: true }> {
 }
 
 export function forgotPassword(
-  input: { email: string },
+  input: { email: string; captchaToken?: string },
   baseUrl?: string,
 ): Promise<{ accepted: true }> {
   return apiFetch<{ accepted: true }>("/auth/forgot-password", {
     method: "POST",
     body: input,
     skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function verifyEmail(
+  input: { token: string },
+  baseUrl?: string,
+): Promise<{ verified: true }> {
+  return apiFetch<{ verified: true }>("/auth/verify-email", {
+    method: "POST",
+    body: input,
+    skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function resendVerificationEmail(
+  baseUrl?: string,
+): Promise<{ sent: true; alreadyVerified?: boolean }> {
+  return apiFetch<{ sent: true; alreadyVerified?: boolean }>("/auth/resend-verification", {
+    method: "POST",
+    body: {},
     baseUrl,
   });
 }
@@ -97,7 +132,7 @@ export function acceptInvite(
 }
 
 export function createOrganization(
-  input: { name: string; slug: string; logoUrl?: string },
+  input: { name: string; slug: string; logoUrl?: string; brandPrimaryColor?: string },
   baseUrl?: string,
 ): Promise<CreateOrgResponseDto> {
   return apiFetch<CreateOrgResponseDto>("/orgs", {
@@ -251,10 +286,23 @@ export function removeWorkspaceMember(
 
 export function createBillingCheckout(
   orgId: string,
-  input: { planTier: PaidPlanTierKey; successPath?: string; cancelPath?: string },
+  input: { planKey: string; priceKey?: string; successPath?: string; cancelPath?: string },
   baseUrl?: string,
 ): Promise<BillingCheckoutResponseDto> {
   return apiFetch<BillingCheckoutResponseDto>("/orgs/current/billing/checkout", {
+    method: "POST",
+    orgId,
+    body: input,
+    baseUrl,
+  });
+}
+
+export function createCreditPackCheckout(
+  orgId: string,
+  input: { creditPackKey: string; successPath?: string; cancelPath?: string },
+  baseUrl?: string,
+): Promise<BillingCheckoutResponseDto> {
+  return apiFetch<BillingCheckoutResponseDto>("/orgs/current/billing/credit-packs/checkout", {
     method: "POST",
     orgId,
     body: input,
@@ -348,6 +396,8 @@ export function createCredential(
     achievementType?: string;
     achievementMetadata?: import("./types.js").AchievementMetadataDto;
     subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
+    validFrom?: string | null;
+    statusMode?: import("./types.js").CredentialStatusMode;
     expiresAt?: string | null;
     customFields?: Record<string, string | number | boolean>;
     cryptosuite?: import("./types.js").CredentialCryptosuiteKey;
@@ -378,6 +428,7 @@ export function patchCredential(
     achievementType?: string | null;
     achievementMetadata?: import("./types.js").AchievementMetadataDto | null;
     subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto | null;
+    validFrom?: string;
     expiresAt?: string | null;
     customFields?: Record<string, string | number | boolean> | null;
   },
@@ -409,6 +460,43 @@ export function revokeCredential(
       orgId,
       workspaceId,
       body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function suspendCredential(
+  orgId: string,
+  workspaceId: string,
+  credentialId: string,
+  input: { reason?: string } = {},
+  baseUrl?: string,
+): Promise<import("./types.js").IssuedCredentialDto> {
+  return apiFetch<import("./types.js").IssuedCredentialDto>(
+    `/credentials/${encodeURIComponent(credentialId)}/suspend`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function reinstateCredential(
+  orgId: string,
+  workspaceId: string,
+  credentialId: string,
+  baseUrl?: string,
+): Promise<import("./types.js").IssuedCredentialDto> {
+  return apiFetch<import("./types.js").IssuedCredentialDto>(
+    `/credentials/${encodeURIComponent(credentialId)}/reinstate`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: {},
       baseUrl,
     },
   );
@@ -640,6 +728,7 @@ export function createAchievement(
     achievementMetadata?: import("./types.js").AchievementMetadataDto;
     defaultCryptosuite?: import("./types.js").CredentialCryptosuiteKey;
     defaultMandatoryPointers?: string[];
+    defaultStatusMode?: import("./types.js").CredentialStatusMode;
     defaultExpiresInDays?: number | null;
     emailSubjectTemplate?: string | null;
     emailIntroText?: string | null;
@@ -669,6 +758,7 @@ export function updateAchievement(
     achievementMetadata?: import("./types.js").AchievementMetadataDto | null;
     defaultCryptosuite?: import("./types.js").CredentialCryptosuiteKey;
     defaultMandatoryPointers?: string[] | null;
+    defaultStatusMode?: import("./types.js").CredentialStatusMode;
     defaultExpiresInDays?: number | null;
     emailSubjectTemplate?: string | null;
     emailIntroText?: string | null;
@@ -847,6 +937,8 @@ export function issueV1Credential(
     subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
     cryptosuite?: import("./types.js").CredentialCryptosuiteKey;
     mandatoryPointers?: string[];
+    validFrom?: string | null;
+    statusMode?: import("./types.js").CredentialStatusMode;
     expiresAt?: string | null;
     isTest?: boolean;
     sendRecipientEmail?: boolean;
@@ -880,6 +972,8 @@ export function dryRunV1Credential(
     subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
     cryptosuite?: import("./types.js").CredentialCryptosuiteKey;
     mandatoryPointers?: string[];
+    validFrom?: string | null;
+    statusMode?: import("./types.js").CredentialStatusMode;
     expiresAt?: string | null;
     isTest?: boolean;
   },
@@ -954,9 +1048,39 @@ export function deleteOrgDomain(
   });
 }
 
+export function initOrgDomainVerification(
+  orgId: string,
+  input: { domain: string },
+  baseUrl?: string,
+): Promise<import("./types.js").InitOrgDomainVerificationResponseDto> {
+  return apiFetch<import("./types.js").InitOrgDomainVerificationResponseDto>(
+    "/orgs/current/domain-verification/init",
+    {
+      method: "POST",
+      orgId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function verifyOrgDomainVerification(
+  orgId: string,
+  baseUrl?: string,
+): Promise<import("./types.js").OrgDomainVerificationStatusDto> {
+  return apiFetch<import("./types.js").OrgDomainVerificationStatusDto>(
+    "/orgs/current/domain-verification/verify",
+    {
+      method: "POST",
+      orgId,
+      baseUrl,
+    },
+  );
+}
+
 export function updateOrgBranding(
   orgId: string,
-  input: Partial<import("./types.js").OrganizationBrandingDto>,
+  input: Partial<Omit<import("./types.js").OrganizationBrandingDto, "canHideCredifyBranding">>,
   baseUrl?: string,
 ): Promise<{ branding: import("./types.js").OrganizationBrandingDto }> {
   return apiFetch<{ branding: import("./types.js").OrganizationBrandingDto }>(
@@ -1184,6 +1308,7 @@ export function dispatchRosterPreflight(
     skipInvalidRows?: boolean;
     deduplicateEmails?: boolean;
     sendRecipientEmail?: boolean;
+    validFrom?: string;
   },
   options?: { idempotencyKey?: string; baseUrl?: string },
 ): Promise<import("./types.js").DispatchRosterResponseDto> {
@@ -1305,6 +1430,7 @@ export function requestLearnerMagicLink(
     credentialId?: string;
     oauthClientId?: string;
     returnTo?: string;
+    captchaToken?: string;
   },
   baseUrl?: string,
 ): Promise<{ sent: true; message: string }> {
@@ -1593,4 +1719,60 @@ export function detachOrgEndorsement(
       baseUrl,
     },
   );
+}
+
+export function quickIssueSelfCredential(
+  orgId: string,
+  workspaceId: string,
+  baseUrl?: string,
+): Promise<QuickIssueSelfResponseDto> {
+  return apiFetch<QuickIssueSelfResponseDto>("/workspaces/current/activation/quick-issue-self", {
+    method: "POST",
+    orgId,
+    workspaceId,
+    baseUrl,
+  });
+}
+
+export async function renderPlaygroundPreview(
+  payload: PlaygroundPreviewRequestDto,
+  apiBaseUrl?: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const resolvedBase = stripTrailingSlashes(apiBaseUrl ?? loadVars().apiBaseUrl);
+  const res = await fetch(`${resolvedBase}/public/playground/preview`, {
+    method: "POST",
+    signal,
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "image/png, application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    let message = `Preview request failed (${res.status}).`;
+    let code: string | undefined;
+    let details: Record<string, unknown> | undefined;
+    try {
+      const parsed = (await res.json()) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        details = parsed as Record<string, unknown>;
+        if (typeof details.code === "string") {
+          code = details.code;
+        }
+        if (typeof details.message === "string") {
+          message = details.message;
+        } else if (Array.isArray(details.message)) {
+          message = details.message.map((m) => String(m)).join("; ");
+        }
+      }
+    } catch {
+      // Non-JSON error body
+    }
+    const requestId = extractResponseRequestId(res, details);
+    throw new ApiError(res.status, message, code, details, requestId);
+  }
+
+  return res.blob();
 }

@@ -51,8 +51,10 @@ export class MetricsService {
   private readonly renderDurationSeconds: Histogram<"format">;
   private readonly renderErrorsTotal: Counter<"format">;
   private readonly emailDeliveriesTotal: Counter<"provider" | "status">;
+  private readonly emailSuppressedTotal: Counter<"reason" | "provider">;
   private readonly webhookDeliveriesTotal: Counter<"status">;
   private readonly billingMeterDeliveriesTotal: Counter<"status">;
+  private readonly quotaRejectionsTotal: Counter<"code" | "metric">;
 
   constructor(@Optional() @Inject(METRICS_SERVICE_OPTIONS) options?: MetricsServiceOptions) {
     this.registry = new Registry();
@@ -114,6 +116,13 @@ export class MetricsService {
       registers: [this.registry],
     });
 
+    this.emailSuppressedTotal = new Counter({
+      name: "credify_email_suppressed_total",
+      help: "Total suppressed outbound email recipients by suppression reason and provider",
+      labelNames: ["reason", "provider"],
+      registers: [this.registry],
+    });
+
     this.webhookDeliveriesTotal = new Counter({
       name: "credify_webhook_deliveries_total",
       help: "Total outbound webhook delivery attempts by status",
@@ -125,6 +134,13 @@ export class MetricsService {
       name: "credify_billing_meter_deliveries_total",
       help: "Total Stripe billing meter flush deliveries by status",
       labelNames: ["status"],
+      registers: [this.registry],
+    });
+
+    this.quotaRejectionsTotal = new Counter({
+      name: "credify_quota_rejections_total",
+      help: "Total plan quota, safety ceiling, and rate limit rejections by error code and metric",
+      labelNames: ["code", "metric"],
       registers: [this.registry],
     });
   }
@@ -176,12 +192,26 @@ export class MetricsService {
     });
   }
 
+  recordEmailSuppressed(reason: string, provider: string): void {
+    this.emailSuppressedTotal.inc({
+      reason: reason || "UNKNOWN",
+      provider: provider || "unknown",
+    });
+  }
+
   recordWebhookDelivery(status: "succeeded" | "retryable_failed" | "failed"): void {
     this.webhookDeliveriesTotal.inc({ status });
   }
 
   recordBillingMeterDelivery(status: "reported" | "failed"): void {
     this.billingMeterDeliveriesTotal.inc({ status });
+  }
+
+  recordQuotaRejection(code: string, metric: string): void {
+    this.quotaRejectionsTotal.inc({
+      code: code || "UNKNOWN",
+      metric: metric || "unknown",
+    });
   }
 
   getContentType(): string {

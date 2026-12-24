@@ -13,32 +13,20 @@ import {
   DELIVER_WEBHOOK_WORKFLOW_V1,
   FLUSH_BILLING_METERS_WORKFLOW_V1,
   ISSUE_BATCH_WORKFLOW_V1,
-  ISSUE_BATCH_WORKFLOW_V2,
-  ISSUE_BATCH_WORKFLOW_V3,
-  ISSUE_BATCH_WORKFLOW_V4,
-  ISSUE_BATCH_WORKFLOW_V5,
   ISSUE_CREDENTIAL_WORKFLOW_V1,
-  ISSUE_CREDENTIAL_WORKFLOW_V2,
   MAINTENANCE_CLEANUP_SCHEDULE_ID,
   MAINTENANCE_CLEANUP_WORKFLOW_V1,
   MAX_TEMPORAL_PAYLOAD_BYTES,
   RE_RENDER_CREDENTIAL_WORKFLOW_V1,
-  RE_RENDER_CREDENTIAL_WORKFLOW_V2,
   SYSTEM_PING_WORKFLOW_V1,
   TEMPORAL_TASK_QUEUES,
   type DeliverWebhookWorkflowInput,
   type FlushBillingMetersWorkflowInput,
   type FlushBillingMetersWorkflowResult,
   type IssueBatchWorkflowInput,
-  type IssueBatchWorkflowV2Input,
-  type IssueBatchWorkflowV3Input,
-  type IssueBatchWorkflowV4Input,
-  type IssueBatchWorkflowV5Input,
   type IssueCredentialWorkflowInput,
-  type IssueCredentialWorkflowV2Input,
   type MaintenanceCleanupWorkflowInput,
   type ReRenderCredentialWorkflowInput,
-  type ReRenderCredentialWorkflowV2Input,
   type SystemPingInput,
   type SystemPingResult,
   type TemporalTaskQueue,
@@ -238,20 +226,6 @@ export class TemporalClientService implements OnModuleDestroy {
     return { workflowId };
   }
 
-  async startIssueCredentialWorkflowV2(
-    input: IssueCredentialWorkflowV2Input,
-  ): Promise<{ workflowId: string }> {
-    const workflowId = `issue-credential-v2:${input.credentialId}:r${input.revision}`;
-    await this.startWorkflow<[IssueCredentialWorkflowV2Input]>({
-      workflowType: ISSUE_CREDENTIAL_WORKFLOW_V2,
-      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
-      workflowId,
-      args: [input],
-      workflowExecutionTimeout: "15m",
-    });
-    return { workflowId };
-  }
-
   async startReRenderCredentialWorkflow(
     input: ReRenderCredentialWorkflowInput,
     options?: { workflowIdSuffix?: string },
@@ -270,84 +244,10 @@ export class TemporalClientService implements OnModuleDestroy {
     return { workflowId };
   }
 
-  async startReRenderCredentialWorkflowV2(
-    input: ReRenderCredentialWorkflowV2Input,
-    options?: { workflowIdSuffix?: string },
-  ): Promise<{ workflowId: string }> {
-    const suffix = options?.workflowIdSuffix?.trim();
-    const workflowId = suffix
-      ? `re-render-credential-v2:${input.credentialId}:r${input.revision}:${suffix}`
-      : `re-render-credential-v2:${input.credentialId}:r${input.revision}`;
-    await this.startWorkflow<[ReRenderCredentialWorkflowV2Input]>({
-      workflowType: RE_RENDER_CREDENTIAL_WORKFLOW_V2,
-      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
-      workflowId,
-      args: [input],
-      workflowExecutionTimeout: "15m",
-    });
-    return { workflowId };
-  }
-
   async startIssueBatchWorkflow(input: IssueBatchWorkflowInput): Promise<{ workflowId: string }> {
     const workflowId = `issue-batch:${input.batchId}`;
     await this.startWorkflow<[IssueBatchWorkflowInput]>({
       workflowType: ISSUE_BATCH_WORKFLOW_V1,
-      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
-      workflowId,
-      args: [input],
-      workflowExecutionTimeout: "1h",
-    });
-    return { workflowId };
-  }
-
-  async startIssueBatchWorkflowV2(
-    input: IssueBatchWorkflowV2Input,
-  ): Promise<{ workflowId: string }> {
-    const workflowId = `issue-batch-v2:${input.batchId}`;
-    await this.startWorkflow<[IssueBatchWorkflowV2Input]>({
-      workflowType: ISSUE_BATCH_WORKFLOW_V2,
-      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
-      workflowId,
-      args: [input],
-      workflowExecutionTimeout: "4h",
-    });
-    return { workflowId };
-  }
-
-  async startIssueBatchWorkflowV3(
-    input: IssueBatchWorkflowV3Input,
-  ): Promise<{ workflowId: string }> {
-    const workflowId = `issue-batch-v3:${input.batchId}`;
-    await this.startWorkflow<[IssueBatchWorkflowV3Input]>({
-      workflowType: ISSUE_BATCH_WORKFLOW_V3,
-      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
-      workflowId,
-      args: [input],
-      workflowExecutionTimeout: "4h",
-    });
-    return { workflowId };
-  }
-
-  async startIssueBatchWorkflowV4(
-    input: IssueBatchWorkflowV4Input,
-  ): Promise<{ workflowId: string }> {
-    const workflowId = `issue-batch-v4:${input.batchId}`;
-    await this.startWorkflow<[IssueBatchWorkflowV4Input]>({
-      workflowType: ISSUE_BATCH_WORKFLOW_V4,
-      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
-      workflowId,
-      args: [input],
-      workflowExecutionTimeout: "4h",
-    });
-    return { workflowId };
-  }
-
-  async startIssueBatchWorkflowV5(
-    input: IssueBatchWorkflowV5Input,
-  ): Promise<{ workflowId: string }> {
-    const workflowId = `issue-batch-v5:${input.batchId}`;
-    await this.startWorkflow<[IssueBatchWorkflowV5Input]>({
-      workflowType: ISSUE_BATCH_WORKFLOW_V5,
       taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
       workflowId,
       args: [input],

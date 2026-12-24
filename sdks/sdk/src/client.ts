@@ -1,10 +1,42 @@
 import type { components } from "./generated/v1-openapi.js";
-import { CredifyApiError, CredifyError, CredifyTimeoutError } from "./errors.js";
+import {
+  CredifyApiError,
+  CredifyError,
+  CredifyTimeoutError,
+  PlanLimitExceededError,
+  RateLimitExceededError,
+} from "./errors.js";
 
 export const SDK_VERSION = "0.1.0";
-export const DEFAULT_API_VERSION = "2026-11-01";
+export const DEFAULT_API_VERSION = "2027-01-01";
 
 type Schemas = components["schemas"];
+
+export interface CursorPaginatedResponse<T> {
+  data: T[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
+export interface RosterRowsCursorPaginatedResponse<T> extends CursorPaginatedResponse<T> {
+  preflightId: string;
+}
+
+export async function* iterateCursor<T>(
+  fetcher: (cursor?: string) => Promise<CursorPaginatedResponse<T>>,
+): AsyncGenerator<T, void, undefined> {
+  let cursor: string | undefined;
+  for (;;) {
+    const page = await fetcher(cursor);
+    for (const item of page.data) {
+      yield item;
+    }
+    if (!page.hasMore || !page.nextCursor || page.nextCursor === cursor) {
+      break;
+    }
+    cursor = page.nextCursor;
+  }
+}
 
 export type IssuedCredential = Schemas["IssuedCredentialDto"];
 export type PaginatedCredentials = Schemas["PaginatedCredentialsDto"];
@@ -14,8 +46,13 @@ export type BatchIssueCredentialsInput = Schemas["BatchIssueCredentialsDto"];
 export type EnqueueBatchResponse = Schemas["EnqueueBatchResponseDto"];
 export type IssuanceBatch = Schemas["IssuanceBatchDto"];
 export type PaginatedBatches = Schemas["PaginatedBatchesDto"];
+export type CredentialStatusMode = IssuedCredential["statusMode"];
 export type PatchCredentialInput = Schemas["PatchCredentialDto"];
+export type SuspendCredentialInput = Schemas["SuspendCredentialDto"];
+export type ReRenderCredentialInput = Schemas["ReRenderCredentialDto"];
+export type ReRenderCredentialResponse = Schemas["ReRenderCredentialResponseDto"];
 export type DesignTemplate = Schemas["DesignTemplateDto"];
+export type PaginatedDesigns = Schemas["ListDesignsResponseDto"];
 export type DesignSummary = Schemas["DesignSummaryDto"];
 export type DesignStarterCatalogItem = Schemas["DesignStarterCatalogItemDto"];
 export type CreateDesignInput = Schemas["CreateDesignDto"];
@@ -23,9 +60,11 @@ export type UpdateDesignInput = Schemas["UpdateDesignDto"];
 export type PreviewDesignInput = Schemas["PreviewDesignDto"];
 export type DesignPreviewResponse = Schemas["DesignPreviewResponseDto"];
 export type Achievement = Schemas["AchievementDto"];
+export type PaginatedAchievements = Schemas["ListAchievementsResponseDto"];
 export type CreateAchievementInput = Schemas["CreateAchievementDto"];
 export type UpdateAchievementInput = Schemas["UpdateAchievementDto"];
 export type RosterPreflight = Schemas["RosterPreflightDto"];
+export type RosterNormalizedRow = Schemas["RosterNormalizedRowDto"];
 export type CreateRosterPreflightInput = Schemas["CreateRosterPreflightDto"];
 export type UpdateRosterMappingInput = Schemas["UpdateRosterMappingDto"];
 export type PatchRosterRowInput = Schemas["PatchRosterRowDto"];
@@ -34,6 +73,7 @@ export type PaginatedRosterRows = Schemas["PaginatedRosterRowsDto"];
 export type DispatchRosterInput = Schemas["DispatchRosterDto"];
 export type DispatchRosterResponse = Schemas["DispatchRosterResponseDto"];
 export type WebhookEndpoint = Schemas["WebhookEndpointDto"];
+export type PaginatedWebhookEndpoints = Schemas["ListWebhookEndpointsResponseDto"];
 export type CreateWebhookEndpointInput = Schemas["CreateWebhookEndpointDto"];
 export type CreateWebhookEndpointResponse = Schemas["CreateWebhookEndpointResponseDto"];
 export type UpdateWebhookEndpointInput = Schemas["UpdateWebhookEndpointDto"];
@@ -99,6 +139,8 @@ export interface VerificationResult {
   expiresAt: string | null;
   revokedAt: string | null;
   revocationReason: string | null;
+  suspendedAt?: string | null;
+  suspensionReason?: string | null;
   statusMessage?: string | null;
   refreshed?: boolean;
   originalValidFrom?: string | null;
@@ -128,9 +170,12 @@ export interface CredifyClientOptions {
   fetch?: typeof globalThis.fetch;
 }
 
-export interface ListCredentialsParams {
-  page?: number;
+export interface CursorPaginationParams {
+  cursor?: string;
   limit?: number;
+}
+
+export interface ListCredentialsParams extends CursorPaginationParams {
   status?: IssuedCredential["status"];
   q?: string;
   isTest?: boolean | "true" | "false";
@@ -140,36 +185,30 @@ export interface ListCredentialsParams {
   hasExternalId?: boolean | "true" | "false";
 }
 
-export interface ListDesignsParams {
+export type ListAchievementsParams = CursorPaginationParams;
+
+export interface ListDesignsParams extends CursorPaginationParams {
   kind?: "CERTIFICATE" | "BADGE";
 }
 
-export interface ListEndorsementsParams {
-  page?: number;
-  limit?: number;
+export interface ListEndorsementsParams extends CursorPaginationParams {
   status?: IssuedEndorsement["status"];
   isTest?: boolean | "true" | "false";
   q?: string;
 }
 
-export interface ListBatchesParams {
-  page?: number;
-  limit?: number;
-  status?: IssuanceBatch["status"];
+export interface ListBatchesParams extends CursorPaginationParams {
+  isTest?: boolean;
 }
 
-export interface ListJobsParams {
-  page?: number;
-  limit?: number;
+export interface ListJobsParams extends CursorPaginationParams {
   type?: AsyncJob["type"];
   status?: AsyncJob["status"];
   isTest?: boolean | "true" | "false";
   search?: string;
 }
 
-export interface ListAuditLogsParams {
-  page?: number;
-  limit?: number;
+export interface ListAuditLogsParams extends CursorPaginationParams {
   action?: string;
   actorType?: AuditLog["actorType"];
   workspaceId?: string;
@@ -178,18 +217,14 @@ export interface ListAuditLogsParams {
   to?: string;
 }
 
-export interface ListRosterRowsParams {
-  page?: number;
-  limit?: number;
-  severity?: "valid" | "warning" | "error";
+export interface ListRosterRowsParams extends CursorPaginationParams {
+  severity?: "all" | "valid" | "warning" | "error";
   search?: string;
 }
 
-export interface ListWebhookDeliveriesParams {
-  page?: number;
-  limit?: number;
-  status?: WebhookDelivery["status"];
-}
+export type ListWebhookEndpointsParams = CursorPaginationParams;
+
+export type ListWebhookDeliveriesParams = CursorPaginationParams;
 
 export interface WaitForBatchOptions {
   pollIntervalMs?: number;
@@ -256,22 +291,39 @@ export class CredifyClient {
       options?: { idempotencyKey?: string },
     ) => Promise<EnqueueBatchResponse>;
     list: (query?: ListCredentialsParams) => Promise<PaginatedCredentials>;
+    iterate: (
+      query?: Omit<ListCredentialsParams, "cursor">,
+    ) => AsyncGenerator<IssuedCredential, void, undefined>;
     get: (id: string) => Promise<IssuedCredential>;
     update: (id: string, patch: PatchCredentialInput) => Promise<IssuedCredential>;
+    reRender: (
+      id: string,
+      input?: ReRenderCredentialInput,
+      options?: { idempotencyKey?: string },
+    ) => Promise<ReRenderCredentialResponse>;
     revoke: (
       id: string,
       input: { reason: string; idempotencyKey?: string },
     ) => Promise<IssuedCredential>;
+    suspend: (
+      id: string,
+      input?: { reason?: string; idempotencyKey?: string },
+    ) => Promise<IssuedCredential>;
+    reinstate: (id: string, options?: { idempotencyKey?: string }) => Promise<IssuedCredential>;
   };
 
   public readonly batches: {
     list: (query?: ListBatchesParams) => Promise<PaginatedBatches>;
+    iterate: (
+      query?: Omit<ListBatchesParams, "cursor">,
+    ) => AsyncGenerator<IssuanceBatch, void, undefined>;
     get: (id: string) => Promise<IssuanceBatch>;
     waitForCompletion: (id: string, options?: WaitForBatchOptions) => Promise<IssuanceBatch>;
   };
 
   public readonly jobs: {
     list: (query?: ListJobsParams) => Promise<PaginatedAsyncJobs>;
+    iterate: (query?: Omit<ListJobsParams, "cursor">) => AsyncGenerator<AsyncJob, void, undefined>;
     get: (id: string) => Promise<AsyncJobDetail>;
     retry: (id: string, options?: { idempotencyKey?: string }) => Promise<AsyncJob>;
     cancel: (id: string) => Promise<AsyncJob>;
@@ -280,10 +332,16 @@ export class CredifyClient {
 
   public readonly auditLogs: {
     list: (query?: ListAuditLogsParams) => Promise<PaginatedAuditLogs>;
+    iterate: (
+      query?: Omit<ListAuditLogsParams, "cursor">,
+    ) => AsyncGenerator<AuditLog, void, undefined>;
   };
 
   public readonly endorsements: {
     list: (query?: ListEndorsementsParams) => Promise<PaginatedEndorsements>;
+    iterate: (
+      query?: Omit<ListEndorsementsParams, "cursor">,
+    ) => AsyncGenerator<IssuedEndorsement, void, undefined>;
     create: (
       input: IssueEndorsementInput,
       options?: { idempotencyKey?: string },
@@ -296,8 +354,13 @@ export class CredifyClient {
   };
 
   public readonly designs: {
-    list: (query?: ListDesignsParams) => Promise<{ items: DesignTemplate[] }>;
-    listStarters: (query?: ListDesignsParams) => Promise<{ items: DesignStarterCatalogItem[] }>;
+    list: (query?: ListDesignsParams) => Promise<PaginatedDesigns>;
+    iterate: (
+      query?: Omit<ListDesignsParams, "cursor">,
+    ) => AsyncGenerator<DesignTemplate, void, undefined>;
+    listStarters: (query?: { kind?: "CERTIFICATE" | "BADGE" }) => Promise<{
+      items: DesignStarterCatalogItem[];
+    }>;
     get: (id: string) => Promise<DesignTemplate>;
     create: (
       input: CreateDesignInput,
@@ -309,7 +372,10 @@ export class CredifyClient {
   };
 
   public readonly achievements: {
-    list: () => Promise<{ items: Achievement[] }>;
+    list: (query?: ListAchievementsParams) => Promise<PaginatedAchievements>;
+    iterate: (
+      query?: Omit<ListAchievementsParams, "cursor">,
+    ) => AsyncGenerator<Achievement, void, undefined>;
     get: (id: string) => Promise<Achievement>;
     create: (
       input: CreateAchievementInput,
@@ -328,6 +394,10 @@ export class CredifyClient {
     preflight: (input: CreateRosterPreflightInput | FormData) => Promise<RosterPreflight>;
     getPreflight: (id: string) => Promise<RosterPreflight>;
     listRows: (id: string, query?: ListRosterRowsParams) => Promise<PaginatedRosterRows>;
+    iterateRows: (
+      id: string,
+      query?: Omit<ListRosterRowsParams, "cursor">,
+    ) => AsyncGenerator<RosterNormalizedRow, void, undefined>;
     updateMapping: (id: string, input: UpdateRosterMappingInput) => Promise<RosterPreflight>;
     patchRow: (
       id: string,
@@ -348,7 +418,10 @@ export class CredifyClient {
   };
 
   public readonly webhooks: {
-    listEndpoints: () => Promise<{ items: WebhookEndpoint[] }>;
+    listEndpoints: (query?: ListWebhookEndpointsParams) => Promise<PaginatedWebhookEndpoints>;
+    iterateEndpoints: (
+      query?: Omit<ListWebhookEndpointsParams, "cursor">,
+    ) => AsyncGenerator<WebhookEndpoint, void, undefined>;
     createEndpoint: (input: CreateWebhookEndpointInput) => Promise<CreateWebhookEndpointResponse>;
     updateEndpoint: (id: string, patch: UpdateWebhookEndpointInput) => Promise<WebhookEndpoint>;
     deleteEndpoint: (id: string) => Promise<DeletedResponse>;
@@ -356,6 +429,10 @@ export class CredifyClient {
       endpointId: string,
       query?: ListWebhookDeliveriesParams,
     ) => Promise<PaginatedWebhookDeliveries>;
+    iterateDeliveries: (
+      endpointId: string,
+      query?: Omit<ListWebhookDeliveriesParams, "cursor">,
+    ) => AsyncGenerator<WebhookDelivery, void, undefined>;
     replayDelivery: (deliveryId: string) => Promise<WebhookDelivery>;
   };
 
@@ -430,6 +507,13 @@ export class CredifyClient {
           method: "GET",
           path: `/credentials${buildQueryString(query as Record<string, unknown> | undefined)}`,
         }),
+      iterate: (query) =>
+        iterateCursor((cursor) =>
+          this.credentials.list({
+            ...query,
+            ...(cursor ? { cursor } : {}),
+          }),
+        ),
       get: (id) =>
         this.request<IssuedCredential>({
           method: "GET",
@@ -441,12 +525,33 @@ export class CredifyClient {
           path: `/credentials/${encodeURIComponent(id)}`,
           body: patch,
         }),
+      reRender: (id, input = {}, opts) =>
+        this.request<ReRenderCredentialResponse>({
+          method: "POST",
+          path: `/credentials/${encodeURIComponent(id)}/re-render`,
+          body: input,
+          idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
+        }),
       revoke: (id, input) =>
         this.request<IssuedCredential>({
           method: "POST",
           path: `/credentials/${encodeURIComponent(id)}/revoke`,
           body: { reason: input.reason },
           idempotencyKey: input.idempotencyKey ?? generateIdempotencyKey(),
+        }),
+      suspend: (id, input) =>
+        this.request<IssuedCredential>({
+          method: "POST",
+          path: `/credentials/${encodeURIComponent(id)}/suspend`,
+          body: input?.reason !== undefined ? { reason: input.reason } : {},
+          idempotencyKey: input?.idempotencyKey ?? generateIdempotencyKey(),
+        }),
+      reinstate: (id, opts) =>
+        this.request<IssuedCredential>({
+          method: "POST",
+          path: `/credentials/${encodeURIComponent(id)}/reinstate`,
+          body: {},
+          idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
         }),
     };
 
@@ -456,6 +561,13 @@ export class CredifyClient {
           method: "GET",
           path: `/batches${buildQueryString(query as Record<string, unknown> | undefined)}`,
         }),
+      iterate: (query) =>
+        iterateCursor((cursor) =>
+          this.batches.list({
+            ...query,
+            ...(cursor ? { cursor } : {}),
+          }),
+        ),
       get: (id) =>
         this.request<IssuanceBatch>({
           method: "GET",
@@ -494,6 +606,13 @@ export class CredifyClient {
           method: "GET",
           path: `/jobs${buildQueryString(query as Record<string, unknown> | undefined)}`,
         }),
+      iterate: (query) =>
+        iterateCursor((cursor) =>
+          this.jobs.list({
+            ...query,
+            ...(cursor ? { cursor } : {}),
+          }),
+        ),
       get: (id) =>
         this.request<AsyncJobDetail>({
           method: "GET",
@@ -524,6 +643,13 @@ export class CredifyClient {
           method: "GET",
           path: `/audit-logs${buildQueryString(query as Record<string, unknown> | undefined)}`,
         }),
+      iterate: (query) =>
+        iterateCursor((cursor) =>
+          this.auditLogs.list({
+            ...query,
+            ...(cursor ? { cursor } : {}),
+          }),
+        ),
     };
 
     this.endorsements = {
@@ -532,6 +658,13 @@ export class CredifyClient {
           method: "GET",
           path: `/endorsements${buildQueryString(query as Record<string, unknown> | undefined)}`,
         }),
+      iterate: (query) =>
+        iterateCursor((cursor) =>
+          this.endorsements.list({
+            ...query,
+            ...(cursor ? { cursor } : {}),
+          }),
+        ),
       create: (input, opts) =>
         this.request<IssuedEndorsement>({
           method: "POST",
@@ -555,10 +688,17 @@ export class CredifyClient {
 
     this.designs = {
       list: (query) =>
-        this.request<{ items: DesignTemplate[] }>({
+        this.request<PaginatedDesigns>({
           method: "GET",
           path: `/designs${buildQueryString(query as Record<string, unknown> | undefined)}`,
         }),
+      iterate: (query) =>
+        iterateCursor((cursor) =>
+          this.designs.list({
+            ...query,
+            ...(cursor ? { cursor } : {}),
+          }),
+        ),
       listStarters: (query) =>
         this.request<{ items: DesignStarterCatalogItem[] }>({
           method: "GET",
@@ -596,11 +736,18 @@ export class CredifyClient {
     };
 
     this.achievements = {
-      list: () =>
-        this.request<{ items: Achievement[] }>({
+      list: (query) =>
+        this.request<PaginatedAchievements>({
           method: "GET",
-          path: "/achievements",
+          path: `/achievements${buildQueryString(query as Record<string, unknown> | undefined)}`,
         }),
+      iterate: (query) =>
+        iterateCursor((cursor) =>
+          this.achievements.list({
+            ...query,
+            ...(cursor ? { cursor } : {}),
+          }),
+        ),
       get: (id) =>
         this.request<Achievement>({
           method: "GET",
@@ -654,6 +801,13 @@ export class CredifyClient {
           method: "GET",
           path: `/rosters/${encodeURIComponent(id)}/rows${buildQueryString(query as Record<string, unknown> | undefined)}`,
         }),
+      iterateRows: (id, query) =>
+        iterateCursor((cursor) =>
+          this.rosters.listRows(id, {
+            ...query,
+            ...(cursor ? { cursor } : {}),
+          }),
+        ),
       updateMapping: (id, input) =>
         this.request<RosterPreflight>({
           method: "PATCH",
@@ -687,11 +841,18 @@ export class CredifyClient {
     };
 
     this.webhooks = {
-      listEndpoints: () =>
-        this.request<{ items: WebhookEndpoint[] }>({
+      listEndpoints: (query) =>
+        this.request<PaginatedWebhookEndpoints>({
           method: "GET",
-          path: "/webhooks",
+          path: `/webhooks${buildQueryString(query as Record<string, unknown> | undefined)}`,
         }),
+      iterateEndpoints: (query) =>
+        iterateCursor((cursor) =>
+          this.webhooks.listEndpoints({
+            ...query,
+            ...(cursor ? { cursor } : {}),
+          }),
+        ),
       createEndpoint: (input) =>
         this.request<CreateWebhookEndpointResponse>({
           method: "POST",
@@ -714,6 +875,13 @@ export class CredifyClient {
           method: "GET",
           path: `/webhooks/${encodeURIComponent(endpointId)}/deliveries${buildQueryString(query as Record<string, unknown> | undefined)}`,
         }),
+      iterateDeliveries: (endpointId, query) =>
+        iterateCursor((cursor) =>
+          this.webhooks.listDeliveries(endpointId, {
+            ...query,
+            ...(cursor ? { cursor } : {}),
+          }),
+        ),
       replayDelivery: (deliveryId) =>
         this.request<WebhookDelivery>({
           method: "POST",
@@ -805,9 +973,45 @@ export class CredifyClient {
           return (await res.json()) as T;
         }
 
-        const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get("retry-after"));
+        const rawText = await res.text().catch(() => "");
+        let parsedBody: Record<string, unknown> | null = null;
+        try {
+          parsedBody = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : null;
+        } catch {
+          parsedBody = null;
+        }
+
+        const headerRetryAfter = parseRetryAfterSeconds(res.headers.get("retry-after"));
+        const bodyRetryAfter =
+          typeof parsedBody?.retryAfterSeconds === "number" &&
+          Number.isFinite(parsedBody.retryAfterSeconds)
+            ? parsedBody.retryAfterSeconds
+            : undefined;
+        const retryAfterSeconds = headerRetryAfter ?? bodyRetryAfter;
+
+        const messageField = parsedBody?.message;
+        const message = Array.isArray(messageField)
+          ? messageField.join("; ")
+          : typeof messageField === "string"
+            ? messageField
+            : rawText || `Credify API error (${res.status})`;
+        const code =
+          typeof parsedBody?.code === "string" && parsedBody.code.trim().length > 0
+            ? parsedBody.code.trim()
+            : typeof parsedBody?.error === "string" && parsedBody.error.trim().length > 0
+              ? parsedBody.error.trim()
+              : `HTTP_${res.status}`;
+
+        // Only auto-retry transient HTTP 503 OR short-window per-minute 429 RATE_LIMIT_EXCEEDED (<= 60s).
+        // Daily/concurrency SAFETY_LIMIT_EXCEEDED or long Retry-After windows throw immediately without sleeping (F035 §4.7).
+        const isShortRateLimitRetry =
+          res.status === 429 &&
+          (code === "RATE_LIMIT_EXCEEDED" || code === "HTTP_429") &&
+          (retryAfterSeconds ?? 0) <= 60;
+        const isTransientServiceUnavailable = res.status === 503;
+
         if (
-          (res.status === 429 || res.status === 503) &&
+          (isShortRateLimitRetry || isTransientServiceUnavailable) &&
           retryableMethod &&
           attempt < this.maxRetries
         ) {
@@ -819,25 +1023,39 @@ export class CredifyClient {
           continue;
         }
 
-        const rawText = await res.text().catch(() => "");
-        let parsedBody: Record<string, unknown> | null = null;
-        try {
-          parsedBody = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : null;
-        } catch {
-          parsedBody = null;
+        const metric =
+          typeof parsedBody?.metric === "string" && parsedBody.metric.trim().length > 0
+            ? parsedBody.metric.trim()
+            : undefined;
+
+        if (res.status === 402) {
+          throw new PlanLimitExceededError({
+            status: res.status,
+            code,
+            message,
+            metric,
+            currentUsage:
+              typeof parsedBody?.currentUsage === "number" ? parsedBody.currentUsage : undefined,
+            effectiveLimit:
+              typeof parsedBody?.effectiveLimit === "number"
+                ? parsedBody.effectiveLimit
+                : undefined,
+            upgradeUrl:
+              typeof parsedBody?.upgradeUrl === "string" ? parsedBody.upgradeUrl : undefined,
+            details: parsedBody ?? rawText,
+          });
         }
-        const messageField = parsedBody?.message;
-        const message = Array.isArray(messageField)
-          ? messageField.join("; ")
-          : typeof messageField === "string"
-            ? messageField
-            : rawText || `Credify API error (${res.status})`;
-        const code =
-          typeof parsedBody?.error === "string"
-            ? parsedBody.error
-            : typeof parsedBody?.code === "string"
-              ? parsedBody.code
-              : `HTTP_${res.status}`;
+
+        if (res.status === 429) {
+          throw new RateLimitExceededError({
+            status: res.status,
+            code,
+            message,
+            metric,
+            retryAfterSeconds,
+            details: parsedBody ?? rawText,
+          });
+        }
 
         throw new CredifyApiError({
           status: res.status,

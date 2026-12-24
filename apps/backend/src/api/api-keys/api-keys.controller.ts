@@ -21,6 +21,7 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 
 @Controller("api-keys")
@@ -52,6 +53,7 @@ export class ApiKeysController {
       req.user?.id ?? null,
       dto,
       req.orgContext?.permissions,
+      req.user ?? null,
     );
   }
 
@@ -60,7 +62,7 @@ export class ApiKeysController {
   async revoke(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("apk")) id: string,
   ): Promise<ApiKeyDto> {
     return this.apiKeysService.revokeKey(orgId, workspaceId, id);
   }

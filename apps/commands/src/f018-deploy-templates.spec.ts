@@ -111,7 +111,6 @@ describe("F018 Container, Proxy & 1-Click Deploy Templates Validation (AC-5, AC-
     expect(orchSection).toContain("BILLING_PLANS_JSON");
     expect(orchSection).toContain("BILLING_PLANS_FILE");
     expect(orchSection).toContain("STRIPE_SECRET_KEY");
-    expect(orchSection).toContain("STRIPE_METER_OVERAGE_ENABLED");
     expect(orchSection).toContain("STRIPE_METER_EVENT_ISSUED");
     expect(orchSection).toContain("STRIPE_METER_EVENT_ACTIVE_HOSTED");
   });

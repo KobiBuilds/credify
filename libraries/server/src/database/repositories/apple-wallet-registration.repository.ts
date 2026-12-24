@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import { PrismaService } from "../prisma.service.js";
 
 /**
@@ -49,6 +50,7 @@ export class AppleWalletRegistrationRepository {
     const registration = await this.prisma.appleWalletDeviceRegistration.upsert({
       where: uniqueWhere,
       create: {
+        id: generatePrefixedId("awr"),
         credentialId: input.credentialId,
         deviceLibraryIdentifier: input.deviceLibraryIdentifier,
         passTypeIdentifier: input.passTypeIdentifier,

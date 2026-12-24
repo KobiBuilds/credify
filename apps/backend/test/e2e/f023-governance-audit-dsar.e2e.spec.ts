@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   AUDIT_ACTIONS,
+  generatePrefixedId,
   type AuditLogDto,
   type DsarErasureResultDto,
   type DsarExportPayloadDto,
@@ -14,6 +15,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 function extractCookieHeader(res: Response): string {
@@ -81,6 +83,7 @@ describe("F023 Enterprise Governance — Immutable AuditLog & GDPR DSAR Export /
       }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const cookie = extractCookieHeader(reg);
     const payload = (await reg.json()) as { user: { id: string; email: string } };
     return { userId: payload.user.id, email: payload.user.email, cookie };
@@ -127,6 +130,7 @@ describe("F023 Enterprise Governance — Immutable AuditLog & GDPR DSAR Export /
     const adminRole = await rolesService.getRequiredRoleByKey("ADMIN");
     await prisma.orgMember.create({
       data: {
+        id: generatePrefixedId("om"),
         organizationId: orgA.orgId,
         userId: escalatedMember.userId,
         roleId: memberRole.id,
@@ -134,6 +138,7 @@ describe("F023 Enterprise Governance — Immutable AuditLog & GDPR DSAR Export /
     });
     await prisma.workspaceMember.create({
       data: {
+        id: generatePrefixedId("wm"),
         workspaceId: orgA.workspaceId,
         userId: escalatedMember.userId,
         roleId: adminRole.id,
@@ -263,13 +268,17 @@ describe("F023 Enterprise Governance — Immutable AuditLog & GDPR DSAR Export /
       },
     );
     expect(v1KeyListRes.status).toBe(200);
-    const v1KeyPayload = (await v1KeyListRes.json()) as PaginatedAuditLogsDto;
-    expect(v1KeyPayload.items.length).toBeGreaterThanOrEqual(2);
-    for (const item of v1KeyPayload.items) {
+    const v1KeyPayload = (await v1KeyListRes.json()) as {
+      data: AuditLogDto[];
+      nextCursor: string | null;
+      hasMore: boolean;
+    };
+    expect(v1KeyPayload.data.length).toBeGreaterThanOrEqual(2);
+    for (const item of v1KeyPayload.data) {
       expect(item.workspaceId).toBe(orgA.workspaceId);
       expect(item.resourceId).not.toBe(credWs2.id);
     }
-    expect(v1KeyPayload.items.some((i) => i.resourceId === credWs1.id)).toBe(true);
+    expect(v1KeyPayload.data.some((i) => i.resourceId === credWs1.id)).toBe(true);
 
     // 6. Org OWNER sees org-wide + both workspaces in /api/orgs/current/audit-logs and zero secrets leaked
     const ownerListRes = await fetch(`${live.baseUrl}/api/orgs/current/audit-logs?limit=100`, {
@@ -391,6 +400,7 @@ describe("F023 Enterprise Governance — Immutable AuditLog & GDPR DSAR Export /
     const memberRole = await rolesService.getRequiredRoleByKey("MEMBER");
     const invite = await prisma.orgInvite.create({
       data: {
+        id: generatePrefixedId("ogi"),
         organizationId: orgA.orgId,
         email: targetEmail,
         roleId: memberRole.id,
@@ -402,6 +412,7 @@ describe("F023 Enterprise Governance — Immutable AuditLog & GDPR DSAR Export /
     });
     const batch = await prisma.issuanceBatch.create({
       data: {
+        id: generatePrefixedId("bat"),
         organizationId: orgA.orgId,
         workspaceId: orgA.workspaceId,
         status: "PARTIAL_FAILURE",

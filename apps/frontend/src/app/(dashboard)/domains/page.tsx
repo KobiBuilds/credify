@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   ApiError,
@@ -10,6 +11,7 @@ import {
   EmptyState,
   Input,
   useOrgBranding,
+  useOrgDomainVerification,
   useOrgDomains,
   useOrgEmailConfig,
   useToast,
@@ -18,6 +20,8 @@ import {
   verifyOrgDomain,
   setPrimaryOrgDomain,
   deleteOrgDomain,
+  initOrgDomainVerification,
+  verifyOrgDomainVerification,
   updateOrgBranding,
   upsertOrgSmtpConfig,
   testOrgSmtpConfig,
@@ -67,6 +71,19 @@ function activeEmailModeLabel(mode: EmailConfigModeValue): string {
   }
 }
 
+function verifiedDomainSourceLabel(source: string | null): string {
+  switch (source) {
+    case "custom_domain":
+      return "Active Custom Domain";
+    case "ses_dkim":
+      return "Verified SES DKIM Sender";
+    case "dns_txt":
+      return "Standalone DNS TXT Record";
+    default:
+      return "DNS Verification";
+  }
+}
+
 export default function DomainsPage() {
   const { activeOrg } = useTenant();
   const { apiBaseUrl } = useVariables();
@@ -77,8 +94,15 @@ export default function DomainsPage() {
   const canReadEmail = isOrgAdmin || activeOrg?.role === "MEMBER";
 
   const domainsQuery = useOrgDomains(orgId, Boolean(orgId));
+  const domainVerificationQuery = useOrgDomainVerification(orgId, Boolean(orgId));
   const brandingQuery = useOrgBranding(orgId, Boolean(orgId));
   const emailQuery = useOrgEmailConfig(orgId, Boolean(orgId && canReadEmail));
+  const canHideCredifyBranding = brandingQuery.data?.branding?.canHideCredifyBranding ?? true;
+
+  // --- Standalone Organization Domain Verification (Trust Badge) State ---
+  const [trustDomainInput, setTrustDomainInput] = useState("");
+  const [initializingTrustDomain, setInitializingTrustDomain] = useState(false);
+  const [verifyingTrustDomain, setVerifyingTrustDomain] = useState(false);
 
   // --- Custom Domains State ---
   const [newHostname, setNewHostname] = useState("");
@@ -173,6 +197,62 @@ export default function DomainsPage() {
     }
   }
 
+  async function handleInitTrustDomain(e: FormEvent) {
+    e.preventDefault();
+    if (!orgId || !trustDomainInput.trim()) return;
+    setInitializingTrustDomain(true);
+    try {
+      const res = await initOrgDomainVerification(
+        orgId,
+        { domain: trustDomainInput.trim() },
+        apiBaseUrl,
+      );
+      setTrustDomainInput("");
+      await domainVerificationQuery.mutate();
+      toast({
+        title: "DNS TXT verification token generated",
+        description: `Add the TXT record at ${res.txtHost} and click Verify TXT Record.`,
+        variant: "success",
+      });
+    } catch (err) {
+      toast({
+        title: "Could not start domain verification",
+        description: err instanceof Error ? err.message : "Domain validation failed.",
+        variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
+      });
+    } finally {
+      setInitializingTrustDomain(false);
+    }
+  }
+
+  async function handleVerifyTrustDomain() {
+    if (!orgId) return;
+    setVerifyingTrustDomain(true);
+    try {
+      const res = await verifyOrgDomainVerification(orgId, apiBaseUrl);
+      await domainVerificationQuery.mutate();
+      toast({
+        title: res.verifiedDomain
+          ? `Verified Domain · ${res.verifiedDomain}`
+          : "Domain verification checked",
+        description: res.verifiedDomain
+          ? "Your public credential portal now displays the Verified Domain badge."
+          : "DNS TXT record not yet verified.",
+        variant: res.verifiedDomain ? "success" : "info",
+      });
+    } catch (err) {
+      toast({
+        title: "DNS TXT verification failed",
+        description: err instanceof Error ? err.message : "Could not verify TXT record.",
+        variant: "error",
+        referenceId: err instanceof ApiError ? err.requestId : undefined,
+      });
+    } finally {
+      setVerifyingTrustDomain(false);
+    }
+  }
+
   async function handleAddDomain(e: FormEvent) {
     e.preventDefault();
     if (!orgId || !newHostname.trim()) return;
@@ -204,7 +284,7 @@ export default function DomainsPage() {
     setVerifyingDomainId(domain.id);
     try {
       const res = await verifyOrgDomain(orgId, domain.id, apiBaseUrl);
-      await domainsQuery.mutate();
+      await Promise.all([domainsQuery.mutate(), domainVerificationQuery.mutate()]);
       toast({
         title:
           res.domain.status === "ACTIVE"
@@ -257,7 +337,7 @@ export default function DomainsPage() {
         setExpandedDomainId(null);
       }
       setDomainToDelete(null);
-      await domainsQuery.mutate();
+      await Promise.all([domainsQuery.mutate(), domainVerificationQuery.mutate()]);
       toast({ title: "Custom domain removed", variant: "success" });
     } catch (err) {
       toast({
@@ -286,7 +366,7 @@ export default function DomainsPage() {
           portalSupportEmail: portalSupportEmail.trim() || null,
           portalFooterText: portalFooterText.trim() || null,
           linkedinOrganizationId: linkedinOrganizationId.trim() || null,
-          hideCredifyBranding,
+          ...(canHideCredifyBranding ? { hideCredifyBranding } : {}),
         },
         apiBaseUrl,
       );
@@ -356,7 +436,9 @@ export default function DomainsPage() {
       setTestModalOpen(false);
       toast({
         title: "Custom SMTP verified & activated",
-        description: `Test message delivered (ID: ${res.messageId}).`,
+        description: res.messageId
+          ? `Test message delivered (ID: ${res.messageId}).`
+          : "Test message processed.",
         variant: "success",
       });
     } catch (err) {
@@ -411,7 +493,7 @@ export default function DomainsPage() {
     setVerifyingSes(true);
     try {
       const res = await verifyOrgSesDkim(orgId, apiBaseUrl);
-      await emailQuery.mutate();
+      await Promise.all([emailQuery.mutate(), domainVerificationQuery.mutate()]);
       toast({
         title:
           res.config.verificationStatus === "VERIFIED"
@@ -437,7 +519,7 @@ export default function DomainsPage() {
     setRevertingEmail(true);
     try {
       await revertOrgEmailToDefault(orgId, { clearSavedConfig }, apiBaseUrl);
-      await emailQuery.mutate();
+      await Promise.all([emailQuery.mutate(), domainVerificationQuery.mutate()]);
       toast({
         title: "Reverted to Platform Default email",
         description: clearSavedConfig
@@ -578,15 +660,145 @@ export default function DomainsPage() {
     );
   }
 
+  const domainVerification = domainVerificationQuery.data;
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold text-fg">Domains &amp; White-Label Delivery</h1>
         <p className="mt-1 text-sm text-muted">
-          Configure custom CNAME domains, portal branding, and custom email sending with zero
-          white-label paywalls.
+          Verify your organization domain for a public trust badge, or configure custom CNAME
+          domains, portal branding, and custom email sending.
         </p>
       </div>
+
+      {/* Section 0: Free Standalone Organization Domain Verification (Trust Badge) */}
+      <section
+        data-testid="org-domain-verification-card"
+        className="rounded-xl border border-border bg-surface p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-5 w-5 text-brand" aria-hidden="true" />
+            <div>
+              <h2 className="text-lg font-semibold text-fg">
+                Organization Domain Verification (Trust Badge)
+              </h2>
+              <p className="text-xs text-muted">
+                Free on every plan. Prove ownership of your organization domain via DNS TXT to earn
+                the Verified Domain badge on public credential portals and lift new-organization
+                email velocity ramps.
+              </p>
+            </div>
+          </div>
+          {domainVerification?.verifiedDomain ? (
+            <Badge variant="success" data-testid="trust-badge-verified-status">
+              Verified Domain · {domainVerification.verifiedDomain}
+            </Badge>
+          ) : (
+            <Badge variant="neutral" data-testid="trust-badge-unverified-status">
+              Self-Declared Issuer
+            </Badge>
+          )}
+        </div>
+
+        {domainVerification?.verifiedDomain ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-success/40 bg-success/10 px-3.5 py-2.5 text-xs text-fg">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-success" aria-hidden="true" />
+            <span>
+              Public credentials issued by this organization display{" "}
+              <strong>Verified Domain · {domainVerification.verifiedDomain}</strong> (verified via{" "}
+              {verifiedDomainSourceLabel(domainVerification.verifiedDomainSource)}).
+            </span>
+          </div>
+        ) : null}
+
+        {isOrgAdmin ? (
+          <form onSubmit={handleInitTrustDomain} className="flex flex-wrap items-end gap-3">
+            <div className="min-w-[260px] flex-1">
+              <Input
+                label="Organization domain to verify"
+                placeholder="acme.edu"
+                value={trustDomainInput}
+                onChange={(e) => setTrustDomainInput(e.target.value)}
+                hint="Personal freemail providers (such as gmail.com) are not eligible."
+                required
+              />
+            </div>
+            <Button
+              type="submit"
+              loading={initializingTrustDomain}
+              data-testid="init-trust-domain-button"
+            >
+              Generate DNS TXT Token
+            </Button>
+          </form>
+        ) : null}
+
+        {isOrgAdmin &&
+        domainVerification?.pendingDomain &&
+        domainVerification.txtHost &&
+        domainVerification.txtValue ? (
+          <div
+            data-testid="trust-domain-pending-dns"
+            className="rounded-lg border border-border bg-bg p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-fg">
+                Pending DNS TXT verification for{" "}
+                <span className="font-mono">{domainVerification.pendingDomain}</span>
+              </h3>
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                loading={verifyingTrustDomain}
+                onClick={() => void handleVerifyTrustDomain()}
+                data-testid="verify-trust-domain-button"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Verify TXT Record
+              </Button>
+            </div>
+            <div className="overflow-x-auto rounded-lg border border-border">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-border bg-surface-elevated text-muted">
+                  <tr>
+                    <th className="px-3 py-2">Type</th>
+                    <th className="px-3 py-2">Host / Name</th>
+                    <th className="px-3 py-2">Value</th>
+                    <th className="px-3 py-2 text-right">Copy</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="px-3 py-2 font-mono font-semibold text-fg">TXT</td>
+                    <td className="px-3 py-2 font-mono text-fg break-all">
+                      {domainVerification.txtHost}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-muted break-all">
+                      {domainVerification.txtValue}
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          void copyText("TXT value", domainVerification.txtValue ?? "")
+                        }
+                      >
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        Copy
+                      </Button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </section>
 
       {/* Section 1: Custom Domains */}
       <section className="rounded-xl border border-border bg-surface p-5 space-y-4">
@@ -751,16 +963,32 @@ export default function DomainsPage() {
             />
           </div>
 
-          <label className="flex items-center gap-2 text-sm text-fg">
-            <input
-              type="checkbox"
-              checked={hideCredifyBranding}
-              onChange={(e) => setHideCredifyBranding(e.target.checked)}
-              disabled={!isOrgAdmin}
-              className="h-4 w-4 rounded border-border"
-            />
-            Hide &ldquo;Powered by Credify&rdquo; badge on recipient portals
-          </label>
+          <div className="space-y-1.5">
+            <label
+              className={`flex items-center gap-2 text-sm ${
+                canHideCredifyBranding ? "text-fg" : "text-muted"
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={canHideCredifyBranding ? hideCredifyBranding : false}
+                onChange={(e) => setHideCredifyBranding(e.target.checked)}
+                disabled={!isOrgAdmin || !canHideCredifyBranding}
+                className="h-4 w-4 rounded border-border"
+              />
+              <span>Hide &ldquo;Powered by Credify&rdquo; badge on recipient portals</span>
+              {!canHideCredifyBranding ? <Badge variant="neutral">Upgrade Required</Badge> : null}
+            </label>
+            {!canHideCredifyBranding ? (
+              <p className="pl-6 text-xs text-muted">
+                Your current Cloud plan includes Credify attribution on portals and emails.{" "}
+                <Link href="/billing" className="font-medium text-brand underline">
+                  Upgrade on Billing
+                </Link>{" "}
+                to remove Credify branding.
+              </p>
+            ) : null}
+          </div>
 
           {isOrgAdmin ? (
             <div>

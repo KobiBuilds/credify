@@ -4,6 +4,7 @@ import useSWR, { type SWRResponse } from "swr";
 import { apiFetch, type ApiError } from "../api/api-client.js";
 import type {
   ListOrgDomainsResponseDto,
+  OrgDomainVerificationStatusDto,
   OrgEmailConfigDto,
   OrganizationBrandingDto,
 } from "../api/types.js";
@@ -18,6 +19,19 @@ export function useOrgDomains(
     orgId && enabled ? ["/orgs/current/domains", orgId, apiBaseUrl] : null,
     ([path, activeOrgId, baseUrl]: [string, string, string]) =>
       apiFetch<ListOrgDomainsResponseDto>(path, { orgId: activeOrgId, baseUrl }),
+    { shouldRetryOnError: false },
+  );
+}
+
+export function useOrgDomainVerification(
+  orgId: string | null | undefined,
+  enabled = true,
+): SWRResponse<OrgDomainVerificationStatusDto, ApiError> {
+  const { apiBaseUrl } = useVariables();
+  return useSWR<OrgDomainVerificationStatusDto, ApiError>(
+    orgId && enabled ? ["/orgs/current/domain-verification", orgId, apiBaseUrl] : null,
+    ([path, activeOrgId, baseUrl]: [string, string, string]) =>
+      apiFetch<OrgDomainVerificationStatusDto>(path, { orgId: activeOrgId, baseUrl }),
     { shouldRetryOnError: false },
   );
 }

@@ -1,6 +1,6 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { OBV3_OAUTH_SCOPES } from "@credify/helpers";
+import { OBV3_OAUTH_SCOPES, generatePrefixedId } from "@credify/helpers";
 import {
   PrismaService,
   RolesService,
@@ -13,6 +13,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 function extractCookieValue(setCookieHeader: string | null, cookieName: string): string {
@@ -139,6 +140,7 @@ describe("F028 OB 3.0 Host/Wallet OAuth 2.0 API & W3C ecdsa-sd-2023 E2E", () => 
       body: JSON.stringify({ email, name: `Owner ${slug}`, password: "Password123!" }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const regJson = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {
@@ -168,6 +170,7 @@ describe("F028 OB 3.0 Host/Wallet OAuth 2.0 API & W3C ecdsa-sd-2023 E2E", () => 
     const rawToken = `e2e-f028-magic-${randomBytes(16).toString("hex")}`;
     await prisma.learnerMagicLinkToken.create({
       data: {
+        id: generatePrefixedId("lml"),
         email: email.toLowerCase(),
         tokenHash: createHash("sha256").update(rawToken, "utf8").digest("hex"),
         expiresAt: new Date(Date.now() + 15 * 60_000),
@@ -728,7 +731,7 @@ describe("F028 OB 3.0 Host/Wallet OAuth 2.0 API & W3C ecdsa-sd-2023 E2E", () => 
     expect(p256Key.publicKeyJwk.crv).toBe("P-256");
     expect(typeof p256Key.publicKeyJwk.y).toBe("string");
 
-    const didRes = await fetch(`${live.baseUrl}/orgs/${org.orgSlug}/did.json`);
+    const didRes = await fetch(`${live.baseUrl}/orgs/${org.orgId}/did.json`);
     expect(didRes.status).toBe(200);
     const didDoc = (await didRes.json()) as {
       verificationMethod: Array<{ id: string; publicKeyMultibase: string }>;

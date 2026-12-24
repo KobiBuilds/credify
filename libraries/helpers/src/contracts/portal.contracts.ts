@@ -268,6 +268,8 @@ export interface PublicIssuerProfileDto {
   portalFooterText: string | null;
   linkedinOrganizationId: string | null;
   activeDidUri: string;
+  isDomainVerified: boolean;
+  verifiedDomain: string | null;
 }
 
 export interface PortalHostContextDto {

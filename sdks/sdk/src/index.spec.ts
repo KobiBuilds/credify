@@ -9,6 +9,8 @@ import {
   CredifyApiError,
   CredifyClient,
   CredifySignatureVerificationError,
+  PlanLimitExceededError,
+  RateLimitExceededError,
   SDK_VERSION,
   WEBHOOK_SIGNATURE_HEADER,
   verifyWebhookSignature,
@@ -36,7 +38,7 @@ describe("@credify/sdk", () => {
     expect(client.baseUrl).toBe("https://certs.example.com/api/v1");
     expect(client.getHeaders("idem-123")).toMatchObject({
       Authorization: "Bearer cred_test_example",
-      "Credify-Version": "2026-11-01",
+      "Credify-Version": "2027-01-01",
       "Idempotency-Key": "idem-123",
     });
 
@@ -64,14 +66,40 @@ describe("@credify/sdk", () => {
         if (issueAttempts === 1) {
           return jsonResponse({ message: "Rate limited" }, 429, { "Retry-After": "0" });
         }
-        return jsonResponse({ id: "cred-1", status: "ACTIVE" }, 201);
+        return jsonResponse(
+          {
+            id: "crd_0196f8a2b3c47abc8def012345",
+            publicCode: "7xKpQ9mN2bR4",
+            status: "ACTIVE",
+          },
+          201,
+        );
+      }
+
+      if (
+        url.endsWith("/api/v1/credentials/crd_0196f8a2b3c47abc8def012345/re-render") &&
+        init.method === "POST"
+      ) {
+        return jsonResponse(
+          {
+            credentialId: "crd_0196f8a2b3c47abc8def012345",
+            jobId: "job_0196f8a2b3c47abc8def012399",
+            temporalWorkflowId: "re-render-credential:crd_0196f8a2b3c47abc8def012345:r1:job_01",
+            designSource: "snapshot",
+            status: "QUEUED",
+          },
+          202,
+        );
       }
 
       if (url.endsWith("/api/v1/rosters/preflight") && init.method === "POST") {
-        return jsonResponse({ id: "pf-1" }, 201);
+        return jsonResponse({ id: "rst_0196f8a2b3c47abc8def012346" }, 201);
       }
 
-      if (url.endsWith("/api/v1/rosters/pf-1/rows/0") && init.method === "PATCH") {
+      if (
+        url.endsWith("/api/v1/rosters/rst_0196f8a2b3c47abc8def012346/rows/0") &&
+        init.method === "PATCH"
+      ) {
         return jsonResponse({ row: { rowIndex: 0 }, summary: { totalRows: 1 } }, 200);
       }
 
@@ -96,12 +124,21 @@ describe("@credify/sdk", () => {
       achievementName: "Honors",
       achievementDescription: "Completed with honors.",
     });
-    expect(issued.id).toBe("cred-1");
+    expect(issued.id).toBe("crd_0196f8a2b3c47abc8def012345");
+    expect(issued.publicCode).toBe("7xKpQ9mN2bR4");
     expect(issueAttempts).toBe(2);
     const firstHeaders = calls[0]!.init.headers as Record<string, string>;
     const secondHeaders = calls[1]!.init.headers as Record<string, string>;
     expect(firstHeaders["Idempotency-Key"]).toMatch(/^cred_idem_/);
     expect(secondHeaders["Idempotency-Key"]).toBe(firstHeaders["Idempotency-Key"]);
+
+    // 1b. credentials.reRender dispatches POST /credentials/:id/re-render with designSource
+    const reRendered = await client.credentials.reRender(issued.id, {
+      designSource: "snapshot",
+    });
+    expect(reRendered.status).toBe("QUEUED");
+    expect(reRendered.designSource).toBe("snapshot");
+    expect(reRendered.credentialId).toBe(issued.id);
 
     // 2. FormData omits Content-Type header
     const form = new FormData();
@@ -111,12 +148,16 @@ describe("@credify/sdk", () => {
       "r.csv",
     );
     await client.rosters.preflight(form);
-    const formHeaders = calls[2]!.init.headers as Record<string, string>;
+    const formHeaders = calls[3]!.init.headers as Record<string, string>;
     expect(formHeaders["Content-Type"]).toBeUndefined();
 
     // 3. 0-based rowIndex on rosters.patchRow
-    await client.rosters.patchRow("pf-1", 0, { recipientName: "Grace Hopper" });
-    expect(calls[3]!.url).toBe("https://certs.example.edu/subpath/api/v1/rosters/pf-1/rows/0");
+    await client.rosters.patchRow("rst_0196f8a2b3c47abc8def012346", 0, {
+      recipientName: "Grace Hopper",
+    });
+    expect(calls[4]!.url).toBe(
+      "https://certs.example.edu/subpath/api/v1/rosters/rst_0196f8a2b3c47abc8def012346/rows/0",
+    );
 
     // 4. subpath-safe verify.json wraps payload in { credential } and supports VerifyJsonOptions + VC-JWT string (F026)
     const verifyRes = await client.verify.json(
@@ -124,8 +165,8 @@ describe("@credify/sdk", () => {
       { recipientIdentifier: "ada@example.edu", skipRefresh: true },
     );
     expect(verifyRes.valid).toBe(true);
-    expect(calls[4]!.url).toBe("https://certs.example.edu/subpath/api/verify");
-    expect(JSON.parse(String(calls[4]!.init.body))).toEqual({
+    expect(calls[5]!.url).toBe("https://certs.example.edu/subpath/api/verify");
+    expect(JSON.parse(String(calls[5]!.init.body))).toEqual({
       credential: { "@context": ["https://www.w3.org/ns/credentials/v2"] },
       skipRefresh: true,
       recipientIdentifier: "ada@example.edu",
@@ -167,7 +208,7 @@ describe("@credify/sdk", () => {
     await expect(client.credentials.get("missing")).rejects.toBeInstanceOf(CredifyApiError);
   });
 
-  it("maps CertifierCompatClient create, createAndIssue, retrieve, list, revoke, and designs methods", async () => {
+  it("maps CertifierCompatClient create, createAndIssue, retrieve, list (cursor + emulated page 1..20), revoke, and designs methods", async () => {
     const requests: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
     const mockFetch = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
       const url = String(input);
@@ -179,14 +220,42 @@ describe("@credify/sdk", () => {
       if (url.endsWith("/credentials") && init.method === "POST") {
         return jsonResponse({ id: "cred-certifier", status: "ACTIVE" }, 201);
       }
+      if (url.includes("/credentials?") && (init.method ?? "GET") === "GET") {
+        const parsed = new URL(url);
+        expect(parsed.searchParams.has("page")).toBe(false);
+        const cursor = parsed.searchParams.get("cursor");
+        if (!cursor) {
+          return jsonResponse({
+            data: [{ id: "crd-1", status: "ACTIVE" }],
+            nextCursor: "cur-cred-2",
+            hasMore: true,
+          });
+        }
+        return jsonResponse({
+          data: [{ id: "crd-2", status: "ACTIVE" }],
+          nextCursor: null,
+          hasMore: false,
+        });
+      }
       if (url.endsWith("/credentials/cred-certifier/revoke")) {
         return jsonResponse({ id: "cred-certifier", status: "REVOKED" }, 200);
       }
-      if (url.endsWith("/designs")) {
-        return jsonResponse(
-          { items: [{ id: "des-1", name: "Diploma", kind: "CERTIFICATE" }] },
-          200,
-        );
+      if (url.includes("/designs") && !url.endsWith("/designs/des-1")) {
+        const parsed = new URL(url);
+        expect(parsed.searchParams.has("page")).toBe(false);
+        const cursor = parsed.searchParams.get("cursor");
+        if (!cursor) {
+          return jsonResponse({
+            data: [{ id: "des-1", name: "Diploma", kind: "CERTIFICATE" }],
+            nextCursor: "cur-des-2",
+            hasMore: true,
+          });
+        }
+        return jsonResponse({
+          data: [{ id: "des-2", name: "Badge", kind: "BADGE" }],
+          nextCursor: null,
+          hasMore: false,
+        });
       }
       return jsonResponse({ id: "des-1", name: "Diploma", kind: "CERTIFICATE" }, 200);
     });
@@ -229,8 +298,20 @@ describe("@credify/sdk", () => {
     await compat.credentials.revoke("cred-certifier");
     expect(requests[2]!.body).toEqual({ reason: "Revoked via CertifierCompatClient" });
 
-    const designs = await compat.designs.list();
-    expect(designs.items).toHaveLength(1);
+    // Compat page=2 walks nextCursor internally without ever sending ?page=2
+    const credsPage2 = await compat.credentials.list({ limit: 1, page: 2, groupId: "ach-group-1" });
+    expect(credsPage2.data.map((c) => c.id)).toEqual(["crd-2"]);
+    expect(credsPage2.hasMore).toBe(false);
+
+    const designsPage1 = await compat.designs.list();
+    expect(designsPage1.data).toHaveLength(1);
+    expect(designsPage1.nextCursor).toBe("cur-des-2");
+
+    const designsPage2 = await compat.designs.list({ page: 2, limit: 1 });
+    expect(designsPage2.data.map((d) => d.id)).toEqual(["des-2"]);
+
+    await expect(compat.credentials.list({ page: 21 })).rejects.toThrow("pages 1–20");
+
     const design = await compat.designs.retrieve("des-1");
     expect(design.id).toBe("des-1");
   });
@@ -276,10 +357,13 @@ describe("@credify/sdk", () => {
     const generatedPath = path.join(sdkRoot, "src/generated/v1-openapi.ts");
 
     const openapi = JSON.parse(readFileSync(openapiPath, "utf8")) as {
+      info: { version: string };
       paths: Record<string, Record<string, { operationId?: string }>>;
       components: { schemas: Record<string, unknown> };
     };
     const generated = readFileSync(generatedPath, "utf8");
+
+    expect(openapi.info.version).toBe("2027-01-01");
 
     for (const routePath of Object.keys(openapi.paths)) {
       expect(generated).toContain(`"${routePath}"`);
@@ -340,10 +424,9 @@ describe("@credify/sdk", () => {
       calls.push({ url, init });
       if (url.includes("/jobs?") && init.method === "GET") {
         return jsonResponse({
-          items: [{ id: "job-1", status: "FAILED" }],
-          total: 1,
-          page: 1,
-          limit: 10,
+          data: [{ id: "job-1", status: "FAILED" }],
+          nextCursor: null,
+          hasMore: false,
         });
       }
       if (url.endsWith("/jobs/job-1") && init.method === "GET") {
@@ -371,7 +454,8 @@ describe("@credify/sdk", () => {
     });
 
     const list = await client.jobs.list({ type: "BATCH_ISSUANCE", status: "FAILED", limit: 10 });
-    expect(list.total).toBe(1);
+    expect(list.data).toHaveLength(1);
+    expect(list.hasMore).toBe(false);
 
     const detail = await client.jobs.get("job-1");
     expect(detail.id).toBe("job-1");
@@ -396,7 +480,7 @@ describe("@credify/sdk", () => {
       const url = String(input);
       requestedUrls.push(url);
       return jsonResponse({
-        items: [
+        data: [
           {
             id: "audit-1",
             organizationId: "org-1",
@@ -414,9 +498,8 @@ describe("@credify/sdk", () => {
             createdAt: "2026-12-01T00:00:00.000Z",
           },
         ],
-        total: 1,
-        page: 1,
-        limit: 20,
+        nextCursor: null,
+        hasMore: false,
       });
     });
 
@@ -431,8 +514,8 @@ describe("@credify/sdk", () => {
       actorType: "USER",
       limit: 20,
     });
-    expect(res.total).toBe(1);
-    expect(res.items[0]?.action).toBe("credential.revoked");
+    expect(res.data).toHaveLength(1);
+    expect(res.data[0]?.action).toBe("credential.revoked");
     expect(requestedUrls[0]).toContain("/audit-logs?");
     expect(requestedUrls[0]).toContain("action=credential.revoked");
     expect(requestedUrls[0]).toContain("actorType=USER");
@@ -464,11 +547,9 @@ describe("@credify/sdk", () => {
       }
       if (url.includes("/endorsements?") && init.method === "GET") {
         return jsonResponse({
-          items: [{ id: "end-1", status: "ACTIVE" }],
-          total: 1,
-          page: 1,
-          limit: 20,
-          totalPages: 1,
+          data: [{ id: "end-1", status: "ACTIVE" }],
+          nextCursor: null,
+          hasMore: false,
         });
       }
       if (url.endsWith("/endorsements") && init.method === "POST") {
@@ -501,7 +582,7 @@ describe("@credify/sdk", () => {
     expect(calls[0]?.headers?.["Idempotency-Key"]).toBe("end-idem-1");
 
     const listed = await client.endorsements.list({ status: "ACTIVE", limit: 20 });
-    expect(listed.total).toBe(1);
+    expect(listed.data).toHaveLength(1);
 
     const fetched = await client.endorsements.get("end-1");
     expect(fetched.id).toBe("end-1");
@@ -539,6 +620,41 @@ describe("@credify/sdk", () => {
     expect(detached.deleted).toBe(true);
   });
 
+  it("streams multi-page cursor results cleanly with .iterate() AsyncGenerator helpers (F033 AC-6)", async () => {
+    const requestedCursors: Array<string | null> = [];
+    const mockFetch = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      const cursor = url.searchParams.get("cursor");
+      requestedCursors.push(cursor);
+      if (!cursor) {
+        return jsonResponse({
+          data: [{ id: "crd-3" }, { id: "crd-2" }],
+          nextCursor: "cur-page-2",
+          hasMore: true,
+        });
+      }
+      return jsonResponse({
+        data: [{ id: "crd-1" }],
+        nextCursor: null,
+        hasMore: false,
+      });
+    });
+
+    const client = new CredifyClient({
+      apiKey: "cred_live_test",
+      baseUrl: "https://api.example.edu/api/v1",
+      fetch: mockFetch as typeof globalThis.fetch,
+    });
+
+    const ids: string[] = [];
+    for await (const cred of client.credentials.iterate({ limit: 2 })) {
+      ids.push(cred.id);
+    }
+
+    expect(ids).toEqual(["crd-3", "crd-2", "crd-1"]);
+    expect(requestedCursors).toEqual([null, "cur-page-2"]);
+  });
+
   it("warns via console.warn when baseUrl uses non-localhost plaintext http:// (SEC-L8)", () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -565,5 +681,264 @@ describe("@credify/sdk", () => {
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  it("supports F032 validFrom, statusMode, credentials.suspend, credentials.reinstate, and suspended verification metadata", async () => {
+    const calls: Array<{
+      url: string;
+      method?: string;
+      headers?: Record<string, string>;
+      body?: string;
+    }> = [];
+    const mockFetch = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = String(input);
+      calls.push({
+        url,
+        method: init.method,
+        headers: init.headers as Record<string, string> | undefined,
+        body: typeof init.body === "string" ? init.body : undefined,
+      });
+
+      if (url.endsWith("/api/v1/credentials") && init.method === "POST") {
+        return jsonResponse(
+          {
+            id: "crd_0196f8a2b3c47abc8def012350",
+            publicCode: "8yLqR0nP3cS5",
+            status: "ACTIVE",
+            effectiveStatus: "NOT_YET_VALID",
+            statusMode: "REVOCATION_AND_SUSPENSION",
+            validFrom: "2030-06-01T00:00:00.000Z",
+            suspendedAt: null,
+            suspensionReason: null,
+          },
+          201,
+        );
+      }
+
+      if (
+        url.endsWith("/api/v1/credentials/crd_0196f8a2b3c47abc8def012350/suspend") &&
+        init.method === "POST"
+      ) {
+        return jsonResponse(
+          {
+            id: "crd_0196f8a2b3c47abc8def012350",
+            status: "SUSPENDED",
+            effectiveStatus: "SUSPENDED",
+            statusMode: "REVOCATION_AND_SUSPENSION",
+            suspendedAt: "2026-12-23T18:00:00.000Z",
+            suspensionReason: "Pending renewal audit",
+          },
+          200,
+        );
+      }
+
+      if (
+        url.endsWith("/api/v1/credentials/crd_0196f8a2b3c47abc8def012350/reinstate") &&
+        init.method === "POST"
+      ) {
+        return jsonResponse(
+          {
+            id: "crd_0196f8a2b3c47abc8def012350",
+            status: "ACTIVE",
+            effectiveStatus: "ACTIVE",
+            statusMode: "REVOCATION_AND_SUSPENSION",
+            suspendedAt: null,
+            suspensionReason: null,
+          },
+          200,
+        );
+      }
+
+      if (url.endsWith("/api/verify") && init.method === "POST") {
+        return jsonResponse(
+          {
+            valid: false,
+            status: "SUSPENDED",
+            suspendedAt: "2026-12-23T18:00:00.000Z",
+            suspensionReason: "Pending renewal audit",
+            checks: [],
+          },
+          200,
+        );
+      }
+
+      return jsonResponse({ message: "Not found" }, 404);
+    });
+
+    const client = new CredifyClient({
+      apiKey: "cred_live_test",
+      baseUrl: "https://api.example.edu/api/v1",
+      fetch: mockFetch as typeof globalThis.fetch,
+    });
+
+    const issued = await client.credentials.issue({
+      recipientName: "Ada Lovelace",
+      recipientEmail: "ada@example.edu",
+      achievementName: "Licensed Engineer",
+      achievementDescription: "Professional engineering license.",
+      validFrom: "2030-06-01T00:00:00.000Z",
+      statusMode: "REVOCATION_AND_SUSPENSION",
+    });
+    expect(issued.statusMode).toBe("REVOCATION_AND_SUSPENSION");
+    expect(issued.validFrom).toBe("2030-06-01T00:00:00.000Z");
+
+    const suspended = await client.credentials.suspend(issued.id, {
+      reason: "Pending renewal audit",
+      idempotencyKey: "susp-idem-1",
+    });
+    expect(suspended.status).toBe("SUSPENDED");
+    expect(suspended.suspensionReason).toBe("Pending renewal audit");
+    expect(calls[1]?.headers?.["Idempotency-Key"]).toBe("susp-idem-1");
+    expect(JSON.parse(calls[1]?.body ?? "{}")).toEqual({ reason: "Pending renewal audit" });
+
+    const verified = await client.verify.json({
+      "@context": ["https://www.w3.org/ns/credentials/v2"],
+    });
+    expect(verified.status).toBe("SUSPENDED");
+    expect(verified.suspendedAt).toBe("2026-12-23T18:00:00.000Z");
+    expect(verified.suspensionReason).toBe("Pending renewal audit");
+
+    const reinstated = await client.credentials.reinstate(issued.id, {
+      idempotencyKey: "reinst-idem-1",
+    });
+    expect(reinstated.status).toBe("ACTIVE");
+    expect(reinstated.suspendedAt).toBeNull();
+    expect(calls[3]?.headers?.["Idempotency-Key"]).toBe("reinst-idem-1");
+  });
+
+  it("throws typed PlanLimitExceededError (402) and RateLimitExceededError (429), prefers body.code over body.error, and never sleeps on SAFETY_LIMIT_EXCEEDED or long Retry-After (F035 AC-8)", async () => {
+    let safetyAttempts = 0;
+    let longRetryAttempts = 0;
+    let shortRateLimitAttempts = 0;
+
+    const mockFetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/designs") && !url.includes("?")) {
+        return jsonResponse(
+          {
+            statusCode: 402,
+            code: "PLAN_LIMIT_EXCEEDED",
+            error: "Payment Required",
+            message: "Plan limit exceeded for designs",
+            metric: "designs",
+            currentUsage: 5,
+            effectiveLimit: 5,
+            upgradeUrl: "/billing",
+          },
+          402,
+        );
+      }
+      if (url.endsWith("/credentials/crd_safety/re-render")) {
+        safetyAttempts += 1;
+        return jsonResponse(
+          {
+            statusCode: 429,
+            code: "SAFETY_LIMIT_EXCEEDED",
+            error: "Too Many Requests",
+            message: "Daily re-render safety ceiling exceeded",
+            metric: "rerendersPerDay",
+            currentUsage: 1000,
+            effectiveLimit: 1000,
+            retryAfterSeconds: 43200,
+          },
+          429,
+          { "Retry-After": "43200" },
+        );
+      }
+      if (url.endsWith("/credentials/crd_long")) {
+        longRetryAttempts += 1;
+        return jsonResponse(
+          {
+            statusCode: 429,
+            code: "RATE_LIMIT_EXCEEDED",
+            error: "Too Many Requests",
+            message: "Rate limit exceeded",
+            metric: "apiRateLimitPerMin",
+            retryAfterSeconds: 120,
+          },
+          429,
+          { "Retry-After": "120" },
+        );
+      }
+      if (url.endsWith("/credentials/crd_short")) {
+        shortRateLimitAttempts += 1;
+        if (shortRateLimitAttempts === 1) {
+          return jsonResponse(
+            {
+              statusCode: 429,
+              code: "RATE_LIMIT_EXCEEDED",
+              error: "Too Many Requests",
+              message: "Try again shortly",
+              metric: "apiRateLimitPerMin",
+              retryAfterSeconds: 0,
+            },
+            429,
+            { "Retry-After": "0" },
+          );
+        }
+        return jsonResponse({ id: "crd_short", status: "ACTIVE" }, 200);
+      }
+      return jsonResponse({ message: "Not found" }, 404);
+    });
+
+    const client = new CredifyClient({
+      apiKey: "cred_live_test",
+      baseUrl: "https://api.example.edu/api/v1",
+      fetch: mockFetch as typeof globalThis.fetch,
+      maxRetries: 2,
+    });
+
+    // 1. 402 -> PlanLimitExceededError with body.code preferred over body.error
+    let err402: unknown;
+    try {
+      await client.designs.create({
+        name: "Over quota",
+        kind: "BADGE",
+        starterKey: "badge_tech_hex",
+      });
+    } catch (err) {
+      err402 = err;
+    }
+    expect(err402).toBeInstanceOf(PlanLimitExceededError);
+    expect(err402).toBeInstanceOf(CredifyApiError);
+    const planErr = err402 as PlanLimitExceededError;
+    expect(planErr.status).toBe(402);
+    expect(planErr.code).toBe("PLAN_LIMIT_EXCEEDED");
+    expect(planErr.metric).toBe("designs");
+    expect(planErr.currentUsage).toBe(5);
+    expect(planErr.effectiveLimit).toBe(5);
+    expect(planErr.upgradeUrl).toBe("/billing");
+
+    // 2. 429 SAFETY_LIMIT_EXCEEDED -> throws immediately (1 attempt, zero sleep)
+    let errSafety: unknown;
+    try {
+      await client.credentials.reRender("crd_safety", { designSource: "snapshot" });
+    } catch (err) {
+      errSafety = err;
+    }
+    expect(safetyAttempts).toBe(1);
+    expect(errSafety).toBeInstanceOf(RateLimitExceededError);
+    const safetyErr = errSafety as RateLimitExceededError;
+    expect(safetyErr.status).toBe(429);
+    expect(safetyErr.code).toBe("SAFETY_LIMIT_EXCEEDED");
+    expect(safetyErr.metric).toBe("rerendersPerDay");
+    expect(safetyErr.retryAfterSeconds).toBe(43200);
+
+    // 3. 429 RATE_LIMIT_EXCEEDED with Retry-After > 60 -> throws immediately (1 attempt, zero sleep)
+    let errLong: unknown;
+    try {
+      await client.credentials.get("crd_long");
+    } catch (err) {
+      errLong = err;
+    }
+    expect(longRetryAttempts).toBe(1);
+    expect(errLong).toBeInstanceOf(RateLimitExceededError);
+    expect((errLong as RateLimitExceededError).code).toBe("RATE_LIMIT_EXCEEDED");
+    expect((errLong as RateLimitExceededError).retryAfterSeconds).toBe(120);
+
+    // 4. 429 RATE_LIMIT_EXCEEDED with Retry-After <= 60 -> retries automatically and succeeds
+    const shortRes = await client.credentials.get("crd_short");
+    expect(shortRes.id).toBe("crd_short");
+    expect(shortRateLimitAttempts).toBe(2);
   });
 });

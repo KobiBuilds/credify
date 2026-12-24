@@ -15,6 +15,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 function toBase64Url(input: Buffer | string): string {
@@ -100,6 +101,7 @@ describe("F016 Live E2E: Native LTI 1.3 OIDC, Deep Linking 2.0, AGS Grade Gate, 
       }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, "lms-admin@acme.edu");
     const { accessToken } = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {
@@ -597,7 +599,7 @@ describe("F016 Live E2E: Native LTI 1.3 OIDC, Deep Linking 2.0, AGS Grade Gate, 
       await prisma.organization.update({
         where: { id: currentOrgId },
         data: {
-          planTier: "FREE",
+          planKey: "free",
           periodCredentialsIssued: 1000,
           annualCredentialsIssued: 1000,
           annualPeriodStart: new Date(Date.now() - 86_400_000),

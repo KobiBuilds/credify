@@ -9,12 +9,14 @@ import { type INestApplication, ValidationPipe } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import cookieParser from "cookie-parser";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { generatePrefixedId } from "@credify/helpers";
 import { PrismaService, RolesService, StorageService } from "@credify/server";
 import { AppModule } from "../../src/app.module.js";
 import {
   assertSafeE2eDatabaseUrl,
   flushE2eRedis,
   resolveE2eDatabaseSchema,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7 + Redis 8)", () => {
@@ -107,6 +109,7 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
       body: { email, password: "Password123!", name: "E2E User" },
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(app, email);
     const accessToken = String(reg.json.accessToken);
 
     const orgRes = await api("POST", "/orgs", {
@@ -167,53 +170,93 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
   beforeEach(async () => {
     process.env.BILLING_ENABLED = "false";
     process.env.BILLING_PLANS_JSON = JSON.stringify({
-      FREE: {
-        label: "Free",
-        summary: "Free e2e tier.",
-        limits: {
-          credentials: 250,
-          annualCredentials: 1_000,
-          activeHostedCredentials: 1_000,
-          workspaces: 2,
-          members: 5,
-          templates: 5,
+      schemaVersion: 2,
+      defaultPlanKey: "free",
+      plans: {
+        free: {
+          label: "Free",
+          summary: "Free e2e tier.",
+          visibility: "public",
+          sortOrder: 0,
+          quotas: {
+            monthlyIssued: 250,
+            annualIssued: 1_000,
+            activeHosted: 1_000,
+            designs: 5,
+            workspaces: 2,
+            members: 5,
+            customDomains: 1,
+          },
+          overage: { mode: "hard_block" },
         },
-      },
-      STARTER: {
-        label: "Starter",
-        summary: "Starter e2e tier.",
-        priceLabel: "E2E Starter",
-        limits: {
-          credentials: 2_500,
-          annualCredentials: 25_000,
-          activeHostedCredentials: 25_000,
-          workspaces: null,
-          members: null,
-          templates: null,
+        starter: {
+          label: "Starter",
+          summary: "Starter e2e tier.",
+          visibility: "public",
+          sortOrder: 10,
+          prices: {
+            monthly: {
+              stripePriceId: starterPriceId,
+              priceLabel: "E2E Starter",
+              interval: "month",
+            },
+          },
+          quotas: {
+            monthlyIssued: 2_500,
+            annualIssued: 25_000,
+            activeHosted: 25_000,
+            designs: null,
+            workspaces: null,
+            members: null,
+            customDomains: 3,
+          },
+          overage: { mode: "hard_block" },
         },
-      },
-      GROWTH: {
-        label: "Growth",
-        summary: "Growth e2e tier.",
-        limits: {
-          credentials: 15_000,
-          annualCredentials: 150_000,
-          activeHostedCredentials: 150_000,
-          workspaces: null,
-          members: null,
-          templates: null,
+        growth: {
+          label: "Growth",
+          summary: "Growth e2e tier.",
+          visibility: "public",
+          sortOrder: 20,
+          prices: {
+            monthly: {
+              stripePriceId: growthPriceId,
+              priceLabel: "E2E Growth",
+              interval: "month",
+            },
+          },
+          quotas: {
+            monthlyIssued: 15_000,
+            annualIssued: 150_000,
+            activeHosted: 150_000,
+            designs: null,
+            workspaces: null,
+            members: null,
+            customDomains: 10,
+          },
+          overage: { mode: "hard_block" },
         },
-      },
-      SCALE: {
-        label: "Scale",
-        summary: "Scale e2e tier.",
-        limits: {
-          credentials: 100_000,
-          annualCredentials: 1_000_000,
-          activeHostedCredentials: 1_000_000,
-          workspaces: null,
-          members: null,
-          templates: null,
+        scale: {
+          label: "Scale",
+          summary: "Scale e2e tier.",
+          visibility: "public",
+          sortOrder: 30,
+          prices: {
+            monthly: {
+              stripePriceId: scalePriceId,
+              priceLabel: "E2E Scale",
+              interval: "month",
+            },
+          },
+          quotas: {
+            monthlyIssued: 100_000,
+            annualIssued: 1_000_000,
+            activeHosted: 1_000_000,
+            designs: null,
+            workspaces: null,
+            members: null,
+            customDomains: null,
+          },
+          overage: { mode: "hard_block" },
         },
       },
     });
@@ -223,9 +266,6 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
     process.env.API_BASE_URL = `${baseUrl}/api`;
     process.env.STRIPE_SECRET_KEY = stripeSecretKey;
     process.env.STRIPE_WEBHOOK_SECRET = stripeWebhookSecret;
-    process.env.STRIPE_PRICE_STARTER = starterPriceId;
-    process.env.STRIPE_PRICE_GROWTH = growthPriceId;
-    process.env.STRIPE_PRICE_SCALE = scalePriceId;
 
     await resetDatabaseAndSeedRoles();
   });
@@ -318,20 +358,39 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
     expect(summary.status).toBe(200);
     expect(summary.json.billingEnabled).toBe(false);
     expect(summary.json.mode).toBe("self-hosted");
-    expect(summary.json.limits).toEqual({
-      credentials: null,
-      annualCredentials: null,
-      activeHostedCredentials: null,
+    expect(summary.json.quotas).toEqual({
+      monthlyIssued: null,
+      annualIssued: null,
+      activeHosted: null,
+      testCredentialsMonthly: null,
+      maxBatchSize: 5000,
+      maxConcurrentBatches: 10,
+      rerendersPerDay: 1000,
+      dsarExportsPerDay: 20,
+      designs: null,
+      achievements: null,
       workspaces: null,
       members: null,
-      templates: null,
+      customDomains: null,
+      apiKeys: 200,
+      webhooks: 100,
+      lmsRegistrations: null,
+      lmsCourseRules: 500,
+      signingKeys: 20,
+      stagedRosters: 25,
+      storageMb: null,
+      emailsPerDay: 10000,
+      webhookDeliveriesPerDay: 50000,
+      apiRateLimitPerMin: 1200,
+      mcpRateLimitPerMin: 600,
+      auditLogRetentionDays: null,
     });
     expect(summary.json).not.toHaveProperty("stripeCustomerId");
     expect(summary.json).not.toHaveProperty("stripeSubscriptionId");
 
     const checkout = await api("POST", "/orgs/current/billing/checkout", {
       headers: { Authorization: `Bearer ${accessToken}`, "x-credify-org": orgId },
-      body: { planTier: "STARTER" },
+      body: { planKey: "starter" },
     });
     expect(checkout.status).toBe(400);
 
@@ -353,7 +412,7 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
     process.env.BILLING_ENABLED = "true";
     const { accessToken, orgId } = await registerAndCreateOrg("cloud@example.com", "cloud-org");
 
-    // Second workspace succeeds (2 total on FREE cap 2)
+    // Second workspace succeeds (2 total on free cap 2)
     const ws2 = await api("POST", "/workspaces", {
       headers: { Authorization: `Bearer ${accessToken}`, "x-credify-org": orgId },
       body: { name: "Second", slug: "second" },
@@ -369,7 +428,7 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
     expect(ws3.json.code).toBe("PLAN_LIMIT_EXCEEDED");
     expect(ws3.json.metric).toBe("workspaces");
 
-    // 4 invites + 1 owner = 5 members on FREE cap 5; 5th invite blocked with 402
+    // 4 invites + 1 owner = 5 members on free cap 5; 5th invite blocked with 402
     for (let i = 1; i <= 4; i++) {
       const inv = await api("POST", "/orgs/current/invites", {
         headers: { Authorization: `Bearer ${accessToken}`, "x-credify-org": orgId },
@@ -384,7 +443,7 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
     expect(blockedInv.status).toBe(402);
     expect(blockedInv.json.metric).toBe("members");
 
-    // Non-billing RBAC user (MEMBER) gets 403 on billing endpoints
+    // Non-billing RBAC user (VIEWER) gets 403 on billing endpoints
     const memberReg = await api("POST", "/auth/register", {
       body: { email: "viewer@example.com", password: "Password123!", name: "Viewer" },
     });
@@ -392,6 +451,7 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
     const viewerRole = await prisma.role.findUniqueOrThrow({ where: { key: "VIEWER" } });
     await prisma.orgMember.create({
       data: {
+        id: generatePrefixedId("om"),
         organizationId: orgId,
         userId: String((memberReg.json.user as { id: string }).id),
         roleId: viewerRole.id,
@@ -414,7 +474,7 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
     expect(badSigHook.status).toBe(400);
     expect(await prisma.billingWebhookEvent.count()).toBe(0);
 
-    // Signed checkout.session.completed upgrades org to STARTER
+    // Signed checkout.session.completed upgrades org to starter
     const sendSignedWebhook = async (eventObj: Record<string, unknown>) => {
       const payload = JSON.stringify(eventObj);
       const timestamp = Math.floor(Date.now() / 1000);
@@ -439,7 +499,7 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
           client_reference_id: orgId,
           customer: "cus_e2e_1",
           subscription: "sub_e2e_1",
-          metadata: { organizationId: orgId, planTier: "STARTER" },
+          metadata: { organizationId: orgId, planKey: "starter" },
         },
       },
     };
@@ -453,7 +513,7 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
     expect(hookDup.status).toBe(200);
     expect(hookDup.json).toEqual({ received: true, duplicate: true });
 
-    // Now 3rd workspace succeeds under STARTER
+    // Now 3rd workspace succeeds under starter
     const ws3Unlocked = await api("POST", "/workspaces", {
       headers: { Authorization: `Bearer ${accessToken}`, "x-credify-org": orgId },
       body: { name: "Third", slug: "third" },
@@ -466,6 +526,7 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
       data: {
         extraCredits: 400,
         periodCredentialsIssued: 2600,
+        billingInterval: "month",
         billingPeriodStart: new Date("2026-10-01T00:00:00.000Z"),
       },
     });
@@ -489,12 +550,12 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
     });
     expect(postInvoiceSummary.status).toBe(200);
     expect(postInvoiceSummary.json.extraCredits).toBe(300);
-    expect((postInvoiceSummary.json.usage as { credentials: number }).credentials).toBe(0);
+    expect((postInvoiceSummary.json.usage as { monthlyIssued: number }).monthlyIssued).toBe(0);
     expect(postInvoiceSummary.json.hasBillingCustomer).toBe(true);
     expect(postInvoiceSummary.json.hasActiveSubscription).toBe(true);
     expect(postInvoiceSummary.json).not.toHaveProperty("stripeCustomerId");
 
-    // customer.subscription.deleted downgrades non-destructively to FREE without deleting workspaces
+    // customer.subscription.deleted downgrades non-destructively to free without deleting workspaces
     const cancelRes = await sendSignedWebhook({
       id: "evt_e2e_cancel_1",
       object: "event",
@@ -516,9 +577,9 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
 
     const orgAfterCancel = await prisma.organization.findUniqueOrThrow({
       where: { id: orgId },
-      select: { planTier: true, stripeSubscriptionId: true },
+      select: { planKey: true, stripeSubscriptionId: true },
     });
-    expect(orgAfterCancel.planTier).toBe("FREE");
+    expect(orgAfterCancel.planKey).toBe("free");
     expect(orgAfterCancel.stripeSubscriptionId).toBeNull();
   });
 });

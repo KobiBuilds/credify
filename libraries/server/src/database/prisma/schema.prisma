@@ -18,7 +18,7 @@ model SystemMeta {
 }
 
 model Role {
-  id          String   @id @default(uuid())
+  id          String   @id
   key         String   @unique
   displayName String   @map("display_name")
   description String?
@@ -35,35 +35,40 @@ model Role {
 }
 
 model User {
-  id              String    @id @default(uuid())
-  email           String    @unique
-  name            String
-  avatarUrl       String?   @map("avatar_url")
-  passwordHash    String?   @map("password_hash")
-  emailVerifiedAt DateTime? @map("email_verified_at")
-  deletedAt       DateTime? @map("deleted_at")
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime  @updatedAt @map("updated_at")
+  id               String    @id
+  email            String
+  name             String
+  avatarUrl        String?   @map("avatar_url")
+  passwordHash     String?   @map("password_hash")
+  emailVerifiedAt  DateTime? @map("email_verified_at")
+  suspendedAt      DateTime? @map("suspended_at")
+  suspensionReason String?   @map("suspension_reason")
+  deletedAt        DateTime? @map("deleted_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
 
-  oauthIdentities     OAuthIdentity[]
-  refreshTokens       RefreshToken[]
-  passwordResetTokens PasswordResetToken[]
-  orgMembers          OrgMember[]
-  workspaceMembers    WorkspaceMember[]
-  sentOrgInvites      OrgInvite[]          @relation("OrgInvitesSentBy")
-  issuanceBatches     IssuanceBatch[]
-  createdApiKeys      ApiKey[]
-  rosterPreflights    RosterPreflight[]
-  mcpOAuthCodes       McpOAuthAuthorizationCode[]
-  mcpOAuthTokens      McpOAuthToken[]
-  asyncJobs           AsyncJob[]
-  dataSubjectRequests DataSubjectRequest[]
+  oauthIdentities         OAuthIdentity[]
+  refreshTokens           RefreshToken[]
+  passwordResetTokens     PasswordResetToken[]
+  emailVerificationTokens EmailVerificationToken[]
+  orgMembers              OrgMember[]
+  workspaceMembers        WorkspaceMember[]
+  sentOrgInvites          OrgInvite[]                 @relation("OrgInvitesSentBy")
+  issuanceBatches         IssuanceBatch[]
+  createdApiKeys          ApiKey[]
+  rosterPreflights        RosterPreflight[]
+  mcpOAuthCodes           McpOAuthAuthorizationCode[]
+  mcpOAuthTokens          McpOAuthToken[]
+  asyncJobs               AsyncJob[]
+  dataSubjectRequests     DataSubjectRequest[]
 
+  @@index([email, deletedAt])
+  @@index([suspendedAt])
   @@map("users")
 }
 
 model OAuthIdentity {
-  id                String   @id @default(uuid())
+  id                String   @id
   userId            String   @map("user_id")
   provider          String
   providerAccountId String   @map("provider_account_id")
@@ -81,7 +86,7 @@ model OAuthIdentity {
 }
 
 model RefreshToken {
-  id                String    @id @default(uuid())
+  id                String    @id
   userId            String    @map("user_id")
   familyId          String    @map("family_id")
   tokenHash         String    @unique @map("token_hash")
@@ -101,7 +106,7 @@ model RefreshToken {
 }
 
 model PasswordResetToken {
-  id        String    @id @default(uuid())
+  id        String    @id
   userId    String    @map("user_id")
   tokenHash String    @unique @map("token_hash")
   expiresAt DateTime  @map("expires_at")
@@ -115,13 +120,44 @@ model PasswordResetToken {
   @@map("password_reset_tokens")
 }
 
-enum PlanTier {
-  FREE
-  STARTER
-  GROWTH
-  SCALE
+model EmailVerificationToken {
+  id        String    @id
+  userId    String    @map("user_id")
+  email     String
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
 
-  @@map("plan_tier")
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([expiresAt])
+  @@map("email_verification_tokens")
+}
+
+enum EmailSuppressionReason {
+  HARD_BOUNCE
+  COMPLAINT
+  MANUAL
+
+  @@map("email_suppression_reason")
+}
+
+model EmailSuppression {
+  id             String                 @id
+  emailHash      String                 @unique @map("email_hash")
+  domainPreview  String?                @map("domain_preview")
+  reason         EmailSuppressionReason
+  provider       String
+  sourceEventId  String?                @map("source_event_id")
+  diagnosticCode String?                @map("diagnostic_code")
+  createdAt      DateTime               @default(now()) @map("created_at")
+  expiresAt      DateTime?              @map("expires_at")
+
+  @@index([reason, createdAt])
+  @@index([expiresAt])
+  @@map("email_suppressions")
 }
 
 enum BillingWebhookStatus {
@@ -134,33 +170,49 @@ enum BillingWebhookStatus {
 }
 
 model Organization {
-  id                      String    @id @default(uuid())
-  name                    String
-  slug                    String    @unique
-  logoUrl                 String?   @map("logo_url")
-  logoStorageKey          String?   @map("logo_storage_key")
-  brandPrimaryColor       String?   @map("brand_primary_color")
-  faviconUrl              String?   @map("favicon_url")
-  hideCredifyBranding     Boolean   @default(false) @map("hide_credify_branding")
-  issuerWebsiteUrl        String?   @map("issuer_website_url")
-  portalSupportEmail      String?   @map("portal_support_email")
-  portalFooterText        String?   @map("portal_footer_text")
-  linkedinOrganizationId   String?   @map("linkedin_organization_id")
-  attachedEndorsementsJson Json?     @map("attached_endorsements_json")
-  planTier                 PlanTier  @default(FREE) @map("plan_tier")
-  stripeCustomerId         String?   @unique @map("stripe_customer_id")
-  stripeSubscriptionId     String?   @unique @map("stripe_subscription_id")
-  extraCredits             Int       @default(0) @map("extra_credits")
-  periodCredentialsIssued  Int       @default(0) @map("period_credentials_issued")
-  annualCredentialsIssued  Int       @default(0) @map("annual_credentials_issued")
-  annualPeriodStart        DateTime? @map("annual_period_start")
-  annualPeriodEnd          DateTime? @map("annual_period_end")
-  activeTemplatesCount     Int       @default(0) @map("active_templates_count")
-  billingPeriodStart       DateTime? @map("billing_period_start")
-  billingPeriodEnd         DateTime? @map("billing_period_end")
-  deletedAt                DateTime? @map("deleted_at")
-  createdAt                DateTime  @default(now()) @map("created_at")
-  updatedAt                DateTime  @updatedAt @map("updated_at")
+  id                               String    @id
+  name                             String
+  slug                             String
+  logoUrl                          String?   @map("logo_url")
+  logoStorageKey                   String?   @map("logo_storage_key")
+  brandPrimaryColor                String?   @map("brand_primary_color")
+  faviconUrl                       String?   @map("favicon_url")
+  hideCredifyBranding              Boolean   @default(false) @map("hide_credify_branding")
+  issuerWebsiteUrl                 String?   @map("issuer_website_url")
+  portalSupportEmail               String?   @map("portal_support_email")
+  portalFooterText                 String?   @map("portal_footer_text")
+  linkedinOrganizationId           String?   @map("linkedin_organization_id")
+  verifiedDomain                   String?   @map("verified_domain")
+  verifiedDomainSource             String?   @map("verified_domain_source")
+  domainVerifiedAt                 DateTime? @map("domain_verified_at")
+  pendingDomainVerificationHost    String?   @map("pending_domain_verification_host")
+  pendingDomainVerificationToken   String?   @map("pending_domain_verification_token")
+  attachedEndorsementsJson         Json?     @map("attached_endorsements_json")
+  planKey                          String    @default("free") @map("plan_key")
+  billingInterval                  String?   @map("billing_interval")
+  hasHadSubscription               Boolean   @default(false) @map("has_had_subscription")
+  trialEndsAt                      DateTime? @map("trial_ends_at")
+  planOverridesJson                Json?     @map("plan_overrides_json")
+  quotaGraceAlertedAt              DateTime? @map("quota_grace_alerted_at")
+  stripeCustomerId                 String?   @unique @map("stripe_customer_id")
+  stripeSubscriptionId             String?   @unique @map("stripe_subscription_id")
+  extraCredits                     Int       @default(0) @map("extra_credits")
+  periodCredentialsIssued          Int       @default(0) @map("period_credentials_issued")
+  periodTestCredentialsIssued      Int       @default(0) @map("period_test_credentials_issued")
+  testPeriodStart                  DateTime? @map("test_period_start")
+  annualCredentialsIssued          Int       @default(0) @map("annual_credentials_issued")
+  annualPeriodStart                DateTime? @map("annual_period_start")
+  annualPeriodEnd                  DateTime? @map("annual_period_end")
+  activeDesignsCount               Int       @default(0) @map("active_designs_count")
+  storageUsedBytes                 BigInt    @default(0) @map("storage_used_bytes")
+  billingPeriodStart               DateTime? @map("billing_period_start")
+  billingPeriodEnd                 DateTime? @map("billing_period_end")
+  suspendedAt                      DateTime? @map("suspended_at")
+  suspensionReason                 String?   @map("suspension_reason")
+  quarantinePublicPortal           Boolean   @default(false) @map("quarantine_public_portal")
+  deletedAt                        DateTime? @map("deleted_at")
+  createdAt                        DateTime  @default(now()) @map("created_at")
+  updatedAt                        DateTime  @updatedAt @map("updated_at")
 
   members                OrgMember[]
   workspaces             Workspace[]
@@ -189,13 +241,18 @@ model Organization {
   asyncJobs              AsyncJob[]
   auditLogs              AuditLog[]
   dataSubjectRequests    DataSubjectRequest[]
+  storageObjectStats     StorageObjectStat[]
 
+  @@index([slug, deletedAt])
   @@index([deletedAt])
+  @@index([planKey, deletedAt])
+  @@index([suspendedAt])
+  @@index([verifiedDomain])
   @@map("organizations")
 }
 
 model BillingWebhookEvent {
-  id             String               @id @default(uuid())
+  id             String               @id
   stripeEventId  String               @unique @map("stripe_event_id")
   type           String
   organizationId String?              @map("organization_id")
@@ -213,7 +270,7 @@ model BillingWebhookEvent {
 }
 
 model OrgMember {
-  id             String   @id @default(uuid())
+  id             String   @id
   organizationId String   @map("organization_id")
   userId         String   @map("user_id")
   roleId         String   @map("role_id")
@@ -231,7 +288,7 @@ model OrgMember {
 }
 
 model Workspace {
-  id             String    @id @default(uuid())
+  id             String    @id
   organizationId String    @map("organization_id")
   name           String
   slug           String
@@ -262,13 +319,13 @@ model Workspace {
   asyncJobs          AsyncJob[]
   auditLogs          AuditLog[]
 
-  @@unique([organizationId, slug])
+  @@index([organizationId, slug, deletedAt])
   @@index([organizationId, deletedAt])
   @@map("workspaces")
 }
 
 model WorkspaceMember {
-  id          String   @id @default(uuid())
+  id          String   @id
   workspaceId String   @map("workspace_id")
   userId      String   @map("user_id")
   roleId      String?  @map("role_id")
@@ -285,7 +342,7 @@ model WorkspaceMember {
 }
 
 model OrgInvite {
-  id              String    @id @default(uuid())
+  id              String    @id
   organizationId  String    @map("organization_id")
   workspaceId     String?   @map("workspace_id")
   email           String
@@ -329,7 +386,7 @@ enum OrgKeyOrigin {
 }
 
 model OrganizationKey {
-  id                  String       @id @default(uuid())
+  id                  String       @id
   organizationId      String       @map("organization_id")
   keyFragment         String       @map("key_fragment")
   algorithm           String       @default("Ed25519")
@@ -361,6 +418,7 @@ enum CredentialStatus {
   PENDING
   PROCESSING
   ACTIVE
+  SUSPENDED
   REVOKED
   EXPIRED
   FAILED
@@ -370,12 +428,21 @@ enum CredentialStatus {
 
 enum StatusListPurpose {
   REVOCATION
+  SUSPENSION
 
   @@map("status_list_purpose")
 }
 
+enum CredentialStatusMode {
+  REVOCATION_ONLY
+  SUSPENSION_ONLY
+  REVOCATION_AND_SUSPENSION
+
+  @@map("credential_status_mode")
+}
+
 model StatusList {
-  id                       String            @id @default(uuid())
+  id                       String            @id
   organizationId           String            @map("organization_id")
   signingKeyId             String?           @map("signing_key_id")
   shardNumber              Int               @map("shard_number")
@@ -388,10 +455,11 @@ model StatusList {
   createdAt                DateTime          @default(now()) @map("created_at")
   updatedAt                DateTime          @updatedAt @map("updated_at")
 
-  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  signingKey         OrganizationKey?    @relation(fields: [signingKeyId], references: [id], onDelete: SetNull)
-  credentials        IssuedCredential[]
-  issuedEndorsements IssuedEndorsement[]
+  organization         Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  signingKey           OrganizationKey?    @relation(fields: [signingKeyId], references: [id], onDelete: SetNull)
+  credentials          IssuedCredential[]  @relation("CredentialRevocationStatusList")
+  suspendedCredentials IssuedCredential[]  @relation("CredentialSuspensionStatusList")
+  issuedEndorsements   IssuedEndorsement[]
 
   @@unique([organizationId, purpose, shardNumber])
   @@index([organizationId, purpose, isFull])
@@ -399,61 +467,71 @@ model StatusList {
 }
 
 model IssuedCredential {
-  id                           String             @id @default(uuid())
-  organizationId               String             @map("organization_id")
-  workspaceId                  String             @map("workspace_id")
-  signingKeyId                 String?            @map("signing_key_id")
-  standardType                 CredentialStandard @default(OBV3) @map("standard_type")
-  status                       CredentialStatus   @default(ACTIVE)
-  revision                     Int                @default(1)
-  recipientName                String             @map("recipient_name")
-  recipientEmail               String             @map("recipient_email")
-  identitySalt                 String             @map("identity_salt")
-  achievementName              String             @map("achievement_name")
-  achievementDescription       String             @map("achievement_description")
-  achievementCriteriaNarrative String?            @map("achievement_criteria_narrative")
-  achievementImageUrl          String?            @map("achievement_image_url")
-  achievementType              String?            @map("achievement_type")
-  achievementMetadataJson      Json?              @map("achievement_metadata_json")
-  subjectMetadataJson          Json?              @map("subject_metadata_json")
-  evidenceJson                 Json?              @map("evidence_json")
-  customFieldsJson             Json?              @map("custom_fields_json")
-  cryptosuite                  String             @default("eddsa-rdfc-2022")
-  mandatoryPointersJson        Json?              @map("mandatory_pointers_json")
-  signedPayloadJson            Json               @map("signed_payload_json")
-  publicSignedPayloadJson      Json?              @map("public_signed_payload_json")
-  proofSummaryJson             Json               @map("proof_summary_json")
-  statusListId                 String             @map("status_list_id")
-  statusListIndex              Int                @map("status_list_index")
-  issuedAt                     DateTime           @default(now()) @map("issued_at")
-  expiresAt                    DateTime?          @map("expires_at")
-  revokedAt                    DateTime?          @map("revoked_at")
-  revocationReason             String?            @map("revocation_reason")
-  certificatePdfKey            String?            @map("certificate_pdf_key")
-  certificatePngKey            String?            @map("certificate_png_key")
-  certificateSvgKey            String?            @map("certificate_svg_key")
-  badgePngKey                  String?            @map("badge_png_key")
-  badgeSvgKey                  String?            @map("badge_svg_key")
-  ogImageKey                   String?            @map("og_image_key")
-  achievementId                String?            @map("achievement_id")
-  certificateDesignId          String?            @map("certificate_design_id")
-  badgeDesignId                String?            @map("badge_design_id")
-  batchId                      String?            @map("batch_id")
-  externalId                   String?            @map("external_id")
-  isTest                       Boolean            @default(false) @map("is_test")
-  sendRecipientEmail           Boolean            @default(true) @map("send_recipient_email")
-  temporalWorkflowId           String?            @map("temporal_workflow_id")
-  firstViewedAt                DateTime?          @map("first_viewed_at")
-  claimedAt                    DateTime?          @map("claimed_at")
-  erasedAt                     DateTime?          @map("erased_at")
-  deletedAt                    DateTime?          @map("deleted_at")
-  createdAt                    DateTime           @default(now()) @map("created_at")
-  updatedAt                    DateTime           @updatedAt @map("updated_at")
+  id                           String               @id
+  publicCode                   String               @unique @map("public_code")
+  organizationId               String               @map("organization_id")
+  workspaceId                  String               @map("workspace_id")
+  signingKeyId                 String?              @map("signing_key_id")
+  standardType                 CredentialStandard   @default(OBV3) @map("standard_type")
+  status                       CredentialStatus     @default(ACTIVE)
+  statusMode                   CredentialStatusMode @default(REVOCATION_ONLY) @map("status_mode")
+  revision                     Int                  @default(1)
+  recipientName                String               @map("recipient_name")
+  recipientEmail               String               @map("recipient_email")
+  recipientEmailHash           String               @map("recipient_email_hash")
+  identitySalt                 String               @map("identity_salt")
+  achievementName              String               @map("achievement_name")
+  achievementDescription       String               @map("achievement_description")
+  achievementCriteriaNarrative String?              @map("achievement_criteria_narrative")
+  achievementImageUrl          String?              @map("achievement_image_url")
+  achievementType              String?              @map("achievement_type")
+  achievementMetadataJson      Json?                @map("achievement_metadata_json")
+  subjectMetadataJson          Json?                @map("subject_metadata_json")
+  evidenceJson                 Json?                @map("evidence_json")
+  customFieldsJson             Json?                @map("custom_fields_json")
+  cryptosuite                  String               @default("eddsa-rdfc-2022")
+  mandatoryPointersJson        Json?                @map("mandatory_pointers_json")
+  signedPayloadJson            Json                 @map("signed_payload_json")
+  publicSignedPayloadJson      Json?                @map("public_signed_payload_json")
+  proofSummaryJson             Json                 @map("proof_summary_json")
+  statusListId                 String?              @map("status_list_id")
+  statusListIndex              Int?                 @map("status_list_index")
+  suspensionStatusListId       String?              @map("suspension_status_list_id")
+  suspensionStatusListIndex    Int?                 @map("suspension_status_list_index")
+  issuedAt                     DateTime             @default(now()) @map("issued_at")
+  validFrom                    DateTime             @default(now()) @map("valid_from")
+  expiresAt                    DateTime?            @map("expires_at")
+  suspendedAt                  DateTime?            @map("suspended_at")
+  suspensionReason             String?              @map("suspension_reason")
+  revokedAt                    DateTime?            @map("revoked_at")
+  revocationReason             String?              @map("revocation_reason")
+  certificatePdfKey            String?              @map("certificate_pdf_key")
+  certificatePngKey            String?              @map("certificate_png_key")
+  certificateSvgKey            String?              @map("certificate_svg_key")
+  badgePngKey                  String?              @map("badge_png_key")
+  badgeSvgKey                  String?              @map("badge_svg_key")
+  ogImageKey                   String?              @map("og_image_key")
+  designSnapshotJson           Json?                @map("design_snapshot_json")
+  achievementId                String?              @map("achievement_id")
+  certificateDesignId          String?              @map("certificate_design_id")
+  badgeDesignId                String?              @map("badge_design_id")
+  batchId                      String?              @map("batch_id")
+  externalId                   String?              @map("external_id")
+  isTest                       Boolean              @default(false) @map("is_test")
+  sendRecipientEmail           Boolean              @default(true) @map("send_recipient_email")
+  temporalWorkflowId           String?              @map("temporal_workflow_id")
+  firstViewedAt                DateTime?            @map("first_viewed_at")
+  claimedAt                    DateTime?            @map("claimed_at")
+  erasedAt                     DateTime?            @map("erased_at")
+  deletedAt                    DateTime?            @map("deleted_at")
+  createdAt                    DateTime             @default(now()) @map("created_at")
+  updatedAt                    DateTime             @updatedAt @map("updated_at")
 
   organization             Organization                    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   workspace                Workspace                       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   signingKey               OrganizationKey?                @relation(fields: [signingKeyId], references: [id], onDelete: SetNull)
-  statusList               StatusList                      @relation(fields: [statusListId], references: [id], onDelete: Restrict)
+  statusList               StatusList?                     @relation("CredentialRevocationStatusList", fields: [statusListId], references: [id], onDelete: Restrict)
+  suspensionStatusList     StatusList?                     @relation("CredentialSuspensionStatusList", fields: [suspensionStatusListId], references: [id], onDelete: Restrict)
   achievement              Achievement?                    @relation(fields: [achievementId], references: [id], onDelete: SetNull)
   certificateDesign        DesignTemplate?                 @relation("CredentialCertificateDesign", fields: [certificateDesignId], references: [id], onDelete: SetNull)
   badgeDesign              DesignTemplate?                 @relation("CredentialBadgeDesign", fields: [badgeDesignId], references: [id], onDelete: SetNull)
@@ -464,7 +542,9 @@ model IssuedCredential {
   appleWalletRegistrations AppleWalletDeviceRegistration[]
 
   @@unique([statusListId, statusListIndex])
-  @@index([organizationId, workspaceId, deletedAt, createdAt])
+  @@unique([suspensionStatusListId, suspensionStatusListIndex])
+  @@index([organizationId, workspaceId, deletedAt, createdAt, id])
+  @@index([organizationId, workspaceId, status, validFrom])
   @@index([organizationId, workspaceId, achievementType])
   @@index([achievementId, deletedAt])
   @@index([certificateDesignId])
@@ -474,8 +554,10 @@ model IssuedCredential {
   @@index([workspaceId, externalId])
   @@index([organizationId, isTest, status, deletedAt, expiresAt])
   @@index([organizationId, recipientEmail])
+  @@index([organizationId, recipientEmailHash])
   @@index([batchId])
   @@index([recipientEmail])
+  @@index([recipientEmailHash])
   @@map("issued_credentials")
 }
 
@@ -506,7 +588,7 @@ enum DesignTintMode {
 }
 
 model DesignTemplate {
-  id                    String         @id @default(uuid())
+  id                    String         @id
   organizationId        String         @map("organization_id")
   workspaceId           String         @map("workspace_id")
   name                  String
@@ -535,13 +617,13 @@ model DesignTemplate {
   certificateBatches      IssuanceBatch[]    @relation("BatchCertificateDesign")
   badgeBatches            IssuanceBatch[]    @relation("BatchBadgeDesign")
 
-  @@index([organizationId, workspaceId, deletedAt, createdAt])
+  @@index([organizationId, workspaceId, deletedAt, createdAt, id])
   @@index([organizationId, workspaceId, kind, deletedAt])
   @@map("design_templates")
 }
 
 model Achievement {
-  id                           String    @id @default(uuid())
+  id                           String    @id
   organizationId               String    @map("organization_id")
   workspaceId                  String    @map("workspace_id")
   name                         String
@@ -552,9 +634,10 @@ model Achievement {
   achievementType              String?   @map("achievement_type")
   achievementMetadataJson      Json?     @map("achievement_metadata_json")
   attachedEndorsementsJson     Json?     @map("attached_endorsements_json")
-  defaultCryptosuite           String    @default("eddsa-rdfc-2022") @map("default_cryptosuite")
-  defaultMandatoryPointersJson Json?     @map("default_mandatory_pointers_json")
-  defaultExpiresInDays         Int?      @map("default_expires_in_days")
+  defaultCryptosuite           String               @default("eddsa-rdfc-2022") @map("default_cryptosuite")
+  defaultMandatoryPointersJson Json?                @map("default_mandatory_pointers_json")
+  defaultStatusMode            CredentialStatusMode @default(REVOCATION_ONLY) @map("default_status_mode")
+  defaultExpiresInDays         Int?                 @map("default_expires_in_days")
   emailSubjectTemplate         String?   @map("email_subject_template")
   emailIntroText               String?   @map("email_intro_text")
   deletedAt                    DateTime? @map("deleted_at")
@@ -571,7 +654,7 @@ model Achievement {
   analyticsDaily    CredentialAnalyticsDaily[]
   lmsCourseRules    LmsCourseRule[]
 
-  @@index([organizationId, workspaceId, deletedAt, createdAt])
+  @@index([organizationId, workspaceId, deletedAt, createdAt, id])
   @@index([organizationId, workspaceId, achievementType])
   @@index([certificateDesignId])
   @@index([badgeDesignId])
@@ -587,7 +670,7 @@ enum EndorsedTargetType {
 }
 
 model IssuedEndorsement {
-  id                 String             @id @default(uuid())
+  id                 String             @id
   organizationId     String             @map("organization_id")
   workspaceId        String             @map("workspace_id")
   signingKeyId       String?            @map("signing_key_id")
@@ -617,7 +700,7 @@ model IssuedEndorsement {
   statusList   StatusList       @relation(fields: [statusListId], references: [id], onDelete: Restrict)
 
   @@unique([statusListId, statusListIndex])
-  @@index([organizationId, workspaceId, deletedAt, createdAt])
+  @@index([organizationId, workspaceId, deletedAt, createdAt, id])
   @@index([organizationId, status, deletedAt])
   @@index([workspaceId, isTest, deletedAt])
   @@index([workspaceId, externalId])
@@ -651,7 +734,7 @@ enum WebhookDeliveryStatus {
 }
 
 model IssuanceBatch {
-  id                  String      @id @default(uuid())
+  id                  String      @id
   organizationId      String      @map("organization_id")
   workspaceId         String      @map("workspace_id")
   achievementId       String?     @map("achievement_id")
@@ -680,13 +763,13 @@ model IssuanceBatch {
   credentials       IssuedCredential[]
   rosterPreflight   RosterPreflight?
 
-  @@index([organizationId, workspaceId, createdAt])
+  @@index([organizationId, workspaceId, createdAt, id])
   @@index([organizationId, workspaceId, isTest, createdAt])
   @@map("issuance_batches")
 }
 
 model ApiKey {
-  id              String     @id @default(uuid())
+  id              String     @id
   organizationId  String     @map("organization_id")
   workspaceId     String     @map("workspace_id")
   name            String
@@ -694,7 +777,7 @@ model ApiKey {
   keyPrefix       String     @map("key_prefix")
   keyHash         String     @unique @map("key_hash")
   scopes          String[]
-  apiVersion      String     @default("2026-11-01") @map("api_version")
+  apiVersion      String     @default("2027-01-01") @map("api_version")
   createdByUserId String?    @map("created_by_user_id")
   lastUsedAt      DateTime?  @map("last_used_at")
   expiresAt       DateTime?  @map("expires_at")
@@ -711,7 +794,7 @@ model ApiKey {
 }
 
 model WebhookEndpoint {
-  id              String    @id @default(uuid())
+  id              String    @id
   organizationId  String    @map("organization_id")
   workspaceId     String    @map("workspace_id")
   url             String
@@ -728,11 +811,12 @@ model WebhookEndpoint {
   deliveries   WebhookDelivery[]
 
   @@index([organizationId, workspaceId, isActive, deletedAt])
+  @@index([organizationId, workspaceId, deletedAt, createdAt, id])
   @@map("webhook_endpoints")
 }
 
 model WebhookDelivery {
-  id                     String                @id @default(uuid())
+  id                     String                @id
   organizationId         String                @map("organization_id")
   workspaceId            String                @map("workspace_id")
   webhookEndpointId      String                @map("webhook_endpoint_id")
@@ -755,13 +839,14 @@ model WebhookDelivery {
   workspace       Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   webhookEndpoint WebhookEndpoint @relation(fields: [webhookEndpointId], references: [id], onDelete: Cascade)
 
-  @@index([webhookEndpointId, createdAt])
+  @@index([webhookEndpointId, createdAt, id])
+  @@index([organizationId, workspaceId, createdAt, id])
   @@index([workspaceId, status, createdAt])
   @@map("webhook_deliveries")
 }
 
 model IdempotencyRecord {
-  id             String   @id @default(uuid())
+  id             String   @id
   workspaceId    String   @map("workspace_id")
   method         String
   path           String
@@ -806,7 +891,7 @@ enum EmailVerificationStatus {
 }
 
 model CustomDomain {
-  id                 String             @id @default(uuid())
+  id                 String             @id
   organizationId     String             @map("organization_id")
   hostname           String
   isPrimary          Boolean            @default(false) @map("is_primary")
@@ -831,7 +916,7 @@ model CustomDomain {
 }
 
 model SmtpConfig {
-  id                 String                  @id @default(uuid())
+  id                 String                  @id
   organizationId     String                  @unique @map("organization_id")
   activeMode         EmailConfigMode         @default(PLATFORM_DEFAULT) @map("active_mode")
   configuredMode     EmailConfigMode         @default(PLATFORM_DEFAULT) @map("configured_mode")
@@ -869,7 +954,7 @@ enum RosterPreflightStatus {
 }
 
 model RosterPreflight {
-  id                         String                @id @default(uuid())
+  id                         String                @id
   organizationId             String                @map("organization_id")
   workspaceId                String                @map("workspace_id")
   achievementId              String?               @map("achievement_id")
@@ -907,7 +992,7 @@ model RosterPreflight {
 }
 
 model CredentialAnalyticsDaily {
-  id                   String   @id @default(uuid())
+  id                   String   @id
   organizationId       String   @map("organization_id")
   workspaceId          String   @map("workspace_id")
   achievementId        String?  @map("achievement_id")
@@ -939,7 +1024,7 @@ model CredentialAnalyticsDaily {
 }
 
 model LearnerProfile {
-  id              String    @id @default(uuid())
+  id              String    @id
   email           String
   username        String?
   displayName     String    @map("display_name")
@@ -966,7 +1051,7 @@ model LearnerProfile {
 }
 
 model LearnerMagicLinkToken {
-  id                  String    @id @default(uuid())
+  id                  String    @id
   email               String
   tokenHash           String    @unique @map("token_hash")
   contextCredentialId String?   @map("context_credential_id")
@@ -980,7 +1065,7 @@ model LearnerMagicLinkToken {
 }
 
 model LearnerCredentialVisibility {
-  id               String   @id @default(uuid())
+  id               String   @id
   learnerProfileId String   @map("learner_profile_id")
   credentialId     String   @map("credential_id")
   isVisible        Boolean  @default(false) @map("is_visible")
@@ -997,7 +1082,7 @@ model LearnerCredentialVisibility {
 }
 
 model LearnerExternalCredential {
-  id                String    @id @default(uuid())
+  id                String    @id
   learnerProfileId  String    @map("learner_profile_id")
   credentialUri     String    @map("credential_uri")
   issuerId          String    @map("issuer_id")
@@ -1023,7 +1108,7 @@ model LearnerExternalCredential {
 }
 
 model Obv3OAuthClient {
-  id                      String    @id @default(uuid())
+  id                      String    @id
   clientId                String    @unique @map("client_id")
   clientSecretHash        String?   @map("client_secret_hash")
   clientName              String    @map("client_name")
@@ -1053,7 +1138,7 @@ model Obv3OAuthClient {
 }
 
 model Obv3OAuthAuthorizationCode {
-  id                  String    @id @default(uuid())
+  id                  String    @id
   codeHash            String    @unique @map("code_hash")
   clientId            String    @map("client_id")
   learnerProfileId    String    @map("learner_profile_id")
@@ -1078,7 +1163,7 @@ model Obv3OAuthAuthorizationCode {
 }
 
 model Obv3OAuthToken {
-  id                String    @id @default(uuid())
+  id                String    @id
   familyId          String    @map("family_id")
   clientId          String    @map("client_id")
   learnerProfileId  String    @map("learner_profile_id")
@@ -1104,7 +1189,7 @@ model Obv3OAuthToken {
 }
 
 model McpOAuthClient {
-  id                      String    @id @default(uuid())
+  id                      String    @id
   clientId                String    @unique @map("client_id")
   clientSecretHash        String?   @map("client_secret_hash")
   clientName              String    @map("client_name")
@@ -1129,7 +1214,7 @@ model McpOAuthClient {
 }
 
 model McpOAuthAuthorizationCode {
-  id                  String     @id @default(uuid())
+  id                  String     @id
   codeHash            String     @unique @map("code_hash")
   clientId            String     @map("client_id")
   userId              String     @map("user_id")
@@ -1159,7 +1244,7 @@ model McpOAuthAuthorizationCode {
 }
 
 model McpOAuthToken {
-  id                String     @id @default(uuid())
+  id                String     @id
   familyId          String     @map("family_id")
   clientId          String     @map("client_id")
   userId            String     @map("user_id")
@@ -1207,7 +1292,7 @@ enum LmsIssuanceStatus {
 }
 
 model LmsRegistration {
-  id                      String    @id @default(uuid())
+  id                      String    @id
   organizationId          String    @map("organization_id")
   workspaceId             String    @map("workspace_id")
   provider                String    @default("lti-1.3")
@@ -1239,7 +1324,7 @@ model LmsRegistration {
 }
 
 model LmsCourseRule {
-  id                     String    @id @default(uuid())
+  id                     String    @id
   organizationId         String    @map("organization_id")
   workspaceId            String    @map("workspace_id")
   registrationId         String    @map("registration_id")
@@ -1269,7 +1354,7 @@ model LmsCourseRule {
 }
 
 model LmsIssuanceEvent {
-  id              String            @id @default(uuid())
+  id              String            @id
   organizationId  String            @map("organization_id")
   workspaceId     String            @map("workspace_id")
   registrationId  String            @map("registration_id")
@@ -1300,7 +1385,7 @@ model LmsIssuanceEvent {
 }
 
 model AppleWalletDeviceRegistration {
-  id                      String   @id @default(uuid())
+  id                      String   @id
   credentialId            String   @map("credential_id")
   deviceLibraryIdentifier String   @map("device_library_identifier")
   passTypeIdentifier      String   @map("pass_type_identifier")
@@ -1326,7 +1411,7 @@ enum BillingMeterDeliveryStatus {
 }
 
 model BillingMeterDelivery {
-  id                    String                     @id @default(uuid())
+  id                    String                     @id
   organizationId        String                     @map("organization_id")
   meterEventName        String                     @map("meter_event_name")
   idempotencyIdentifier String                     @unique @map("idempotency_identifier")
@@ -1370,7 +1455,7 @@ enum AsyncJobStatus {
 }
 
 model AsyncJob {
-  id                 String         @id @default(uuid())
+  id                 String         @id
   organizationId     String         @map("organization_id")
   workspaceId        String?        @map("workspace_id")
   type               AsyncJobType
@@ -1398,7 +1483,7 @@ model AsyncJob {
   createdBy    User?           @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
   events       AsyncJobEvent[]
 
-  @@index([organizationId, workspaceId, createdAt])
+  @@index([organizationId, workspaceId, createdAt, id])
   @@index([workspaceId, status, createdAt])
   @@index([workspaceId, type, isTest, createdAt])
   @@index([workspaceId, resourceType, resourceId])
@@ -1407,7 +1492,7 @@ model AsyncJob {
 }
 
 model AsyncJobEvent {
-  id         String   @id @default(uuid())
+  id         String   @id
   jobId      String   @map("job_id")
   step       String
   status     String
@@ -1448,7 +1533,7 @@ enum DsarRequestStatus {
 }
 
 model AuditLog {
-  id             String         @id @default(uuid())
+  id             String         @id
   organizationId String         @map("organization_id")
   workspaceId    String?        @map("workspace_id")
   actorType      AuditActorType @map("actor_type")
@@ -1466,15 +1551,15 @@ model AuditLog {
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   workspace    Workspace?   @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
 
-  @@index([organizationId, createdAt])
-  @@index([organizationId, workspaceId, createdAt])
+  @@index([organizationId, createdAt, id])
+  @@index([organizationId, workspaceId, createdAt, id])
   @@index([organizationId, action, createdAt])
   @@index([organizationId, resourceType, resourceId])
   @@map("audit_logs")
 }
 
 model DataSubjectRequest {
-  id                       String            @id @default(uuid())
+  id                       String            @id
   organizationId           String            @map("organization_id")
   type                     DsarRequestType
   status                   DsarRequestStatus @default(PROCESSING)
@@ -1495,6 +1580,20 @@ model DataSubjectRequest {
   @@index([organizationId, subjectEmailHash])
   @@map("data_subject_requests")
 }
+
+model StorageObjectStat {
+  storageKey     String   @id @map("storage_key")
+  organizationId String   @map("organization_id")
+  sizeBytes      BigInt   @map("size_bytes")
+  category       String
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, category])
+  @@map("storage_object_stats")
+}
+
 
 
 

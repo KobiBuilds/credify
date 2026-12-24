@@ -1,8 +1,16 @@
 "use client";
 
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ExternalLink, Pencil, Plus, Send, ShieldAlert } from "lucide-react";
+import {
+  ExternalLink,
+  PauseCircle,
+  Pencil,
+  PlayCircle,
+  Plus,
+  Send,
+  ShieldAlert,
+} from "lucide-react";
 import {
   ApiError,
   Badge,
@@ -14,13 +22,16 @@ import {
   dryRunV1Credential,
   issueV1Credential,
   patchCredential,
+  reinstateCredential,
   revokeCredential,
+  suspendCredential,
   useAchievements,
   useCredentials,
   useDesigns,
   useToast,
   useVariables,
   type CredentialStatusKey,
+  type CredentialStatusMode,
   type DryRunCredentialResponseDto,
   type IssuedCredentialDto,
 } from "@credify/react-shared";
@@ -72,6 +83,8 @@ export default function IssuedCredentialsPage() {
   const [recipientEmail, setRecipientEmail] = useState("");
   const [achievementName, setAchievementName] = useState("");
   const [achievementDescription, setAchievementDescription] = useState("");
+  const [issueValidFrom, setIssueValidFrom] = useState("");
+  const [issueStatusMode, setIssueStatusMode] = useState<CredentialStatusMode | "">("");
   const [isTest, setIsTest] = useState(false);
   const [dryRunning, setDryRunning] = useState(false);
   const [dryRunResult, setDryRunResult] = useState<DryRunCredentialResponseDto | null>(null);
@@ -88,7 +101,23 @@ export default function IssuedCredentialsPage() {
   const [revokeReason, setRevokeReason] = useState("");
   const [revoking, setRevoking] = useState(false);
 
+  // Suspend / Reinstate state
+  const [suspendTarget, setSuspendTarget] = useState<IssuedCredentialDto | null>(null);
+  const [suspendReason, setSuspendReason] = useState("");
+  const [suspending, setSuspending] = useState(false);
+  const [reinstatingId, setReinstatingId] = useState<string | null>(null);
+
+  const [issueModeManuallyChosen, setIssueModeManuallyChosen] = useState(false);
+
+  useEffect(() => {
+    if (issueOpen && !issueModeManuallyChosen && achievements.length > 0) {
+      setIssueMode("DEFINITION");
+      setSelectedAchId((prev) => prev || achievements[0]!.id);
+    }
+  }, [achievements, issueModeManuallyChosen, issueOpen]);
+
   function openIssueModal() {
+    setIssueModeManuallyChosen(false);
     setIssueMode(achievements.length > 0 ? "DEFINITION" : "ADHOC");
     setSelectedAchId(achievements[0]?.id ?? "");
     setAdhocCertDesignId("");
@@ -97,18 +126,40 @@ export default function IssuedCredentialsPage() {
     setRecipientEmail("");
     setAchievementName("");
     setAchievementDescription("");
+    setIssueValidFrom("");
+    setIssueStatusMode("");
     setIsTest(false);
     setDryRunResult(null);
     setIssueOpen(true);
   }
 
-  function buildIssuePayload() {
+  function parseIssueValidFromIso(): { valid: true; iso?: string } | { valid: false } {
+    const trimmedValidFrom = issueValidFrom.trim();
+    if (!trimmedValidFrom) {
+      return { valid: true };
+    }
+    const parsed = new Date(
+      trimmedValidFrom.endsWith("Z") ? trimmedValidFrom : `${trimmedValidFrom}Z`,
+    );
+    if (Number.isNaN(parsed.getTime())) {
+      return { valid: false };
+    }
+    return { valid: true, iso: parsed.toISOString() };
+  }
+
+  function buildIssuePayload(validFromIso?: string) {
+    const lifecycleFields = {
+      ...(validFromIso ? { validFrom: validFromIso } : {}),
+      ...(issueStatusMode ? { statusMode: issueStatusMode } : {}),
+    };
+
     return issueMode === "DEFINITION" && selectedAchId
       ? {
           achievementId: selectedAchId,
           recipientName: recipientName.trim(),
           recipientEmail: recipientEmail.trim(),
           isTest,
+          ...lifecycleFields,
         }
       : {
           recipientName: recipientName.trim(),
@@ -118,15 +169,30 @@ export default function IssuedCredentialsPage() {
           isTest,
           ...(adhocCertDesignId ? { certificateDesignId: adhocCertDesignId } : {}),
           ...(adhocBadgeDesignId ? { badgeDesignId: adhocBadgeDesignId } : {}),
+          ...lifecycleFields,
         };
   }
 
   async function handleDryRun() {
     if (!orgId || !workspaceId) return;
+    const parsedValidFrom = parseIssueValidFromIso();
+    if (!parsedValidFrom.valid) {
+      toast({
+        variant: "error",
+        title: "Invalid Valid From date",
+        description: "Enter a valid UTC date and time.",
+      });
+      return;
+    }
     setDryRunning(true);
     setDryRunResult(null);
     try {
-      const result = await dryRunV1Credential(orgId, workspaceId, buildIssuePayload(), apiBaseUrl);
+      const result = await dryRunV1Credential(
+        orgId,
+        workspaceId,
+        buildIssuePayload(parsedValidFrom.iso),
+        apiBaseUrl,
+      );
       setDryRunResult(result);
     } catch (err) {
       toast({
@@ -142,12 +208,26 @@ export default function IssuedCredentialsPage() {
   async function handleIssue(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!orgId || !workspaceId) return;
+    const parsedValidFrom = parseIssueValidFromIso();
+    if (!parsedValidFrom.valid) {
+      toast({
+        variant: "error",
+        title: "Invalid Valid From date",
+        description: "Enter a valid UTC date and time.",
+      });
+      return;
+    }
 
     setIssuing(true);
     try {
-      const created = await issueV1Credential(orgId, workspaceId, buildIssuePayload(), {
-        baseUrl: apiBaseUrl,
-      });
+      const created = await issueV1Credential(
+        orgId,
+        workspaceId,
+        buildIssuePayload(parsedValidFrom.iso),
+        {
+          baseUrl: apiBaseUrl,
+        },
+      );
       await credsQuery.mutate();
       setIssueOpen(false);
       toast({
@@ -220,6 +300,51 @@ export default function IssuedCredentialsPage() {
     }
   }
 
+  async function handleSuspend(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!orgId || !workspaceId || !suspendTarget) return;
+    setSuspending(true);
+    try {
+      await suspendCredential(
+        orgId,
+        workspaceId,
+        suspendTarget.id,
+        suspendReason.trim() ? { reason: suspendReason.trim() } : {},
+        apiBaseUrl,
+      );
+      await credsQuery.mutate();
+      setSuspendTarget(null);
+      setSuspendReason("");
+      toast({ variant: "success", title: "Credential suspended" });
+    } catch (err) {
+      toast({
+        variant: "error",
+        title: "Suspension failed",
+        description: err instanceof ApiError ? err.message : "Could not suspend credential.",
+      });
+    } finally {
+      setSuspending(false);
+    }
+  }
+
+  async function handleReinstate(target: IssuedCredentialDto) {
+    if (!orgId || !workspaceId) return;
+    setReinstatingId(target.id);
+    try {
+      await reinstateCredential(orgId, workspaceId, target.id, apiBaseUrl);
+      await credsQuery.mutate();
+      toast({ variant: "success", title: "Credential reinstated" });
+    } catch (err) {
+      toast({
+        variant: "error",
+        title: "Reinstatement failed",
+        description: err instanceof ApiError ? err.message : "Could not reinstate credential.",
+      });
+    } finally {
+      setReinstatingId(null);
+    }
+  }
+
   const items = credsQuery.data?.items ?? [];
   const total = credsQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / 20));
@@ -276,6 +401,7 @@ export default function IssuedCredentialsPage() {
           options={[
             { value: "", label: "All Statuses" },
             { value: "ACTIVE", label: "Active" },
+            { value: "SUSPENDED", label: "Suspended" },
             { value: "REVOKED", label: "Revoked" },
             { value: "EXPIRED", label: "Expired" },
           ]}
@@ -357,7 +483,7 @@ export default function IssuedCredentialsPage() {
                       : "warning"
                 }
               >
-                {row.effectiveStatus}
+                {row.effectiveStatus === "NOT_YET_VALID" ? "NOT YET VALID" : row.effectiveStatus}
               </Badge>
             ),
           },
@@ -376,7 +502,7 @@ export default function IssuedCredentialsPage() {
             cell: (row) => (
               <div className="flex items-center gap-1.5">
                 <Link
-                  href={`/c/${row.id}`}
+                  href={`/c/${row.publicCode ?? row.id}`}
                   target="_blank"
                   className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-brand hover:bg-brand/10"
                 >
@@ -385,29 +511,59 @@ export default function IssuedCredentialsPage() {
                 </Link>
                 {canWrite && row.status !== "REVOKED" && (
                   <>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`Edit credential for ${row.recipientName}`}
-                      onClick={() => {
-                        setPatchTarget(row);
-                        setPatchRecipientName(row.recipientName);
-                        setPatchAchievementName(row.achievementName);
-                      }}
-                    >
-                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`Revoke credential for ${row.recipientName}`}
-                      onClick={() => {
-                        setRevokeTarget(row);
-                        setRevokeReason("");
-                      }}
-                    >
-                      <ShieldAlert className="h-3.5 w-3.5 text-danger" aria-hidden="true" />
-                    </Button>
+                    {row.status !== "SUSPENDED" && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Edit credential for ${row.recipientName}`}
+                        onClick={() => {
+                          setPatchTarget(row);
+                          setPatchRecipientName(row.recipientName);
+                          setPatchAchievementName(row.achievementName);
+                        }}
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    )}
+                    {row.status === "ACTIVE" &&
+                      row.effectiveStatus !== "EXPIRED" &&
+                      row.statusMode !== "REVOCATION_ONLY" && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Suspend credential for ${row.recipientName}`}
+                          onClick={() => {
+                            setSuspendTarget(row);
+                            setSuspendReason("");
+                          }}
+                        >
+                          <PauseCircle className="h-3.5 w-3.5 text-warning" aria-hidden="true" />
+                        </Button>
+                      )}
+                    {row.status === "SUSPENDED" && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Reinstate credential for ${row.recipientName}`}
+                        loading={reinstatingId === row.id}
+                        onClick={() => void handleReinstate(row)}
+                      >
+                        <PlayCircle className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                      </Button>
+                    )}
+                    {row.statusMode !== "SUSPENSION_ONLY" && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Revoke credential for ${row.recipientName}`}
+                        onClick={() => {
+                          setRevokeTarget(row);
+                          setRevokeReason("");
+                        }}
+                      >
+                        <ShieldAlert className="h-3.5 w-3.5 text-danger" aria-hidden="true" />
+                      </Button>
+                    )}
                   </>
                 )}
               </div>
@@ -463,7 +619,11 @@ export default function IssuedCredentialsPage() {
             <button
               type="button"
               disabled={achievements.length === 0}
-              onClick={() => setIssueMode("DEFINITION")}
+              onClick={() => {
+                setIssueModeManuallyChosen(true);
+                setIssueMode("DEFINITION");
+                setSelectedAchId((prev) => prev || achievements[0]?.id || "");
+              }}
               className={`flex-1 rounded-lg border px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-40 ${
                 issueMode === "DEFINITION"
                   ? "border-brand bg-brand/10 text-brand"
@@ -474,7 +634,10 @@ export default function IssuedCredentialsPage() {
             </button>
             <button
               type="button"
-              onClick={() => setIssueMode("ADHOC")}
+              onClick={() => {
+                setIssueModeManuallyChosen(true);
+                setIssueMode("ADHOC");
+              }}
               className={`flex-1 rounded-lg border px-3 py-2 text-xs font-medium cursor-pointer ${
                 issueMode === "ADHOC"
                   ? "border-brand bg-brand/10 text-brand"
@@ -547,6 +710,30 @@ export default function IssuedCredentialsPage() {
             </>
           )}
 
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Input
+              label="Valid From (Scheduled Start, UTC)"
+              type="datetime-local"
+              value={issueValidFrom}
+              onChange={(e) => setIssueValidFrom(e.target.value)}
+              hint="Optional. Leave blank to activate immediately."
+            />
+            <Select
+              label="Status List Mode"
+              value={issueStatusMode}
+              onChange={(e) => setIssueStatusMode(e.target.value as CredentialStatusMode | "")}
+              options={[
+                { value: "", label: "Use Credential default" },
+                { value: "REVOCATION_ONLY", label: "Revocation only (Strict OB 3.0)" },
+                { value: "SUSPENSION_ONLY", label: "Suspension only (Strict OB 3.0)" },
+                {
+                  value: "REVOCATION_AND_SUSPENSION",
+                  label: "Revocation + Suspension (W3C VC 2.0)",
+                },
+              ]}
+            />
+          </div>
+
           <label className="flex items-center gap-2 rounded-lg border border-border bg-surface-elevated/40 px-3 py-2 text-xs text-fg cursor-pointer">
             <input
               type="checkbox"
@@ -617,6 +804,31 @@ export default function IssuedCredentialsPage() {
             </Button>
             <Button type="submit" loading={patching}>
               Save &amp; Re-Render
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      {/* Suspend Modal */}
+      <Dialog
+        open={Boolean(suspendTarget)}
+        onClose={() => setSuspendTarget(null)}
+        title="Suspend Credential"
+        description={`Temporarily suspend credential for ${suspendTarget?.recipientName ?? ""}? You can reinstate it later.`}
+      >
+        <form onSubmit={handleSuspend} className="space-y-4">
+          <Input
+            label="Suspension reason (optional)"
+            value={suspendReason}
+            onChange={(e) => setSuspendReason(e.target.value)}
+            placeholder="Pending continuing education renewal"
+          />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="secondary" onClick={() => setSuspendTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={suspending}>
+              Suspend Credential
             </Button>
           </div>
         </form>

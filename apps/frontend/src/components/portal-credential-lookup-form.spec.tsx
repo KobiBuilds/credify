@@ -59,15 +59,26 @@ describe("PortalCredentialLookupForm (SEC-L7)", () => {
     expect(pushMock).not.toHaveBeenCalled();
     expect(el.querySelector("[role='alert']")?.textContent).toContain("Credential IDs may only");
 
-    // 2. Valid UUID navigates via GET /c/<id>
+    // 2. Valid 12-char Base58 publicCode navigates via GET /c/<code>
     await act(async () => {
-      nativeInputValueSetter.call(input, "  11111111-2222-4333-8444-555555555555  ");
+      nativeInputValueSetter.call(input, "  7xKpQ9mN2bR4  ");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     expect(el.querySelector("[role='alert']")).toBeNull();
-    expect(pushMock).toHaveBeenCalledWith("/c/11111111-2222-4333-8444-555555555555");
+    expect(pushMock).toHaveBeenCalledWith("/c/7xKpQ9mN2bR4");
+
+    // 3. Valid prefixed crd_ ID alias navigates via GET /c/<crd_...>
+    await act(async () => {
+      nativeInputValueSetter.call(input, "crd_0196f8a2b3c47abc8def012345");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(el.querySelector("[role='alert']")).toBeNull();
+    expect(pushMock).toHaveBeenCalledWith("/c/crd_0196f8a2b3c47abc8def012345");
   });
 });

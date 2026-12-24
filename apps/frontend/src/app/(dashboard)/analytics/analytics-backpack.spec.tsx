@@ -234,9 +234,13 @@ describe("F012 Analytics & Learner Backpack UI", () => {
           achievementName: "Distributed Systems",
           achievementDescription: "Mastery of distributed consensus.",
           status: "ACTIVE",
+          statusMode: "REVOCATION_ONLY",
           effectiveStatus: "ACTIVE",
           issuedAt: "2026-11-29T00:00:00.000Z",
+          validFrom: "2026-11-29T00:00:00.000Z",
           expiresAt: null,
+          suspendedAt: null,
+          suspensionReason: null,
           portalUrl: "https://app.credify.io/c/cred-1",
           previewImageUrl: null,
           hasCertificate: true,
@@ -303,6 +307,8 @@ describe("F012 Analytics & Learner Backpack UI", () => {
         portalFooterText: null,
         linkedinOrganizationId: null,
         activeDidUri: "did:web:certs.acme.edu",
+        isDomainVerified: true,
+        verifiedDomain: "certs.acme.edu",
       },
       credentials: [
         {

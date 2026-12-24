@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import type { CredentialStatus, Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
@@ -28,12 +29,14 @@ export interface PublicVisibleCredentialRow {
   sortOrder: number;
   credential: {
     id: string;
+    publicCode: string;
     organizationId: string;
     achievementName: string;
     achievementDescription: string;
     status: CredentialStatus;
     revision: number;
     issuedAt: Date;
+    validFrom: Date;
     expiresAt: Date | null;
     certificatePngKey: string | null;
     badgePngKey: string | null;
@@ -81,6 +84,7 @@ export class LearnerVisibilityRepository {
         },
       },
       create: {
+        id: generatePrefixedId("lcv"),
         learnerProfileId: input.learnerProfileId,
         credentialId: input.credentialId,
         isVisible: input.isVisible,
@@ -107,6 +111,7 @@ export class LearnerVisibilityRepository {
         },
       },
       create: {
+        id: generatePrefixedId("lcv"),
         learnerProfileId,
         credentialId,
         isVisible: false,
@@ -137,7 +142,9 @@ export class LearnerVisibilityRepository {
     learnerProfileId: string;
     verifiedEmail: string;
     scopedOrganizationId?: string | null;
+    now?: Date;
   }): Promise<PublicVisibleCredentialRow[]> {
+    const now = input.now ?? new Date();
     return this.prisma.learnerCredentialVisibility.findMany({
       where: {
         learnerProfileId: input.learnerProfileId,
@@ -146,7 +153,8 @@ export class LearnerVisibilityRepository {
           recipientEmail: input.verifiedEmail,
           deletedAt: null,
           isTest: false,
-          status: { not: "REVOKED" },
+          status: { notIn: ["REVOKED", "SUSPENDED"] },
+          validFrom: { lte: now },
           organization: { deletedAt: null },
           ...(input.scopedOrganizationId ? { organizationId: input.scopedOrganizationId } : {}),
         },
@@ -157,12 +165,14 @@ export class LearnerVisibilityRepository {
         credential: {
           select: {
             id: true,
+            publicCode: true,
             organizationId: true,
             achievementName: true,
             achievementDescription: true,
             status: true,
             revision: true,
             issuedAt: true,
+            validFrom: true,
             expiresAt: true,
             certificatePngKey: true,
             badgePngKey: true,

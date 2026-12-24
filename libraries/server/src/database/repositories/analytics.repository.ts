@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
@@ -75,6 +76,7 @@ export class AnalyticsRepository {
         },
       },
       create: {
+        id: generatePrefixedId("cad"),
         organizationId: input.organizationId,
         workspaceId: input.workspaceId,
         achievementId: input.achievementId,

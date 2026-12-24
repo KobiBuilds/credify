@@ -150,20 +150,26 @@ export { S3StorageProvider } from "./providers/storage/s3-storage.provider.js";
 export { StorageProviderManager } from "./providers/storage/storage-provider.manager.js";
 export { StorageService } from "./providers/storage/storage.service.js";
 
-export {
-  UNLIMITED_PLAN_LIMITS,
-  type BillingCheckoutInput,
-  type BillingMeterEventInput,
-  type BillingPlanCatalogItemDto,
-  type BillingPortalInput,
-  type BillingProvider,
-  type BillingProviderId,
-  type PaidPlanTierKey,
-  type PlanLimitKey,
-  type PlanLimitsMap,
-  type PlanTierKey,
-  type PlanUsageMap,
-  type VerifiedBillingWebhookEvent,
+export type {
+  BillingCatalogV2,
+  BillingCreditPackCheckoutInput,
+  BillingCreditPackDto,
+  BillingInterval,
+  BillingMeterEventInput,
+  BillingOverageConfig,
+  BillingPlanCatalogItemDto,
+  BillingPlanDefinition,
+  BillingPortalInput,
+  BillingProvider,
+  BillingProviderId,
+  BillingSubscriptionCheckoutInput,
+  CloudEntitlementKey,
+  CloudEntitlementsMap,
+  PlanQuotaKey,
+  PlanQuotasMap,
+  PlanUsageMap,
+  ResolvedStripePriceMatch,
+  VerifiedBillingWebhookEvent,
 } from "./providers/billing/billing-provider.interface.js";
 export { UnlimitedSelfHostProvider } from "./providers/billing/unlimited-selfhost.provider.js";
 export { StripeMeteredProvider } from "./providers/billing/stripe-metered.provider.js";
@@ -173,9 +179,48 @@ export {
   type PlanLimitExceededDetails,
 } from "./domains/billing/plan-limit-exceeded.exception.js";
 export {
+  PlanEntitlementRequiredException,
+  type PlanEntitlementRequiredDetails,
+} from "./domains/billing/plan-entitlement-required.exception.js";
+export {
+  QUOTA_REJECTION_RECORDED_SYMBOL,
+  SafetyLimitExceededException,
+  isQuotaRejectionRecorded,
+  markQuotaRejectionRecorded,
+  type SafetyLimitErrorCode,
+  type SafetyLimitExceededDetails,
+} from "./domains/billing/safety-limit-exceeded.exception.js";
+export {
+  OrganizationSuspendedError,
+  PortalQuarantinedException,
+  createOrganizationSuspendedException,
+  createUserSuspendedException,
+} from "./domains/billing/suspension.exceptions.js";
+export {
+  BILLING_EMAIL_PORT,
+  BILLING_STORAGE_QUOTA_PORT,
+  type BillingEmailPort,
+  type BillingStorageQuotaPort,
+  type EmailDailyQuotaOutcome,
+} from "./domains/billing/billing.tokens.js";
+export {
+  OrgStorageAccountingService,
+  type OrgStorageUploadInput,
+} from "./providers/storage/org-storage-accounting.service.js";
+export {
   BillingService,
+  type AdminOrgBillingSnapshot,
   type BillingSummaryResponse,
+  type CredentialsReservationOutcome,
+  type DailySafetyMetric,
+  type DowngradeOverQuotaNotice,
   type FlushBillingMeterEventsResult,
+  type GraceBufferAlertPayload,
+  type OrgRateLimitMetric,
+  type OrgRateLimitOutcome,
+  type PlanLimitMetric,
+  type ResolvedDimensionPolicy,
+  type ResolvedEffectivePlan,
   type SnapshotActiveHostedMeterResult,
   type StripeWebhookResult,
 } from "./domains/billing/billing.service.js";
@@ -237,29 +282,24 @@ export { CreateWorkspaceDto } from "./dtos/workspaces/create-workspace.dto.js";
 export { UpdateWorkspaceDto } from "./dtos/workspaces/update-workspace.dto.js";
 export { AddWorkspaceMemberDto } from "./dtos/workspaces/add-workspace-member.dto.js";
 export { CreateBillingCheckoutDto } from "./dtos/billing/create-billing-checkout.dto.js";
+export { CreateCreditPackCheckoutDto } from "./dtos/billing/create-credit-pack-checkout.dto.js";
 export { CreateBillingPortalDto } from "./dtos/billing/create-billing-portal.dto.js";
 
 // Temporal Client (client-only, zero worker threads)
 export {
   DELIVER_WEBHOOK_WORKFLOW_V1,
   ISSUE_BATCH_WORKFLOW_V1,
-  ISSUE_BATCH_WORKFLOW_V5,
   ISSUE_CREDENTIAL_WORKFLOW_V1,
-  ISSUE_CREDENTIAL_WORKFLOW_V2,
   MAX_TEMPORAL_PAYLOAD_BYTES,
   RE_RENDER_CREDENTIAL_WORKFLOW_V1,
-  RE_RENDER_CREDENTIAL_WORKFLOW_V2,
   SYSTEM_PING_WORKFLOW_V1,
   TEMPORAL_TASK_QUEUES,
   type DeliverWebhookWorkflowInput,
   type EnqueueWebhookDeliveriesInput,
   type IssueBatchWorkflowInput,
-  type IssueBatchWorkflowV5Input,
   type IssueCredentialWorkflowInput,
-  type IssueCredentialWorkflowV2Input,
   type QueueProbeReport,
   type ReRenderCredentialWorkflowInput,
-  type ReRenderCredentialWorkflowV2Input,
   type SystemPingInput,
   type SystemPingResult,
   type TemporalTaskQueue,
@@ -426,7 +466,10 @@ export {
   CredentialEvidenceItemDto,
 } from "./dtos/credentials/create-credential.dto.js";
 export { PatchCredentialDto } from "./dtos/credentials/patch-credential.dto.js";
+export { ReRenderCredentialDto } from "./dtos/credentials/re-render-credential.dto.js";
+export { IsEntityId } from "./dtos/common/is-entity-id.decorator.js";
 export { RevokeCredentialDto } from "./dtos/credentials/revoke-credential.dto.js";
+export { SuspendCredentialDto } from "./dtos/credentials/suspend-credential.dto.js";
 export { ListCredentialsQueryDto } from "./dtos/credentials/list-credentials-query.dto.js";
 export {
   IsCredentialPayloadConstraint,
@@ -476,13 +519,18 @@ export {
   type RenderedCredentialArtifacts,
 } from "./rendering/credential-render.service.js";
 export {
+  parseCredentialDesignSnapshot,
+  snapshotToRenderDesignConfig,
+  toDesignRenderSnapshot,
+  type CredentialDesignSnapshotJson,
+  type DesignRenderSnapshot,
+} from "./rendering/design-snapshot.util.js";
+export {
   CredentialArtifactService,
   toRenderDesignConfig,
   type DownloadArtifactFormat,
   type RenderCredentialInput,
   type RenderCredentialOutput,
-  type RenderCredentialV2Input,
-  type RenderCredentialV2Output,
 } from "./rendering/credential-artifact.service.js";
 export { DesignsService } from "./domains/designs/designs.service.js";
 export { AchievementsService } from "./domains/achievements/achievements.service.js";
@@ -529,7 +577,6 @@ export {
 export {
   B2bCredentialsService,
   type StoredBatchItem,
-  type StoredBatchItemV2,
 } from "./domains/b2b/b2b-credentials.service.js";
 export { TemporalCredentialAssetLifecycleAdapter } from "./domains/b2b/temporal-credential-asset-lifecycle.adapter.js";
 export { CreateApiKeyDto } from "./dtos/b2b/create-api-key.dto.js";
@@ -615,12 +662,8 @@ export { UploadOrgLogoDto } from "./dtos/organizations/upload-org-logo.dto.js";
 // F010 / F015 / F018 — Temporal Workflow Contracts
 export {
   FLUSH_BILLING_METERS_WORKFLOW_V1,
-  ISSUE_BATCH_WORKFLOW_V2,
-  ISSUE_BATCH_WORKFLOW_V3,
   type FlushBillingMetersWorkflowInput,
   type FlushBillingMetersWorkflowResult,
-  type IssueBatchWorkflowV2Input,
-  type IssueBatchWorkflowV3Input,
 } from "./temporal/temporal.contracts.js";
 export { RosterPreflightRepository } from "./database/repositories/roster-preflight.repository.js";
 export { escapeCsvCell, serializeCsvRows } from "./domains/rosters/csv-escape.util.js";
@@ -892,10 +935,8 @@ export { AsyncJobsService, type AsyncJobScopeContext } from "./domains/jobs/asyn
 export { MaintenanceCleanupService } from "./domains/maintenance/maintenance-cleanup.service.js";
 export {
   CANCEL_BATCH_SIGNAL,
-  ISSUE_BATCH_WORKFLOW_V4,
   MAINTENANCE_CLEANUP_SCHEDULE_ID,
   MAINTENANCE_CLEANUP_WORKFLOW_V1,
-  type IssueBatchWorkflowV4Input,
   type MaintenanceCleanupWorkflowInput,
 } from "./temporal/temporal.contracts.js";
 
@@ -1063,3 +1104,84 @@ export {
   normalizeObv3IdentityUri,
   validateLearnerDidValue,
 } from "./domains/obv3-host/obv3-host-api.service.js";
+export {
+  DEFAULT_MCP_CURSOR_LIMIT,
+  DEFAULT_V1_CURSOR_LIMIT,
+  DEFAULT_V1_ROSTER_ROWS_CURSOR_LIMIT,
+  MAX_CURSOR_LIMIT,
+  buildDescendingKeysetWhere,
+  finalizeKeysetPage,
+  finalizeKeysetPageAsync,
+  normalizeCursorLimit,
+  parseKeysetCursorOrThrow,
+  parseRowIndexCursorOrThrow,
+} from "./common/cursor-pagination.util.js";
+export { CursorQueryDto } from "./dtos/common/cursor-query.dto.js";
+export {
+  V1ListAchievementsQueryDto,
+  V1ListAuditLogsQueryDto,
+  V1ListBatchesQueryDto,
+  V1ListCredentialsQueryDto,
+  V1ListDesignsQueryDto,
+  V1ListEndorsementsQueryDto,
+  V1ListJobsQueryDto,
+  V1ListRosterRowsQueryDto,
+  V1ListWebhookDeliveriesQueryDto,
+  V1ListWebhooksQueryDto,
+} from "./dtos/b2b/v1-cursor-query.dtos.js";
+
+// F036 — Day-1 Trust, Email Verification Soft-Gate, Domain-Verified Badges, Turnstile & Deliverability Spine
+export {
+  EMAIL_VERIFICATION_TOKEN_SAFE_SELECT,
+  EmailVerificationTokenRepository,
+  type EmailVerificationTokenRecord,
+} from "./database/repositories/email-verification-token.repository.js";
+export {
+  EMAIL_SUPPRESSION_SELECT,
+  EmailSuppressionRepository,
+  extractEmailDomainPreview,
+  hashSuppressedEmail,
+  type EmailSuppressionRecord,
+} from "./database/repositories/email-suppression.repository.js";
+export {
+  ORGANIZATION_DOMAIN_VERIFICATION_SELECT,
+  type OrganizationDomainVerificationRecord,
+  type OrganizationEmailRampState,
+} from "./database/repositories/organization.repository.js";
+export type { EmailVerificationEmailInput } from "./providers/mail/auth-mailer.port.js";
+export {
+  CAPTCHA_VERIFIER_PORT,
+  CloudflareTurnstileProvider,
+  EnvAwareCaptchaVerifier,
+  NoopCaptchaProvider,
+  assertCaptchaVerified,
+  type CaptchaVerificationResult,
+  type CaptchaVerifierPort,
+  type TurnstileFetchFn,
+} from "./providers/auth/captcha-verifier.port.js";
+export {
+  EmailVerificationGateService,
+  type EmailVerificationActorUser,
+} from "./domains/auth/email-verification-gate.service.js";
+export { OrgDomainVerificationService } from "./domains/domains/org-domain-verification.service.js";
+export {
+  EmailVelocityRampExceededError,
+  EmailVelocityRampService,
+} from "./domains/mail/email-velocity-ramp.service.js";
+export {
+  MailWebhooksService,
+  buildSnsCanonicalStringToSign,
+  type MailWebhookResult,
+} from "./domains/mail/mail-webhooks.service.js";
+export { VerifyEmailDto } from "./dtos/auth/verify-email.dto.js";
+export { InitOrgDomainVerificationDto } from "./dtos/domains/org-domain-verification.dto.js";
+
+// F037 — PLG Activation Dashboard & Ephemeral /try Playground
+export { PlaygroundPreviewDto } from "./dtos/playground/playground-preview.dto.js";
+export {
+  MAX_CONCURRENT_PLAYGROUND_RENDERS,
+  PLAYGROUND_PREVIEW_MAX_WIDTH_PX,
+  PLAYGROUND_WATERMARK_TEXT,
+  PlaygroundService,
+} from "./domains/playground/playground.service.js";
+export { WorkspaceActivationService } from "./domains/workspaces/workspace-activation.service.js";

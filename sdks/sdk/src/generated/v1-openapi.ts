@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List active credential definitions (Achievements) in the workspace */
+        /** List active credential definitions (Achievements) in the workspace with cursor pagination */
         get: operations["V1AchievementsController_list"];
         put?: never;
         /** Create a new credential definition (Achievement) linking Certificate and/or Badge designs */
@@ -82,7 +82,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List immutable tenant audit log entries (workspace-pinned for LIVE API keys, org-admin scoped for JWT) */
+        /** List immutable tenant audit log entries with cursor pagination (workspace-pinned for LIVE API keys, org-admin scoped for JWT) */
         get: operations["V1AuditLogsController_list"];
         put?: never;
         post?: never;
@@ -99,7 +99,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List workspace issuance batches paginated newest-first */
+        /** List workspace issuance batches with cursor pagination newest-first */
         get: operations["V1BatchesController_list"];
         put?: never;
         post?: never;
@@ -133,7 +133,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List issued credentials in the workspace */
+        /** List issued credentials in the workspace with cursor pagination */
         get: operations["V1CredentialsController_list"];
         put?: never;
         /** Issue a signed OBv3 credential (or preflight with ?dry_run=true) */
@@ -179,6 +179,40 @@ export interface paths {
         patch: operations["V1CredentialsController_patch"];
         trace?: never;
     };
+    "/api/v1/credentials/{id}/re-render": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enqueue an asynchronous dual-artifact re-render using live design templates or the issuance-time design snapshot */
+        post: operations["V1CredentialsController_reRender"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/credentials/{id}/reinstate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reinstate a previously suspended credential via W3C Bitstring Status List and emit credential.reinstated webhook */
+        post: operations["V1CredentialsController_reinstate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/credentials/{id}/revoke": {
         parameters: {
             query?: never;
@@ -196,6 +230,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/credentials/{id}/suspend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Temporarily suspend a credential via W3C Bitstring Status List and emit credential.suspended webhook */
+        post: operations["V1CredentialsController_suspend"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/designs": {
         parameters: {
             query?: never;
@@ -203,7 +254,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List active Certificate and Badge visual designs in the workspace */
+        /** List active Certificate and Badge visual designs in the workspace with cursor pagination */
         get: operations["V1DesignsController_list"];
         put?: never;
         /** Create a new Certificate or Digital Badge visual design */
@@ -291,7 +342,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List issued OB 3.0 EndorsementCredentials in the workspace */
+        /** List issued OB 3.0 EndorsementCredentials in the workspace with cursor pagination */
         get: operations["V1EndorsementsController_list"];
         put?: never;
         /** Issue a signed OB 3.0 EndorsementCredential */
@@ -343,7 +394,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List workspace asynchronous jobs paginated newest-first */
+        /** List workspace asynchronous jobs cursor-paginated newest-first */
         get: operations["V1JobsController_list"];
         put?: never;
         post?: never;
@@ -481,7 +532,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV5 */
+        /** Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV1 */
         post: operations["V1RostersController_dispatch"];
         delete?: never;
         options?: never;
@@ -530,7 +581,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Paginate normalized roster rows with severity and search filters */
+        /** Cursor-paginate normalized roster rows with severity and search filters */
         get: operations["V1RostersController_listRows"];
         put?: never;
         post?: never;
@@ -581,7 +632,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List workspace webhook endpoints */
+        /** List workspace webhook endpoints with cursor pagination */
         get: operations["V1WebhooksController_list"];
         put?: never;
         /** Create an SSRF-validated webhook endpoint (returns secret once) */
@@ -634,7 +685,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List paginated delivery attempts for a webhook endpoint */
+        /** List cursor-paginated delivery attempts for a webhook endpoint */
         get: operations["V1WebhooksController_listDeliveries"];
         put?: never;
         post?: never;
@@ -649,18 +700,13 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         AchievementDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string;
             name: string;
             description: string;
             criteriaNarrative: string | null;
-            /** Format: uuid */
             certificateDesignId: string | null;
-            /** Format: uuid */
             badgeDesignId: string | null;
             certificateDesign: components["schemas"]["DesignSummaryDto"];
             badgeDesign: components["schemas"]["DesignSummaryDto"];
@@ -710,6 +756,8 @@ export interface components {
             defaultCryptosuite: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
             defaultMandatoryPointers: string[] | null;
             defaultExpiresInDays: number | null;
+            /** @enum {string} */
+            defaultStatusMode: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
             emailSubjectTemplate: string | null;
             emailIntroText: string | null;
             attachedEndorsements: components["schemas"]["AttachedEndorsementRecordDto"][];
@@ -729,11 +777,8 @@ export interface components {
             events: components["schemas"]["AsyncJobEventDto"][];
         };
         AsyncJobDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string | null;
             /** @enum {string} */
             type: "BATCH_ISSUANCE" | "CREDENTIAL_RENDER" | "CREDENTIAL_RERENDER" | "RECIPIENT_EMAIL" | "WEBHOOK_DELIVERY" | "LMS_ISSUANCE" | "DATA_EXPORT";
@@ -748,7 +793,6 @@ export interface components {
             failedCount: number;
             attemptCount: number;
             temporalWorkflowId: string | null;
-            /** Format: uuid */
             createdByUserId: string | null;
             errorSummary: string | null;
             metadataJson: {
@@ -766,9 +810,7 @@ export interface components {
             updatedAt: string;
         };
         AsyncJobEventDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             jobId: string;
             step: string;
             /** @enum {string} */
@@ -790,7 +832,6 @@ export interface components {
             items: components["schemas"]["AttachedEndorsementRecordDto"][];
         };
         AttachedEndorsementRecordDto: {
-            /** Format: uuid */
             id: string;
             credentialId: string;
             /** @enum {string} */
@@ -805,11 +846,8 @@ export interface components {
             attachedAt: string;
         };
         AuditLogDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string | null;
             /** @enum {string} */
             actorType: "USER" | "API_KEY" | "MCP_OAUTH" | "SYSTEM" | "LMS" | "WEBHOOK";
@@ -828,11 +866,8 @@ export interface components {
             createdAt: string;
         };
         BatchIssueCredentialsDto: {
-            /** Format: uuid */
             achievementId?: string;
-            /** Format: uuid */
             certificateDesignId?: string;
-            /** Format: uuid */
             badgeDesignId?: string;
             isTest?: boolean;
             sendRecipientEmail?: boolean;
@@ -918,7 +953,11 @@ export interface components {
                 /** Format: date-time */
                 issuedAt?: string;
                 /** Format: date-time */
-                expiresAt?: string;
+                validFrom?: string;
+                /** @enum {string} */
+                statusMode?: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
+                /** Format: date-time */
+                expiresAt?: string | null;
                 externalId?: string;
                 /** Format: date-time */
                 revokedAt?: string;
@@ -942,9 +981,7 @@ export interface components {
             name: string;
             description: string;
             criteriaNarrative?: string;
-            /** Format: uuid */
             certificateDesignId?: string | null;
-            /** Format: uuid */
             badgeDesignId?: string | null;
             achievementType?: string;
             achievementMetadata?: {
@@ -992,6 +1029,8 @@ export interface components {
             defaultCryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
             defaultMandatoryPointers?: string[];
             defaultExpiresInDays?: number | null;
+            /** @enum {string} */
+            defaultStatusMode?: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
             emailSubjectTemplate?: string | null;
             emailIntroText?: string | null;
         };
@@ -1030,7 +1069,6 @@ export interface components {
         CreateRosterPreflightDto: {
             fileName?: string;
             csvText?: string;
-            /** Format: uuid */
             achievementId?: string;
             isTest?: boolean;
             sheetName?: string;
@@ -1041,7 +1079,7 @@ export interface components {
             /** Format: uri */
             url: string;
             description?: string;
-            events: ("credential.issued" | "credential.rendered" | "credential.updated" | "credential.revoked" | "batch.completed")[];
+            events: ("credential.issued" | "credential.rendered" | "credential.updated" | "credential.suspended" | "credential.reinstated" | "credential.revoked" | "batch.completed")[];
             isActive?: boolean;
         };
         CreateWebhookEndpointResponseDto: {
@@ -1126,7 +1164,6 @@ export interface components {
             defaultElements: components["schemas"]["DesignOverlayElementDto"][];
         };
         DesignSummaryDto: {
-            /** Format: uuid */
             id: string;
             name: string;
             /** @enum {string} */
@@ -1143,11 +1180,8 @@ export interface components {
             backgroundUrl: string | null;
         };
         DesignTemplateDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string;
             name: string;
             description: string | null;
@@ -1181,11 +1215,11 @@ export interface components {
             skipInvalidRows?: boolean;
             deduplicateEmails?: boolean;
             sendRecipientEmail?: boolean;
+            /** Format: date-time */
+            validFrom?: string;
         };
         DispatchRosterResponseDto: {
-            /** Format: uuid */
             preflightId: string;
-            /** Format: uuid */
             batchId: string;
             /** @enum {string} */
             status: "QUEUED";
@@ -1204,12 +1238,11 @@ export interface components {
             standardType: "OBV3";
             /** @enum {string} */
             cryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            /** @enum {string} */
+            statusMode?: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
             issuerDid: string;
-            /** Format: uuid */
             achievementId: string | null;
-            /** Format: uuid */
             certificateDesignId: string | null;
-            /** Format: uuid */
             badgeDesignId: string | null;
             warnings: components["schemas"]["RenderWarningDto"][];
             previewPayloadJson: {
@@ -1217,7 +1250,6 @@ export interface components {
             };
         };
         EnqueueBatchResponseDto: {
-            /** Format: uuid */
             batchId: string;
             /** @enum {string} */
             status: "QUEUED";
@@ -1225,17 +1257,11 @@ export interface components {
             isTest: boolean;
         };
         IssuanceBatchDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string;
-            /** Format: uuid */
             achievementId: string | null;
-            /** Format: uuid */
             certificateDesignId: string | null;
-            /** Format: uuid */
             badgeDesignId: string | null;
             /** @enum {string} */
             status: "QUEUED" | "PROCESSING" | "COMPLETED" | "PARTIAL_FAILURE" | "FAILED" | "CANCELLED";
@@ -1259,11 +1285,8 @@ export interface components {
         IssueV1CredentialDto: {
             /** @enum {string} */
             standardType?: "OBV3";
-            /** Format: uuid */
             achievementId?: string;
-            /** Format: uuid */
             certificateDesignId?: string;
-            /** Format: uuid */
             badgeDesignId?: string;
             recipientName: string;
             /** Format: email */
@@ -1346,6 +1369,10 @@ export interface components {
             /** Format: date-time */
             issuedAt?: string;
             /** Format: date-time */
+            validFrom?: string;
+            /** @enum {string} */
+            statusMode?: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
+            /** Format: date-time */
             expiresAt?: string | null;
             externalId?: string;
             /** Format: date-time */
@@ -1367,11 +1394,9 @@ export interface components {
             sendRecipientEmail?: boolean;
         };
         IssuedCredentialDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
+            publicCode: string;
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string;
             /** @enum {string} */
             standardType: "OBV3";
@@ -1379,9 +1404,11 @@ export interface components {
             cryptosuite: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
             mandatoryPointers?: string[] | null;
             /** @enum {string} */
-            status: "PENDING" | "PROCESSING" | "ACTIVE" | "REVOKED" | "EXPIRED" | "FAILED";
+            statusMode: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
             /** @enum {string} */
-            effectiveStatus: "PENDING" | "PROCESSING" | "ACTIVE" | "REVOKED" | "EXPIRED" | "FAILED";
+            status: "PENDING" | "PROCESSING" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "FAILED";
+            /** @enum {string} */
+            effectiveStatus: "PENDING" | "PROCESSING" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "FAILED" | "NOT_YET_VALID";
             revision: number;
             recipientName: string;
             /** Format: email */
@@ -1482,23 +1509,24 @@ export interface components {
             /** Format: date-time */
             issuedAt: string;
             /** Format: date-time */
+            validFrom: string;
+            /** Format: date-time */
             expiresAt: string | null;
             /** Format: date-time */
             revokedAt: string | null;
             revocationReason: string | null;
+            /** Format: date-time */
+            suspendedAt: string | null;
+            suspensionReason: string | null;
             certificatePdfKey: string | null;
             certificatePngKey: string | null;
             certificateSvgKey: string | null;
             badgePngKey: string | null;
             badgeSvgKey: string | null;
             ogImageKey: string | null;
-            /** Format: uuid */
             achievementId?: string | null;
-            /** Format: uuid */
             certificateDesignId?: string | null;
-            /** Format: uuid */
             badgeDesignId?: string | null;
-            /** Format: uuid */
             batchId?: string | null;
             externalId?: string | null;
             isTest?: boolean;
@@ -1516,14 +1544,11 @@ export interface components {
             updatedAt: string;
         };
         IssuedEndorsementDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string;
             /** @enum {string} */
-            status: "PENDING" | "PROCESSING" | "ACTIVE" | "REVOKED" | "EXPIRED" | "FAILED";
+            status: "PENDING" | "PROCESSING" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "FAILED";
             name: string;
             description: string | null;
             endorsedTargetId: string;
@@ -1550,61 +1575,58 @@ export interface components {
             updatedAt: string;
         };
         ListAchievementsResponseDto: {
-            items: components["schemas"]["AchievementDto"][];
+            data: components["schemas"]["AchievementDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         ListDesignStartersResponseDto: {
             items: components["schemas"]["DesignStarterCatalogItemDto"][];
         };
         ListDesignsResponseDto: {
-            items: components["schemas"]["DesignTemplateDto"][];
+            data: components["schemas"]["DesignTemplateDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         ListWebhookEndpointsResponseDto: {
-            items: components["schemas"]["WebhookEndpointDto"][];
+            data: components["schemas"]["WebhookEndpointDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         PaginatedAsyncJobsDto: {
-            items: components["schemas"]["AsyncJobDto"][];
-            total: number;
-            page: number;
-            limit: number;
+            data: components["schemas"]["AsyncJobDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         PaginatedAuditLogsDto: {
-            items: components["schemas"]["AuditLogDto"][];
-            total: number;
-            page: number;
-            limit: number;
+            data: components["schemas"]["AuditLogDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         PaginatedBatchesDto: {
-            items: components["schemas"]["IssuanceBatchDto"][];
-            total: number;
-            page: number;
-            limit: number;
+            data: components["schemas"]["IssuanceBatchDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         PaginatedCredentialsDto: {
-            items: components["schemas"]["IssuedCredentialDto"][];
-            total: number;
-            page: number;
-            limit: number;
+            data: components["schemas"]["IssuedCredentialDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         PaginatedEndorsementsDto: {
-            items: components["schemas"]["IssuedEndorsementDto"][];
-            total: number;
-            page: number;
-            limit: number;
-            totalPages: number;
+            data: components["schemas"]["IssuedEndorsementDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         PaginatedRosterRowsDto: {
-            /** Format: uuid */
             preflightId: string;
-            items: components["schemas"]["RosterNormalizedRowDto"][];
-            total: number;
-            page: number;
-            limit: number;
+            data: components["schemas"]["RosterNormalizedRowDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         PaginatedWebhookDeliveriesDto: {
-            items: components["schemas"]["WebhookDeliveryDto"][];
-            total: number;
-            page: number;
-            limit: number;
+            data: components["schemas"]["WebhookDeliveryDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         PatchCredentialDto: {
             recipientName?: string;
@@ -1686,6 +1708,8 @@ export interface components {
                 }[];
             } | null;
             /** Format: date-time */
+            validFrom?: string;
+            /** Format: date-time */
             expiresAt?: string | null;
             customFields?: {
                 [key: string]: string | number | boolean;
@@ -1696,6 +1720,8 @@ export interface components {
                 name?: string;
                 narrative?: string;
             }[] | null;
+            /** @enum {string} */
+            reRenderDesignSource?: "snapshot" | "live";
         };
         PatchRosterRowDto: {
             recipientName?: string;
@@ -1722,6 +1748,19 @@ export interface components {
             /** @enum {string} */
             format?: "png" | "svg" | "pdf";
             isTest?: boolean;
+        };
+        ReRenderCredentialDto: {
+            /** @enum {string} */
+            designSource?: "live" | "snapshot";
+        };
+        ReRenderCredentialResponseDto: {
+            credentialId: string;
+            jobId: string;
+            temporalWorkflowId: string;
+            /** @enum {string} */
+            designSource: "live" | "snapshot";
+            /** @enum {string} */
+            status: "QUEUED";
         };
         RenderWarningDto: {
             elementId: string;
@@ -1776,13 +1815,9 @@ export interface components {
             previewDataUrl: string;
         };
         RosterPreflightDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string;
-            /** Format: uuid */
             achievementId: string | null;
             /** @enum {string} */
             status: "STAGED" | "DISPATCHED" | "EXPIRED";
@@ -1796,7 +1831,6 @@ export interface components {
             mappings: components["schemas"]["RosterColumnMappingDto"][];
             summary: components["schemas"]["RosterPreflightSummaryDto"];
             overflowPreviews: components["schemas"]["RosterOverflowPreviewDto"][];
-            /** Format: uuid */
             dispatchedBatchId: string | null;
             /** Format: date-time */
             expiresAt: string;
@@ -1821,13 +1855,14 @@ export interface components {
             message: string;
             rawValue?: string;
         };
+        SuspendCredentialDto: {
+            reason?: string;
+        };
         UpdateAchievementDto: {
             name?: string;
             description?: string;
             criteriaNarrative?: string | null;
-            /** Format: uuid */
             certificateDesignId?: string | null;
-            /** Format: uuid */
             badgeDesignId?: string | null;
             achievementType?: string | null;
             achievementMetadata?: {
@@ -1875,6 +1910,8 @@ export interface components {
             defaultCryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
             defaultMandatoryPointers?: string[] | null;
             defaultExpiresInDays?: number | null;
+            /** @enum {string} */
+            defaultStatusMode?: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
             emailSubjectTemplate?: string | null;
             emailIntroText?: string | null;
         };
@@ -1897,7 +1934,6 @@ export interface components {
             elements?: components["schemas"]["DesignOverlayElementDto"][];
         };
         UpdateRosterMappingDto: {
-            /** Format: uuid */
             achievementId?: string | null;
             isTest?: boolean;
             mappings: components["schemas"]["RosterMappingEntryDto"][];
@@ -1906,21 +1942,17 @@ export interface components {
             /** Format: uri */
             url?: string;
             description?: string | null;
-            events?: ("credential.issued" | "credential.rendered" | "credential.updated" | "credential.revoked" | "batch.completed")[];
+            events?: ("credential.issued" | "credential.rendered" | "credential.updated" | "credential.suspended" | "credential.reinstated" | "credential.revoked" | "batch.completed")[];
             isActive?: boolean;
         };
         WebhookDeliveryDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string;
-            /** Format: uuid */
             webhookEndpointId: string;
             eventId: string;
             /** @enum {string} */
-            eventType: "credential.issued" | "credential.rendered" | "credential.updated" | "credential.revoked" | "batch.completed";
+            eventType: "credential.issued" | "credential.rendered" | "credential.updated" | "credential.suspended" | "credential.reinstated" | "credential.revoked" | "batch.completed";
             isTest: boolean;
             payloadJson: {
                 [key: string]: unknown;
@@ -1942,16 +1974,13 @@ export interface components {
             updatedAt: string;
         };
         WebhookEndpointDto: {
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             organizationId: string;
-            /** Format: uuid */
             workspaceId: string;
             /** Format: uri */
             url: string;
             description: string | null;
-            events: ("credential.issued" | "credential.rendered" | "credential.updated" | "credential.revoked" | "batch.completed")[];
+            events: ("credential.issued" | "credential.rendered" | "credential.updated" | "credential.suspended" | "credential.reinstated" | "credential.revoked" | "batch.completed")[];
             isActive: boolean;
             /** Format: date-time */
             createdAt: string;
@@ -1969,8 +1998,13 @@ export type $defs = Record<string, never>;
 export interface operations {
     V1AchievementsController_list: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -1978,7 +2012,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Active credential definitions (Achievements) in workspace. */
+            /** @description Cursor-paginated active credential definitions (Achievements) in workspace. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1993,6 +2027,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 /** @description 24-hour idempotency key (1–128 URL-safe chars). */
                 "Idempotency-Key"?: string;
@@ -2021,6 +2056,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2045,6 +2081,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2069,6 +2106,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2097,6 +2135,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2125,6 +2164,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2149,7 +2189,8 @@ export interface operations {
     V1AuditLogsController_list: {
         parameters: {
             query?: {
-                page?: number;
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
                 limit?: number;
                 action?: string;
                 actorType?: "USER" | "API_KEY" | "MCP_OAUTH" | "SYSTEM" | "LMS" | "WEBHOOK";
@@ -2159,6 +2200,7 @@ export interface operations {
                 to?: string;
             };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -2166,7 +2208,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated immutable tenant audit log entries. */
+            /** @description Cursor-paginated immutable tenant audit log entries. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2180,11 +2222,13 @@ export interface operations {
     V1BatchesController_list: {
         parameters: {
             query?: {
-                page?: number;
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
                 limit?: number;
-                status?: "QUEUED" | "PROCESSING" | "COMPLETED" | "PARTIAL_FAILURE" | "FAILED" | "CANCELLED";
+                isTest?: boolean;
             };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -2192,7 +2236,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated workspace issuance batches. */
+            /** @description Cursor-paginated workspace issuance batches. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2207,6 +2251,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2231,9 +2276,10 @@ export interface operations {
         parameters: {
             query?: {
                 isTest?: "true" | "false";
-                page?: number;
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
                 limit?: number;
-                status?: "PENDING" | "PROCESSING" | "ACTIVE" | "REVOKED" | "EXPIRED" | "FAILED";
+                status?: "PENDING" | "PROCESSING" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "FAILED";
                 q?: string;
                 achievementId?: string;
                 batchId?: string;
@@ -2241,7 +2287,7 @@ export interface operations {
                 hasExternalId?: "true" | "false";
             };
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -2249,7 +2295,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated workspace credentials. */
+            /** @description Cursor-paginated workspace credentials. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2266,7 +2312,7 @@ export interface operations {
                 dry_run?: "true" | "false";
             };
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 /** @description 24-hour idempotency key (1–128 URL-safe chars). */
                 "Idempotency-Key"?: string;
@@ -2304,7 +2350,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 /** @description 24-hour idempotency key (1–128 URL-safe chars). */
                 "Idempotency-Key"?: string;
@@ -2333,7 +2379,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2358,7 +2404,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2383,11 +2429,69 @@ export interface operations {
             };
         };
     };
+    V1CredentialsController_reRender: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
+                "Credify-Version"?: string;
+                /** @description 24-hour idempotency key (1–128 URL-safe chars). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReRenderCredentialDto"];
+            };
+        };
+        responses: {
+            /** @description Asynchronous dual-artifact re-render queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReRenderCredentialResponseDto"];
+                };
+            };
+        };
+    };
+    V1CredentialsController_reinstate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
+                "Credify-Version"?: string;
+                /** @description 24-hour idempotency key (1–128 URL-safe chars). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reinstated credential record. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedCredentialDto"];
+                };
+            };
+        };
+    };
     V1CredentialsController_revoke: {
         parameters: {
             query?: never;
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 /** @description 24-hour idempotency key (1–128 URL-safe chars). */
                 "Idempotency-Key"?: string;
@@ -2414,12 +2518,47 @@ export interface operations {
             };
         };
     };
+    V1CredentialsController_suspend: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
+                "Credify-Version"?: string;
+                /** @description 24-hour idempotency key (1–128 URL-safe chars). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuspendCredentialDto"];
+            };
+        };
+        responses: {
+            /** @description Suspended credential record. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedCredentialDto"];
+                };
+            };
+        };
+    };
     V1DesignsController_list: {
         parameters: {
             query?: {
                 kind?: "CERTIFICATE" | "BADGE";
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
+                limit?: number;
             };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -2427,7 +2566,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Active Certificate and Badge designs in workspace. */
+            /** @description Cursor-paginated active Certificate and Badge designs in workspace. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2442,6 +2581,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 /** @description 24-hour idempotency key (1–128 URL-safe chars). */
                 "Idempotency-Key"?: string;
@@ -2470,6 +2610,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -2495,6 +2636,7 @@ export interface operations {
                 tintMode?: "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
             };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2519,6 +2661,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2543,6 +2686,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2567,6 +2711,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2595,6 +2740,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2623,13 +2769,14 @@ export interface operations {
         parameters: {
             query?: {
                 isTest?: "true" | "false";
-                page?: number;
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
                 limit?: number;
                 status?: "ACTIVE" | "REVOKED" | "EXPIRED";
                 q?: string;
             };
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -2637,7 +2784,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated issued OB 3.0 EndorsementCredentials. */
+            /** @description Cursor-paginated issued OB 3.0 EndorsementCredentials. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2652,7 +2799,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 /** @description 24-hour idempotency key (1–128 URL-safe chars). */
                 "Idempotency-Key"?: string;
@@ -2681,7 +2828,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2706,7 +2853,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Pinned Credify B2B API version (default: 2026-11-01). */
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 /** @description 24-hour idempotency key (1–128 URL-safe chars). */
                 "Idempotency-Key"?: string;
@@ -2736,7 +2883,8 @@ export interface operations {
     V1JobsController_list: {
         parameters: {
             query?: {
-                page?: number;
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
                 limit?: number;
                 type?: "BATCH_ISSUANCE" | "CREDENTIAL_RENDER" | "CREDENTIAL_RERENDER" | "RECIPIENT_EMAIL" | "WEBHOOK_DELIVERY" | "LMS_ISSUANCE" | "DATA_EXPORT";
                 status?: "QUEUED" | "RUNNING" | "SUCCEEDED" | "PARTIAL_FAILURE" | "FAILED" | "CANCELLED";
@@ -2744,6 +2892,7 @@ export interface operations {
                 search?: string;
             };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -2751,7 +2900,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated workspace asynchronous jobs. */
+            /** @description Cursor-paginated workspace asynchronous jobs. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2766,6 +2915,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2790,6 +2940,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2814,6 +2965,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2838,6 +2990,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 "Idempotency-Key"?: string;
             };
@@ -2880,6 +3033,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -2907,6 +3061,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2931,6 +3086,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
                 "Idempotency-Key"?: string;
             };
@@ -2960,6 +3116,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -2984,6 +3141,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3011,12 +3169,14 @@ export interface operations {
     V1RostersController_listRows: {
         parameters: {
             query?: {
-                page?: number;
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
                 limit?: number;
-                severity?: "valid" | "warning" | "error";
+                severity?: "all" | "valid" | "warning" | "error";
                 search?: string;
             };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3026,7 +3186,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated normalized roster rows. */
+            /** @description Cursor-paginated normalized roster rows. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3041,6 +3201,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3072,6 +3233,7 @@ export interface operations {
                 format?: "png" | "svg";
             };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3095,8 +3257,13 @@ export interface operations {
     };
     V1WebhooksController_list: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -3104,7 +3271,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Workspace webhook endpoints. */
+            /** @description Cursor-paginated workspace webhook endpoints. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3119,6 +3286,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path?: never;
@@ -3145,6 +3313,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3169,6 +3338,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3193,6 +3363,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3220,11 +3391,12 @@ export interface operations {
     V1WebhooksController_listDeliveries: {
         parameters: {
             query?: {
-                page?: number;
+                /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
+                cursor?: string;
                 limit?: number;
-                status?: "PENDING" | "SUCCEEDED" | "FAILED";
             };
             header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
             };
             path: {
@@ -3234,7 +3406,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated webhook delivery attempts. */
+            /** @description Cursor-paginated webhook delivery attempts. */
             200: {
                 headers: {
                     [name: string]: unknown;

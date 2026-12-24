@@ -88,12 +88,13 @@ describe("@credify/react-verify", () => {
       };
     };
 
-    // 1. VALID with relative storage logo & blocked javascript: portalUrl
+    // 1. VALID with relative storage logo & blocked javascript: portalUrl (F031 prefixed IDs + publicCode)
     fetchMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           credential: {
-            id: "cred-valid",
+            id: "crd_0196f8a2b3c47abc8def012345",
+            publicCode: "7xKpQ9mN2bR4",
             recipientName: "Ada Lovelace",
             achievementName: "Open Badges Architect",
             issuedAt: "2026-11-01T00:00:00.000Z",
@@ -101,12 +102,12 @@ describe("@credify/react-verify", () => {
           issuer: {
             name: "Acme University",
             logoUrl: "/api/storage/public/orgs/acme/logo.png",
-            activeDidUri: "did:web:acme.edu:orgs:cs",
+            activeDidUri: "did:web:acme.edu:orgs:org_0196f8a2b3c47abc8def012345",
           },
           verification: {
             valid: true,
             status: "VALID",
-            issuerDid: "did:web:acme.edu:orgs:cs",
+            issuerDid: "did:web:acme.edu:orgs:org_0196f8a2b3c47abc8def012345",
             subjectName: "Ada Lovelace",
             achievementName: "Open Badges Architect",
             checks: [{ name: "signature", passed: true, detail: "Ed25519 valid" }],
@@ -119,7 +120,7 @@ describe("@credify/react-verify", () => {
 
     const states: VerifierState[] = [];
     const v1 = await renderVerifier({
-      credentialId: "cred-valid",
+      credentialId: "7xKpQ9mN2bR4",
       apiBaseUrl: "https://api.acme.edu/api",
       didWebDomain: "acme.edu",
       onVerified: (s) => states.push(s),
@@ -132,7 +133,12 @@ describe("@credify/react-verify", () => {
       "https://api.acme.edu/api/storage/public/orgs/acme/logo.png",
     );
     expect(v1.container.querySelector("a")).toBeNull();
-    expect(states[states.length - 1]?.state).toBe("verified");
+    const lastState = states[states.length - 1];
+    expect(lastState?.state).toBe("verified");
+    if (lastState?.state === "verified") {
+      expect(lastState.data.credentialId).toBe("crd_0196f8a2b3c47abc8def012345");
+      expect(lastState.data.publicCode).toBe("7xKpQ9mN2bR4");
+    }
     await v1.unmount();
 
     // 2. REVOKED with revocationReason

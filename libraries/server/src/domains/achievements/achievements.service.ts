@@ -8,8 +8,11 @@ import {
 } from "@nestjs/common";
 import {
   AUDIT_ACTIONS,
+  generatePrefixedId,
   type AchievementDto,
   type AchievementMetadataDto,
+  type CredentialStatusMode,
+  type CursorPaginatedResponseDto,
   type DesignKindValue,
   type DesignPresetValue,
   type DesignStarterKey,
@@ -18,6 +21,12 @@ import {
   type Obv3AlignmentItem,
   type Obv3ResultDescriptionItem,
 } from "@credify/helpers";
+import {
+  DEFAULT_V1_CURSOR_LIMIT,
+  finalizeKeysetPageAsync,
+  normalizeCursorLimit,
+  parseKeysetCursorOrThrow,
+} from "../../common/cursor-pagination.util.js";
 import { Prisma } from "../../database/generated/prisma/client.js";
 import {
   AchievementRepository,
@@ -44,6 +53,8 @@ import {
 import { StorageService } from "../../providers/storage/storage.service.js";
 import { toRenderDesignConfig } from "../../rendering/credential-artifact.service.js";
 import { CredentialRenderService } from "../../rendering/credential-render.service.js";
+import { BillingService } from "../billing/billing.service.js";
+import { PortalQuarantinedException } from "../billing/suspension.exceptions.js";
 import {
   filterAttachedEndorsementsForTarget,
   parseAttachedEndorsementsJson,
@@ -112,6 +123,8 @@ export class AchievementsService {
     private readonly issuedCredentialRepository?: IssuedCredentialRepository,
     @Optional()
     private readonly auditLogService?: AuditLogService,
+    @Optional()
+    private readonly billingService?: BillingService,
   ) {}
 
   buildPublicAchievementUrl(achievementId: string): string {
@@ -186,6 +199,7 @@ export class AchievementsService {
         ? row.defaultMandatoryPointersJson.filter((p): p is string => typeof p === "string")
         : null,
       defaultExpiresInDays: row.defaultExpiresInDays ?? null,
+      defaultStatusMode: (row.defaultStatusMode ?? "REVOCATION_ONLY") as CredentialStatusMode,
       emailSubjectTemplate: row.emailSubjectTemplate ?? null,
       emailIntroText: row.emailIntroText ?? null,
       publicAchievementUrl,
@@ -253,6 +267,33 @@ export class AchievementsService {
     return { items };
   }
 
+  async listAchievementsCursor(
+    organizationId: string,
+    workspaceId: string,
+    query: { cursor?: string; limit?: number } = {},
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<AchievementDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "ach");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+    const rows = await this.achievementRepository.listInWorkspaceCursor({
+      organizationId,
+      workspaceId,
+      limit,
+      cursor,
+    });
+
+    return finalizeKeysetPageAsync(rows, limit, async (pageRows) => {
+      const counts = this.issuedCredentialRepository
+        ? await this.issuedCredentialRepository.countIssuedByAchievementIds(
+            organizationId,
+            workspaceId,
+            pageRows.map((r) => r.id),
+          )
+        : new Map<string, number>();
+      return Promise.all(pageRows.map((row) => this.toDto(row, counts.get(row.id) ?? 0)));
+    });
+  }
+
   async getAchievement(
     organizationId: string,
     workspaceId: string,
@@ -300,8 +341,12 @@ export class AchievementsService {
       await this.assertValidDesignLink(organizationId, workspaceId, dto.badgeDesignId, "BADGE");
     }
 
+    if (this.billingService) {
+      await this.billingService.assertPlanLimit(organizationId, "achievements", 1);
+    }
+
     const created = await this.achievementRepository.create({
-      id: randomUUID(),
+      id: generatePrefixedId("ach"),
       organizationId,
       workspaceId,
       name: dto.name.trim(),
@@ -319,6 +364,7 @@ export class AchievementsService {
           ? (dto.defaultMandatoryPointers as unknown as Prisma.InputJsonValue)
           : Prisma.JsonNull,
       defaultExpiresInDays: dto.defaultExpiresInDays ?? null,
+      defaultStatusMode: dto.defaultStatusMode ?? "REVOCATION_ONLY",
       emailSubjectTemplate: sanitizeEmailSubjectTemplate(dto.emailSubjectTemplate) ?? null,
       emailIntroText: sanitizeEmailIntroText(dto.emailIntroText) ?? null,
     });
@@ -411,6 +457,7 @@ export class AchievementsService {
       ...(dto.defaultExpiresInDays !== undefined
         ? { defaultExpiresInDays: dto.defaultExpiresInDays }
         : {}),
+      ...(dto.defaultStatusMode !== undefined ? { defaultStatusMode: dto.defaultStatusMode } : {}),
       ...(dto.emailSubjectTemplate !== undefined
         ? { emailSubjectTemplate: sanitizeEmailSubjectTemplate(dto.emailSubjectTemplate) }
         : {}),
@@ -610,6 +657,9 @@ export class AchievementsService {
     const org = await this.organizationRepository.findPortalProfileById(achievement.organizationId);
     if (!org) {
       throw new NotFoundException("Achievement image not found.");
+    }
+    if (org.quarantinePublicPortal) {
+      throw new PortalQuarantinedException();
     }
 
     const pngBuf = await this.renderService.renderStaticBadgeEmblemPng({

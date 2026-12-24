@@ -13,7 +13,7 @@ import {
   UseGuards,
   ValidationPipe,
 } from "@nestjs/common";
-import type { McpAuthorizeContextDto } from "@credify/helpers";
+import { resolveMaxOAuthDcrClientsPerIpDay, type McpAuthorizeContextDto } from "@credify/helpers";
 import {
   AuthorizeDecisionDto,
   McpOAuthService,
@@ -44,7 +44,20 @@ export class McpOAuthController {
   @Header("Cache-Control", "no-store")
   @Header("Pragma", "no-cache")
   @UseGuards(AuthRateLimitGuard)
-  @AuthRateLimit({ bucket: "oauth:register", limit: 15, windowSeconds: 60 })
+  @AuthRateLimit({
+    bucket: "oauth:register",
+    limit: 15,
+    windowSeconds: 60,
+    secondaryRules: [
+      {
+        bucket: "oauth:dcr:day",
+        limit: 20,
+        limitResolver: () => resolveMaxOAuthDcrClientsPerIpDay(),
+        windowSeconds: 86_400,
+        applyMultiplier: false,
+      },
+    ],
+  })
   @UseFilters(OAuthProtocolExceptionFilter)
   async registerClient(
     @Req() req: AuthenticatedRequest,

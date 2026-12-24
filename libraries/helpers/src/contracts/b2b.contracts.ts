@@ -1,6 +1,6 @@
 import type { RenderWarningDto } from "./designs.contracts.js";
 
-export const CREDIFY_API_VERSION = "2026-11-01" as const;
+export const CREDIFY_API_VERSION = "2027-01-01" as const;
 
 export const SUPPORTED_CREDIFY_API_VERSIONS: readonly string[] = [CREDIFY_API_VERSION];
 
@@ -64,6 +64,8 @@ export type WebhookEventType =
   | "credential.issued"
   | "credential.rendered"
   | "credential.updated"
+  | "credential.suspended"
+  | "credential.reinstated"
   | "credential.revoked"
   | "batch.completed";
 
@@ -71,6 +73,8 @@ export const ALL_WEBHOOK_EVENTS: readonly WebhookEventType[] = [
   "credential.issued",
   "credential.rendered",
   "credential.updated",
+  "credential.suspended",
+  "credential.reinstated",
   "credential.revoked",
   "batch.completed",
 ];
@@ -163,6 +167,7 @@ export interface DryRunCredentialResponseDto {
   isTest: boolean;
   standardType: "OBV3";
   cryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+  statusMode?: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
   issuerDid: string;
   achievementId: string | null;
   certificateDesignId: string | null;

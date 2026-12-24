@@ -39,6 +39,7 @@ import { CombinedAuthGuard } from "../common/guards/combined-auth.guard.js";
 import { IdempotencyGuard } from "../common/guards/idempotency.guard.js";
 import { JwtAuthGuard } from "../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../common/guards/org-context.guard.js";
+import { OrgRateLimitGuard } from "../common/guards/org-rate-limit.guard.js";
 import { PlanGateGuard } from "../common/guards/plan-gate.guard.js";
 import { ScopesGuard } from "../common/guards/scopes.guard.js";
 import { WorkspaceContextGuard } from "../common/guards/workspace-context.guard.js";
@@ -64,6 +65,7 @@ import { buildV1OpenApiDocument } from "./v1-openapi.builder.js";
     CombinedAuthGuard,
     JwtAuthGuard,
     OrgContextGuard,
+    OrgRateLimitGuard,
     WorkspaceContextGuard,
     ScopesGuard,
     IdempotencyGuard,

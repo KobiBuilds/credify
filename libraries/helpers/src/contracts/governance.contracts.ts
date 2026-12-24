@@ -17,6 +17,8 @@ export const ALL_AUDIT_ACTOR_TYPES: readonly AuditActorTypeValue[] = [
 export const AUDIT_ACTIONS = {
   CREDENTIAL_ISSUED: "credential.issued",
   CREDENTIAL_PATCHED: "credential.patched",
+  CREDENTIAL_SUSPENDED: "credential.suspended",
+  CREDENTIAL_REINSTATED: "credential.reinstated",
   CREDENTIAL_REVOKED: "credential.revoked",
   DESIGN_CREATED: "design.created",
   DESIGN_UPDATED: "design.updated",
@@ -40,6 +42,7 @@ export const AUDIT_ACTIONS = {
   MEMBER_ROLE_UPDATED: "member.role_updated",
   MEMBER_REMOVED: "member.removed",
   ORG_UPDATED: "org.updated",
+  ORG_DOMAIN_VERIFIED: "org.domain_verified",
   DOMAIN_CREATED: "domain.created",
   DOMAIN_VERIFIED: "domain.verified",
   DOMAIN_DELETED: "domain.deleted",
@@ -49,6 +52,18 @@ export const AUDIT_ACTIONS = {
   LMS_REGISTRATION_CREATED: "lms.registration_created",
   LMS_REGISTRATION_DELETED: "lms.registration_deleted",
   BILLING_PLAN_CHANGED: "billing.plan_changed",
+  BILLING_QUOTA_GRACE_ENTERED: "billing.quota_grace_entered",
+  BILLING_CREDIT_PACK_PURCHASED: "billing.credit_pack_purchased",
+  BILLING_OVERRIDES_UPDATED: "billing.overrides_updated",
+  BILLING_PLAN_UPDATED: "billing.plan_updated",
+  BILLING_CREDITS_GRANTED: "billing.credits_granted",
+  BILLING_TRIAL_UPDATED: "billing.trial_updated",
+  BILLING_DOWNGRADED_OVER_QUOTA: "billing.downgraded_over_quota",
+  WEBHOOK_DELIVERY_RATE_LIMITED: "webhook.delivery_rate_limited",
+  ORG_SUSPENDED: "org.suspended",
+  ORG_UNSUSPENDED: "org.unsuspended",
+  USER_SUSPENDED: "user.suspended",
+  USER_UNSUSPENDED: "user.unsuspended",
   PRIVACY_DSAR_EXPORTED: "privacy.dsar.exported",
   PRIVACY_DSAR_ERASED: "privacy.dsar.erased",
 } as const;
@@ -114,6 +129,7 @@ export interface DsarExportPayloadDto {
     workspaceId: string;
     standardType: string;
     status: string;
+    statusMode?: string;
     revision: number;
     recipientName: string;
     recipientEmail: string;
@@ -124,9 +140,12 @@ export interface DsarExportPayloadDto {
     subjectMetadata?: AchievementSubjectMetadataDto | null;
     portalUrl: string;
     issuedAt: string;
+    validFrom?: string;
     expiresAt: string | null;
     revokedAt: string | null;
     revocationReason: string | null;
+    suspendedAt?: string | null;
+    suspensionReason?: string | null;
     firstViewedAt: string | null;
     claimedAt: string | null;
     erasedAt: string | null;

@@ -4,7 +4,7 @@ title: Experiment-Ready Flexible Billing Engine (planKey, Multi-Interval Prices,
 milestone: M8
 wedge: Cloud / W2
 license_zone: AGPL-3.0
-status: approved
+status: verified
 depends_on: [F031, F033]
 ---
 

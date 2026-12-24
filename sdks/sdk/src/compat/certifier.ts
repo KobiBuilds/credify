@@ -1,10 +1,14 @@
 import {
   CredifyClient,
   type CredifyClientOptions,
+  type CursorPaginatedResponse,
   type DesignTemplate,
   type IssuedCredential,
   type PaginatedCredentials,
+  type PaginatedDesigns,
 } from "../client.js";
+
+const MAX_COMPAT_EMULATED_PAGE = 20;
 
 export interface CertifierCompatClientOptions extends CredifyClientOptions {
   defaultAchievementId?: string;
@@ -29,9 +33,49 @@ export interface CertifierCreateCredentialInput {
 
 export interface CertifierListCredentialsInput {
   limit?: number;
+  cursor?: string;
   page?: number;
   q?: string;
   groupId?: string;
+}
+
+export interface CertifierListDesignsInput {
+  limit?: number;
+  cursor?: string;
+  page?: number;
+  kind?: "CERTIFICATE" | "BADGE";
+}
+
+async function fetchWithCompatPageEmulation<T>(
+  fetchPage: (cursor?: string) => Promise<CursorPaginatedResponse<T>>,
+  opts?: { cursor?: string; page?: number },
+): Promise<CursorPaginatedResponse<T>> {
+  if (opts?.cursor) {
+    return fetchPage(opts.cursor);
+  }
+  const targetPage = opts?.page;
+  if (targetPage === undefined || targetPage === 1) {
+    return fetchPage(undefined);
+  }
+  if (!Number.isInteger(targetPage) || targetPage < 1) {
+    throw new Error("CertifierCompatClient page must be a positive integer.");
+  }
+  if (targetPage > MAX_COMPAT_EMULATED_PAGE) {
+    throw new Error(
+      `CertifierCompatClient page emulation supports pages 1–${MAX_COMPAT_EMULATED_PAGE}; pass cursor for deeper pagination.`,
+    );
+  }
+
+  let cursor: string | undefined;
+  let current = await fetchPage(undefined);
+  for (let currentPage = 1; currentPage < targetPage; currentPage += 1) {
+    if (!current.hasMore || !current.nextCursor) {
+      return { data: [], nextCursor: null, hasMore: false };
+    }
+    cursor = current.nextCursor;
+    current = await fetchPage(cursor);
+  }
+  return current;
 }
 
 export class CertifierCompatClient {
@@ -48,7 +92,7 @@ export class CertifierCompatClient {
   };
 
   public readonly designs: {
-    list: () => Promise<{ items: DesignTemplate[] }>;
+    list: (query?: CertifierListDesignsInput) => Promise<PaginatedDesigns>;
     retrieve: (id: string) => Promise<DesignTemplate>;
   };
 
@@ -88,22 +132,31 @@ export class CertifierCompatClient {
       createAndIssue: (input) => mapAndIssue(input, true),
       retrieve: (id) => this.client.credentials.get(id),
       list: (query) =>
-        this.client.credentials.list(
-          query
-            ? {
-                limit: query.limit,
-                page: query.page,
-                q: query.q,
-                ...(query.groupId ? { achievementId: query.groupId } : {}),
-              }
-            : undefined,
+        fetchWithCompatPageEmulation(
+          (cursor) =>
+            this.client.credentials.list({
+              ...(query?.limit !== undefined ? { limit: query.limit } : {}),
+              ...(cursor ? { cursor } : {}),
+              ...(query?.q ? { q: query.q } : {}),
+              ...(query?.groupId ? { achievementId: query.groupId } : {}),
+            }),
+          { cursor: query?.cursor, page: query?.page },
         ),
       revoke: (id, reason = "Revoked via CertifierCompatClient") =>
         this.client.credentials.revoke(id, { reason }),
     };
 
     this.designs = {
-      list: () => this.client.designs.list(),
+      list: (query) =>
+        fetchWithCompatPageEmulation(
+          (cursor) =>
+            this.client.designs.list({
+              ...(query?.limit !== undefined ? { limit: query.limit } : {}),
+              ...(cursor ? { cursor } : {}),
+              ...(query?.kind ? { kind: query.kind } : {}),
+            }),
+          { cursor: query?.cursor, page: query?.page },
+        ),
       retrieve: (id) => this.client.designs.get(id),
     };
   }

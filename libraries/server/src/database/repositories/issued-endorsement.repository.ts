@@ -135,18 +135,14 @@ export class IssuedEndorsementRepository {
     });
   }
 
-  async listInWorkspace(
-    input: {
-      organizationId: string;
-      workspaceId: string;
-      page: number;
-      limit: number;
-      status?: CredentialStatus;
-      isTest?: boolean;
-      q?: string;
-    },
-    db: DbClient = this.prisma,
-  ): Promise<{ items: IssuedEndorsementRecord[]; total: number }> {
+  private buildWorkspaceListWhere(input: {
+    organizationId: string;
+    workspaceId: string;
+    status?: CredentialStatus;
+    isTest?: boolean;
+    q?: string;
+    cursor?: { createdAt: Date; id: string };
+  }): Prisma.IssuedEndorsementWhereInput {
     const now = new Date();
     const andFilters: Prisma.IssuedEndorsementWhereInput[] = [
       {
@@ -181,13 +177,37 @@ export class IssuedEndorsementRepository {
       });
     }
 
-    const where: Prisma.IssuedEndorsementWhereInput = { AND: andFilters };
+    if (input.cursor) {
+      andFilters.push({
+        OR: [
+          { createdAt: { lt: input.cursor.createdAt } },
+          { createdAt: input.cursor.createdAt, id: { lt: input.cursor.id } },
+        ],
+      });
+    }
+
+    return { AND: andFilters };
+  }
+
+  async listInWorkspace(
+    input: {
+      organizationId: string;
+      workspaceId: string;
+      page: number;
+      limit: number;
+      status?: CredentialStatus;
+      isTest?: boolean;
+      q?: string;
+    },
+    db: DbClient = this.prisma,
+  ): Promise<{ items: IssuedEndorsementRecord[]; total: number }> {
+    const where = this.buildWorkspaceListWhere(input);
 
     const [items, total] = await Promise.all([
       db.issuedEndorsement.findMany({
         where,
         select: ISSUED_ENDORSEMENT_SELECT,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (input.page - 1) * input.limit,
         take: input.limit,
       }),
@@ -195,6 +215,27 @@ export class IssuedEndorsementRepository {
     ]);
 
     return { items, total };
+  }
+
+  async listInWorkspaceCursor(
+    input: {
+      organizationId: string;
+      workspaceId: string;
+      limit: number;
+      cursor?: { createdAt: Date; id: string };
+      status?: CredentialStatus;
+      isTest?: boolean;
+      q?: string;
+    },
+    db: DbClient = this.prisma,
+  ): Promise<IssuedEndorsementRecord[]> {
+    const where = this.buildWorkspaceListWhere(input);
+    return db.issuedEndorsement.findMany({
+      where,
+      select: ISSUED_ENDORSEMENT_SELECT,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: input.limit + 1,
+    });
   }
 
   async markRevoked(

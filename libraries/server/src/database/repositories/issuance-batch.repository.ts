@@ -68,7 +68,7 @@ export class IssuanceBatchRepository {
     const [items, total] = await Promise.all([
       db.issuanceBatch.findMany({
         where,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (input.page - 1) * input.limit,
         take: input.limit,
       }),
@@ -76,6 +76,38 @@ export class IssuanceBatchRepository {
     ]);
 
     return { items, total };
+  }
+
+  async listInWorkspaceCursor(
+    input: {
+      organizationId: string;
+      workspaceId: string;
+      isTest?: boolean;
+      limit: number;
+      cursor?: { createdAt: Date; id: string };
+    },
+    db: DbClient = this.prisma,
+  ): Promise<IssuanceBatch[]> {
+    const andFilters: Prisma.IssuanceBatchWhereInput[] = [
+      {
+        organizationId: input.organizationId,
+        workspaceId: input.workspaceId,
+        ...(input.isTest !== undefined ? { isTest: input.isTest } : {}),
+      },
+    ];
+    if (input.cursor) {
+      andFilters.push({
+        OR: [
+          { createdAt: { lt: input.cursor.createdAt } },
+          { createdAt: input.cursor.createdAt, id: { lt: input.cursor.id } },
+        ],
+      });
+    }
+    return db.issuanceBatch.findMany({
+      where: { AND: andFilters },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: input.limit + 1,
+    });
   }
 
   async findById(id: string, db: DbClient = this.prisma): Promise<IssuanceBatch | null> {

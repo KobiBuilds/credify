@@ -2,14 +2,24 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { Inject, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import {
   AUDIT_ACTIONS,
+  generatePrefixedId,
   type CreateWebhookEndpointResponseDto,
+  type CursorPaginatedResponseDto,
   type PaginatedWebhookDeliveriesDto,
   type WebhookDeliveryDto,
   type WebhookDeliveryStatusValue,
   type WebhookEndpointDto,
   type WebhookEventType,
 } from "@credify/helpers";
+import {
+  DEFAULT_MCP_CURSOR_LIMIT,
+  DEFAULT_V1_CURSOR_LIMIT,
+  finalizeKeysetPage,
+  normalizeCursorLimit,
+  parseKeysetCursorOrThrow,
+} from "../../common/cursor-pagination.util.js";
 import type { Prisma, WebhookDelivery } from "../../database/generated/prisma/client.js";
+import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { WebhookDeliveryRepository } from "../../database/repositories/webhook-delivery.repository.js";
 import {
   WebhookEndpointRepository,
@@ -18,10 +28,15 @@ import {
 import type { CreateWebhookEndpointDto } from "../../dtos/b2b/create-webhook-endpoint.dto.js";
 import type { ListWebhookDeliveriesQueryDto } from "../../dtos/b2b/list-webhook-deliveries-query.dto.js";
 import type { UpdateWebhookEndpointDto } from "../../dtos/b2b/update-webhook-endpoint.dto.js";
+import type {
+  V1ListWebhookDeliveriesQueryDto,
+  V1ListWebhooksQueryDto,
+} from "../../dtos/b2b/v1-cursor-query.dtos.js";
 import { MetricsService } from "../../observability/metrics.service.js";
 import { RequestContextStore } from "../../observability/request-context.store.js";
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
+import { BillingService } from "../billing/billing.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import type { AsyncJobsService } from "../jobs/async-jobs.service.js";
 import { ASYNC_JOBS_SERVICE } from "../jobs/async-jobs.tokens.js";
@@ -69,6 +84,8 @@ export class WebhooksService {
     @Inject(ASYNC_JOBS_SERVICE)
     private readonly asyncJobsService?: AsyncJobsService,
     @Optional() private readonly auditLogService?: AuditLogService,
+    @Optional() private readonly billingService?: BillingService,
+    @Optional() private readonly organizationRepository?: OrganizationRepository,
   ) {}
 
   allowPrivateWebhookTargets(): boolean {
@@ -129,13 +146,33 @@ export class WebhooksService {
     return { items: rows.map((row) => this.toEndpointDto(row)) };
   }
 
+  async listEndpointsCursor(
+    organizationId: string,
+    workspaceId: string,
+    query: V1ListWebhooksQueryDto = {},
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<WebhookEndpointDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "whk");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+    const rows = await this.endpointRepository.listActiveInWorkspaceCursor({
+      organizationId,
+      workspaceId,
+      limit,
+      cursor,
+    });
+    return finalizeKeysetPage(rows, limit, (row) => this.toEndpointDto(row));
+  }
+
   async createEndpoint(
     organizationId: string,
     workspaceId: string,
     dto: CreateWebhookEndpointDto,
   ): Promise<CreateWebhookEndpointResponseDto> {
+    if (this.billingService && typeof this.billingService.assertPlanLimit === "function") {
+      await this.billingService.assertPlanLimit(organizationId, "webhooks", 1);
+    }
     const validatedUrl = await this.validateWebhookUrl(dto.url);
-    const id = randomUUID();
+    const id = generatePrefixedId("whk");
     const rawSecret = `cred_whs_${randomBytes(16).toString("hex")}`;
     const encryptedSecret = await this.encryptionService.encrypt(
       rawSecret,
@@ -289,6 +326,38 @@ export class WebhooksService {
     };
   }
 
+  async listDeliveriesCursor(
+    organizationId: string,
+    workspaceId: string,
+    endpointId: string,
+    query: V1ListWebhookDeliveriesQueryDto = {},
+    expectedIsTest?: boolean,
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<WebhookDeliveryDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "whd");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+
+    const existing = await this.endpointRepository.findActiveByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      endpointId,
+    );
+    if (!existing) {
+      throw new NotFoundException("Webhook endpoint not found.");
+    }
+
+    const rows = await this.deliveryRepository.listByEndpointCursor({
+      organizationId,
+      workspaceId,
+      webhookEndpointId: endpointId,
+      isTest: expectedIsTest,
+      limit,
+      cursor,
+    });
+
+    return finalizeKeysetPage(rows, limit, (row) => this.toDeliveryDto(row));
+  }
+
   /**
    * Creates PENDING WebhookDelivery rows for all active subscribed workspace endpoints.
    * Returns created delivery IDs for workflow fan-out.
@@ -301,6 +370,16 @@ export class WebhooksService {
     payload: Record<string, unknown>;
     eventId?: string;
   }): Promise<string[]> {
+    if (
+      this.organizationRepository &&
+      typeof this.organizationRepository.findSuspensionStateById === "function"
+    ) {
+      const susp = await this.organizationRepository.findSuspensionStateById(input.organizationId);
+      if (susp?.suspendedAt) {
+        return [];
+      }
+    }
+
     const endpoints = await this.endpointRepository.findSubscribedForEvent(
       input.organizationId,
       input.workspaceId,
@@ -308,6 +387,33 @@ export class WebhooksService {
     );
     if (endpoints.length === 0) {
       return [];
+    }
+
+    if (
+      this.billingService &&
+      typeof this.billingService.consumeWebhookDeliveryQuota === "function"
+    ) {
+      const quota = await this.billingService.consumeWebhookDeliveryQuota(
+        input.organizationId,
+        endpoints.length,
+        "async",
+      );
+      if (!quota.allowed) {
+        await this.auditLogService?.recordBestEffort({
+          organizationId: input.organizationId,
+          workspaceId: input.workspaceId,
+          action: AUDIT_ACTIONS.WEBHOOK_DELIVERY_RATE_LIMITED,
+          resourceType: "webhook_delivery",
+          resourceId: input.eventId ?? "rate_limited",
+          metadata: {
+            eventType: input.eventType,
+            endpointCount: endpoints.length,
+            currentUsage: quota.currentUsage,
+            effectiveLimit: quota.effectiveLimit,
+          },
+        });
+        return [];
+      }
     }
 
     const eventId = input.eventId ?? randomUUID();
@@ -416,6 +522,36 @@ export class WebhooksService {
     };
   }
 
+  async listWorkspaceDeliveriesCursor(
+    organizationId: string,
+    workspaceId: string,
+    query: {
+      cursor?: string;
+      limit?: number;
+      endpointId?: string;
+      status?: WebhookDeliveryStatusValue;
+      eventType?: WebhookEventType;
+      isTest?: boolean;
+    },
+    defaultLimit = DEFAULT_MCP_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<WebhookDeliveryDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "whd");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+
+    const rows = await this.deliveryRepository.listInWorkspaceCursor({
+      organizationId,
+      workspaceId,
+      webhookEndpointId: query.endpointId,
+      status: query.status,
+      eventType: query.eventType,
+      isTest: query.isTest,
+      limit,
+      cursor,
+    });
+
+    return finalizeKeysetPage(rows, limit, (row) => this.toDeliveryDto(row));
+  }
+
   async replayDelivery(
     organizationId: string,
     workspaceId: string,
@@ -446,6 +582,13 @@ export class WebhooksService {
     );
     if (!endpoint) {
       throw new NotFoundException("Webhook endpoint is no longer active.");
+    }
+
+    if (
+      this.billingService &&
+      typeof this.billingService.consumeWebhookDeliveryQuota === "function"
+    ) {
+      await this.billingService.consumeWebhookDeliveryQuota(organizationId, 1, "sync");
     }
 
     const replayed = await this.deliveryRepository.create({
@@ -611,6 +754,37 @@ export class WebhooksService {
         ...(deliveryCredentialId ? { credentialId: deliveryCredentialId } : {}),
       });
       await this.syncWebhookDeliveryJob(delivery, { kind: "running", attemptNumber });
+
+      if (
+        this.organizationRepository &&
+        typeof this.organizationRepository.findSuspensionStateById === "function"
+      ) {
+        const susp = await this.organizationRepository.findSuspensionStateById(
+          delivery.organizationId,
+        );
+        if (susp?.suspendedAt) {
+          const msg = "Organization has been suspended.";
+          await this.deliveryRepository.recordAttemptOutcome(delivery.id, {
+            status: "FAILED",
+            attemptCount: attemptNumber,
+            errorMessage: msg,
+            nextAttemptAt: null,
+          });
+          this.metricsService?.recordWebhookDelivery("failed");
+          await this.syncWebhookDeliveryJob(delivery, {
+            kind: "failed",
+            attemptNumber,
+            message: msg,
+          });
+          return {
+            deliveryId,
+            delivered: false,
+            retryable: false,
+            httpStatus: null,
+            errorMessage: msg,
+          };
+        }
+      }
 
       const endpoint = await this.endpointRepository.findForDeliveryById(
         delivery.webhookEndpointId,

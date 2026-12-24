@@ -8,16 +8,17 @@ import {
 import { plainToInstance } from "class-transformer";
 import { validateSync, type ValidationError } from "class-validator";
 import type { ApiKeyScope, WebhookDeliveryStatusValue, WebhookEventType } from "@credify/helpers";
+import { DEFAULT_MCP_CURSOR_LIMIT } from "../../common/cursor-pagination.util.js";
 import { AnalyticsDateRangeQueryDto } from "../../dtos/analytics/analytics.dto.js";
 import { BatchIssueCredentialsDto } from "../../dtos/b2b/batch-issue-credentials.dto.js";
 import { IssueV1CredentialDto } from "../../dtos/b2b/issue-v1-credential.dto.js";
-import { ListCredentialsQueryDto } from "../../dtos/credentials/list-credentials-query.dto.js";
-import { PatchCredentialDto } from "../../dtos/credentials/patch-credential.dto.js";
 import {
-  CreateEndorsementDto,
-  ListEndorsementsQueryDto,
-} from "../../dtos/endorsements/endorsement.dto.js";
-import { ListJobsQueryDto } from "../../dtos/jobs/list-jobs-query.dto.js";
+  V1ListCredentialsQueryDto,
+  V1ListEndorsementsQueryDto,
+  V1ListJobsQueryDto,
+} from "../../dtos/b2b/v1-cursor-query.dtos.js";
+import { PatchCredentialDto } from "../../dtos/credentials/patch-credential.dto.js";
+import { CreateEndorsementDto } from "../../dtos/endorsements/endorsement.dto.js";
 import {
   CreateRosterPreflightDto,
   DispatchRosterDto,
@@ -93,12 +94,14 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "list_designs",
     description:
-      "List active Certificate and Digital Badge visual designs in the bound workspace, including {{snake_case}} merge-tag overlays and starter tint settings.",
+      "List active Certificate and Digital Badge visual designs in the bound workspace with cursor pagination, including {{snake_case}} merge-tag overlays and starter tint settings.",
     requiredAnyScopes: ["designs:read"],
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: "object",
       properties: {
+        cursor: { type: "string" },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
         kind: { type: "string", enum: ["CERTIFICATE", "BADGE"] },
       },
       additionalProperties: false,
@@ -113,17 +116,24 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["designId"],
       properties: {
-        designId: { type: "string", format: "uuid" },
+        designId: { type: "string" },
       },
     },
   },
   {
     name: "list_achievements",
     description:
-      "List active credential definitions (OB 3.0 Achievements) in the bound workspace, including linked Certificate and Badge designs, skills metadata, and delivery settings.",
+      "List active credential definitions (OB 3.0 Achievements) in the bound workspace with cursor pagination, including linked Certificate and Badge designs, skills metadata, and delivery settings.",
     requiredAnyScopes: ["achievements:read"],
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        cursor: { type: "string" },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+      },
+      additionalProperties: false,
+    },
   },
   {
     name: "get_achievement",
@@ -135,26 +145,26 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["achievementId"],
       properties: {
-        achievementId: { type: "string", format: "uuid" },
+        achievementId: { type: "string" },
       },
     },
   },
   {
     name: "list_credentials",
     description:
-      "Search and paginate issued credentials strictly scoped to the token's workspace and mode (TEST or LIVE).",
+      "Search and cursor-paginate issued credentials strictly scoped to the token's workspace and mode (TEST or LIVE).",
     requiredAnyScopes: ["credentials:read"],
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: "object",
       properties: {
-        page: { type: "integer", minimum: 1 },
+        cursor: { type: "string" },
         limit: { type: "integer", minimum: 1, maximum: 100 },
         status: {
           type: "string",
-          enum: ["PENDING", "PROCESSING", "ACTIVE", "REVOKED", "EXPIRED", "FAILED"],
+          enum: ["PENDING", "PROCESSING", "ACTIVE", "SUSPENDED", "REVOKED", "EXPIRED", "FAILED"],
         },
-        achievementId: { type: "string", format: "uuid" },
+        achievementId: { type: "string" },
         search: { type: "string" },
       },
     },
@@ -168,7 +178,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["credentialId"],
       properties: {
-        credentialId: { type: "string", format: "uuid" },
+        credentialId: { type: "string" },
       },
     },
   },
@@ -184,9 +194,9 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       properties: {
         dryRun: { type: "boolean" },
         idempotencyKey: { type: "string" },
-        achievementId: { type: "string", format: "uuid" },
-        certificateDesignId: { type: "string", format: "uuid" },
-        badgeDesignId: { type: "string", format: "uuid" },
+        achievementId: { type: "string" },
+        certificateDesignId: { type: "string" },
+        badgeDesignId: { type: "string" },
         recipientName: { type: "string" },
         recipientEmail: { type: "string", format: "email" },
         achievementName: { type: "string" },
@@ -211,7 +221,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["credentialId"],
       properties: {
-        credentialId: { type: "string", format: "uuid" },
+        credentialId: { type: "string" },
         recipientName: { type: "string" },
         recipientEmail: { type: "string", format: "email" },
         achievementName: { type: "string" },
@@ -236,7 +246,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["credentialId", "reason"],
       properties: {
-        credentialId: { type: "string", format: "uuid" },
+        credentialId: { type: "string" },
         reason: { type: "string", minLength: 1, maxLength: 500 },
         idempotencyKey: { type: "string" },
       },
@@ -245,13 +255,13 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "list_endorsements",
     description:
-      "Search and paginate OB 3.0 EndorsementCredentials issued by this workspace, strictly scoped to the token's mode (TEST or LIVE).",
+      "Search and cursor-paginate OB 3.0 EndorsementCredentials issued by this workspace, strictly scoped to the token's mode (TEST or LIVE).",
     requiredAnyScopes: ["credentials:read"],
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: "object",
       properties: {
-        page: { type: "integer", minimum: 1 },
+        cursor: { type: "string" },
         limit: { type: "integer", minimum: 1, maximum: 100 },
         status: { type: "string", enum: ["ACTIVE", "REVOKED", "EXPIRED"] },
         search: { type: "string" },
@@ -289,7 +299,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["endorsementId", "reason"],
       properties: {
-        endorsementId: { type: "string", format: "uuid" },
+        endorsementId: { type: "string" },
         reason: { type: "string", minLength: 1, maxLength: 500 },
         idempotencyKey: { type: "string" },
       },
@@ -305,9 +315,9 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["items"],
       properties: {
-        achievementId: { type: "string", format: "uuid" },
-        certificateDesignId: { type: "string", format: "uuid" },
-        badgeDesignId: { type: "string", format: "uuid" },
+        achievementId: { type: "string" },
+        certificateDesignId: { type: "string" },
+        badgeDesignId: { type: "string" },
         sendRecipientEmail: { type: "boolean" },
         idempotencyKey: { type: "string" },
         items: { type: "array", minItems: 1, maxItems: 100 },
@@ -323,7 +333,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["batchId"],
       properties: {
-        batchId: { type: "string", format: "uuid" },
+        batchId: { type: "string" },
       },
     },
   },
@@ -338,7 +348,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       required: ["csvText"],
       properties: {
         csvText: { type: "string" },
-        achievementId: { type: "string", format: "uuid" },
+        achievementId: { type: "string" },
         fileName: { type: "string" },
       },
     },
@@ -352,7 +362,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["preflightId"],
       properties: {
-        preflightId: { type: "string", format: "uuid" },
+        preflightId: { type: "string" },
         skipInvalidRows: { type: "boolean" },
         deduplicateEmails: { type: "boolean" },
         sendRecipientEmail: { type: "boolean" },
@@ -369,7 +379,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
     inputSchema: {
       type: "object",
       properties: {
-        credentialId: { type: "string", format: "uuid" },
+        credentialId: { type: "string" },
         credentialJson: { type: "object" },
       },
     },
@@ -385,22 +395,22 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       properties: {
         from: { type: "string" },
         to: { type: "string" },
-        achievementId: { type: "string", format: "uuid" },
+        achievementId: { type: "string" },
       },
     },
   },
   {
     name: "list_webhook_deliveries",
     description:
-      "List recent outbound webhook deliveries in the workspace strictly isolated to the token mode (TEST vs LIVE).",
+      "List recent outbound webhook deliveries in the workspace strictly isolated to the token mode (TEST vs LIVE) with cursor pagination.",
     requiredAnyScopes: ["webhooks:read"],
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: "object",
       properties: {
-        page: { type: "integer", minimum: 1 },
+        cursor: { type: "string" },
         limit: { type: "integer", minimum: 1, maximum: 100 },
-        endpointId: { type: "string", format: "uuid" },
+        endpointId: { type: "string" },
         status: { type: "string", enum: ["PENDING", "SUCCEEDED", "FAILED"] },
         eventType: { type: "string" },
       },
@@ -415,20 +425,20 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["deliveryId"],
       properties: {
-        deliveryId: { type: "string", format: "uuid" },
+        deliveryId: { type: "string" },
       },
     },
   },
   {
     name: "list_jobs",
     description:
-      "List recent asynchronous workspace jobs (batches, renders, emails, webhooks, LMS issuances) strictly scoped to the token's workspace and mode (TEST or LIVE).",
+      "List recent asynchronous workspace jobs (batches, renders, emails, webhooks, LMS issuances) strictly scoped to the token's workspace and mode (TEST or LIVE) with cursor pagination.",
     requiredAnyScopes: ["jobs:read"],
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: "object",
       properties: {
-        page: { type: "integer", minimum: 1 },
+        cursor: { type: "string" },
         limit: { type: "integer", minimum: 1, maximum: 100 },
         type: {
           type: "string",
@@ -459,7 +469,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["jobId"],
       properties: {
-        jobId: { type: "string", format: "uuid" },
+        jobId: { type: "string" },
       },
     },
   },
@@ -473,7 +483,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["jobId"],
       properties: {
-        jobId: { type: "string", format: "uuid" },
+        jobId: { type: "string" },
         idempotencyKey: { type: "string" },
       },
     },
@@ -488,7 +498,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       required: ["jobId"],
       properties: {
-        jobId: { type: "string", format: "uuid" },
+        jobId: { type: "string" },
       },
     },
   },
@@ -639,6 +649,21 @@ function validateMcpDto<T extends object>(
     };
   }
   return { ok: true, value: instance };
+}
+
+function parseOptionalCursorArg(
+  raw: unknown,
+): { ok: true; value?: string } | { ok: false; error: McpToolCallResult } {
+  if (raw === undefined) {
+    return { ok: true, value: undefined };
+  }
+  if (typeof raw !== "string") {
+    return {
+      ok: false,
+      error: formatToolError("INVALID_CURSOR", "cursor must be a string.", 400),
+    };
+  }
+  return { ok: true, value: raw };
 }
 
 @Injectable()
@@ -1052,10 +1077,19 @@ export class McpServerService {
         }
 
         case "list_designs": {
-          const data = await this.designsService.listDesigns(
+          const parsedCursor = parseOptionalCursorArg(args.cursor);
+          if (!parsedCursor.ok) {
+            return parsedCursor.error;
+          }
+          const data = await this.designsService.listDesignsCursor(
             orgId,
             workspaceId,
-            asString(args.kind),
+            {
+              cursor: parsedCursor.value,
+              limit: asNumber(args.limit),
+              kind: asString(args.kind),
+            },
+            DEFAULT_MCP_CURSOR_LIMIT,
           );
           return formatToolSuccess(data);
         }
@@ -1070,7 +1104,19 @@ export class McpServerService {
         }
 
         case "list_achievements": {
-          const data = await this.achievementsService.listAchievements(orgId, workspaceId);
+          const parsedCursor = parseOptionalCursorArg(args.cursor);
+          if (!parsedCursor.ok) {
+            return parsedCursor.error;
+          }
+          const data = await this.achievementsService.listAchievementsCursor(
+            orgId,
+            workspaceId,
+            {
+              cursor: parsedCursor.value,
+              limit: asNumber(args.limit),
+            },
+            DEFAULT_MCP_CURSOR_LIMIT,
+          );
           return formatToolSuccess(data);
         }
 
@@ -1088,12 +1134,17 @@ export class McpServerService {
         }
 
         case "list_credentials": {
-          const page = asNumber(args.page);
+          const parsedCursor = parseOptionalCursorArg(args.cursor);
+          if (!parsedCursor.ok) {
+            return parsedCursor.error;
+          }
           const rawLimit = asNumber(args.limit);
           const limit =
-            rawLimit !== undefined ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 20;
+            rawLimit !== undefined
+              ? Math.min(100, Math.max(1, Math.floor(rawLimit)))
+              : DEFAULT_MCP_CURSOR_LIMIT;
           const queryRaw: Record<string, unknown> = {
-            page: page !== undefined ? Math.max(1, Math.floor(page)) : 1,
+            ...(parsedCursor.value !== undefined ? { cursor: parsedCursor.value } : {}),
             limit,
             ...(asString(args.status) ? { status: asString(args.status) } : {}),
             ...(asString(args.achievementId)
@@ -1101,7 +1152,7 @@ export class McpServerService {
               : {}),
             ...(asString(args.search) ? { q: asString(args.search) } : {}),
           };
-          const validatedQuery = validateMcpDto(ListCredentialsQueryDto, queryRaw);
+          const validatedQuery = validateMcpDto(V1ListCredentialsQueryDto, queryRaw);
           if (!validatedQuery.ok) {
             return formatToolError("INVALID_ARGUMENTS", validatedQuery.message, 400);
           }
@@ -1111,6 +1162,7 @@ export class McpServerService {
             validatedQuery.value,
             undefined,
             mode,
+            DEFAULT_MCP_CURSOR_LIMIT,
           );
           return formatToolSuccess(data);
         }
@@ -1263,25 +1315,31 @@ export class McpServerService {
           if (!this.endorsementsService) {
             return formatToolError("UNAVAILABLE", "Endorsements service is unavailable.", 503);
           }
-          const page = asNumber(args.page);
+          const parsedCursor = parseOptionalCursorArg(args.cursor);
+          if (!parsedCursor.ok) {
+            return parsedCursor.error;
+          }
           const rawLimit = asNumber(args.limit);
           const limit =
-            rawLimit !== undefined ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 20;
+            rawLimit !== undefined
+              ? Math.min(100, Math.max(1, Math.floor(rawLimit)))
+              : DEFAULT_MCP_CURSOR_LIMIT;
           const queryRaw: Record<string, unknown> = {
-            page: page !== undefined ? Math.max(1, Math.floor(page)) : 1,
+            ...(parsedCursor.value !== undefined ? { cursor: parsedCursor.value } : {}),
             limit,
             ...(asString(args.status) ? { status: asString(args.status) } : {}),
             ...(asString(args.search) ? { q: asString(args.search) } : {}),
           };
-          const validatedQuery = validateMcpDto(ListEndorsementsQueryDto, queryRaw);
+          const validatedQuery = validateMcpDto(V1ListEndorsementsQueryDto, queryRaw);
           if (!validatedQuery.ok) {
             return formatToolError("INVALID_ARGUMENTS", validatedQuery.message, 400);
           }
-          const data = await this.endorsementsService.listEndorsements(
+          const data = await this.endorsementsService.listEndorsementsCursor(
             orgId,
             workspaceId,
             validatedQuery.value,
             mode,
+            DEFAULT_MCP_CURSOR_LIMIT,
           );
           return formatToolSuccess(data);
         }
@@ -1387,6 +1445,7 @@ export class McpServerService {
               principal.userId,
               validatedBatch.value,
               mode,
+              MAX_MCP_DIRECT_BATCH_ITEMS,
             );
             return formatToolSuccess(enqueued);
           });
@@ -1503,19 +1562,26 @@ export class McpServerService {
         }
 
         case "list_webhook_deliveries": {
-          const page = asNumber(args.page);
+          const parsedCursor = parseOptionalCursorArg(args.cursor);
+          if (!parsedCursor.ok) {
+            return parsedCursor.error;
+          }
           const limit = asNumber(args.limit);
-          const deliveries = await this.webhooksService.listWorkspaceDeliveries(
+          const deliveries = await this.webhooksService.listWorkspaceDeliveriesCursor(
             orgId,
             workspaceId,
             {
-              page: page !== undefined ? Math.max(1, Math.floor(page)) : 1,
-              limit: limit !== undefined ? Math.min(100, Math.max(1, Math.floor(limit))) : 20,
+              cursor: parsedCursor.value,
+              limit:
+                limit !== undefined
+                  ? Math.min(100, Math.max(1, Math.floor(limit)))
+                  : DEFAULT_MCP_CURSOR_LIMIT,
               endpointId: asString(args.endpointId),
               status: asString(args.status) as WebhookDeliveryStatusValue | undefined,
               eventType: asString(args.eventType) as WebhookEventType | undefined,
               isTest: mode === "TEST",
             },
+            DEFAULT_MCP_CURSOR_LIMIT,
           );
           return formatToolSuccess(deliveries);
         }
@@ -1538,11 +1604,17 @@ export class McpServerService {
           if (!this.asyncJobsService) {
             return formatToolError("UNAVAILABLE", "Async jobs service is unavailable.", 503);
           }
-          const page = asNumber(args.page);
+          const parsedCursor = parseOptionalCursorArg(args.cursor);
+          if (!parsedCursor.ok) {
+            return parsedCursor.error;
+          }
           const rawLimit = asNumber(args.limit);
-          const validated = validateMcpDto(ListJobsQueryDto, {
-            page: page !== undefined ? Math.max(1, Math.floor(page)) : 1,
-            limit: rawLimit !== undefined ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 20,
+          const validated = validateMcpDto(V1ListJobsQueryDto, {
+            ...(parsedCursor.value !== undefined ? { cursor: parsedCursor.value } : {}),
+            limit:
+              rawLimit !== undefined
+                ? Math.min(100, Math.max(1, Math.floor(rawLimit)))
+                : DEFAULT_MCP_CURSOR_LIMIT,
             type: asString(args.type),
             status: asString(args.status),
             search: asString(args.search),
@@ -1550,20 +1622,15 @@ export class McpServerService {
           if (!validated.ok) {
             return formatToolError("INVALID_ARGUMENTS", validated.message, 400);
           }
-          const jobs = await this.asyncJobsService.listJobs(
+          const jobs = await this.asyncJobsService.listJobsCursor(
             {
               organizationId: orgId,
               workspaceId,
               includeOrgDataExports: false,
               apiKeyMode: mode,
             },
-            {
-              page: validated.value.page ?? 1,
-              limit: validated.value.limit ?? 20,
-              type: validated.value.type,
-              status: validated.value.status,
-              search: validated.value.search,
-            },
+            validated.value,
+            DEFAULT_MCP_CURSOR_LIMIT,
           );
           return formatToolSuccess(jobs);
         }
@@ -1637,18 +1704,31 @@ export class McpServerService {
       const status = this.extractHttpStatus(err);
       const message = this.extractSafeErrorMessage(err, status);
       const safeStatus = status !== undefined && status >= 400 && status < 500 ? status : undefined;
+      let explicitCode: string | undefined;
+      if (err instanceof HttpException) {
+        const res = err.getResponse();
+        if (typeof res === "object" && res !== null && "code" in res) {
+          const candidate = (res as { code?: unknown }).code;
+          if (typeof candidate === "string" && candidate.trim().length > 0) {
+            explicitCode = candidate.trim();
+          }
+        }
+      }
       const code =
-        safeStatus === 402
+        explicitCode ??
+        (safeStatus === 402
           ? "PLAN_LIMIT_EXCEEDED"
-          : safeStatus === 403
-            ? "FORBIDDEN"
-            : safeStatus === 404
-              ? "NOT_FOUND"
-              : safeStatus === 409
-                ? "CONFLICT"
-                : safeStatus === 400
-                  ? "BAD_REQUEST"
-                  : "TOOL_EXECUTION_ERROR";
+          : safeStatus === 429
+            ? "RATE_LIMIT_EXCEEDED"
+            : safeStatus === 403
+              ? "FORBIDDEN"
+              : safeStatus === 404
+                ? "NOT_FOUND"
+                : safeStatus === 409
+                  ? "CONFLICT"
+                  : safeStatus === 400
+                    ? "BAD_REQUEST"
+                    : "TOOL_EXECUTION_ERROR");
       return formatToolError(code, message, safeStatus);
     }
   }

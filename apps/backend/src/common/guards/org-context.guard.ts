@@ -5,10 +5,9 @@ import {
   Injectable,
   UnauthorizedException,
 } from "@nestjs/common";
+import { isPrefixedId } from "@credify/helpers";
 import { OrganizationsService } from "@credify/server";
 import type { AuthenticatedRequest } from "../types/request-context.js";
-
-export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Injectable()
 export class OrgContextGuard implements CanActivate {
@@ -23,8 +22,8 @@ export class OrgContextGuard implements CanActivate {
     const rawHeader = req.headers["x-credify-org"];
     const orgId = typeof rawHeader === "string" ? rawHeader.trim() : "";
 
-    if (!orgId || !UUID_REGEX.test(orgId)) {
-      throw new BadRequestException("Header x-credify-org must be a valid UUID.");
+    if (!orgId || !isPrefixedId(orgId, "org")) {
+      throw new BadRequestException("Header x-credify-org must be a valid org_* entity ID.");
     }
 
     req.orgContext = await this.organizationsService.getOrganizationContext(orgId, req.user.id);

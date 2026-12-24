@@ -32,6 +32,7 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 
 @Controller("webhooks")
 @UseGuards(JwtAuthGuard, OrgContextGuard, WorkspaceContextGuard, WorkspaceRolesGuard)
@@ -63,7 +64,7 @@ export class WebhooksController {
   async update(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("whk")) id: string,
     @Body() dto: UpdateWebhookEndpointDto,
   ): Promise<WebhookEndpointDto> {
     return this.webhooksService.updateEndpoint(orgId, workspaceId, id, dto);
@@ -75,7 +76,7 @@ export class WebhooksController {
   async rotateSecret(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("whk")) id: string,
   ): Promise<CreateWebhookEndpointResponseDto> {
     return this.webhooksService.rotateSecret(orgId, workspaceId, id);
   }
@@ -85,7 +86,7 @@ export class WebhooksController {
   async remove(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("whk")) id: string,
   ): Promise<{ deleted: true }> {
     return this.webhooksService.deleteEndpoint(orgId, workspaceId, id);
   }
@@ -95,7 +96,7 @@ export class WebhooksController {
   async listDeliveries(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("whk")) id: string,
     @Query() query: ListWebhookDeliveriesQueryDto,
   ): Promise<PaginatedWebhookDeliveriesDto> {
     return this.webhooksService.listDeliveries(orgId, workspaceId, id, query);
@@ -107,7 +108,7 @@ export class WebhooksController {
   async replayDelivery(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("deliveryId") deliveryId: string,
+    @Param("deliveryId", new ParseEntityIdPipe("whd")) deliveryId: string,
   ): Promise<WebhookDeliveryDto> {
     return this.webhooksService.replayDelivery(orgId, workspaceId, deliveryId);
   }

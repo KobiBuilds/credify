@@ -1,3 +1,5 @@
+import type { EmailSuppressionReasonValue } from "@credify/helpers";
+
 export type EmailProviderId = "console" | "nodemailer" | "resend" | "ses";
 
 export interface EmailAttachment {
@@ -26,7 +28,10 @@ export interface ResolvedEmailMessage extends SendEmailInput {
 
 export interface EmailDeliveryResult {
   provider: EmailProviderId;
-  messageId: string;
+  messageId: string | null;
+  accepted: boolean;
+  suppressed?: boolean;
+  suppressionReason?: EmailSuppressionReasonValue;
 }
 
 export interface EmailProvider {

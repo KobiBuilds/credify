@@ -14,6 +14,7 @@ import { WorkspacesController } from "./api/workspaces/workspaces.controller.js"
 import { StorageController } from "./api/storage/storage.controller.js";
 import { BillingController } from "./api/billing/billing.controller.js";
 import { StripeWebhookController } from "./api/webhooks/stripe-webhook.controller.js";
+import { MailWebhooksController } from "./api/webhooks/mail-webhooks.controller.js";
 import { DidController } from "./api/did/did.controller.js";
 import { OrgKeysController } from "./api/keys/org-keys.controller.js";
 import { StatusListsController } from "./api/status-lists/status-lists.controller.js";
@@ -26,6 +27,8 @@ import { EndorsementsController } from "./api/endorsements/endorsements.controll
 import { PublicEndorsementsController } from "./api/endorsements/public-endorsements.controller.js";
 import { VerifyController } from "./api/verify/verify.controller.js";
 import { CredentialsController } from "./api/credentials/credentials.controller.js";
+import { BatchesController } from "./api/batches/batches.controller.js";
+import { RostersController } from "./api/rosters/rosters.controller.js";
 import { ApiKeysController } from "./api/api-keys/api-keys.controller.js";
 import { WebhooksController } from "./api/webhooks/webhooks.controller.js";
 import { JobsController } from "./api/jobs/jobs.controller.js";
@@ -42,9 +45,11 @@ import { V1WebhooksController } from "./api/v1/v1-webhooks.controller.js";
 import { V1OpenApiController } from "./api/v1/v1-openapi.controller.js";
 import { V1RostersController } from "./api/v1/v1-rosters.controller.js";
 import { DomainsController } from "./api/domains/domains.controller.js";
+import { OrgDomainVerificationController } from "./api/domains/org-domain-verification.controller.js";
 import { CaddyAskController } from "./api/domains/caddy-ask.controller.js";
 import { OrgEmailController } from "./api/domains/org-email.controller.js";
 import { PublicPortalController } from "./api/portal/public-portal.controller.js";
+import { PublicPlaygroundController } from "./api/playground/public-playground.controller.js";
 import { PublicAnalyticsController } from "./api/analytics/public-analytics.controller.js";
 import { AnalyticsController } from "./api/analytics/analytics.controller.js";
 import { LearnerBackpackController } from "./api/backpack/learner-backpack.controller.js";
@@ -65,6 +70,7 @@ import { OrgRolesGuard } from "./common/guards/org-roles.guard.js";
 import { WorkspaceContextGuard } from "./common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "./common/guards/workspace-roles.guard.js";
 import { AuthRateLimitGuard } from "./common/guards/auth-rate-limit.guard.js";
+import { OrgRateLimitGuard } from "./common/guards/org-rate-limit.guard.js";
 import { MaintenanceModeGuard } from "./common/guards/maintenance-mode.guard.js";
 import { PlanGateGuard } from "./common/guards/plan-gate.guard.js";
 import { CombinedAuthGuard } from "./common/guards/combined-auth.guard.js";
@@ -98,6 +104,7 @@ const ENV_FILE_PATHS = [
     StorageController,
     BillingController,
     StripeWebhookController,
+    MailWebhooksController,
     DidController,
     OrgKeysController,
     StatusListsController,
@@ -108,6 +115,7 @@ const ENV_FILE_PATHS = [
     PublicCredentialsController,
     PublicEndorsementsController,
     PublicPortalController,
+    PublicPlaygroundController,
     PublicWalletController,
     ApplePassWebServiceController,
     PublicAnalyticsController,
@@ -126,6 +134,8 @@ const ENV_FILE_PATHS = [
     LmsIntegrationsController,
     VerifyController,
     CredentialsController,
+    BatchesController,
+    RostersController,
     EndorsementsController,
     ApiKeysController,
     WebhooksController,
@@ -143,6 +153,7 @@ const ENV_FILE_PATHS = [
     V1OpenApiController,
     V1RostersController,
     DomainsController,
+    OrgDomainVerificationController,
     CaddyAskController,
     OrgEmailController,
   ],
@@ -162,6 +173,7 @@ const ENV_FILE_PATHS = [
     WorkspaceContextGuard,
     WorkspaceRolesGuard,
     AuthRateLimitGuard,
+    OrgRateLimitGuard,
     PlanGateGuard,
     CombinedAuthGuard,
     ScopesGuard,

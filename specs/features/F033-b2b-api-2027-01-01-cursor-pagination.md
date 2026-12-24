@@ -4,7 +4,7 @@ title: B2B API 2027-01-01 — Keyset Cursor Pagination Across /v1/*, MIT SDKs, C
 milestone: M8
 wedge: W3
 license_zone: AGPL-3.0 + MIT
-status: approved
+status: verified
 depends_on: [F031, F032]
 ---
 

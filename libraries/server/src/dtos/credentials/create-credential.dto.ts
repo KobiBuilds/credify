@@ -9,7 +9,6 @@ import {
   IsOptional,
   IsString,
   IsUrl,
-  IsUUID,
   Matches,
   MaxLength,
   MinLength,
@@ -17,8 +16,14 @@ import {
   ValidateIf,
   ValidateNested,
 } from "class-validator";
-import type { CredentialCryptosuiteKey, CredentialStandardKey } from "@credify/helpers";
+import {
+  ALL_CREDENTIAL_STATUS_MODES,
+  type CredentialCryptosuiteKey,
+  type CredentialStandardKey,
+  type CredentialStatusMode,
+} from "@credify/helpers";
 import { RFC6901_POINTER_PATTERN } from "../achievements/create-achievement.dto.js";
+import { IsEntityId } from "../common/is-entity-id.decorator.js";
 import {
   AchievementMetadataInputDto,
   AchievementSubjectMetadataInputDto,
@@ -66,15 +71,15 @@ export class CreateCredentialDto {
   mandatoryPointers?: string[];
 
   @IsOptional()
-  @IsUUID()
+  @IsEntityId("ach")
   achievementId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsEntityId("dsn")
   certificateDesignId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsEntityId("dsn")
   badgeDesignId?: string;
 
   @IsString()
@@ -124,6 +129,17 @@ export class CreateCredentialDto {
   @ValidateNested()
   @Type(() => AchievementSubjectMetadataInputDto)
   subjectMetadata?: AchievementSubjectMetadataInputDto;
+
+  @IsOptional()
+  @IsIn(ALL_CREDENTIAL_STATUS_MODES, {
+    message:
+      'statusMode must be "REVOCATION_ONLY", "SUSPENSION_ONLY", or "REVOCATION_AND_SUSPENSION".',
+  })
+  statusMode?: CredentialStatusMode;
+
+  @IsOptional()
+  @IsISO8601({}, { message: "validFrom must be a valid ISO-8601 timestamp." })
+  validFrom?: string;
 
   @IsOptional()
   @ValidateIf((_obj, value) => value !== null && value !== undefined)

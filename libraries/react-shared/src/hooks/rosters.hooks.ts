@@ -55,7 +55,7 @@ export function useRosterRows(
   return useSWR<PaginatedRosterRowsDto, ApiError>(
     orgId && workspaceId && preflightId && enabled
       ? [
-          `/v1/rosters/${encodeURIComponent(preflightId)}/rows${suffix}`,
+          `/rosters/${encodeURIComponent(preflightId)}/rows${suffix}`,
           orgId,
           workspaceId,
           apiBaseUrl,
@@ -91,9 +91,7 @@ export function useBatches(
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
 
   return useSWR<PaginatedBatchesDto, ApiError>(
-    orgId && workspaceId && enabled
-      ? [`/v1/batches${suffix}`, orgId, workspaceId, apiBaseUrl]
-      : null,
+    orgId && workspaceId && enabled ? [`/batches${suffix}`, orgId, workspaceId, apiBaseUrl] : null,
     ([path, activeOrgId, activeWsId, baseUrl]: [string, string, string, string]) =>
       apiFetch<PaginatedBatchesDto>(path, {
         orgId: activeOrgId,

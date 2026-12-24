@@ -12,6 +12,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 describe("F021 Observability Spine — X-Request-Id, Internal Prometheus /metrics & Domain Counters (Live E2E)", () => {
@@ -100,6 +101,7 @@ describe("F021 Observability Spine — X-Request-Id, Internal Prometheus /metric
       }),
     });
     expect(regRes.status).toBe(201);
+    await verifyE2eUserEmail(live.app, "obs-owner@example.com");
     const { accessToken } = (await regRes.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {
@@ -174,8 +176,9 @@ describe("F021 Observability Spine — X-Request-Id, Internal Prometheus /metric
       'credify_credentials_issued_total{standard="OBV3",mode="live"} 1',
     );
     expect(metricsText).toContain('credify_credential_verifications_total{status="VALID"} 1');
+    // 1 best-effort email verification on register (F036) + 1 issued credential email
     expect(metricsText).toContain(
-      'credify_email_deliveries_total{provider="console",status="succeeded"} 1',
+      'credify_email_deliveries_total{provider="console",status="succeeded"} 2',
     );
   });
 });

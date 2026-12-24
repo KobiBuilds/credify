@@ -1,11 +1,13 @@
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { generatePrefixedId } from "@credify/helpers";
 import { CredentialArtifactService, PrismaService } from "@credify/server";
 import {
   createLiveBackendApp,
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 describe("F011 Live E2E: Login-Free White-Label Recipient Portal, Custom-Host Isolation & Revocation Gates", () => {
@@ -45,6 +47,7 @@ describe("F011 Live E2E: Login-Free White-Label Recipient Portal, Custom-Host Is
       }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const { accessToken } = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {
@@ -140,8 +143,12 @@ describe("F011 Live E2E: Login-Free White-Label Recipient Portal, Custom-Host Is
       }),
     });
     expect(issueAcme.status).toBe(201);
-    const acmeCred = (await issueAcme.json()) as { id: string; portalUrl: string };
-    expect(acmeCred.portalUrl).toBe(`http://localhost:3000/c/${acmeCred.id}`);
+    const acmeCred = (await issueAcme.json()) as {
+      id: string;
+      publicCode: string;
+      portalUrl: string;
+    };
+    expect(acmeCred.portalUrl).toBe(`http://localhost:3000/c/${acmeCred.publicCode}`);
 
     const rendered = await artifactService.renderAndBakeAndStore({
       organizationId: acme.orgId,
@@ -238,6 +245,7 @@ describe("F011 Live E2E: Login-Free White-Label Recipient Portal, Custom-Host Is
     // 5. Attach ACTIVE primary custom domain certs.acme.test to Acme
     await prisma.customDomain.create({
       data: {
+        id: generatePrefixedId("dom"),
         organizationId: acme.orgId,
         hostname: "certs.acme.test",
         isPrimary: true,
@@ -269,7 +277,9 @@ describe("F011 Live E2E: Login-Free White-Label Recipient Portal, Custom-Host Is
       .set("Host", "certs.acme.test")
       .expect(200);
     expect(customPortalRes.body.isCustomDomain).toBe(true);
-    expect(customPortalRes.body.canonicalPortalUrl).toBe(`http://certs.acme.test/c/${acmeCred.id}`);
+    expect(customPortalRes.body.canonicalPortalUrl).toBe(
+      `http://certs.acme.test/c/${acmeCred.publicCode}`,
+    );
 
     // Foreign org's credential returns 404 uniformly across portal, preview, og-image, download, and raw endpoint
     await request(live.app.getHttpServer())

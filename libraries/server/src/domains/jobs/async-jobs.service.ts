@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
   BadRequestException,
@@ -12,6 +11,7 @@ import {
 import { Redis } from "ioredis";
 import {
   AUDIT_ACTIONS,
+  generatePrefixedId,
   type ApiKeyModeValue,
   type AsyncJobDetailDto,
   type AsyncJobDto,
@@ -21,9 +21,16 @@ import {
   type AsyncJobStatusValue,
   type AsyncJobStreamEventDto,
   type AsyncJobTypeValue,
+  type CursorPaginatedResponseDto,
   type IssuanceBatchErrorItem,
   type PaginatedAsyncJobsDto,
 } from "@credify/helpers";
+import {
+  DEFAULT_V1_CURSOR_LIMIT,
+  finalizeKeysetPage,
+  normalizeCursorLimit,
+  parseKeysetCursorOrThrow,
+} from "../../common/cursor-pagination.util.js";
 import type {
   AsyncJobStatus,
   AsyncJobType,
@@ -36,13 +43,16 @@ import {
 } from "../../database/repositories/async-job.repository.js";
 import { IssuanceBatchRepository } from "../../database/repositories/issuance-batch.repository.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
+import type { V1ListJobsQueryDto } from "../../dtos/b2b/v1-cursor-query.dtos.js";
 import type { ListJobsQueryDto } from "../../dtos/jobs/list-jobs-query.dto.js";
 import { redactString } from "../../observability/redact.util.js";
 import { RequestContextStore } from "../../observability/request-context.store.js";
+import { OrgStorageAccountingService } from "../../providers/storage/org-storage-accounting.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
 import { WebhooksService } from "../b2b/webhooks.service.js";
-import type { StoredBatchItemV2 } from "../b2b/b2b-credentials.service.js";
+import type { StoredBatchItem } from "../b2b/b2b-credentials.service.js";
+import { BillingService } from "../billing/billing.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { serializeCsvRows } from "../rosters/csv-escape.util.js";
 
@@ -106,6 +116,8 @@ export class AsyncJobsService implements OnModuleDestroy {
     @Optional() private readonly temporalClient?: TemporalClientService,
     @Optional() private readonly webhooksService?: WebhooksService,
     @Optional() private readonly auditLogService?: AuditLogService,
+    @Optional() private readonly billingService?: BillingService,
+    @Optional() private readonly orgStorageAccounting?: OrgStorageAccountingService,
   ) {
     this.localEmitter.setMaxListeners(500);
   }
@@ -655,6 +667,30 @@ export class AsyncJobsService implements OnModuleDestroy {
     };
   }
 
+  async listJobsCursor(
+    ctx: AsyncJobScopeContext,
+    query: V1ListJobsQueryDto = {},
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<AsyncJobDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "job");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+    const isTestFilter = this.resolveIsTestFilter(query.isTest, ctx.apiKeyMode);
+
+    const rows = await this.asyncJobRepository.listScopedCursor({
+      organizationId: ctx.organizationId,
+      workspaceId: ctx.workspaceId,
+      includeOrgDataExports: ctx.includeOrgDataExports && !ctx.apiKeyMode,
+      type: query.type as AsyncJobType | undefined,
+      status: query.status as AsyncJobStatus | undefined,
+      isTestFilter,
+      search: query.search,
+      limit,
+      cursor,
+    });
+
+    return finalizeKeysetPage(rows, limit, (row) => this.toDto(row));
+  }
+
   async getJobDetail(ctx: AsyncJobScopeContext, jobId: string): Promise<AsyncJobDetailDto> {
     const isTestFilter = this.resolveIsTestFilter(undefined, ctx.apiKeyMode);
     const job = await this.asyncJobRepository.findByIdScoped({
@@ -868,7 +904,7 @@ export class AsyncJobsService implements OnModuleDestroy {
     }
 
     const itemsObj = await this.storageService.get(batch.itemsStorageKey);
-    const originalItems = JSON.parse(itemsObj.body.toString("utf8")) as StoredBatchItemV2[];
+    const originalItems = JSON.parse(itemsObj.body.toString("utf8")) as StoredBatchItem[];
     const failedIndexes = new Set(errors.map((e) => e.index));
     const retryItems = originalItems
       .filter((item) => failedIndexes.has(item.index))
@@ -878,14 +914,29 @@ export class AsyncJobsService implements OnModuleDestroy {
       throw new ConflictException("Unable to match failed rows in staged batch payload.");
     }
 
-    const newBatchId = randomUUID();
-    const newItemsStorageKey = `batches/${ctx.organizationId}/${newBatchId}/items.json`;
+    if (this.billingService) {
+      await this.billingService.assertConcurrentBatchesLimit(ctx.organizationId);
+    }
 
-    await this.storageService.upload({
-      key: newItemsStorageKey,
-      body: Buffer.from(JSON.stringify(retryItems), "utf8"),
-      contentType: "application/json",
-    });
+    const newBatchId = generatePrefixedId("bat");
+    const newItemsStorageKey = `batches/${ctx.organizationId}/${newBatchId}/items.json`;
+    const retryBody = Buffer.from(JSON.stringify(retryItems), "utf8");
+
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.uploadForOrg({
+        organizationId: ctx.organizationId,
+        category: "batch",
+        key: newItemsStorageKey,
+        body: retryBody,
+        contentType: "application/json",
+      });
+    } else {
+      await this.storageService.upload({
+        key: newItemsStorageKey,
+        body: retryBody,
+        contentType: "application/json",
+      });
+    }
 
     // Quota was already reserved upfront for all net-new rows on initial batch creation (F022 §4.2)!
     await this.batchRepository.create({
@@ -928,7 +979,7 @@ export class AsyncJobsService implements OnModuleDestroy {
     });
 
     try {
-      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV5({
+      const { workflowId } = await this.temporalClient.startIssueBatchWorkflow({
         organizationId: ctx.organizationId,
         workspaceId: ctx.workspaceId,
         batchId: newBatchId,
@@ -942,7 +993,7 @@ export class AsyncJobsService implements OnModuleDestroy {
       return this.setWorkflowId(retryJob.id, workflowId);
     } catch (err) {
       this.logger.warn(
-        `Retry batch ${newBatchId} persisted, but Temporal V5 dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Retry batch ${newBatchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
       return retryJob;
     }
@@ -970,7 +1021,16 @@ export class AsyncJobsService implements OnModuleDestroy {
       });
     }
 
-    const retryJobId = randomUUID();
+    if (this.billingService) {
+      await this.billingService.consumeDailySafetyQuota(
+        ctx.organizationId,
+        "rerendersPerDay",
+        1,
+        "sync",
+      );
+    }
+
+    const retryJobId = generatePrefixedId("job");
     const retryJob = await this.createJob({
       id: retryJobId,
       organizationId: ctx.organizationId,
@@ -996,13 +1056,20 @@ export class AsyncJobsService implements OnModuleDestroy {
       },
     });
 
+    const jobMeta =
+      job.metadataJson && typeof job.metadataJson === "object" && !Array.isArray(job.metadataJson)
+        ? (job.metadataJson as Record<string, unknown>)
+        : null;
+    const designSource = jobMeta?.designSource === "snapshot" ? "snapshot" : "live";
+
     try {
-      const { workflowId } = await this.temporalClient.startReRenderCredentialWorkflowV2(
+      const { workflowId } = await this.temporalClient.startReRenderCredentialWorkflow(
         {
           organizationId: ctx.organizationId,
           workspaceId: ctx.workspaceId,
           credentialId: credential.id,
           revision: credential.revision,
+          designSource,
         },
         { workflowIdSuffix: `retry-${retryJobId}` },
       );

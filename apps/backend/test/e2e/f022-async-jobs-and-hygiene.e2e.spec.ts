@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { generatePrefixedId } from "@credify/helpers";
 import {
   AsyncJobsService,
   B2bCredentialsService,
@@ -14,6 +15,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 function extractCookieHeader(res: Response): string {
@@ -85,6 +87,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
       }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const cookie = extractCookieHeader(reg);
     const userPayload = (await reg.json()) as { user: { id: string } };
 
@@ -128,6 +131,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
     const memberRole = await prisma.role.findUniqueOrThrow({ where: { key: "MEMBER" } });
     await prisma.orgMember.create({
       data: {
+        id: generatePrefixedId("om"),
         organizationId: tenantA.orgId,
         userId: memberBody.user.id,
         roleId: memberRole.id,
@@ -135,6 +139,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
     });
     await prisma.workspaceMember.create({
       data: {
+        id: generatePrefixedId("wm"),
         workspaceId: tenantA.workspaceId,
         userId: memberBody.user.id,
         roleId: memberRole.id,
@@ -271,9 +276,13 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
       headers: { Authorization: `Bearer ${liveApiKey}` },
     });
     expect(liveKeyListRes.status).toBe(200);
-    const liveKeyList = (await liveKeyListRes.json()) as { items: Array<{ id: string }> };
-    expect(liveKeyList.items.map((j) => j.id)).toContain(liveJob.id);
-    expect(liveKeyList.items.map((j) => j.id)).not.toContain(exportJob.id);
+    const liveKeyList = (await liveKeyListRes.json()) as {
+      data: Array<{ id: string }>;
+      nextCursor: string | null;
+      hasMore: boolean;
+    };
+    expect(liveKeyList.data.map((j) => j.id)).toContain(liveJob.id);
+    expect(liveKeyList.data.map((j) => j.id)).not.toContain(exportJob.id);
 
     // 5. Batch with >100 errors persisted to errorsStorageKey + formula-safe CSV + idempotent retry
     const batchId = randomUUID();
@@ -434,11 +443,17 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
       params: { name: "list_jobs", arguments: { limit: 10 } },
     });
     const mcpListResp = mcpList.response as {
-      result?: { structuredContent?: { items: Array<{ id: string }> } };
+      result?: {
+        structuredContent?: {
+          data: Array<{ id: string }>;
+          nextCursor: string | null;
+          hasMore: boolean;
+        };
+      };
     } | null;
     const mcpListResult = mcpListResp?.result?.structuredContent;
-    expect(mcpListResult?.items.map((j) => j.id)).toContain(liveJob.id);
-    expect(mcpListResult?.items.map((j) => j.id)).not.toContain(exportJob.id);
+    expect(mcpListResult?.data.map((j) => j.id)).toContain(liveJob.id);
+    expect(mcpListResult?.data.map((j) => j.id)).not.toContain(exportJob.id);
 
     const mcpDetail = await mcpServerService.handleJsonRpcPayload(mcpPrincipal as never, {
       jsonrpc: "2.0",
@@ -481,6 +496,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
     // Seed expired rows across every hygiene target
     await prisma.refreshToken.create({
       data: {
+        id: generatePrefixedId("rft"),
         userId: tenant.userId,
         familyId: randomUUID(),
         tokenHash: `expired-rt-${randomUUID()}`,
@@ -489,6 +505,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
     });
     await prisma.passwordResetToken.create({
       data: {
+        id: generatePrefixedId("prt"),
         userId: tenant.userId,
         tokenHash: `expired-prt-${randomUUID()}`,
         expiresAt: past10Days,
@@ -496,6 +513,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
     });
     await prisma.idempotencyRecord.create({
       data: {
+        id: generatePrefixedId("idr"),
         workspaceId: tenant.workspaceId,
         method: "POST",
         path: "/api/v1/credentials",
@@ -514,6 +532,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
     });
     const expiredPreflight = await prisma.rosterPreflight.create({
       data: {
+        id: generatePrefixedId("rst"),
         organizationId: tenant.orgId,
         workspaceId: tenant.workspaceId,
         fileName: "expired.csv",
@@ -530,6 +549,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
 
     const endpoint = await prisma.webhookEndpoint.create({
       data: {
+        id: generatePrefixedId("whk"),
         organizationId: tenant.orgId,
         workspaceId: tenant.workspaceId,
         url: "https://hooks.example.com/f022",
@@ -539,6 +559,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
     });
     const oldDelivery = await prisma.webhookDelivery.create({
       data: {
+        id: generatePrefixedId("whd"),
         organizationId: tenant.orgId,
         workspaceId: tenant.workspaceId,
         webhookEndpointId: endpoint.id,
@@ -553,6 +574,7 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
 
     const oldJob = await prisma.asyncJob.create({
       data: {
+        id: generatePrefixedId("job"),
         organizationId: tenant.orgId,
         workspaceId: tenant.workspaceId,
         type: "CREDENTIAL_RENDER",

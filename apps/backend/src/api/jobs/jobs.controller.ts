@@ -27,6 +27,7 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 
 const SSE_HEARTBEAT_INTERVAL_MS = 25_000;
@@ -130,7 +131,7 @@ export class JobsController {
   async getById(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("job")) id: string,
     @Req() req: AuthenticatedRequest,
   ): Promise<AsyncJobDetailDto> {
     return this.asyncJobsService.getJobDetail(this.buildScopeContext(orgId, workspaceId, req), id);
@@ -142,7 +143,7 @@ export class JobsController {
   async retry(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("job")) id: string,
     @Req() req: AuthenticatedRequest,
   ): Promise<AsyncJobDto> {
     return this.asyncJobsService.retryJob(this.buildScopeContext(orgId, workspaceId, req), id);
@@ -154,7 +155,7 @@ export class JobsController {
   async cancel(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("job")) id: string,
     @Req() req: AuthenticatedRequest,
   ): Promise<AsyncJobDto> {
     return this.asyncJobsService.cancelJob(this.buildScopeContext(orgId, workspaceId, req), id);
@@ -165,7 +166,7 @@ export class JobsController {
   async downloadErrorsCsv(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("job")) id: string,
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
   ): Promise<void> {

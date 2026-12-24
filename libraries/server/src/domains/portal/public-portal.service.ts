@@ -18,6 +18,8 @@ import {
   type OrganizationPortalRecord,
 } from "../../database/repositories/organization.repository.js";
 import { WalletProviderManager } from "../../providers/wallets/wallet-provider.manager.js";
+import { BillingService } from "../billing/billing.service.js";
+import { PortalQuarantinedException } from "../billing/suspension.exceptions.js";
 import { CredentialsService } from "../credentials/credentials.service.js";
 import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "../keys/domain-resolver.port.js";
 import { DidService } from "../keys/did.service.js";
@@ -92,6 +94,8 @@ export class PublicPortalService {
     @Optional()
     @Inject(DOMAIN_RESOLVER_PORT)
     private readonly domainResolver?: DomainResolverPort,
+    @Optional()
+    private readonly billingService?: BillingService,
   ) {}
 
   /**
@@ -144,6 +148,12 @@ export class PublicPortalService {
       requestHost ?? undefined,
     );
 
+    const entitlements = this.billingService
+      ? await this.billingService.getEffectiveEntitlements(org.id)
+      : { hideCredifyBranding: true };
+    const effectiveHideCredifyBranding =
+      org.hideCredifyBranding && entitlements.hideCredifyBranding;
+
     const safeColor =
       org.brandPrimaryColor && BRAND_HEX_COLOR_REGEX.test(org.brandPrimaryColor.trim())
         ? org.brandPrimaryColor.trim()
@@ -156,16 +166,21 @@ export class PublicPortalService {
       logoUrl: sanitizePublicHref(org.logoUrl),
       brandPrimaryColor: safeColor,
       faviconUrl: sanitizePublicHref(org.faviconUrl),
-      hideCredifyBranding: org.hideCredifyBranding,
+      hideCredifyBranding: effectiveHideCredifyBranding,
       issuerWebsiteUrl: sanitizePublicHref(org.issuerWebsiteUrl),
       portalSupportEmail: org.portalSupportEmail,
       portalFooterText: org.portalFooterText,
       linkedinOrganizationId: org.linkedinOrganizationId,
       activeDidUri,
+      isDomainVerified: Boolean(org.verifiedDomain),
+      verifiedDomain: org.verifiedDomain ?? null,
     };
   }
 
-  async resolveHostContext(effectiveHost: string | null): Promise<PortalHostContextDto> {
+  async resolveHostContext(
+    effectiveHost: string | null,
+    options?: { enforceQuarantine?: boolean },
+  ): Promise<PortalHostContextDto> {
     const env = readPlatformHostEnv();
     const normalized = normalizePortalHost(effectiveHost);
 
@@ -194,6 +209,9 @@ export class PublicPortalService {
     if (!org) {
       throw new NotFoundException("Unrecognized custom domain.");
     }
+    if (options?.enforceQuarantine && org.quarantinePublicPortal) {
+      throw new PortalQuarantinedException();
+    }
 
     const issuer = await this.toPublicIssuerProfile(org, matched.hostname);
     return {
@@ -219,10 +237,10 @@ export class PublicPortalService {
   }
 
   async getPortalCredential(
-    credentialId: string,
+    credentialIdOrCode: string,
     effectiveHost: string | null,
   ): Promise<PublicPortalCredentialDto> {
-    const row = await this.issuedCredentialRepository.findPublicById(credentialId);
+    const row = await this.issuedCredentialRepository.findPublicByIdOrCode(credentialIdOrCode);
     if (!row) {
       throw new NotFoundException("Credential not found.");
     }
@@ -233,6 +251,9 @@ export class PublicPortalService {
     if (!org) {
       throw new NotFoundException("Credential not found.");
     }
+    if (org.quarantinePublicPortal) {
+      throw new PortalQuarantinedException();
+    }
 
     const verifiedCustomHost = hostContext.isCustomDomain ? hostContext.hostname : null;
     const portalOrigin = await this.portalUrlService.resolvePortalOrigin(
@@ -241,7 +262,7 @@ export class PublicPortalService {
     );
     const canonicalPortalUrl = this.portalUrlService.formatCredentialPortalUrl(
       portalOrigin,
-      row.id,
+      row.publicCode,
     );
 
     const issuer =
@@ -264,7 +285,11 @@ export class PublicPortalService {
       skipRefresh: true,
     });
 
-    const isRevoked = row.status === "REVOKED";
+    const effectiveStatus = publicCredential.effectiveStatus;
+    const isContained =
+      effectiveStatus === "REVOKED" ||
+      effectiveStatus === "SUSPENDED" ||
+      effectiveStatus === "NOT_YET_VALID";
     const apiBase = getConfiguredApiBaseUrl();
     const encodedId = encodeURIComponent(row.id);
 
@@ -272,22 +297,22 @@ export class PublicPortalService {
     const hasBadge = Boolean(row.badgePngKey);
 
     const certificatePreviewUrl =
-      !isRevoked && row.certificatePngKey
+      !isContained && row.certificatePngKey
         ? `${apiBase}/public/credentials/${encodedId}/preview?artifact=certificate&v=${row.revision}`
         : null;
     const badgePreviewUrl =
-      !isRevoked && row.badgePngKey
+      !isContained && row.badgePngKey
         ? `${apiBase}/public/credentials/${encodedId}/preview?artifact=badge&v=${row.revision}`
         : null;
     const previewImageUrl = certificatePreviewUrl ?? badgePreviewUrl;
     const ogImageUrl =
-      !isRevoked && row.ogImageKey
+      !isContained && row.ogImageKey
         ? `${apiBase}/public/credentials/${encodedId}/og-image?v=${row.revision}`
         : null;
 
     const badgeEmbedSrc = `${apiBase}/public/credentials/${encodedId}/preview?artifact=badge`;
     const badgeEmbedHtml =
-      !isRevoked && hasBadge
+      !isContained && hasBadge
         ? `<a href="${escapeHtmlAttr(canonicalPortalUrl)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtmlAttr(badgeEmbedSrc)}" alt="${escapeHtmlAttr(`${row.achievementName} — Verified Digital Badge by ${org.name}`)}" width="160" height="160" style="border:0;display:inline-block;" /></a>`
         : null;
 
@@ -301,29 +326,33 @@ export class PublicPortalService {
     };
 
     const downloads = {
-      enabled: !isRevoked,
+      enabled: !isContained,
       certificatePdfUrl:
-        !isRevoked && row.certificatePdfKey
+        !isContained && row.certificatePdfKey
           ? `${apiBase}/public/credentials/${encodedId}/download?artifact=certificate&format=pdf`
           : null,
       certificatePngUrl:
-        !isRevoked && row.certificatePngKey
+        !isContained && row.certificatePngKey
           ? `${apiBase}/public/credentials/${encodedId}/download?artifact=certificate&format=png`
           : null,
       certificateSvgUrl:
-        !isRevoked && row.certificateSvgKey
+        !isContained && row.certificateSvgKey
           ? `${apiBase}/public/credentials/${encodedId}/download?artifact=certificate&format=svg`
           : null,
       badgePngUrl:
-        !isRevoked && row.badgePngKey
+        !isContained && row.badgePngKey
           ? `${apiBase}/public/credentials/${encodedId}/download?artifact=badge&format=png`
           : null,
       badgeSvgUrl:
-        !isRevoked && row.badgeSvgKey
+        !isContained && row.badgeSvgKey
           ? `${apiBase}/public/credentials/${encodedId}/download?artifact=badge&format=svg`
           : null,
       jsonLdUrl: `${apiBase}/public/credentials/${encodedId}?format=jsonld&download=1`,
     };
+
+    const entitlements = this.billingService
+      ? await this.billingService.getEffectiveEntitlements(org.id)
+      : { walletPasses: true };
 
     const shareActions = await this.walletProviderManager.getShareActions({
       organizationId: org.id,
@@ -337,10 +366,15 @@ export class PublicPortalService {
       badgeImageUrl: badgePreviewUrl,
       apiBaseUrl: apiBase,
       status: row.status as CredentialStatusKey,
+      effectiveStatus,
       isTest: row.isTest,
       issuedAt: row.issuedAt,
+      validFrom: row.validFrom,
       expiresAt: row.expiresAt,
+      suspendedAt: row.suspendedAt,
+      suspensionReason: row.suspensionReason,
       portalUrl: canonicalPortalUrl,
+      walletPassesEnabled: entitlements.walletPasses,
     });
 
     return {

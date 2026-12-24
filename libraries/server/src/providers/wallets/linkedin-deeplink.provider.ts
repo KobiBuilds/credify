@@ -7,7 +7,24 @@ export class LinkedInDeepLinkProvider implements WalletProvider {
   readonly id = "linkedin" as const;
 
   isApplicable(input: WalletShareInput): boolean {
-    return input.status !== "REVOKED" && !input.isTest;
+    if (input.isTest) {
+      return false;
+    }
+    if (input.effectiveStatus !== undefined) {
+      if (
+        input.effectiveStatus === "REVOKED" ||
+        input.effectiveStatus === "SUSPENDED" ||
+        input.effectiveStatus === "NOT_YET_VALID"
+      ) {
+        return false;
+      }
+    } else if (input.status === "REVOKED" || input.status === "SUSPENDED") {
+      return false;
+    }
+    if (input.validFrom && input.validFrom.getTime() > Date.now()) {
+      return false;
+    }
+    return true;
   }
 
   async buildShareAction(input: WalletShareInput): Promise<WalletShareActionDto> {

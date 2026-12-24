@@ -310,12 +310,10 @@ describe("AsyncJobsService (F022)", () => {
       upload: vi.fn().mockResolvedValue({ key: "uploaded" }),
     };
     const temporal = {
-      startIssueBatchWorkflowV5: vi
+      startIssueBatchWorkflow: vi.fn().mockResolvedValue({ workflowId: "issue-batch:new-batch" }),
+      startReRenderCredentialWorkflow: vi
         .fn()
-        .mockResolvedValue({ workflowId: "issue-batch-v5:new-batch" }),
-      startReRenderCredentialWorkflowV2: vi
-        .fn()
-        .mockResolvedValue({ workflowId: "re-render-credential-v2:cred-1:r3:retry-xyz" }),
+        .mockResolvedValue({ workflowId: "re-render-credential:cred-1:r3:retry-xyz" }),
     };
 
     const service = new AsyncJobsService(
@@ -334,7 +332,7 @@ describe("AsyncJobsService (F022)", () => {
       (storage.upload.mock.calls[0]![0] as { body: Buffer }).body.toString("utf8"),
     ) as Array<{ recipientEmail: string }>;
     expect(uploadedPayload).toHaveLength(2);
-    expect(temporal.startIssueBatchWorkflowV5).toHaveBeenCalledTimes(1);
+    expect(temporal.startIssueBatchWorkflow).toHaveBeenCalledTimes(1);
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({
         attemptCount: 2,
@@ -353,7 +351,7 @@ describe("AsyncJobsService (F022)", () => {
       }),
     );
     await service.retryJob(scope, "job-render-fail");
-    expect(temporal.startReRenderCredentialWorkflowV2).toHaveBeenCalledWith(
+    expect(temporal.startReRenderCredentialWorkflow).toHaveBeenCalledWith(
       expect.objectContaining({ credentialId: "cred-1", revision: 3 }),
       expect.objectContaining({ workflowIdSuffix: expect.stringMatching(/^retry-/) }),
     );

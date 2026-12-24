@@ -16,10 +16,12 @@ function makePortalFixture(
   return {
     credential: {
       id: "cred-1",
+      publicCode: "7xKpQ9mN2bR4",
       organizationId: "org-1",
       workspaceId: "ws-1",
       standardType: "OBV3",
       status: "ACTIVE",
+      statusMode: "REVOCATION_ONLY",
       effectiveStatus: "ACTIVE",
       revision: 1,
       recipientName: "Ada Lovelace",
@@ -42,9 +44,12 @@ function makePortalFixture(
       publicCredentialUrl: "https://api.credify.io/api/public/credentials/cred-1",
       portalUrl: "https://certs.acme.edu/c/cred-1",
       issuedAt: "2026-11-29T00:00:00.000Z",
+      validFrom: "2026-11-29T00:00:00.000Z",
       expiresAt: null,
       revokedAt: null,
       revocationReason: null,
+      suspendedAt: null,
+      suspensionReason: null,
       certificatePdfKey: "credentials/org-1/cred-1/r1/certificate.pdf",
       certificatePngKey: "credentials/org-1/cred-1/r1/certificate.png",
       certificateSvgKey: "credentials/org-1/cred-1/r1/certificate.svg",
@@ -68,6 +73,8 @@ function makePortalFixture(
       portalFooterText: "Acme Verification",
       linkedinOrganizationId: "1441",
       activeDidUri: "did:web:certs.acme.edu",
+      isDomainVerified: true,
+      verifiedDomain: "acme.edu",
     },
     verification: {
       valid: true,
@@ -543,5 +550,251 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
         }),
       ]),
     );
+  });
+
+  it("renders SUSPENDED warning banner with reason and hides visual downloads, LinkedIn, and wallets (F032 AC-6)", async () => {
+    const base = makePortalFixture();
+    const suspendedPortal = makePortalFixture({
+      credential: {
+        ...base.credential,
+        status: "SUSPENDED",
+        statusMode: "REVOCATION_AND_SUSPENSION",
+        effectiveStatus: "SUSPENDED",
+        suspendedAt: "2026-12-20T00:00:00.000Z",
+        suspensionReason: "Pending continuing education renewal",
+        ogImageKey: null,
+      },
+      verification: {
+        ...base.verification,
+        valid: false,
+        status: "SUSPENDED",
+        suspendedAt: "2026-12-20T00:00:00.000Z",
+        suspensionReason: "Pending continuing education renewal",
+      },
+      previewImageUrl: null,
+      ogImageUrl: null,
+      deliverables: {
+        ...base.deliverables,
+        certificatePreviewUrl: null,
+        badgePreviewUrl: null,
+        badgeEmbedHtml: null,
+      },
+      downloads: {
+        enabled: false,
+        certificatePdfUrl: null,
+        certificatePngUrl: null,
+        certificateSvgUrl: null,
+        badgePngUrl: null,
+        badgeSvgUrl: null,
+        jsonLdUrl: base.downloads.jsonLdUrl,
+      },
+      shareActions: [],
+    });
+
+    const el = await mountPortal(<RecipientPortalClient portal={suspendedPortal} />);
+    const banner = el.querySelector('[data-testid="portal-suspended-banner"]');
+    expect(banner?.textContent).toContain("SUSPENDED");
+    expect(banner?.textContent).toContain("Pending continuing education renewal");
+    expect(el.textContent).not.toContain("Add to LinkedIn Profile");
+    expect(el.textContent).not.toContain("PDF Certificate");
+    expect(el.querySelector('[data-testid="wallet-apple-button"]')).toBeNull();
+    expect(el.querySelector('[data-testid="wallet-google-button"]')).toBeNull();
+
+    const jsonLdLink = Array.from(el.querySelectorAll("a")).find((a) =>
+      a.textContent?.includes("Raw OBv3 JSON-LD"),
+    );
+    expect(jsonLdLink?.getAttribute("href")).toContain("?format=jsonld&download=1");
+  });
+
+  it("renders NOT_YET_VALID info notice with formatted UTC validFrom and hides downloads, LinkedIn, and wallets (F032 AC-6)", async () => {
+    const base = makePortalFixture();
+    const scheduledPortal = makePortalFixture({
+      credential: {
+        ...base.credential,
+        status: "ACTIVE",
+        effectiveStatus: "NOT_YET_VALID",
+        validFrom: "2030-06-15T14:30:00.000Z",
+        ogImageKey: null,
+      },
+      verification: {
+        ...base.verification,
+        valid: false,
+        status: "NOT_YET_VALID",
+      },
+      previewImageUrl: null,
+      ogImageUrl: null,
+      deliverables: {
+        ...base.deliverables,
+        certificatePreviewUrl: null,
+        badgePreviewUrl: null,
+        badgeEmbedHtml: null,
+      },
+      downloads: {
+        enabled: false,
+        certificatePdfUrl: null,
+        certificatePngUrl: null,
+        certificateSvgUrl: null,
+        badgePngUrl: null,
+        badgeSvgUrl: null,
+        jsonLdUrl: base.downloads.jsonLdUrl,
+      },
+      shareActions: [],
+    });
+
+    const el = await mountPortal(<RecipientPortalClient portal={scheduledPortal} />);
+    const banner = el.querySelector('[data-testid="portal-not-yet-valid-banner"]');
+    expect(banner?.textContent).toContain("NOT YET VALID");
+    expect(banner?.textContent).toContain("June 15, 2030");
+    expect(banner?.textContent).toContain("UTC");
+    expect(el.textContent).not.toContain("Add to LinkedIn Profile");
+    expect(el.textContent).not.toContain("PDF Certificate");
+    expect(el.querySelector('[data-testid="wallet-apple-button"]')).toBeNull();
+    expect(el.querySelector('[data-testid="wallet-google-button"]')).toBeNull();
+
+    const jsonLdLink = Array.from(el.querySelectorAll("a")).find((a) =>
+      a.textContent?.includes("Raw OBv3 JSON-LD"),
+    );
+    expect(jsonLdLink?.getAttribute("href")).toContain("?format=jsonld&download=1");
+  });
+
+  it("displays emerald Verified Domain badge when issuer is domain-verified and Self-Declared Issuer when unverified (F036 AC-2)", async () => {
+    const verifiedEl = await mountPortal(<RecipientPortalClient portal={makePortalFixture()} />);
+    const verifiedBadge = verifiedEl.querySelector('[data-testid="issuer-domain-verified-badge"]');
+    expect(verifiedBadge?.textContent).toContain("Verified Domain · acme.edu");
+    expect(verifiedEl.querySelector('[data-testid="issuer-self-declared-badge"]')).toBeNull();
+
+    // Unmount and render unverified org
+    if (root) {
+      await act(async () => {
+        root?.unmount();
+      });
+      root = null;
+    }
+    container?.remove();
+    container = null;
+
+    const base = makePortalFixture();
+    const unverifiedEl = await mountPortal(
+      <RecipientPortalClient
+        portal={makePortalFixture({
+          issuer: {
+            ...base.issuer,
+            isDomainVerified: false,
+            verifiedDomain: null,
+          },
+        })}
+      />,
+    );
+    expect(unverifiedEl.querySelector('[data-testid="issuer-domain-verified-badge"]')).toBeNull();
+    const selfDeclared = unverifiedEl.querySelector('[data-testid="issuer-self-declared-badge"]');
+    expect(selfDeclared?.textContent).toContain("Self-Declared Issuer");
+  });
+
+  it("enforces exact F037 §4.4 Portal Attribution Visibility Matrix across platform, custom domain, hideCredifyBranding, and embed", async () => {
+    const unmountCurrent = async () => {
+      if (root) {
+        await act(async () => {
+          root?.unmount();
+        });
+        root = null;
+      }
+      container?.remove();
+      container = null;
+    };
+
+    const base = makePortalFixture();
+
+    // Case 1: Platform host, !hideCredifyBranding, !embed -> BOTH clickable UTM footer & CTA card shown
+    const platformEl = await mountPortal(
+      <RecipientPortalClient
+        portal={makePortalFixture({
+          isCustomDomain: false,
+          issuer: {
+            ...base.issuer,
+            hideCredifyBranding: false,
+            portalFooterText: "© Acme Academy",
+            portalSupportEmail: "help@acme.edu",
+          },
+        })}
+      />,
+    );
+    const poweredBy = platformEl.querySelector(
+      '[data-testid="portal-powered-by-link"]',
+    ) as HTMLAnchorElement | null;
+    const ctaLink = platformEl.querySelector(
+      '[data-testid="portal-plg-cta-link"]',
+    ) as HTMLAnchorElement | null;
+    expect(poweredBy?.textContent).toContain("Verified & Powered by Credify");
+    expect(poweredBy?.getAttribute("href")).toContain("utm_source=portal");
+    expect(poweredBy?.getAttribute("href")).toContain("utm_medium=referral");
+    expect(poweredBy?.getAttribute("href")).toContain("utm_campaign=powered_by");
+    expect(ctaLink?.getAttribute("href")).toContain("utm_campaign=cta_card");
+    expect(platformEl.querySelector('[data-testid="portal-issuer-footer-text"]')?.textContent).toBe(
+      "© Acme Academy",
+    );
+    expect(platformEl.querySelector('[data-testid="portal-issuer-support-email"]')).not.toBeNull();
+    await unmountCurrent();
+
+    // Case 2: Custom domain, !hideCredifyBranding, !embed -> clickable footer shown, CTA card HIDDEN
+    const customEl = await mountPortal(
+      <RecipientPortalClient
+        portal={makePortalFixture({
+          isCustomDomain: true,
+          issuer: {
+            ...base.issuer,
+            hideCredifyBranding: false,
+            portalFooterText: "© Acme Academy",
+            portalSupportEmail: "help@acme.edu",
+          },
+        })}
+      />,
+    );
+    expect(customEl.querySelector('[data-testid="portal-powered-by-link"]')).not.toBeNull();
+    expect(customEl.querySelector('[data-testid="portal-plg-cta-card"]')).toBeNull();
+    expect(customEl.querySelector('[data-testid="portal-issuer-footer-text"]')).not.toBeNull();
+    await unmountCurrent();
+
+    // Case 3: effectiveHideCredifyBranding === true -> BOTH Credify footer & CTA card HIDDEN, issuer footer PRESERVED
+    const whiteLabelEl = await mountPortal(
+      <RecipientPortalClient
+        portal={makePortalFixture({
+          isCustomDomain: false,
+          issuer: {
+            ...base.issuer,
+            hideCredifyBranding: true,
+            portalFooterText: "© Acme Academy",
+            portalSupportEmail: "help@acme.edu",
+          },
+        })}
+      />,
+    );
+    expect(whiteLabelEl.querySelector('[data-testid="portal-powered-by-link"]')).toBeNull();
+    expect(whiteLabelEl.querySelector('[data-testid="portal-plg-cta-card"]')).toBeNull();
+    expect(
+      whiteLabelEl.querySelector('[data-testid="portal-issuer-footer-text"]')?.textContent,
+    ).toBe("© Acme Academy");
+    expect(
+      whiteLabelEl.querySelector('[data-testid="portal-issuer-support-email"]'),
+    ).not.toBeNull();
+    await unmountCurrent();
+
+    // Case 4: embed === true -> BOTH Credify footer & CTA card & issuer footer HIDDEN
+    const embedEl = await mountPortal(
+      <RecipientPortalClient
+        portal={makePortalFixture({
+          isCustomDomain: false,
+          issuer: {
+            ...base.issuer,
+            hideCredifyBranding: false,
+            portalFooterText: "© Acme Academy",
+            portalSupportEmail: "help@acme.edu",
+          },
+        })}
+        embed={true}
+      />,
+    );
+    expect(embedEl.querySelector('[data-testid="portal-powered-by-link"]')).toBeNull();
+    expect(embedEl.querySelector('[data-testid="portal-plg-cta-card"]')).toBeNull();
+    expect(embedEl.querySelector('[data-testid="portal-credential-footer"]')).toBeNull();
   });
 });

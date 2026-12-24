@@ -17,6 +17,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 function buildStoredZipBuffer(entries: Record<string, Buffer>): Buffer {
@@ -118,6 +119,7 @@ describe("F015 Live E2E: Migration CLI, Historical/Pre-Revoked Import, Cloud Quo
       }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, "mig-admin@acme.edu");
     const { accessToken } = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {
@@ -207,25 +209,25 @@ describe("F015 Live E2E: Migration CLI, Historical/Pre-Revoked Import, Cloud Quo
       return origEnqueue(params);
     });
 
-    vi.spyOn(temporalClient, "startIssueCredentialWorkflowV2").mockImplementation(async (input) => {
+    vi.spyOn(temporalClient, "startIssueCredentialWorkflow").mockImplementation(async (input) => {
       childWorkflowCalls.push({
         credentialId: input.credentialId,
         sendRecipientEmail: Boolean(input.sendRecipientEmail),
       });
-      return { workflowId: `mock-child-v2-${input.credentialId}` };
+      return { workflowId: `mock-child-v1-${input.credentialId}` };
     });
 
-    vi.spyOn(temporalClient, "startIssueBatchWorkflowV5").mockImplementation(async (input) => {
+    vi.spyOn(temporalClient, "startIssueBatchWorkflow").mockImplementation(async (input) => {
       void (async () => {
         const { totalCount } = await b2bService.markBatchProcessing(input.batchId);
         let processed = 0;
         let failed = 0;
         const errors: Array<{ index: number; reason: string }> = [];
         for (let offset = 0; offset < totalCount; offset += 25) {
-          const slice = await b2bService.loadBatchSliceV2(input.itemsStorageKey, offset, 25);
+          const slice = await b2bService.loadBatchSlice(input.itemsStorageKey, offset, 25);
           for (const item of slice) {
             try {
-              const signed = await b2bService.signSingleBatchItemV3({
+              const signed = await b2bService.signSingleBatchItem({
                 organizationId: input.organizationId,
                 workspaceId: input.workspaceId,
                 batchId: input.batchId,

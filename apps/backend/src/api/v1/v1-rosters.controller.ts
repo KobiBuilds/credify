@@ -1,13 +1,16 @@
 import {
   BadRequestException,
   Body,
+  CallHandler,
   Controller,
+  ExecutionContext,
   Get,
   HttpCode,
   HttpStatus,
+  Injectable,
+  NestInterceptor,
   Param,
   ParseIntPipe,
-  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -21,21 +24,21 @@ import { FileInterceptor } from "@nestjs/platform-express";
 import { ApiBearerAuth, ApiConsumes, ApiHeader, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
 import {
-  ROSTER_MAX_FILE_BYTES,
+  resolveMaxUploadRosterBytes,
   type DesignPreviewResponseDto,
   type DispatchRosterResponseDto,
-  type PaginatedRosterRowsDto,
   type RosterNormalizedRowDto,
   type RosterPreflightDto,
   type RosterPreflightSummaryDto,
+  type RosterRowsCursorPaginatedResponseDto,
 } from "@credify/helpers";
 import {
   CreateRosterPreflightDto,
   DispatchRosterDto,
-  ListRosterRowsQueryDto,
   PatchRosterRowDto,
   RosterPreflightService,
   UpdateRosterMappingDto,
+  V1ListRosterRowsQueryDto,
 } from "@credify/server";
 import {
   AuthRateLimit,
@@ -46,16 +49,37 @@ import { RequireScopes } from "../../common/decorators/scopes.decorator.js";
 import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
 import { CombinedAuthGuard } from "../../common/guards/combined-auth.guard.js";
 import { IdempotencyGuard } from "../../common/guards/idempotency.guard.js";
+import { OrgRateLimitGuard } from "../../common/guards/org-rate-limit.guard.js";
 import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
 import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.interceptor.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
+import { setNextPageLinkHeader } from "../../common/utils/cursor-link-header.util.js";
+
+/**
+ * Evaluates MAX_UPLOAD_ROSTER_BYTES at request time rather than static module-load time (F035 §4.2).
+ */
+@Injectable()
+class DynamicRosterFileInterceptor implements NestInterceptor {
+  async intercept(context: ExecutionContext, next: CallHandler) {
+    const Delegate = FileInterceptor("file", {
+      limits: { fileSize: resolveMaxUploadRosterBytes() },
+    });
+    const instance = new Delegate();
+    return instance.intercept(context, next);
+  }
+}
 
 @ApiTags("Rosters")
 @ApiBearerAuth()
-@ApiHeader({ name: "Credify-Version", required: false })
+@ApiHeader({
+  name: "Credify-Version",
+  required: false,
+  description: "Pinned Credify B2B API version (default: 2027-01-01).",
+})
 @Controller("v1/rosters")
-@UseGuards(CombinedAuthGuard, ScopesGuard)
+@UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard)
 @UseInterceptors(CredifyVersionInterceptor)
 export class V1RostersController {
   constructor(private readonly rosterPreflightService: RosterPreflightService) {}
@@ -65,11 +89,7 @@ export class V1RostersController {
   @RequireScopes(["rosters:write", "credentials:write"])
   @UseGuards(AuthRateLimitGuard)
   @AuthRateLimit({ bucket: "rosters:preflight", limit: 20, windowSeconds: 60 })
-  @UseInterceptors(
-    FileInterceptor("file", {
-      limits: { fileSize: ROSTER_MAX_FILE_BYTES },
-    }),
-  )
+  @UseInterceptors(DynamicRosterFileInterceptor)
   @ApiConsumes("multipart/form-data", "application/json")
   @ApiOperation({
     summary:
@@ -106,7 +126,7 @@ export class V1RostersController {
   async getById(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("rst")) id: string,
     @Req() req: AuthenticatedRequest,
   ): Promise<RosterPreflightDto> {
     return this.rosterPreflightService.getPreflight(orgId, workspaceId, id, req.apiKeyMode);
@@ -114,15 +134,35 @@ export class V1RostersController {
 
   @Get(":id/rows")
   @RequireScopes("credentials:read")
-  @ApiOperation({ summary: "Paginate normalized roster rows with severity and search filters" })
+  @ApiOperation({
+    summary: "Cursor-paginate normalized roster rows with severity and search filters",
+  })
   async listRows(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
-    @Query() query: ListRosterRowsQueryDto,
+    @Param("id", new ParseEntityIdPipe("rst")) id: string,
+    @Query() query: V1ListRosterRowsQueryDto,
     @Req() req: AuthenticatedRequest,
-  ): Promise<PaginatedRosterRowsDto> {
-    return this.rosterPreflightService.listRows(orgId, workspaceId, id, query, req.apiKeyMode);
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<RosterRowsCursorPaginatedResponseDto<RosterNormalizedRowDto>> {
+    const page = await this.rosterPreflightService.listRowsCursor(
+      orgId,
+      workspaceId,
+      id,
+      query,
+      req.apiKeyMode,
+    );
+    setNextPageLinkHeader(
+      res,
+      `/rosters/${id}/rows`,
+      {
+        limit: query.limit,
+        severity: query.severity,
+        search: query.search,
+      },
+      page.nextCursor,
+    );
+    return page;
   }
 
   @Patch(":id/mapping")
@@ -133,7 +173,7 @@ export class V1RostersController {
   async updateMapping(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("rst")) id: string,
     @Body() dto: UpdateRosterMappingDto,
     @Req() req: AuthenticatedRequest,
   ): Promise<RosterPreflightDto> {
@@ -148,7 +188,7 @@ export class V1RostersController {
   async patchRow(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("rst")) id: string,
     @Param("rowIndex", ParseIntPipe) rowIndex: number,
     @Body() dto: PatchRosterRowDto,
     @Req() req: AuthenticatedRequest,
@@ -177,7 +217,7 @@ export class V1RostersController {
   async getRowPreview(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("rst")) id: string,
     @Param("rowIndex", ParseIntPipe) rowIndex: number,
     @Query("format") format: string | undefined,
     @Req() req: AuthenticatedRequest,
@@ -203,7 +243,7 @@ export class V1RostersController {
   async exportErrorsCsv(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("rst")) id: string,
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
   ): Promise<void> {
@@ -227,12 +267,12 @@ export class V1RostersController {
   @ApiHeader({ name: "Idempotency-Key", required: false })
   @ApiOperation({
     summary:
-      "Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV5",
+      "Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV1",
   })
   async dispatch(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("rst")) id: string,
     @Body() dto: DispatchRosterDto,
     @Req() req: AuthenticatedRequest,
   ): Promise<DispatchRosterResponseDto> {
@@ -243,6 +283,8 @@ export class V1RostersController {
       preflightId: id,
       dto,
       apiKeyMode: req.apiKeyMode,
+      actorUser: req.user ?? null,
+      authKind: req.authKind === "api-key" ? "api_key" : "jwt",
     });
   }
 }

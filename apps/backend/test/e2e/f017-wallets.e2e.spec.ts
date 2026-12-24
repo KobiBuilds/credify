@@ -1,5 +1,6 @@
 import { createHash, createPublicKey, createVerify, generateKeyPairSync, sign } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { generatePrefixedId } from "@credify/helpers";
 import {
   PrismaService,
   RolesService,
@@ -11,6 +12,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 function derLen(len: number): Buffer {
@@ -157,6 +159,7 @@ describe("F017 Live E2E: Apple .pkpass, Google Wallet JWT, PassKit Live Refresh 
       }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, "wallet-owner@acme.edu");
     const { accessToken } = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {
@@ -498,6 +501,7 @@ describe("F017 Live E2E: Apple .pkpass, Google Wallet JWT, PassKit Live Refresh 
     // Cross-org custom domain Host returns 404 on /wallet/apple and /wallet/google (AC-4)
     const otherOrg = await prisma.organization.create({
       data: {
+        id: generatePrefixedId("org"),
         name: "Other Issuer Org",
         slug: `other-wallet-org-${Date.now()}`,
       },
@@ -506,6 +510,7 @@ describe("F017 Live E2E: Apple .pkpass, Google Wallet JWT, PassKit Live Refresh 
     const otherDomain = `certs-${Date.now()}.other-issuer.test`;
     await prisma.customDomain.create({
       data: {
+        id: generatePrefixedId("dom"),
         organizationId: otherOrg.id,
         hostname: otherDomain,
         provider: "cloudflare",

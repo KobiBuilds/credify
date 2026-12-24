@@ -73,6 +73,7 @@ export class ResendEmailProvider implements EmailProvider {
     return {
       provider: this.id,
       messageId,
+      accepted: true,
     };
   }
 }

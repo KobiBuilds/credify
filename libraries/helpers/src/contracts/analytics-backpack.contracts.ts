@@ -1,4 +1,9 @@
-import type { CredentialCryptosuiteKey, CredentialStatusKey } from "./credentials.contracts.js";
+import type {
+  CredentialCryptosuiteKey,
+  CredentialStatusKey,
+  CredentialStatusMode,
+  EffectiveCredentialStatusKey,
+} from "./credentials.contracts.js";
 import type { LearnerExternalCredentialDto } from "./obv3-host.contracts.js";
 import type { PublicIssuerProfileDto } from "./portal.contracts.js";
 
@@ -114,12 +119,16 @@ export interface LearnerBackpackCredentialDto {
   achievementName: string;
   achievementDescription: string;
   status: CredentialStatusKey;
-  effectiveStatus: CredentialStatusKey;
+  statusMode: CredentialStatusMode;
+  effectiveStatus: EffectiveCredentialStatusKey;
   cryptosuite?: CredentialCryptosuiteKey;
   canDeriveSelectiveDisclosure?: boolean;
   disclosablePointers?: string[];
   issuedAt: string;
+  validFrom: string;
   expiresAt: string | null;
+  suspendedAt: string | null;
+  suspensionReason: string | null;
   portalUrl: string;
   previewImageUrl: string | null;
   hasCertificate: boolean;

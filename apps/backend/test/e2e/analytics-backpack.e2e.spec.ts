@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { generatePrefixedId } from "@credify/helpers";
 import {
   CredentialArtifactService,
   PrismaService,
@@ -11,6 +12,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 describe("F012 Live E2E: Privacy Analytics, Claims, HKDF Learner Auth Isolation & Public Backpack", () => {
@@ -50,6 +52,7 @@ describe("F012 Live E2E: Privacy Analytics, Claims, HKDF Learner Auth Isolation 
       }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const { accessToken } = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {
@@ -266,6 +269,7 @@ describe("F012 Live E2E: Privacy Analytics, Claims, HKDF Learner Auth Isolation 
     const rawToken = "e2e-learner-magic-link-token-0123456789abcdef";
     await prisma.learnerMagicLinkToken.create({
       data: {
+        id: generatePrefixedId("lml"),
         email: "ada-learner@acme.edu",
         tokenHash: createHash("sha256").update(rawToken, "utf8").digest("hex"),
         contextCredentialId: cred.id,
@@ -343,6 +347,7 @@ describe("F012 Live E2E: Privacy Analytics, Claims, HKDF Learner Auth Isolation 
     await prisma.customDomain.createMany({
       data: [
         {
+          id: generatePrefixedId("dom"),
           organizationId: acme.orgId,
           hostname: "certs.acme.test",
           isPrimary: true,
@@ -354,6 +359,7 @@ describe("F012 Live E2E: Privacy Analytics, Claims, HKDF Learner Auth Isolation 
           verifiedAt: new Date(),
         },
         {
+          id: generatePrefixedId("dom"),
           organizationId: other.orgId,
           hostname: "certs.other.test",
           isPrimary: true,
@@ -402,6 +408,7 @@ describe("F012 Live E2E: Privacy Analytics, Claims, HKDF Learner Auth Isolation 
     const rawToken2 = "e2e-learner-magic-link-token-second-signup-98765";
     await prisma.learnerMagicLinkToken.create({
       data: {
+        id: generatePrefixedId("lml"),
         email: "ada-learner@acme.edu",
         tokenHash: createHash("sha256").update(rawToken2, "utf8").digest("hex"),
         expiresAt: new Date(Date.now() + 15 * 60_000),

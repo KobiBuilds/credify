@@ -5,6 +5,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 describe("F006 Bitstring Revocation, Live PATCH & Public Verifier E2E (live PG 18.7 + Redis 8)", () => {
@@ -52,6 +53,7 @@ describe("F006 Bitstring Revocation, Live PATCH & Public Verifier E2E (live PG 1
       body: JSON.stringify({ email, name: "Issuer Owner", password: "Password123!" }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const regJson = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {
@@ -261,7 +263,7 @@ describe("F006 Bitstring Revocation, Live PATCH & Public Verifier E2E (live PG 1
 
     // Status list endpoint serves signed BitstringStatusListCredential
     const listRes = await fetch(
-      `${live.baseUrl}/orgs/${owner.orgSlug}/status-lists/${dbRow!.statusListId}`,
+      `${live.baseUrl}/orgs/${owner.orgId}/status-lists/${dbRow!.statusListId}`,
     );
     expect(listRes.status).toBe(200);
     expect(listRes.headers.get("content-type")).toContain("application/vc+ld+json");
@@ -295,6 +297,7 @@ describe("F006 Bitstring Revocation, Live PATCH & Public Verifier E2E (live PG 1
         recipientEmail: "expired@example.org",
         achievementName: "Temp Cert",
         achievementDescription: "Expired cert.",
+        validFrom: "2019-01-01T00:00:00.000Z",
         expiresAt: "2020-01-01T00:00:00.000Z",
       }),
     });
@@ -445,13 +448,10 @@ describe("F006 Bitstring Revocation, Live PATCH & Public Verifier E2E (live PG 1
     expect(ssrfBody.valid).toBe(false);
     expect(ssrfBody.status).toBe("UNTRUSTED_ISSUER");
 
-    // 9. Cloud quota enforcement (AC-6): FREE limit = 250 -> 402 PLAN_LIMIT_EXCEEDED
+    // 9. Cloud quota enforcement (AC-6): free limit = 250 -> 402 PLAN_LIMIT_EXCEEDED
     process.env.BILLING_ENABLED = "true";
     process.env.STRIPE_SECRET_KEY = "unit-billing-secret-placeholder";
     process.env.STRIPE_WEBHOOK_SECRET = "unit-webhook-secret-placeholder";
-    process.env.STRIPE_PRICE_STARTER = "price_starter";
-    process.env.STRIPE_PRICE_GROWTH = "price_growth";
-    process.env.STRIPE_PRICE_SCALE = "price_scale";
 
     await prisma.organization.update({
       where: { id: owner.orgId },

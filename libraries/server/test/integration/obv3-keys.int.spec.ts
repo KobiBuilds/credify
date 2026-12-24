@@ -1,5 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { generatePrefixedId } from "@credify/helpers";
 import {
   AwsKmsProvider,
   CredentialStandardManager,
@@ -53,6 +54,7 @@ describe("F005 OBv3 Keys, Encryption Custody & did:web Integration (live PG 18.7
 
   beforeEach(async () => {
     delete process.env.ENCRYPTION_READ_ONLY;
+    delete process.env.DEFAULT_ISSUER_ORG_ID;
     delete process.env.DEFAULT_ISSUER_ORG_SLUG;
     await resetTestDatabase();
     await rolesService.ensureSystemRoles();
@@ -60,6 +62,7 @@ describe("F005 OBv3 Keys, Encryption Custody & did:web Integration (live PG 18.7
 
   afterAll(async () => {
     delete process.env.ENCRYPTION_READ_ONLY;
+    delete process.env.DEFAULT_ISSUER_ORG_ID;
     delete process.env.DEFAULT_ISSUER_ORG_SLUG;
     if (prisma) {
       await prisma.onModuleDestroy();
@@ -70,6 +73,7 @@ describe("F005 OBv3 Keys, Encryption Custody & did:web Integration (live PG 18.7
     const ownerRole = await rolesService.getRequiredRoleByKey("OWNER");
     const user = await prisma.user.create({
       data: {
+        id: generatePrefixedId("usr"),
         email: `${slug}@example.org`,
         name: `Owner ${slug}`,
       },
@@ -109,8 +113,8 @@ describe("F005 OBv3 Keys, Encryption Custody & did:web Integration (live PG 18.7
     const material1 = await signingKeyService.getActiveSigningMaterial(org.id);
     const provider = standardManager.getProvider("OBV3");
     const signedWithK1 = await provider.sign({
-      credentialId: "cred-k1",
-      credentialUri: "http://localhost:4000/api/public/credentials/cred-k1",
+      credentialId: "crd_0196f8a2b3c47abc8def012345",
+      credentialUri: "http://localhost:4000/api/public/credentials/crd_0196f8a2b3c47abc8def012345",
       issuer: { did: material1.issuerDid, name: org.name },
       subject: {
         recipientName: "Linus Torvalds",
@@ -127,19 +131,15 @@ describe("F005 OBv3 Keys, Encryption Custody & did:web Integration (live PG 18.7
     expect(k2.status).toBe("ACTIVE");
     expect(k2.keyFragment).toBe("key-rotated-2");
 
-    const didDocAfterRotate = await didService.resolveOrgPathDidDocument(
-      org.slug,
-      "localhost:4000",
-    );
+    const didDocAfterRotate = await didService.resolveOrgPathDidDocument(org.id, "localhost:4000");
     expect(didDocAfterRotate.verificationMethod).toHaveLength(2);
     expect(didDocAfterRotate.assertionMethod).toHaveLength(2);
 
-    // Credential signed with retired k1 STILL verifies via did.json!
-    const rootDidDoc = await didService.resolveRootDidDocument("localhost:4000");
+    // Credential signed with retired k1 STILL verifies via /orgs/:orgId/did.json!
     const verifiedAfterRotate = await provider.verifyProof({
       payload: signedWithK1.signedPayloadJson,
       resolveVerificationMethod: async (vmId) => {
-        const vm = rootDidDoc.verificationMethod.find((entry) => entry.id === vmId);
+        const vm = didDocAfterRotate.verificationMethod.find((entry) => entry.id === vmId);
         if (!vm) return null;
         return {
           id: vm.id,
@@ -156,6 +156,7 @@ describe("F005 OBv3 Keys, Encryption Custody & did:web Integration (live PG 18.7
     expect(revokeRes.revokedKey.status).toBe("REVOKED");
     expect(revokeRes.replacementKey?.status).toBe("ACTIVE");
 
+    process.env.DEFAULT_ISSUER_ORG_ID = org.id;
     const didDocAfterRevoke = await didService.resolveRootDidDocument("localhost:4000");
     const revokedVm = didDocAfterRevoke.verificationMethod.find((vm) =>
       vm.id.endsWith(`#${k2.keyFragment}`),

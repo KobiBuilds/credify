@@ -51,8 +51,7 @@ export function useCredentials(
   }
 
   const queryStr = search.toString();
-  const basePath = isTest === "all" ? "/credentials" : "/v1/credentials";
-  const path = `${basePath}?${queryStr}`;
+  const path = `/credentials?${queryStr}`;
 
   return useSWR<PaginatedCredentialsDto, ApiError>(
     orgId && workspaceId && enabled ? [path, orgId, workspaceId, apiBaseUrl] : null,

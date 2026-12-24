@@ -1,7 +1,11 @@
 import { Injectable } from "@nestjs/common";
+import { ApplicationFailure } from "@temporalio/common";
+import type { EmailSuppressionReasonValue } from "@credify/helpers";
 import {
   B2bCredentialsService,
   EmailProviderManager,
+  EmailVelocityRampExceededError,
+  OrganizationSuspendedError,
   type QueueProbeReport,
 } from "@credify/server";
 
@@ -27,7 +31,22 @@ export class EmailQueueActivities {
     organizationId: string;
     workspaceId: string;
     credentialId: string;
-  }): Promise<{ sent: boolean; messageId?: string }> {
-    return this.b2bCredentialsService.sendCredentialEmail(input);
+  }): Promise<{
+    sent: boolean;
+    suppressed?: boolean;
+    suppressionReason?: EmailSuppressionReasonValue;
+    messageId?: string | null;
+  }> {
+    try {
+      return await this.b2bCredentialsService.sendCredentialEmail(input);
+    } catch (err) {
+      if (err instanceof OrganizationSuspendedError) {
+        throw ApplicationFailure.nonRetryable(err.message, "ORGANIZATION_SUSPENDED");
+      }
+      if (err instanceof EmailVelocityRampExceededError) {
+        throw ApplicationFailure.nonRetryable(err.message, "EMAIL_VELOCITY_RAMP_EXCEEDED");
+      }
+      throw err;
+    }
   }
 }

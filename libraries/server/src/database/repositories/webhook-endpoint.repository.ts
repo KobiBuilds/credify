@@ -74,7 +74,39 @@ export class WebhookEndpointRepository {
     return db.webhookEndpoint.findMany({
       where: { organizationId, workspaceId, deletedAt: null },
       select: WEBHOOK_ENDPOINT_PUBLIC_SELECT,
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    });
+  }
+
+  async listActiveInWorkspaceCursor(
+    input: {
+      organizationId: string;
+      workspaceId: string;
+      limit: number;
+      cursor?: { createdAt: Date; id: string };
+    },
+    db: DbClient = this.prisma,
+  ): Promise<WebhookEndpointPublicRecord[]> {
+    const andFilters: Prisma.WebhookEndpointWhereInput[] = [
+      {
+        organizationId: input.organizationId,
+        workspaceId: input.workspaceId,
+        deletedAt: null,
+      },
+    ];
+    if (input.cursor) {
+      andFilters.push({
+        OR: [
+          { createdAt: { lt: input.cursor.createdAt } },
+          { createdAt: input.cursor.createdAt, id: { lt: input.cursor.id } },
+        ],
+      });
+    }
+    return db.webhookEndpoint.findMany({
+      where: { AND: andFilters },
+      select: WEBHOOK_ENDPOINT_PUBLIC_SELECT,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: input.limit + 1,
     });
   }
 

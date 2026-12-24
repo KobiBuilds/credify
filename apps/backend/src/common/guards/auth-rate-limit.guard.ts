@@ -4,10 +4,12 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
+  Optional,
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import type { Response } from "express";
-import { RateLimiterService } from "@credify/server";
+import { MetricsService, RateLimiterService, markQuotaRejectionRecorded } from "@credify/server";
 import { AUTH_RATE_LIMIT_KEY, type AuthRateLimitOptions } from "../decorators/auth.decorators.js";
 import type { AuthenticatedRequest } from "../types/request-context.js";
 
@@ -29,12 +31,85 @@ export function resolveRateLimitMultiplier(): number {
   return parsed;
 }
 
+function resolveEnvRateLimit(envVar: string | undefined, fallback: number): number {
+  if (!envVar) {
+    return fallback;
+  }
+  const raw = process.env[envVar]?.trim();
+  if (!raw) {
+    return fallback;
+  }
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    return fallback;
+  }
+  return parsed;
+}
+
 @Injectable()
 export class AuthRateLimitGuard implements CanActivate {
+  private readonly logger = new Logger(AuthRateLimitGuard.name);
+
   constructor(
     private readonly rateLimiter: RateLimiterService,
     private readonly reflector: Reflector,
+    @Optional() private readonly metricsService?: MetricsService,
   ) {}
+
+  private async evaluateRule(
+    rule: {
+      bucket: string;
+      limit: number;
+      windowSeconds: number;
+      limitEnvVar?: string;
+      limitResolver?: () => number;
+      applyMultiplier?: boolean;
+    },
+    ip: string,
+    res: Response,
+    organizationId: string | null,
+  ): Promise<void> {
+    const baseLimit = rule.limitResolver
+      ? rule.limitResolver()
+      : resolveEnvRateLimit(rule.limitEnvVar, rule.limit);
+    const multiplier = rule.applyMultiplier === false ? 1 : resolveRateLimitMultiplier();
+    const effectiveLimit = Math.max(1, Math.floor(baseLimit * multiplier));
+    const key = `${rule.bucket}:${ip}`;
+    const result = await this.rateLimiter.consume(key, effectiveLimit, rule.windowSeconds);
+
+    res.setHeader("X-RateLimit-Limit", String(effectiveLimit));
+    res.setHeader("X-RateLimit-Remaining", String(result.remaining));
+    if (typeof result.resetAtUnix === "number") {
+      res.setHeader("X-RateLimit-Reset", String(result.resetAtUnix));
+    }
+
+    if (!result.allowed) {
+      res.setHeader("Retry-After", String(result.retryAfterSeconds));
+      this.metricsService?.recordQuotaRejection("RATE_LIMIT_EXCEEDED", rule.bucket);
+      this.logger.warn(
+        JSON.stringify({
+          event: "quota.rejected",
+          errorCode: "RATE_LIMIT_EXCEEDED",
+          metric: rule.bucket,
+          httpStatus: HttpStatus.TOO_MANY_REQUESTS,
+          organizationId,
+        }),
+      );
+      const err = new HttpException(
+        {
+          statusCode: HttpStatus.TOO_MANY_REQUESTS,
+          code: "RATE_LIMIT_EXCEEDED",
+          metric: rule.bucket,
+          message: "Too many requests. Please try again later.",
+          currentUsage: result.currentCount ?? effectiveLimit,
+          effectiveLimit,
+          retryAfterSeconds: result.retryAfterSeconds,
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+      throw markQuotaRejectionRecorded(err);
+    }
+  }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const options =
@@ -47,27 +122,17 @@ export class AuthRateLimitGuard implements CanActivate {
     const req = http.getRequest<AuthenticatedRequest>();
     const res = http.getResponse<Response>();
 
-    const multiplier = resolveRateLimitMultiplier();
-    const effectiveLimit = Math.max(1, Math.floor(options.limit * multiplier));
     const ip = req.ip || req.socket.remoteAddress || "unknown";
-    const key = `${options.bucket}:${ip}`;
-    const result = await this.rateLimiter.consume(key, effectiveLimit, options.windowSeconds);
+    const organizationId =
+      req.orgContext?.organization.id ?? req.mcpPrincipal?.orgContext.organization.id ?? null;
 
-    res.setHeader("X-RateLimit-Limit", String(effectiveLimit));
-    res.setHeader("X-RateLimit-Remaining", String(result.remaining));
-
-    if (!result.allowed) {
-      res.setHeader("Retry-After", String(result.retryAfterSeconds));
-      throw new HttpException(
-        {
-          statusCode: HttpStatus.TOO_MANY_REQUESTS,
-          message: "Too many requests. Please try again later.",
-          retryAfterSeconds: result.retryAfterSeconds,
-        },
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
+    if (options.secondaryRules) {
+      for (const secondary of options.secondaryRules) {
+        await this.evaluateRule(secondary, ip, res, organizationId);
+      }
     }
 
+    await this.evaluateRule(options, ip, res, organizationId);
     return true;
   }
 }

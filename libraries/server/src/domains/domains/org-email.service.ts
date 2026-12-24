@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
@@ -10,6 +10,7 @@ import {
 } from "@nestjs/common";
 import {
   AUDIT_ACTIONS,
+  generatePrefixedId,
   trimTrailingDots,
   type DnsInstructionRecord,
   type OrgEmailConfigDto,
@@ -19,6 +20,7 @@ import {
   OrgEmailConfigRepository,
   type SafeOrgEmailConfigRecord,
 } from "../../database/repositories/org-email-config.repository.js";
+import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import type {
   InitOrgSesDkimDto,
   RevertOrgEmailDto,
@@ -31,6 +33,7 @@ import {
   type EmailIdentityProvider,
 } from "../../providers/mail/email-identity-provider.interface.js";
 import { NodemailerSmtpProvider } from "../../providers/mail/nodemailer-smtp.provider.js";
+import { BILLING_EMAIL_PORT, type BillingEmailPort } from "../billing/billing.tokens.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { normalizeAndValidateCustomDomainHostname } from "./hostname.util.js";
 
@@ -90,6 +93,8 @@ export class OrgEmailService {
     @Inject(EMAIL_IDENTITY_PROVIDER)
     private readonly emailIdentityProvider: EmailIdentityProvider,
     @Optional() private readonly auditLogService?: AuditLogService,
+    @Optional() @Inject(BILLING_EMAIL_PORT) private readonly billingEmailPort?: BillingEmailPort,
+    @Optional() private readonly organizationRepository?: OrganizationRepository,
   ) {}
 
   private toDto(
@@ -184,7 +189,7 @@ export class OrgEmailService {
 
     const existing =
       await this.orgEmailConfigRepository.findInternalByOrganizationId(organizationId);
-    const configId = existing?.id ?? randomUUID();
+    const configId = existing?.id ?? generatePrefixedId("smt");
 
     // Anti-exfiltration rule: only allow preserving stored encryptedPassword if
     // host, port, secure, and username are 100% identical to the stored values.
@@ -232,6 +237,8 @@ export class OrgEmailService {
       encryptedPassword,
     });
 
+    await this.organizationRepository?.recomputeVerifiedDomain?.(organizationId);
+
     await this.auditLogService?.recordBestEffort({
       organizationId,
       workspaceId: null,
@@ -276,6 +283,13 @@ export class OrgEmailService {
     }
 
     const recipient = stripHeaderLineBreaks(dto.testRecipientEmail).toLowerCase();
+    if (
+      this.billingEmailPort &&
+      typeof this.billingEmailPort.consumeEmailDailyQuota === "function"
+    ) {
+      await this.billingEmailPort.consumeEmailDailyQuota(organizationId, 1, "sync");
+    }
+
     try {
       const delivery = await this.nodemailerSmtpProvider.sendWithConfig(
         {
@@ -369,7 +383,7 @@ export class OrgEmailService {
 
     const existing =
       await this.orgEmailConfigRepository.findInternalByOrganizationId(organizationId);
-    const configId = existing?.id ?? randomUUID();
+    const configId = existing?.id ?? generatePrefixedId("smt");
     const isSameOrgReinit = existing?.sesDomain === sesDomain;
     const sesOwnershipToken = `credify-email-verify=${randomBytes(16).toString("hex")}`;
 
@@ -392,6 +406,8 @@ export class OrgEmailService {
         sesDkimTokens: provisioned.dkimTokens,
         sesDkimRecords: provisioned.dnsRecords,
       });
+
+      await this.organizationRepository?.recomputeVerifiedDomain?.(organizationId);
 
       await this.auditLogService?.recordBestEffort({
         organizationId,
@@ -451,6 +467,20 @@ export class OrgEmailService {
       lastError: check.errorMessage,
     });
 
+    if (
+      updated.verificationStatus === "VERIFIED" &&
+      config.sesDomain &&
+      this.organizationRepository &&
+      typeof this.organizationRepository.setVerifiedDomainIfUnset === "function"
+    ) {
+      await this.organizationRepository.setVerifiedDomainIfUnset(
+        organizationId,
+        config.sesDomain,
+        "ses_dkim",
+        updated.verifiedAt ?? new Date(),
+      );
+    }
+
     await this.auditLogService?.recordBestEffort({
       organizationId,
       workspaceId: null,
@@ -482,6 +512,13 @@ export class OrgEmailService {
       organizationId,
       clearSavedConfig,
     );
+
+    if (
+      this.organizationRepository &&
+      typeof this.organizationRepository.recomputeVerifiedDomain === "function"
+    ) {
+      await this.organizationRepository.recomputeVerifiedDomain(organizationId);
+    }
 
     const platformEmailDomain = extractEmailDomain(
       process.env.EMAIL_FROM_ADDRESS?.trim().toLowerCase() ?? "",

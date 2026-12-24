@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
@@ -213,7 +214,10 @@ export class Obv3OAuthRepository {
     db: DbClient = this.prisma,
   ): Promise<Obv3OAuthClientPublicRecord> {
     return db.obv3OAuthClient.create({
-      data,
+      data: {
+        id: generatePrefixedId("ooc"),
+        ...data,
+      },
       select: OBV3_OAUTH_CLIENT_PUBLIC_SELECT,
     });
   }
@@ -257,7 +261,10 @@ export class Obv3OAuthRepository {
     db: DbClient = this.prisma,
   ): Promise<Obv3OAuthAuthorizationCodeRecord> {
     return db.obv3OAuthAuthorizationCode.create({
-      data,
+      data: {
+        id: generatePrefixedId("ooa"),
+        ...data,
+      },
       select: OBV3_OAUTH_AUTH_CODE_SELECT,
     });
   }
@@ -301,7 +308,10 @@ export class Obv3OAuthRepository {
     db: DbClient = this.prisma,
   ): Promise<Obv3OAuthTokenRecord> {
     return db.obv3OAuthToken.create({
-      data,
+      data: {
+        ...data,
+        id: data.id ?? generatePrefixedId("oot"),
+      },
       select: OBV3_OAUTH_TOKEN_SELECT,
     });
   }

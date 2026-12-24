@@ -205,12 +205,14 @@ describe("F030 Dual-Artifact Rendering, Org Logo Slots & Download Semantics", ()
       status: "REVOKED",
     };
 
+    const findCred = vi.fn(async (id: string) => {
+      if (id === "cred-badge-only") return badgeOnlyCredential;
+      if (id === "cred-revoked") return revokedBadgeCredential;
+      return null;
+    });
     const credRepo = {
-      findPublicById: vi.fn(async (id: string) => {
-        if (id === "cred-badge-only") return badgeOnlyCredential;
-        if (id === "cred-revoked") return revokedBadgeCredential;
-        return null;
-      }),
+      findPublicById: findCred,
+      findPublicByIdOrCode: findCred,
     } as unknown as IssuedCredentialRepository;
 
     const artifactService = new CredentialArtifactService(

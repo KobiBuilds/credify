@@ -11,17 +11,26 @@ import { validateSync } from "class-validator";
 import jsonld from "jsonld";
 import {
   AUDIT_ACTIONS,
+  computeEffectiveCredentialStatus,
+  generatePrefixedId,
   type AchievementMetadataDto,
   type ApiKeyModeValue,
   type AttachEndorsementResponseDto,
   type AttachedEndorsementRecord,
   type CredentialStatusKey,
+  type CursorPaginatedResponseDto,
   type DetachEndorsementResponseDto,
   type IssuedEndorsementDto,
   type OrgEndorsementsListResponseDto,
   type PaginatedEndorsementsDto,
   type PublicEndorsementResponseDto,
 } from "@credify/helpers";
+import {
+  DEFAULT_V1_CURSOR_LIMIT,
+  finalizeKeysetPage,
+  normalizeCursorLimit,
+  parseKeysetCursorOrThrow,
+} from "../../common/cursor-pagination.util.js";
 import { Prisma, type EndorsedTargetType } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
 import { AchievementRepository } from "../../database/repositories/achievement.repository.js";
@@ -30,6 +39,7 @@ import {
   type IssuedEndorsementRecord,
 } from "../../database/repositories/issued-endorsement.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
+import type { V1ListEndorsementsQueryDto } from "../../dtos/b2b/v1-cursor-query.dtos.js";
 import {
   CreateEndorsementDto,
   type ListEndorsementsQueryDto,
@@ -44,7 +54,6 @@ import {
 } from "../../providers/credentials/offline-context-loader.js";
 import { parseVcJwtUnverified } from "../../providers/credentials/vc-jwt.util.js";
 import { BillingService } from "../billing/billing.service.js";
-import { computeEffectiveCredentialStatus } from "../credentials/credentials.service.js";
 import { StatusListService } from "../credentials/status-list.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
@@ -223,10 +232,10 @@ export class EndorsementsService {
   }
 
   toDto(row: IssuedEndorsementRecord): IssuedEndorsementDto {
-    const effectiveStatus = computeEffectiveCredentialStatus(
-      row.status as CredentialStatusKey,
-      row.expiresAt,
-    );
+    const effectiveStatus = computeEffectiveCredentialStatus({
+      status: row.status as CredentialStatusKey,
+      expiresAt: row.expiresAt,
+    }) as CredentialStatusKey;
     return {
       id: row.id,
       organizationId: row.organizationId,
@@ -251,10 +260,10 @@ export class EndorsementsService {
   }
 
   toPublicDto(row: IssuedEndorsementRecord): PublicEndorsementResponseDto {
-    const effectiveStatus = computeEffectiveCredentialStatus(
-      row.status as CredentialStatusKey,
-      row.expiresAt,
-    );
+    const effectiveStatus = computeEffectiveCredentialStatus({
+      status: row.status as CredentialStatusKey,
+      expiresAt: row.expiresAt,
+    }) as CredentialStatusKey;
     return {
       id: row.id,
       organizationId: row.organizationId,
@@ -322,7 +331,7 @@ export class EndorsementsService {
         sanitizeIssuerProfileUrl(this.getFallbackPortalOrigin()));
     const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin);
 
-    const endorsementId = randomUUID();
+    const endorsementId = generatePrefixedId("end");
     const endorsementUri = this.buildPublicEndorsementUrl(endorsementId);
     const trimmedName = rawDto.name.trim();
     const trimmedDescription = rawDto.description?.trim() || null;
@@ -330,16 +339,18 @@ export class EndorsementsService {
     const trimmedComment = rawDto.endorsementComment?.trim() || null;
     const trimmedExternalId = rawDto.externalId?.trim() || null;
 
-    let meterQueued = false;
+    let reservation: Awaited<ReturnType<BillingService["reserveCredentialsQuota"]>> | null = null;
     const created = await this.prisma.$transaction(async (tx) => {
-      if (!isTest) {
-        meterQueued = Boolean(
-          await this.billingService.reserveCredentialsQuota(
-            tx,
-            organizationId,
-            1,
-            `endorsement:${endorsementId}`,
-          ),
+      if (isTest) {
+        if (typeof this.billingService.reserveTestCredentialsQuota === "function") {
+          await this.billingService.reserveTestCredentialsQuota(tx, organizationId, 1);
+        }
+      } else {
+        reservation = await this.billingService.reserveCredentialsQuota(
+          tx,
+          organizationId,
+          1,
+          `endorsement:${endorsementId}`,
         );
       }
 
@@ -397,8 +408,15 @@ export class EndorsementsService {
       );
     });
 
-    if (meterQueued && typeof this.billingService.triggerMeterFlushBestEffort === "function") {
-      this.billingService.triggerMeterFlushBestEffort();
+    if (reservation) {
+      if (typeof this.billingService.flushPostCommitReservationEffects === "function") {
+        await this.billingService.flushPostCommitReservationEffects(reservation);
+      } else if (
+        (reservation as { meterQueued?: boolean }).meterQueued &&
+        typeof this.billingService.triggerMeterFlushBestEffort === "function"
+      ) {
+        this.billingService.triggerMeterFlushBestEffort();
+      }
     }
 
     await this.auditLogService?.recordBestEffort({
@@ -444,6 +462,30 @@ export class EndorsementsService {
       limit,
       totalPages: Math.max(1, Math.ceil(total / limit)),
     };
+  }
+
+  async listEndorsementsCursor(
+    organizationId: string,
+    workspaceId: string,
+    query: V1ListEndorsementsQueryDto,
+    apiKeyMode?: ApiKeyModeValue,
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<IssuedEndorsementDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "end");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+    const isTestFilter = this.resolveReadIsTestFilter(query.isTest, apiKeyMode);
+
+    const rows = await this.issuedEndorsementRepository.listInWorkspaceCursor({
+      organizationId,
+      workspaceId,
+      limit,
+      cursor,
+      status: query.status,
+      isTest: isTestFilter,
+      q: query.q,
+    });
+
+    return finalizeKeysetPage(rows, limit, (row) => this.toDto(row));
   }
 
   async getEndorsement(

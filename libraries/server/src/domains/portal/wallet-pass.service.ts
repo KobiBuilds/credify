@@ -1,13 +1,14 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
   Optional,
   UnauthorizedException,
 } from "@nestjs/common";
-import type { CredentialStatusKey } from "@credify/helpers";
+import { computeEffectiveCredentialStatus, type CredentialStatusKey } from "@credify/helpers";
 import { AppleWalletRegistrationRepository } from "../../database/repositories/apple-wallet-registration.repository.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
@@ -17,6 +18,8 @@ import { ApplePassKitProvider } from "../../providers/wallets/apple-passkit.prov
 import { GoogleWalletProvider } from "../../providers/wallets/google-wallet.provider.js";
 import type { WalletPassRenderInput } from "../../providers/wallets/wallet-provider.interface.js";
 import { AnalyticsService } from "../analytics/analytics.service.js";
+import { BillingService } from "../billing/billing.service.js";
+import { PortalQuarantinedException } from "../billing/suspension.exceptions.js";
 import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 import { PortalUrlService } from "./portal-url.service.js";
 import { PublicPortalService } from "./public-portal.service.js";
@@ -92,6 +95,7 @@ export class WalletPassService {
     private readonly analyticsService: AnalyticsService,
     @Optional() private readonly runtimeFlagsService?: RuntimeFlagsService,
     @Optional() private readonly storageService?: StorageService,
+    @Optional() private readonly billingService?: BillingService,
   ) {}
 
   private async loadOptionalBadgeBuffer(badgePngKey: string | null): Promise<Buffer | null> {
@@ -134,7 +138,7 @@ export class WalletPassService {
       forwardedPortalHostHeader,
       portalSecretHeader,
     );
-    const row = await this.issuedCredentialRepository.findPublicById(credentialId);
+    const row = await this.issuedCredentialRepository.findPublicByIdOrCode(credentialId);
     if (!row) {
       throw new NotFoundException("Credential not found.");
     }
@@ -150,6 +154,24 @@ export class WalletPassService {
       effectiveHost,
     );
 
+    const org = await this.organizationRepository.findPortalProfileById(row.organizationId);
+    if (!org) {
+      throw new NotFoundException("Credential not found.");
+    }
+    if (org.quarantinePublicPortal) {
+      throw new PortalQuarantinedException();
+    }
+
+    if (this.billingService) {
+      const entitlements = await this.billingService.getEffectiveEntitlements(row.organizationId);
+      if (!entitlements.walletPasses) {
+        throw new ForbiddenException({
+          code: "WALLET_PASSES_UNAVAILABLE",
+          message: "Digital wallet passes are not available for this credential.",
+        });
+      }
+    }
+
     if (row.isTest) {
       throw new BadRequestException({
         code: "TEST_CREDENTIAL_WALLET_UNSUPPORTED",
@@ -157,24 +179,38 @@ export class WalletPassService {
       });
     }
 
-    if (row.status === "REVOKED") {
+    const effectiveStatus = computeEffectiveCredentialStatus({
+      status: row.status as CredentialStatusKey,
+      validFrom: row.validFrom,
+      expiresAt: row.expiresAt,
+    });
+
+    if (effectiveStatus === "REVOKED") {
       throw new ConflictException({
         code: "CREDENTIAL_REVOKED",
         message: "Revoked credentials cannot be added to digital wallets.",
       });
     }
 
-    const now = Date.now();
-    if (row.expiresAt !== null && row.expiresAt.getTime() <= now) {
+    if (effectiveStatus === "SUSPENDED") {
+      throw new ConflictException({
+        code: "CREDENTIAL_SUSPENDED",
+        message: "Suspended credentials cannot be added to digital wallets.",
+      });
+    }
+
+    if (effectiveStatus === "NOT_YET_VALID") {
+      throw new ConflictException({
+        code: "CREDENTIAL_NOT_YET_VALID",
+        message: "Credentials cannot be added to digital wallets before their validFrom date.",
+      });
+    }
+
+    if (effectiveStatus === "EXPIRED") {
       throw new ConflictException({
         code: "CREDENTIAL_EXPIRED",
         message: "Expired credentials cannot be added to digital wallets.",
       });
-    }
-
-    const org = await this.organizationRepository.findPortalProfileById(row.organizationId);
-    if (!org) {
-      throw new NotFoundException("Credential not found.");
     }
 
     const verifiedCustomHost = hostContext.isCustomDomain ? hostContext.hostname : null;
@@ -184,7 +220,7 @@ export class WalletPassService {
     );
     const canonicalPortalUrl = this.portalUrlService.formatCredentialPortalUrl(
       portalOrigin,
-      row.id,
+      row.publicCode,
     );
 
     const apiBaseUrl = getConfiguredApiBaseUrl();
@@ -209,11 +245,14 @@ export class WalletPassService {
         apiBaseUrl,
         canonicalPortalUrl,
         status: row.status as CredentialStatusKey,
-        effectiveStatus: "ACTIVE",
+        effectiveStatus,
         issuedAt: row.issuedAt,
+        validFrom: row.validFrom,
         expiresAt: row.expiresAt,
         revokedAt: row.revokedAt,
         revocationReason: row.revocationReason,
+        suspendedAt: row.suspendedAt,
+        suspensionReason: row.suspensionReason,
       },
     };
   }
@@ -226,10 +265,6 @@ export class WalletPassService {
   ): Promise<ApplePassDownloadResult> {
     await this.runtimeFlagsService?.assertFeatureEnabled("wallet_passes_enabled");
 
-    if (!this.applePassKitProvider.isConfigured()) {
-      throw new NotFoundException("Apple Wallet passes are not enabled on this deployment.");
-    }
-
     const { renderInput, updatedAt } = await this.loadAndValidatePortalPassContext(
       credentialId,
       hostHeader,
@@ -237,10 +272,16 @@ export class WalletPassService {
       portalSecretHeader,
     );
 
+    if (!this.applePassKitProvider.isConfigured()) {
+      throw new NotFoundException("Apple Wallet passes are not enabled on this deployment.");
+    }
+
     const buffer = await this.applePassKitProvider.generatePkpassBuffer(renderInput);
 
-    // Authoritative server-side analytics recording strictly after generation succeeds (F017 §4.3)
-    await this.analyticsService.recordShare(credentialId, "apple_wallet").catch(() => undefined);
+    // Authoritative server-side analytics recording strictly after generation succeeds (F017 §4.3, F031 §4.2)
+    await this.analyticsService
+      .recordShare(renderInput.credentialId, "apple_wallet")
+      .catch(() => undefined);
 
     return {
       buffer,
@@ -257,10 +298,6 @@ export class WalletPassService {
   ): Promise<{ redirectUrl: string }> {
     await this.runtimeFlagsService?.assertFeatureEnabled("wallet_passes_enabled");
 
-    if (!this.googleWalletProvider.isConfigured()) {
-      throw new NotFoundException("Google Wallet passes are not enabled on this deployment.");
-    }
-
     const { renderInput } = await this.loadAndValidatePortalPassContext(
       credentialId,
       hostHeader,
@@ -268,10 +305,16 @@ export class WalletPassService {
       portalSecretHeader,
     );
 
+    if (!this.googleWalletProvider.isConfigured()) {
+      throw new NotFoundException("Google Wallet passes are not enabled on this deployment.");
+    }
+
     const redirectUrl = await this.googleWalletProvider.buildSaveToWalletUrl(renderInput);
 
-    // Authoritative server-side analytics recording strictly after JWT generation succeeds (F017 §4.3)
-    await this.analyticsService.recordShare(credentialId, "google_wallet").catch(() => undefined);
+    // Authoritative server-side analytics recording strictly after JWT generation succeeds (F017 §4.3, F031 §4.2)
+    await this.analyticsService
+      .recordShare(renderInput.credentialId, "google_wallet")
+      .catch(() => undefined);
 
     return { redirectUrl };
   }
@@ -398,23 +441,27 @@ export class WalletPassService {
     const portalOrigin = await this.portalUrlService.resolvePortalOrigin(org.id, null);
     const canonicalPortalUrl = this.portalUrlService.formatCredentialPortalUrl(
       portalOrigin,
-      row.id,
+      row.publicCode,
     );
 
-    const effectiveStatus: CredentialStatusKey =
-      row.status === "REVOKED"
-        ? "REVOKED"
-        : row.expiresAt !== null && row.expiresAt.getTime() <= Date.now()
-          ? "EXPIRED"
-          : (row.status as CredentialStatusKey);
+    const effectiveStatus = computeEffectiveCredentialStatus({
+      status: row.status as CredentialStatusKey,
+      validFrom: row.validFrom,
+      expiresAt: row.expiresAt,
+    });
+    const isContained =
+      effectiveStatus === "REVOKED" ||
+      effectiveStatus === "SUSPENDED" ||
+      effectiveStatus === "NOT_YET_VALID";
 
     const apiBaseUrl = getConfiguredApiBaseUrl();
     const badgeImageUrl =
-      row.status !== "REVOKED" && row.badgePngKey
+      !isContained && row.badgePngKey
         ? `${apiBaseUrl}/public/credentials/${encodeURIComponent(row.id)}/preview?artifact=badge&v=${row.revision}`
         : null;
-    const badgeImageBuffer =
-      row.status !== "REVOKED" ? await this.loadOptionalBadgeBuffer(row.badgePngKey) : null;
+    const badgeImageBuffer = !isContained
+      ? await this.loadOptionalBadgeBuffer(row.badgePngKey)
+      : null;
 
     const buffer = await this.applePassKitProvider.generatePkpassBuffer({
       organizationId: org.id,
@@ -432,9 +479,12 @@ export class WalletPassService {
       status: row.status as CredentialStatusKey,
       effectiveStatus,
       issuedAt: row.issuedAt,
+      validFrom: row.validFrom,
       expiresAt: row.expiresAt,
       revokedAt: row.revokedAt,
       revocationReason: row.revocationReason,
+      suspendedAt: row.suspendedAt,
+      suspensionReason: row.suspensionReason,
     });
 
     return {

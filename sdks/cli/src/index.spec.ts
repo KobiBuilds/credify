@@ -404,19 +404,34 @@ describe("@credify/cli F015/F030 unit suite", () => {
       const url = new URL(typeof input === "string" ? input : input.toString());
       const method = (init?.method ?? "GET").toUpperCase();
       if (url.pathname === "/api/v1/credentials" && method === "GET") {
-        const page = Number(url.searchParams.get("page") ?? "1");
+        expect(url.searchParams.has("page")).toBe(false);
+        expect((init?.headers as Record<string, string>)?.["Credify-Version"]).toBe("2027-01-01");
+        const cursor = url.searchParams.get("cursor");
         const limit = Number(url.searchParams.get("limit") ?? "100");
-        const start = (page - 1) * limit;
-        const slice = rows.slice(start, start + limit).map((r, idx) => ({
-          id: `cred-${start + idx + 1}`,
-          externalId: `badgr:${r.id}`,
-          portalUrl: `https://creds.acme.edu/c/cred-${start + idx + 1}`,
-          status: "ACTIVE",
-        }));
-        return new Response(JSON.stringify({ items: slice, total: rows.length, page, limit }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
+        const start = cursor ? Number(cursor.replace("offset:", "")) : 0;
+        const slice = rows.slice(start, start + limit).map((r, idx) => {
+          const seq = String(start + idx + 1).padStart(4, "0");
+          return {
+            id: `crd_0196f8a2b3c47abc8def01${seq}`,
+            publicCode: `7xKpQ9mN${seq}`,
+            externalId: `badgr:${r.id}`,
+            portalUrl: `https://creds.acme.edu/c/7xKpQ9mN${seq}`,
+            status: "ACTIVE",
+          };
         });
+        const nextStart = start + slice.length;
+        const hasMore = nextStart < rows.length;
+        return new Response(
+          JSON.stringify({
+            data: slice,
+            nextCursor: hasMore ? `offset:${nextStart}` : null,
+            hasMore,
+          }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
       }
       if (url.pathname === "/api/v1/credentials/batch" && method === "POST") {
         batchPosts += 1;
@@ -452,40 +467,40 @@ describe("@credify/cli F015/F030 unit suite", () => {
       {
         externalId: "ext-42",
         legacyUrlOrPath: "https://legacy.acme.edu/badges/(cohort):42",
-        portalUrl: "https://creds.acme.edu/c/cred-42",
-        credentialId: "cred-42",
+        portalUrl: "https://creds.acme.edu/c/7xKpQ9mN2bR4",
+        credentialId: "crd_0196f8a2b3c47abc8def012342",
         status: "ACTIVE",
       },
       {
         externalId: "ext-revoked",
         legacyUrlOrPath: "/assertions/revoked-1",
-        portalUrl: "https://creds.acme.edu/c/cred-revoked",
-        credentialId: "cred-revoked",
+        portalUrl: "https://creds.acme.edu/c/9zMnP4kL8vW2",
+        credentialId: "crd_0196f8a2b3c47abc8def012349",
         status: "REVOKED",
       },
     ];
 
     const files = buildRedirectFiles(entries, { legacyBaseUrl: "https://legacy.acme.edu" });
     expect(files.nginxConf).toContain(
-      "/assertions/revoked-1 https://creds.acme.edu/c/cred-revoked;",
+      "/assertions/revoked-1 https://creds.acme.edu/c/9zMnP4kL8vW2;",
     );
     expect(files.caddyfile).toContain(
-      "redir /assertions/revoked-1 https://creds.acme.edu/c/cred-revoked permanent",
+      "redir /assertions/revoked-1 https://creds.acme.edu/c/9zMnP4kL8vW2 permanent",
     );
     expect(files.cloudflareRedirects).toContain(
-      "/assertions/revoked-1 https://creds.acme.edu/c/cred-revoked 301",
+      "/assertions/revoked-1 https://creds.acme.edu/c/9zMnP4kL8vW2 301",
     );
 
     const vercelParsed = JSON.parse(files.vercelJson) as {
       redirects: Array<{ source: string; destination: string; permanent: boolean }>;
     };
-    const escapedRule = vercelParsed.redirects.find((r) => r.destination.endsWith("/cred-42"));
+    const escapedRule = vercelParsed.redirects.find((r) => r.destination.endsWith("/7xKpQ9mN2bR4"));
     expect(escapedRule?.source).toBe("/badges/\\(cohort\\)\\:42");
     expect(escapedRule?.permanent).toBe(true);
 
     // Cloudflare bulk CSV contains both active & revoked entries
     expect(files.cloudflareBulkCsv).toContain("https://legacy.acme.edu/assertions/revoked-1");
-    expect(files.cloudflareBulkCsv).toContain("https://creds.acme.edu/c/cred-revoked");
+    expect(files.cloudflareBulkCsv).toContain("https://creds.acme.edu/c/9zMnP4kL8vW2");
 
     // Directive injection rejection
     expect(() =>
@@ -493,8 +508,8 @@ describe("@credify/cli F015/F030 unit suite", () => {
         {
           externalId: "bad-1",
           legacyUrlOrPath: "/ok; return 200 evil",
-          portalUrl: "https://creds.acme.edu/c/cred-1",
-          credentialId: "cred-1",
+          portalUrl: "https://creds.acme.edu/c/7xKpQ9mN2bR4",
+          credentialId: "crd_0196f8a2b3c47abc8def012341",
           status: "ACTIVE",
         },
       ]),
@@ -649,15 +664,17 @@ describe("@credify/cli F015/F030 unit suite", () => {
         async () =>
           new Response(
             JSON.stringify({
-              items: [
+              data: [
                 {
-                  id: "cred-mode-1",
+                  id: "crd_0196f8a2b3c47abc8def012355",
+                  publicCode: "8yLqR2mP5cS9",
                   externalId: "badgr:a-mode-1",
-                  portalUrl: "https://creds.acme.edu/c/cred-mode-1",
+                  portalUrl: "https://creds.acme.edu/c/8yLqR2mP5cS9",
                   status: "ACTIVE",
                 },
               ],
-              total: 1,
+              nextCursor: null,
+              hasMore: false,
             }),
             { status: 200, headers: { "Content-Type": "application/json" } },
           ),

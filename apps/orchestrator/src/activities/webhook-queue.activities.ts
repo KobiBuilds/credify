@@ -1,6 +1,8 @@
 import { Injectable } from "@nestjs/common";
+import { ApplicationFailure } from "@temporalio/common";
 import {
   BillingService,
+  OrganizationSuspendedError,
   WebhooksService,
   type EnqueueWebhookDeliveriesInput,
   type QueueProbeReport,
@@ -25,7 +27,14 @@ export class WebhookQueueActivities {
   }
 
   async enqueueWebhookDeliveriesV1(input: EnqueueWebhookDeliveriesInput): Promise<string[]> {
-    return this.webhooksService.enqueueDeliveriesForEvent(input);
+    try {
+      return await this.webhooksService.enqueueDeliveriesForEvent(input);
+    } catch (err) {
+      if (err instanceof OrganizationSuspendedError) {
+        throw ApplicationFailure.nonRetryable(err.message, "ORGANIZATION_SUSPENDED");
+      }
+      throw err;
+    }
   }
 
   async deliverWebhookAttemptV1(input: {
@@ -35,10 +44,17 @@ export class WebhookQueueActivities {
   }): Promise<WebhookAttemptResult> {
     const nextAttemptAt =
       input.nextAttemptDelayMs !== null ? new Date(Date.now() + input.nextAttemptDelayMs) : null;
-    return this.webhooksService.deliverAttempt(
-      input.deliveryId,
-      input.attemptNumber,
-      nextAttemptAt,
-    );
+    try {
+      return await this.webhooksService.deliverAttempt(
+        input.deliveryId,
+        input.attemptNumber,
+        nextAttemptAt,
+      );
+    } catch (err) {
+      if (err instanceof OrganizationSuspendedError) {
+        throw ApplicationFailure.nonRetryable(err.message, "ORGANIZATION_SUSPENDED");
+      }
+      throw err;
+    }
   }
 }

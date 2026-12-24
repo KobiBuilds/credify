@@ -5,9 +5,9 @@ import { readSheet } from "read-excel-file/node";
 import {
   ROSTER_MAX_CELL_CHARS,
   ROSTER_MAX_COLUMNS,
-  ROSTER_MAX_FILE_BYTES,
   ROSTER_MAX_ROWS,
   ROSTER_MAX_UNCOMPRESSED_BYTES,
+  resolveMaxUploadRosterBytes,
   type RosterFileFormatValue,
 } from "@credify/helpers";
 
@@ -953,9 +953,10 @@ export class RosterFileParser {
     mimeType?: string;
     sheetName?: string;
   }): Promise<ParsedRosterTable> {
-    if (input.buffer.byteLength > ROSTER_MAX_FILE_BYTES) {
+    const maxRosterBytes = resolveMaxUploadRosterBytes();
+    if (input.buffer.byteLength > maxRosterBytes) {
       throw new PayloadTooLargeException(
-        `Roster file exceeds maximum size of ${ROSTER_MAX_FILE_BYTES} bytes (10 MB).`,
+        `Roster file exceeds maximum size of ${maxRosterBytes} bytes.`,
       );
     }
 
@@ -967,10 +968,11 @@ export class RosterFileParser {
   }
 
   parseCsvText(csvText: string, fileName = "roster.csv"): ParsedRosterTable {
+    const maxRosterBytes = resolveMaxUploadRosterBytes();
     const byteLen = Buffer.byteLength(csvText, "utf8");
-    if (byteLen > ROSTER_MAX_FILE_BYTES) {
+    if (byteLen > maxRosterBytes) {
       throw new PayloadTooLargeException(
-        `Roster CSV exceeds maximum size of ${ROSTER_MAX_FILE_BYTES} bytes (10 MB).`,
+        `Roster CSV exceeds maximum size of ${maxRosterBytes} bytes.`,
       );
     }
 

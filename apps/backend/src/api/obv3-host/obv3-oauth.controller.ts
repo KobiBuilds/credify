@@ -13,6 +13,7 @@ import {
   ValidationPipe,
 } from "@nestjs/common";
 import type { Request, Response } from "express";
+import { resolveMaxOAuthDcrClientsPerIpDay } from "@credify/helpers";
 import {
   Obv3OAuthRevokeRequestDto,
   Obv3OAuthService,
@@ -46,7 +47,20 @@ export class Obv3OAuthController {
   @Header("Cache-Control", "no-store")
   @Header("Pragma", "no-cache")
   @UseGuards(AuthRateLimitGuard)
-  @AuthRateLimit({ bucket: "obv3:oauth:register", limit: 10, windowSeconds: 3600 })
+  @AuthRateLimit({
+    bucket: "obv3:oauth:register",
+    limit: 10,
+    windowSeconds: 3600,
+    secondaryRules: [
+      {
+        bucket: "oauth:dcr:day",
+        limit: 20,
+        limitResolver: () => resolveMaxOAuthDcrClientsPerIpDay(),
+        windowSeconds: 86_400,
+        applyMultiplier: false,
+      },
+    ],
+  })
   async registerClient(@Req() req: Request): Promise<Record<string, unknown>> {
     const dto = (await RFC_TOLERANT_VALIDATION_PIPE.transform(req.body ?? {}, {
       type: "body",

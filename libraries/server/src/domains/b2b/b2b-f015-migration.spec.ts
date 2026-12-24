@@ -100,7 +100,7 @@ describe("F015 historical import, externalId dedup & netNewCount batch quota", (
       {} as never,
       { upload: putObject } as never,
       {} as never,
-      { startIssueBatchWorkflowV5: startBatchV5 } as never,
+      { startIssueBatchWorkflow: startBatchV5 } as never,
     );
 
     // Duplicate externalId inside one batch -> 400
@@ -167,5 +167,81 @@ describe("F015 historical import, externalId dedup & netNewCount batch quota", (
         ],
       }),
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it("forces Powered by Credify attribution in sendCredentialEmail when hideCredifyBranding entitlement is false (F034)", async () => {
+    const prevJwtSecret = process.env.JWT_SECRET;
+    process.env.JWT_SECRET = "test-jwt-secret-for-send-credential-email-32chars";
+    try {
+      const sendForOrganization = vi.fn().mockResolvedValue({ messageId: "msg-1" });
+      const getEffectiveEntitlements = vi.fn();
+
+      const b2b = new B2bCredentialsService(
+        {} as never,
+        {
+          findPortalProfileById: vi.fn().mockResolvedValue({
+            id: "org-1",
+            name: "Acme Academy",
+            slug: "acme",
+            logoUrl: null,
+            brandPrimaryColor: "#1d4ed8",
+            hideCredifyBranding: true,
+            portalFooterText: "Acme Footer",
+            portalSupportEmail: null,
+          }),
+        } as never,
+        {} as never,
+        {} as never,
+        {
+          findInternalForClaimEmail: vi.fn().mockResolvedValue({
+            id: "crd_1",
+            publicCode: "pub_1",
+            recipientName: "Ada",
+            recipientEmail: "ada@acme.edu",
+            achievementId: null,
+            achievementName: "Systems Engineering",
+            identitySalt: "salt-1",
+            isTest: false,
+            sendRecipientEmail: true,
+            badgePngKey: null,
+            certificatePngKey: null,
+          }),
+        } as never,
+        {} as never,
+        {} as never,
+        { getEffectiveEntitlements } as never,
+        { getConfiguredBaseOrigin: () => "https://app.credify.io" } as never,
+        {} as never,
+        {} as never,
+        { sendForOrganization } as never,
+        {} as never,
+      );
+
+      getEffectiveEntitlements.mockResolvedValueOnce({ hideCredifyBranding: false });
+      await b2b.sendCredentialEmail({
+        organizationId: "org-1",
+        workspaceId: "ws-1",
+        credentialId: "crd_1",
+      });
+      expect(sendForOrganization).toHaveBeenLastCalledWith(
+        "org-1",
+        expect.objectContaining({
+          html: expect.stringContaining("Powered by Credify"),
+        }),
+        { quotaMode: "async" },
+      );
+
+      getEffectiveEntitlements.mockResolvedValueOnce({ hideCredifyBranding: true });
+      await b2b.sendCredentialEmail({
+        organizationId: "org-1",
+        workspaceId: "ws-1",
+        credentialId: "crd_1",
+      });
+      const secondPayload = sendForOrganization.mock.calls[1]?.[1] as { html: string };
+      expect(secondPayload.html).not.toContain("Powered by Credify");
+    } finally {
+      if (prevJwtSecret === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = prevJwtSecret;
+    }
   });
 });

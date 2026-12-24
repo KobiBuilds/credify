@@ -130,7 +130,23 @@ export async function resetFrontendE2eState(
       const quoted = result.rows
         .map((row) => `${quotedSchema}."${row.tablename.replace(/"/g, '""')}"`)
         .join(", ");
-      await client.query(`TRUNCATE TABLE ${quoted} RESTART IDENTITY CASCADE`);
+      const maxAttempts = 5;
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+          await client.query(`TRUNCATE TABLE ${quoted} RESTART IDENTITY CASCADE`);
+          break;
+        } catch (err) {
+          const pgCode =
+            err && typeof err === "object" && "code" in err
+              ? String((err as { code?: unknown }).code)
+              : "";
+          if ((pgCode === "40P01" || pgCode === "55P03") && attempt < maxAttempts) {
+            await new Promise((resolve) => setTimeout(resolve, attempt * 150));
+            continue;
+          }
+          throw err;
+        }
+      }
     }
 
     await client.query(`DELETE FROM ${quotedSchema}."roles" WHERE "is_system" = false`);
@@ -139,4 +155,66 @@ export async function resetFrontendE2eState(
   }
 
   await flushRedisIfConfigured(redisUrl);
+}
+
+/**
+ * Marks a test user's email_verified_at directly in the isolated *_test database
+ * for Playwright suites testing post-verification live workflows (F036 §4.3).
+ */
+export async function verifyFrontendE2eUserEmail(
+  email: string,
+  databaseUrl = process.env.DATABASE_URL,
+): Promise<void> {
+  const safeUrl = assertSafeE2eDatabaseUrl(databaseUrl);
+  const rawSchema = new URL(safeUrl).searchParams.get("schema")?.trim() || "public";
+  const quotedSchema = `"${rawSchema.replace(/"/g, '""')}"`;
+  const client = new pg.Client({ connectionString: safeUrl });
+  await client.connect();
+  try {
+    await client.query(
+      `UPDATE ${quotedSchema}."users" SET "email_verified_at" = NOW() WHERE LOWER("email") = LOWER($1)`,
+      [email],
+    );
+  } finally {
+    await client.end();
+  }
+}
+
+/**
+ * Inserts a fresh 24h EmailVerificationToken row in *_test and returns the raw opaque token
+ * so Playwright E2E tests can exercise the real /verify-email?token=... flow end-to-end.
+ */
+export async function seedFrontendE2eVerificationToken(
+  email: string,
+  databaseUrl = process.env.DATABASE_URL,
+): Promise<string> {
+  const { createHash, randomBytes } = await import("node:crypto");
+  const safeUrl = assertSafeE2eDatabaseUrl(databaseUrl);
+  const rawSchema = new URL(safeUrl).searchParams.get("schema")?.trim() || "public";
+  const quotedSchema = `"${rawSchema.replace(/"/g, '""')}"`;
+
+  const rawToken = randomBytes(32).toString("base64url");
+  const tokenHash = createHash("sha256").update(rawToken, "utf8").digest("hex");
+  const id = `evt_${randomBytes(12).toString("hex")}`;
+
+  const client = new pg.Client({ connectionString: safeUrl });
+  await client.connect();
+  try {
+    const userRes = await client.query<{ id: string; email: string }>(
+      `SELECT "id", "email" FROM ${quotedSchema}."users" WHERE LOWER("email") = LOWER($1) LIMIT 1`,
+      [email],
+    );
+    const user = userRes.rows[0];
+    if (!user) {
+      throw new Error(`Cannot seed verification token: user "${email}" not found.`);
+    }
+    await client.query(
+      `INSERT INTO ${quotedSchema}."email_verification_tokens" ("id", "user_id", "email", "token_hash", "expires_at", "created_at")
+       VALUES ($1, $2, $3, $4, NOW() + INTERVAL '24 hours', NOW())`,
+      [id, user.id, user.email.toLowerCase(), tokenHash],
+    );
+  } finally {
+    await client.end();
+  }
+  return rawToken;
 }

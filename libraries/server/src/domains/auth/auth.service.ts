@@ -14,16 +14,23 @@ import { UserRepository, type PublicUser } from "../../database/repositories/use
 import { OAuthIdentityRepository } from "../../database/repositories/oauth-identity.repository.js";
 import { RefreshTokenRepository } from "../../database/repositories/refresh-token.repository.js";
 import { PasswordResetTokenRepository } from "../../database/repositories/password-reset-token.repository.js";
+import { EmailVerificationTokenRepository } from "../../database/repositories/email-verification-token.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { OrgMemberRepository } from "../../database/repositories/org-member.repository.js";
 import { WorkspaceRepository } from "../../database/repositories/workspace.repository.js";
 import { WorkspaceMemberRepository } from "../../database/repositories/workspace-member.repository.js";
 import { AuthProviderManager } from "../../providers/auth/auth-provider.manager.js";
 import type { PublicAuthProviderInfo } from "../../providers/auth/auth-provider.interface.js";
+import {
+  CAPTCHA_VERIFIER_PORT,
+  assertCaptchaVerified,
+  type CaptchaVerifierPort,
+} from "../../providers/auth/captcha-verifier.port.js";
 import { AUTH_MAILER_PORT, type AuthMailerPort } from "../../providers/mail/auth-mailer.port.js";
 import { OrgInvitesService } from "../organizations/org-invites.service.js";
 import { WorkspacesService } from "../workspaces/workspaces.service.js";
 import { BillingService } from "../billing/billing.service.js";
+import { createUserSuspendedException } from "../billing/suspension.exceptions.js";
 import { RolesService } from "../rbac/roles.service.js";
 import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 import { JwtTokenService } from "./jwt.service.js";
@@ -40,10 +47,13 @@ import type { RegisterDto } from "../../dtos/auth/register.dto.js";
 import type { LoginDto } from "../../dtos/auth/login.dto.js";
 import type { ForgotPasswordDto } from "../../dtos/auth/forgot-password.dto.js";
 import type { ResetPasswordDto } from "../../dtos/auth/reset-password.dto.js";
+import type { VerifyEmailDto } from "../../dtos/auth/verify-email.dto.js";
 import type { OAuthStartQueryDto } from "../../dtos/auth/oauth-start-query.dto.js";
 
 export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+const EMAIL_VERIFICATION_TTL_HOURS = 24;
+const EMAIL_VERIFICATION_TTL_MS = EMAIL_VERIFICATION_TTL_HOURS * 60 * 60 * 1000;
 
 export interface SessionClientMeta {
   userAgent?: string;
@@ -95,6 +105,11 @@ export class AuthService {
     private readonly billingService: BillingService,
     @Inject(AUTH_MAILER_PORT) private readonly authMailer: AuthMailerPort,
     @Optional() private readonly runtimeFlagsService?: RuntimeFlagsService,
+    @Optional()
+    private readonly emailVerificationTokenRepository?: EmailVerificationTokenRepository,
+    @Optional()
+    @Inject(CAPTCHA_VERIFIER_PORT)
+    private readonly captchaVerifier?: CaptchaVerifierPort,
   ) {}
 
   async getProvidersInfo(): Promise<{
@@ -112,6 +127,8 @@ export class AuthService {
   }
 
   async register(dto: RegisterDto, meta: SessionClientMeta = {}): Promise<AuthSessionResult> {
+    await assertCaptchaVerified(this.captchaVerifier, dto.captchaToken, meta.ipAddress);
+
     const email = normalizeEmail(dto.email);
 
     if (dto.inviteToken) {
@@ -138,7 +155,7 @@ export class AuthService {
       }
     }
 
-    const existing = await this.userRepository.findAnyByEmailIncludingDeleted(email);
+    const existing = await this.userRepository.findPublicByEmail(email);
     if (existing) {
       throw new ConflictException("An account with this email address already exists.");
     }
@@ -158,6 +175,9 @@ export class AuthService {
       const accepted = await this.orgInvitesService.acceptInvite(dto.inviteToken, user);
       organizationId = accepted.organizationId;
     }
+
+    // Best-effort 24h email verification token & dispatch (never fails registration if mail lags; F036 §4.3)
+    await this.dispatchEmailVerificationBestEffort(user);
 
     const session = await this.issueNewSession(user, meta);
     return {
@@ -180,6 +200,10 @@ export class AuthService {
 
     if (!valid) {
       throw new UnauthorizedException("Invalid email or password.");
+    }
+
+    if (credentials.suspendedAt !== null && credentials.suspendedAt !== undefined) {
+      throw createUserSuspendedException();
     }
 
     const publicUser: PublicUser = {
@@ -220,11 +244,31 @@ export class AuthService {
       throw new UnauthorizedException("Refresh token has expired.");
     }
 
-    const user = await this.userRepository.findPublicById(stored.userId);
-    if (!user) {
+    const userRecord =
+      typeof this.userRepository.findAuthStateById === "function"
+        ? await this.userRepository.findAuthStateById(stored.userId)
+        : await this.userRepository.findPublicById(stored.userId);
+    if (!userRecord) {
       await this.refreshTokenRepository.revokeFamily(stored.familyId);
       throw new UnauthorizedException("User account is no longer active.");
     }
+    if (
+      "suspendedAt" in userRecord &&
+      userRecord.suspendedAt !== null &&
+      userRecord.suspendedAt !== undefined
+    ) {
+      await this.refreshTokenRepository.revokeFamily(stored.familyId);
+      throw createUserSuspendedException();
+    }
+    const user: PublicUser = {
+      id: userRecord.id,
+      email: userRecord.email,
+      name: userRecord.name,
+      avatarUrl: userRecord.avatarUrl,
+      emailVerifiedAt: userRecord.emailVerifiedAt,
+      createdAt: userRecord.createdAt,
+      updatedAt: userRecord.updatedAt,
+    };
 
     const newRawRefreshToken = generateOpaqueToken(32);
     const newTokenHash = hashOpaqueToken(newRawRefreshToken);
@@ -381,16 +425,41 @@ export class AuthService {
       if (existingIdentity.user.deletedAt !== null) {
         throw new UnauthorizedException("This user account has been deactivated.");
       }
-      const { deletedAt: _deletedAt, ...publicUser } = existingIdentity.user;
+      if (
+        existingIdentity.user.suspendedAt !== null &&
+        existingIdentity.user.suspendedAt !== undefined
+      ) {
+        throw createUserSuspendedException();
+      }
+      const {
+        deletedAt: _deletedAt,
+        suspendedAt: _suspendedAt,
+        ...publicUser
+      } = existingIdentity.user;
       user = publicUser;
     } else {
-      // 2. Existing User by normalized email
-      const existingUser =
-        await this.userRepository.findAnyByEmailIncludingDeleted(normalizedEmail);
-      if (existingUser) {
-        if (existingUser.deletedAt !== null) {
-          throw new UnauthorizedException("This user account has been deactivated.");
+      // 2. Existing active User by normalized email (soft-deleted users can re-register cleanly)
+      const existingUserRecord =
+        typeof this.userRepository.findAuthStateByEmail === "function"
+          ? await this.userRepository.findAuthStateByEmail(normalizedEmail)
+          : await this.userRepository.findPublicByEmail(normalizedEmail);
+      if (existingUserRecord) {
+        if (
+          "suspendedAt" in existingUserRecord &&
+          existingUserRecord.suspendedAt !== null &&
+          existingUserRecord.suspendedAt !== undefined
+        ) {
+          throw createUserSuspendedException();
         }
+        const existingUser: PublicUser = {
+          id: existingUserRecord.id,
+          email: existingUserRecord.email,
+          name: existingUserRecord.name,
+          avatarUrl: existingUserRecord.avatarUrl,
+          emailVerifiedAt: existingUserRecord.emailVerifiedAt,
+          createdAt: existingUserRecord.createdAt,
+          updatedAt: existingUserRecord.updatedAt,
+        };
         if (profile.emailVerified !== true) {
           throw new ConflictException(
             "Cannot automatically link an unverified external email to an existing account.",
@@ -411,8 +480,7 @@ export class AuthService {
           avatarUrl: profile.avatarUrl ?? null,
         });
 
-        const { deletedAt: _deletedAt, ...publicUser } = existingUser;
-        user = publicUser;
+        user = existingUser;
       } else {
         if (profile.emailVerified !== true) {
           throw new ConflictException(
@@ -484,9 +552,23 @@ export class AuthService {
     };
   }
 
-  async forgotPassword(dto: ForgotPasswordDto): Promise<{ accepted: true }> {
+  async forgotPassword(dto: ForgotPasswordDto, clientIp?: string): Promise<{ accepted: true }> {
+    await assertCaptchaVerified(this.captchaVerifier, dto.captchaToken, clientIp);
+
     const email = normalizeEmail(dto.email);
-    const user = await this.userRepository.findPublicByEmail(email);
+    const user =
+      typeof this.userRepository.findAuthStateByEmail === "function"
+        ? await this.userRepository.findAuthStateByEmail(email)
+        : await this.userRepository.findPublicByEmail(email);
+
+    if (
+      user &&
+      "suspendedAt" in user &&
+      user.suspendedAt !== null &&
+      user.suspendedAt !== undefined
+    ) {
+      throw createUserSuspendedException();
+    }
 
     if (user) {
       const rawToken = generateOpaqueToken(32);
@@ -513,6 +595,131 @@ export class AuthService {
     return { accepted: true };
   }
 
+  async verifyEmail(dto: VerifyEmailDto): Promise<{ verified: true }> {
+    if (!this.emailVerificationTokenRepository) {
+      throw new BadRequestException({
+        code: "INVALID_EMAIL_VERIFICATION_TOKEN",
+        message: "Email verification token is invalid, expired, or already used.",
+      });
+    }
+
+    const tokenHash = hashOpaqueToken(dto.token.trim());
+    const tokenRecord = await this.emailVerificationTokenRepository.findByTokenHash(tokenHash);
+    if (
+      !tokenRecord ||
+      tokenRecord.usedAt !== null ||
+      tokenRecord.expiresAt.getTime() <= Date.now()
+    ) {
+      throw new BadRequestException({
+        code: "INVALID_EMAIL_VERIFICATION_TOKEN",
+        message: "Email verification token is invalid, expired, or already used.",
+      });
+    }
+
+    const outcome = await this.emailVerificationTokenRepository.consumeAndVerifyEmail({
+      tokenId: tokenRecord.id,
+      userId: tokenRecord.userId,
+      email: tokenRecord.email,
+    });
+
+    if (outcome === "suspended") {
+      throw createUserSuspendedException();
+    }
+    if (outcome !== "verified") {
+      throw new BadRequestException({
+        code: "INVALID_EMAIL_VERIFICATION_TOKEN",
+        message: "Email verification token is invalid, expired, or already used.",
+      });
+    }
+
+    return { verified: true };
+  }
+
+  async resendVerificationEmail(
+    userId: string,
+  ): Promise<{ sent: true; alreadyVerified?: boolean }> {
+    const userRecord =
+      typeof this.userRepository.findAuthStateById === "function"
+        ? await this.userRepository.findAuthStateById(userId)
+        : await this.userRepository.findPublicById(userId);
+    if (!userRecord) {
+      throw new UnauthorizedException("Authenticated user not found.");
+    }
+    if (
+      "suspendedAt" in userRecord &&
+      userRecord.suspendedAt !== null &&
+      userRecord.suspendedAt !== undefined
+    ) {
+      throw createUserSuspendedException();
+    }
+    if (userRecord.emailVerifiedAt !== null) {
+      return { sent: true, alreadyVerified: true };
+    }
+
+    if (this.emailVerificationTokenRepository) {
+      await this.emailVerificationTokenRepository.invalidateUnusedForUser(userRecord.id);
+      const rawToken = generateOpaqueToken(32);
+      const tokenHash = hashOpaqueToken(rawToken);
+      const expiresAt = new Date(Date.now() + EMAIL_VERIFICATION_TTL_MS);
+
+      await this.emailVerificationTokenRepository.create({
+        userId: userRecord.id,
+        email: userRecord.email,
+        tokenHash,
+        expiresAt,
+      });
+
+      const frontendUrl = (process.env.FRONTEND_URL ?? "http://localhost:3000").replace(/\/+$/, "");
+      const verifyUrl = `${frontendUrl}/verify-email?token=${encodeURIComponent(rawToken)}`;
+
+      if (typeof this.authMailer.sendEmailVerificationEmail === "function") {
+        await this.authMailer.sendEmailVerificationEmail({
+          to: userRecord.email,
+          name: userRecord.name,
+          verifyUrl,
+          expiresInHours: EMAIL_VERIFICATION_TTL_HOURS,
+        });
+      }
+    }
+
+    return { sent: true };
+  }
+
+  private async dispatchEmailVerificationBestEffort(
+    user: Pick<PublicUser, "id" | "email" | "name">,
+  ): Promise<void> {
+    if (!this.emailVerificationTokenRepository) {
+      return;
+    }
+
+    try {
+      const rawToken = generateOpaqueToken(32);
+      const tokenHash = hashOpaqueToken(rawToken);
+      const expiresAt = new Date(Date.now() + EMAIL_VERIFICATION_TTL_MS);
+
+      await this.emailVerificationTokenRepository.create({
+        userId: user.id,
+        email: user.email,
+        tokenHash,
+        expiresAt,
+      });
+
+      const frontendUrl = (process.env.FRONTEND_URL ?? "http://localhost:3000").replace(/\/+$/, "");
+      const verifyUrl = `${frontendUrl}/verify-email?token=${encodeURIComponent(rawToken)}`;
+
+      if (typeof this.authMailer.sendEmailVerificationEmail === "function") {
+        await this.authMailer.sendEmailVerificationEmail({
+          to: user.email,
+          name: user.name,
+          verifyUrl,
+          expiresInHours: EMAIL_VERIFICATION_TTL_HOURS,
+        });
+      }
+    } catch {
+      // Best-effort: never fail signup if outbound verification email lags (F036 §4.3)
+    }
+  }
+
   async resetPassword(dto: ResetPasswordDto): Promise<{ reset: true }> {
     const tokenHash = hashOpaqueToken(dto.token);
     const tokenRecord = await this.passwordResetTokenRepository.findByTokenHash(tokenHash);
@@ -525,9 +732,19 @@ export class AuthService {
       throw new BadRequestException("Password reset token is invalid, expired, or already used.");
     }
 
-    const activeUser = await this.userRepository.findPublicById(tokenRecord.userId);
+    const activeUser =
+      typeof this.userRepository.findAuthStateById === "function"
+        ? await this.userRepository.findAuthStateById(tokenRecord.userId)
+        : await this.userRepository.findPublicById(tokenRecord.userId);
     if (!activeUser) {
       throw new BadRequestException("Password reset token is invalid.");
+    }
+    if (
+      "suspendedAt" in activeUser &&
+      activeUser.suspendedAt !== null &&
+      activeUser.suspendedAt !== undefined
+    ) {
+      throw createUserSuspendedException();
     }
 
     const newPasswordHash = await this.authProviderManager
@@ -566,6 +783,10 @@ export class AuthService {
       return;
     }
 
+    if (typeof this.billingService.assertEntitlement === "function") {
+      await this.billingService.assertEntitlement(targetOrg.id, "sso");
+    }
+
     const configuredRole = process.env.GENERIC_OIDC_DEFAULT_ROLE?.trim();
     const roleKey = configuredRole === "VIEWER" ? "VIEWER" : "MEMBER";
     const role = await this.rolesService.getRequiredRoleByKey(roleKey);
@@ -599,6 +820,10 @@ export class AuthService {
         );
       }
     });
+  }
+
+  async softDeleteUser(userId: string): Promise<boolean> {
+    return this.userRepository.softDeleteUser(userId, new Date());
   }
 
   private async issueNewSession(

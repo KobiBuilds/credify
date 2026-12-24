@@ -1,6 +1,16 @@
-import { Controller, Get, HttpStatus, Param, Query, Req, Res, UseGuards } from "@nestjs/common";
+import {
+  Controller,
+  Get,
+  HttpStatus,
+  Optional,
+  Param,
+  Query,
+  Req,
+  Res,
+  UseGuards,
+} from "@nestjs/common";
 import type { Request, Response } from "express";
-import { StorageService } from "@credify/server";
+import { OrganizationsService, StorageService } from "@credify/server";
 import { AuthRateLimit } from "../../common/decorators/auth.decorators.js";
 import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
 
@@ -10,7 +20,10 @@ const STORAGE_CSP = "default-src 'none'; img-src 'self' data:; style-src 'unsafe
 @UseGuards(AuthRateLimitGuard)
 @AuthRateLimit({ bucket: "public:storage", limit: 180, windowSeconds: 60 })
 export class StorageController {
-  constructor(private readonly storageService: StorageService) {}
+  constructor(
+    private readonly storageService: StorageService,
+    @Optional() private readonly organizationsService?: OrganizationsService,
+  ) {}
 
   @Get("*key")
   async readObject(
@@ -21,9 +34,12 @@ export class StorageController {
     @Res() res: Response,
   ): Promise<void> {
     const rawKey = this.extractRawStorageKey(req, keyParam);
+    const normalizedKey = rawKey.replace(/^\/+/, "");
+    await this.organizationsService?.assertPublicStorageKeyNotQuarantined(normalizedKey);
+
     const data = await this.storageService.readForHttpDelivery(rawKey, { expires, sig });
 
-    const isPublic = rawKey.startsWith("public/");
+    const isPublic = normalizedKey.startsWith("public/");
     const cacheControl = isPublic
       ? (data.cacheControl ?? "public, max-age=31536000, immutable")
       : "private, no-store";

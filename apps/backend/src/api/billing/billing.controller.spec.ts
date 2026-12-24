@@ -19,8 +19,8 @@ import { OrgRolesGuard } from "../../common/guards/org-roles.guard.js";
 
 describe("BillingController (Tenant Isolation & RBAC)", () => {
   const jwtSecret = randomBytes(32).toString("hex");
-  const orgId = "22222222-2222-4222-8222-222222222222";
-  const userId = "11111111-1111-4111-8111-111111111111";
+  const orgId = "org_0196f8a2b3c47abc8def012345";
+  const userId = "usr_0196f8a2b3c47abc8def012344";
   const now = new Date();
   const user = {
     id: userId,
@@ -38,6 +38,7 @@ describe("BillingController (Tenant Isolation & RBAC)", () => {
   let billingServiceMock: {
     getBillingSummary: ReturnType<typeof vi.fn>;
     createCheckoutSession: ReturnType<typeof vi.fn>;
+    createCreditPackCheckoutSession: ReturnType<typeof vi.fn>;
     createPortalSession: ReturnType<typeof vi.fn>;
   };
 
@@ -70,6 +71,7 @@ describe("BillingController (Tenant Isolation & RBAC)", () => {
     billingServiceMock = {
       getBillingSummary: vi.fn(),
       createCheckoutSession: vi.fn(),
+      createCreditPackCheckoutSession: vi.fn(),
       createPortalSession: vi.fn(),
     };
 
@@ -133,23 +135,58 @@ describe("BillingController (Tenant Isolation & RBAC)", () => {
       .post("/api/orgs/current/billing/checkout")
       .set("Authorization", `Bearer ${authToken}`)
       .set("x-credify-org", orgId)
-      .send({ planTier: "STARTER" })
+      .send({ planKey: "starter" })
       .expect(403);
 
     // ADMIN -> 200 & 201
     orgsServiceMock.getOrganizationContext.mockResolvedValue(makeOrgCtx("ADMIN"));
     billingServiceMock.getBillingSummary.mockResolvedValueOnce({
       billingEnabled: false,
+      meteredOverageEnabled: false,
       mode: "self-hosted",
-      planTier: "FREE",
+      planKey: "free",
+      planLabel: "Self-Hosted · Unlimited",
+      isHiddenPlan: false,
+      billingInterval: null,
+      hasHadSubscription: false,
+      trialEndsAt: null,
+      overage: { mode: "hard_block" },
+      inGraceBuffer: false,
       extraCredits: 0,
       hasBillingCustomer: false,
       hasActiveSubscription: false,
       billingPeriodStart: null,
       billingPeriodEnd: null,
-      limits: { credentials: null, workspaces: null, members: null, templates: null },
-      usage: { credentials: 0, workspaces: 1, members: 1, templates: 0 },
+      annualPeriodStart: null,
+      annualPeriodEnd: null,
+      quotas: {
+        monthlyIssued: null,
+        annualIssued: null,
+        activeHosted: null,
+        designs: null,
+        workspaces: null,
+        members: null,
+        customDomains: null,
+      },
+      usage: {
+        monthlyIssued: 0,
+        annualIssued: 0,
+        activeHosted: 0,
+        designs: 0,
+        workspaces: 1,
+        members: 1,
+        customDomains: 0,
+      },
+      entitlements: {
+        hideCredifyBranding: true,
+        customEmail: true,
+        sso: true,
+        walletPasses: true,
+        lms: true,
+        mcp: true,
+      },
       availablePlans: [],
+      availableCreditPacks: [],
     });
 
     const summaryRes = await request(app.getHttpServer())
@@ -167,22 +204,45 @@ describe("BillingController (Tenant Isolation & RBAC)", () => {
       .post("/api/orgs/current/billing/checkout")
       .set("Authorization", `Bearer ${authToken}`)
       .set("x-credify-org", orgId)
-      .send({ planTier: "STARTER", successPath: "/ok" })
+      .send({ planKey: "starter", priceKey: "monthly", successPath: "/ok" })
       .expect(201);
     expect(billingServiceMock.createCheckoutSession).toHaveBeenCalledWith(orgId, {
-      planTier: "STARTER",
+      planKey: "starter",
+      priceKey: "monthly",
       successPath: "/ok",
+    });
+
+    billingServiceMock.createCreditPackCheckoutSession.mockResolvedValueOnce({
+      sessionId: "cs_pack_1",
+      checkoutUrl: "https://checkout.stripe.com/cs_pack_1",
+    });
+    await request(app.getHttpServer())
+      .post("/api/orgs/current/billing/credit-packs/checkout")
+      .set("Authorization", `Bearer ${authToken}`)
+      .set("x-credify-org", orgId)
+      .send({ creditPackKey: "pack_500", successPath: "/billing?checkout=success" })
+      .expect(201);
+    expect(billingServiceMock.createCreditPackCheckoutSession).toHaveBeenCalledWith(orgId, {
+      creditPackKey: "pack_500",
+      successPath: "/billing?checkout=success",
     });
   });
 
-  it("validates DTO fields strictly on checkout and portal endpoints (AC-8)", async () => {
+  it("validates DTO fields strictly on checkout, credit packs, and portal endpoints (AC-8)", async () => {
     orgsServiceMock.getOrganizationContext.mockResolvedValue(makeOrgCtx("OWNER"));
 
     await request(app.getHttpServer())
       .post("/api/orgs/current/billing/checkout")
       .set("Authorization", `Bearer ${authToken}`)
       .set("x-credify-org", orgId)
-      .send({ planTier: "FREE" })
+      .send({ planKey: "INVALID UPPER" })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post("/api/orgs/current/billing/credit-packs/checkout")
+      .set("Authorization", `Bearer ${authToken}`)
+      .set("x-credify-org", orgId)
+      .send({ creditPackKey: "INVALID PACK" })
       .expect(400);
 
     billingServiceMock.createPortalSession.mockResolvedValueOnce({

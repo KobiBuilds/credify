@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import type { ApiKeyMode, Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
@@ -48,6 +49,7 @@ export class ApiKeyRepository {
 
   async create(
     data: {
+      id?: string;
       organizationId: string;
       workspaceId: string;
       name: string;
@@ -62,7 +64,10 @@ export class ApiKeyRepository {
     db: DbClient = this.prisma,
   ): Promise<ApiKeyPublicRecord> {
     return db.apiKey.create({
-      data,
+      data: {
+        ...data,
+        id: data.id ?? generatePrefixedId("apk"),
+      },
       select: API_KEY_PUBLIC_SELECT,
     });
   }

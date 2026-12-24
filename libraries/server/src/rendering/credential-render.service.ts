@@ -714,6 +714,8 @@ export class CredentialRenderService {
     data: CredentialRenderData;
     isTest: boolean;
     skipQr?: boolean;
+    watermarkText?: string;
+    usePlaygroundCache?: boolean;
   }): Promise<{ rawSvg: string; warnings: RenderWarningDto[] }> {
     const design = input.design;
     const fonts = this.fontRegistry.getFonts();
@@ -729,6 +731,7 @@ export class CredentialRenderService {
         tintMode: design.tintMode ?? "ORG_BRAND",
         accentColorHex: design.accentColorHex,
         orgBrandPrimaryColor: input.orgBranding?.brandPrimaryColor,
+        usePlaygroundCache: input.usePlaygroundCache === true,
       });
       backgroundDataUri = `data:image/png;base64,${starterPng.toString("base64")}`;
     } else if (design.backgroundStorageKey) {
@@ -987,6 +990,30 @@ export class CredentialRenderService {
           children: "TEST MODE — DO NOT DISTRIBUTE",
         },
       });
+    } else if (input.watermarkText && input.watermarkText.trim().length > 0) {
+      const normalizedWatermark = input.watermarkText.trim().slice(0, 64);
+      children.push({
+        type: "div",
+        props: {
+          style: {
+            position: "absolute",
+            top: 0,
+            left: 0,
+            width: `${design.widthPx}px`,
+            height: `${design.heightPx}px`,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            transform: "rotate(-24deg)",
+            fontFamily: "NotoSans",
+            fontSize: `${Math.round(Math.min(design.widthPx, design.heightPx) * 0.06)}px`,
+            fontWeight: 700,
+            color: "rgba(100, 116, 139, 0.28)",
+            letterSpacing: "0.12em",
+          },
+          children: normalizedWatermark,
+        },
+      });
     }
 
     const rootTree: SatoriNode = {
@@ -1052,6 +1079,8 @@ export class CredentialRenderService {
     format?: "svg" | "png" | "pdf";
     maxWidthPx?: number;
     isTest?: boolean;
+    watermarkText?: string;
+    usePlaygroundCache?: boolean;
   }): Promise<{
     format: "svg" | "png" | "pdf";
     contentType: string;
@@ -1074,6 +1103,8 @@ export class CredentialRenderService {
       orgBranding: input.orgBranding,
       data: input.data,
       isTest: input.isTest === true,
+      watermarkText: input.watermarkText,
+      usePlaygroundCache: input.usePlaygroundCache === true,
     });
 
     if (format === "svg") {

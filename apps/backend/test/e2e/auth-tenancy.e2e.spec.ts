@@ -5,12 +5,14 @@ import { type INestApplication, ValidationPipe } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import cookieParser from "cookie-parser";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { generatePrefixedId } from "@credify/helpers";
 import { PrismaService, RolesService } from "@credify/server";
 import { AppModule } from "../../src/app.module.js";
 import {
   assertSafeE2eDatabaseUrl,
   flushE2eRedis,
   resolveE2eDatabaseSchema,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 interface ParsedCookie {
@@ -300,6 +302,8 @@ describe("F002 Tenancy, Auth & RBAC Live E2E (AppModule + PostgreSQL 18.7 + Redi
     });
     expect(crossTenant.status).toBe(403);
 
+    await verifyE2eUserEmail(app, "owner@example.com");
+
     // Invite Bob as ADMIN
     const inviteRes = await api("POST", "/orgs/current/invites", {
       headers: {
@@ -383,6 +387,8 @@ describe("F002 Tenancy, Auth & RBAC Live E2E (AppModule + PostgreSQL 18.7 + Redi
     });
     expect(orgRes.status).toBe(201);
     const orgId = (orgRes.json as { organization: { id: string } }).organization.id;
+
+    await verifyE2eUserEmail(app, "bootstrap@example.com");
 
     const inviteRes = await api("POST", "/orgs/current/invites", {
       headers: {
@@ -469,11 +475,13 @@ describe("F002 Tenancy, Auth & RBAC Live E2E (AppModule + PostgreSQL 18.7 + Redi
     await prisma.passwordResetToken.createMany({
       data: [
         {
+          id: generatePrefixedId("prt"),
           userId,
           tokenHash: createHash("sha256").update(rawReset1, "utf8").digest("hex"),
           expiresAt: new Date(Date.now() + 30 * 60_000),
         },
         {
+          id: generatePrefixedId("prt"),
           userId,
           tokenHash: createHash("sha256").update(rawReset2, "utf8").digest("hex"),
           expiresAt: new Date(Date.now() + 30 * 60_000),

@@ -4,7 +4,7 @@ title: OBv3 Lifecycle Completeness — Scheduled validFrom & Opt-In SUSPENDED Bi
 milestone: M8
 wedge: W1 / Core
 license_zone: AGPL-3.0 + MIT
-status: approved
+status: verified
 depends_on: [F026, F031]
 ---
 

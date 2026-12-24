@@ -273,13 +273,6 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
           signSingleBatchItemV1: this.mainActivities.signSingleBatchItemV1.bind(
             this.mainActivities,
           ),
-          loadBatchSliceV2: this.mainActivities.loadBatchSliceV2.bind(this.mainActivities),
-          signSingleBatchItemV2: this.mainActivities.signSingleBatchItemV2.bind(
-            this.mainActivities,
-          ),
-          signSingleBatchItemV3: this.mainActivities.signSingleBatchItemV3.bind(
-            this.mainActivities,
-          ),
           recordBatchProgressV1: this.mainActivities.recordBatchProgressV1.bind(
             this.mainActivities,
           ),
@@ -305,9 +298,6 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
         activities: {
           probeRenderQueue: this.renderActivities.probeRenderQueue.bind(this.renderActivities),
           renderAndBakeCredentialV1: this.renderActivities.renderAndBakeCredentialV1.bind(
-            this.renderActivities,
-          ),
-          renderAndBakeCredentialV2: this.renderActivities.renderAndBakeCredentialV2.bind(
             this.renderActivities,
           ),
         },

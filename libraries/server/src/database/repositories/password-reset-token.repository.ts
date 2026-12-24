@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import { PrismaService } from "../prisma.service.js";
 
 export const PASSWORD_RESET_TOKEN_SAFE_SELECT = {
@@ -34,6 +35,7 @@ export class PasswordResetTokenRepository {
   }): Promise<PasswordResetTokenRecord> {
     return this.prisma.passwordResetToken.create({
       data: {
+        id: generatePrefixedId("prt"),
         userId: input.userId,
         tokenHash: input.tokenHash,
         expiresAt: input.expiresAt,

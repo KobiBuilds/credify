@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { generatePrefixedId } from "@credify/helpers";
 import { PrismaClient } from "../generated/prisma/client.js";
 import { SYSTEM_ROLE_KEYS, SYSTEM_ROLES } from "../../domains/rbac/rbac.constants.js";
 
@@ -47,6 +48,7 @@ async function seed(): Promise<void> {
           isSystem: def.isSystem,
         },
         create: {
+          id: generatePrefixedId("rol"),
           key: def.key,
           displayName: def.displayName,
           description: def.description,

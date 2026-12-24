@@ -8,15 +8,36 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Opaque keyset pagination cursor returned as nextCursor from the previous page.",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "Active credential definitions (Achievements) in workspace.",
+            "description": "Cursor-paginated active credential definitions (Achievements) in workspace.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31,7 +52,7 @@
             "bearer": []
           }
         ],
-        "summary": "List active credential definitions (Achievements) in the workspace",
+        "summary": "List active credential definitions (Achievements) in the workspace with cursor pagination",
         "tags": [
           "Achievements"
         ]
@@ -42,6 +63,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -97,6 +119,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -139,6 +162,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -191,6 +215,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -235,6 +260,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -289,6 +315,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -341,18 +368,20 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "page",
+            "name": "cursor",
             "in": "query",
             "required": false,
+            "description": "Opaque keyset pagination cursor returned as nextCursor from the previous page.",
             "schema": {
-              "type": "integer",
-              "minimum": 1
+              "type": "string",
+              "maxLength": 256
             }
           },
           {
@@ -394,8 +423,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             }
           },
           {
@@ -427,7 +455,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Paginated immutable tenant audit log entries.",
+            "description": "Cursor-paginated immutable tenant audit log entries.",
             "content": {
               "application/json": {
                 "schema": {
@@ -442,7 +470,7 @@
             "bearer": []
           }
         ],
-        "summary": "List immutable tenant audit log entries (workspace-pinned for LIVE API keys, org-admin scoped for JWT)",
+        "summary": "List immutable tenant audit log entries with cursor pagination (workspace-pinned for LIVE API keys, org-admin scoped for JWT)",
         "tags": [
           "Governance"
         ]
@@ -455,18 +483,20 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "page",
+            "name": "cursor",
             "in": "query",
             "required": false,
+            "description": "Opaque keyset pagination cursor returned as nextCursor from the previous page.",
             "schema": {
-              "type": "integer",
-              "minimum": 1
+              "type": "string",
+              "maxLength": 256
             }
           },
           {
@@ -480,25 +510,17 @@
             }
           },
           {
-            "name": "status",
+            "name": "isTest",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string",
-              "enum": [
-                "QUEUED",
-                "PROCESSING",
-                "COMPLETED",
-                "PARTIAL_FAILURE",
-                "FAILED",
-                "CANCELLED"
-              ]
+              "type": "boolean"
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "Paginated workspace issuance batches.",
+            "description": "Cursor-paginated workspace issuance batches.",
             "content": {
               "application/json": {
                 "schema": {
@@ -513,7 +535,7 @@
             "bearer": []
           }
         ],
-        "summary": "List workspace issuance batches paginated newest-first",
+        "summary": "List workspace issuance batches with cursor pagination newest-first",
         "tags": [
           "Batches"
         ]
@@ -526,6 +548,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -570,7 +593,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
-            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -589,12 +612,13 @@
             }
           },
           {
-            "name": "page",
+            "name": "cursor",
             "in": "query",
             "required": false,
+            "description": "Opaque keyset pagination cursor returned as nextCursor from the previous page.",
             "schema": {
-              "type": "integer",
-              "minimum": 1
+              "type": "string",
+              "maxLength": 256
             }
           },
           {
@@ -617,6 +641,7 @@
                 "PENDING",
                 "PROCESSING",
                 "ACTIVE",
+                "SUSPENDED",
                 "REVOKED",
                 "EXPIRED",
                 "FAILED"
@@ -636,8 +661,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             }
           },
           {
@@ -645,8 +669,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             }
           },
           {
@@ -672,7 +695,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Paginated workspace credentials.",
+            "description": "Cursor-paginated workspace credentials.",
             "content": {
               "application/json": {
                 "schema": {
@@ -687,7 +710,7 @@
             "bearer": []
           }
         ],
-        "summary": "List issued credentials in the workspace",
+        "summary": "List issued credentials in the workspace with cursor pagination",
         "tags": [
           "Credentials"
         ]
@@ -698,7 +721,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
-            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -776,7 +799,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
-            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -832,7 +855,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
-            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -875,7 +898,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
-            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -923,6 +946,124 @@
         ]
       }
     },
+    "/api/v1/credentials/{id}/re-render": {
+      "post": {
+        "operationId": "V1CredentialsController_reRender",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "24-hour idempotency key (1–128 URL-safe chars).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReRenderCredentialDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Asynchronous dual-artifact re-render queued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReRenderCredentialResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Enqueue an asynchronous dual-artifact re-render using live design templates or the issuance-time design snapshot",
+        "tags": [
+          "Credentials"
+        ]
+      }
+    },
+    "/api/v1/credentials/{id}/reinstate": {
+      "post": {
+        "operationId": "V1CredentialsController_reinstate",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "24-hour idempotency key (1–128 URL-safe chars).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reinstated credential record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedCredentialDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Reinstate a previously suspended credential via W3C Bitstring Status List and emit credential.reinstated webhook",
+        "tags": [
+          "Credentials"
+        ]
+      }
+    },
     "/api/v1/credentials/{id}/revoke": {
       "post": {
         "operationId": "V1CredentialsController_revoke",
@@ -930,7 +1071,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
-            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -987,6 +1128,70 @@
         ]
       }
     },
+    "/api/v1/credentials/{id}/suspend": {
+      "post": {
+        "operationId": "V1CredentialsController_suspend",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "24-hour idempotency key (1–128 URL-safe chars).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuspendCredentialDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Suspended credential record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedCredentialDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Temporarily suspend a credential via W3C Bitstring Status List and emit credential.suspended webhook",
+        "tags": [
+          "Credentials"
+        ]
+      }
+    },
     "/api/v1/designs": {
       "get": {
         "operationId": "V1DesignsController_list",
@@ -994,6 +1199,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1010,11 +1216,31 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Opaque keyset pagination cursor returned as nextCursor from the previous page.",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Active Certificate and Badge designs in workspace.",
+            "description": "Cursor-paginated active Certificate and Badge designs in workspace.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1029,7 +1255,7 @@
             "bearer": []
           }
         ],
-        "summary": "List active Certificate and Badge visual designs in the workspace",
+        "summary": "List active Certificate and Badge visual designs in the workspace with cursor pagination",
         "tags": [
           "Designs"
         ]
@@ -1040,6 +1266,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1095,6 +1322,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1131,6 +1359,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1195,6 +1424,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1237,6 +1467,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1289,6 +1520,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1333,6 +1565,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1387,7 +1620,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
-            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1406,12 +1639,13 @@
             }
           },
           {
-            "name": "page",
+            "name": "cursor",
             "in": "query",
             "required": false,
+            "description": "Opaque keyset pagination cursor returned as nextCursor from the previous page.",
             "schema": {
-              "type": "integer",
-              "minimum": 1
+              "type": "string",
+              "maxLength": 256
             }
           },
           {
@@ -1448,7 +1682,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Paginated issued OB 3.0 EndorsementCredentials.",
+            "description": "Cursor-paginated issued OB 3.0 EndorsementCredentials.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1463,7 +1697,7 @@
             "bearer": []
           }
         ],
-        "summary": "List issued OB 3.0 EndorsementCredentials in the workspace",
+        "summary": "List issued OB 3.0 EndorsementCredentials in the workspace with cursor pagination",
         "tags": [
           "Endorsements"
         ]
@@ -1474,7 +1708,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
-            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1530,7 +1764,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
-            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1575,7 +1809,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
-            "description": "Pinned Credify B2B API version (default: 2026-11-01).",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1639,18 +1873,20 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "page",
+            "name": "cursor",
             "in": "query",
             "required": false,
+            "description": "Opaque keyset pagination cursor returned as nextCursor from the previous page.",
             "schema": {
-              "type": "integer",
-              "minimum": 1
+              "type": "string",
+              "maxLength": 256
             }
           },
           {
@@ -1719,7 +1955,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Paginated workspace asynchronous jobs.",
+            "description": "Cursor-paginated workspace asynchronous jobs.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1734,7 +1970,7 @@
             "bearer": []
           }
         ],
-        "summary": "List workspace asynchronous jobs paginated newest-first",
+        "summary": "List workspace asynchronous jobs cursor-paginated newest-first",
         "tags": [
           "Jobs"
         ]
@@ -1747,6 +1983,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1791,6 +2028,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1835,6 +2073,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1879,6 +2118,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1946,6 +2186,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1997,6 +2238,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -2041,6 +2283,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -2090,7 +2333,7 @@
             "bearer": []
           }
         ],
-        "summary": "Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV5",
+        "summary": "Atomically reserve quota and dispatch a staged roster preflight into high-scale Temporal issueBatchWorkflowV1",
         "tags": [
           "Rosters"
         ]
@@ -2103,6 +2346,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -2147,6 +2391,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -2201,6 +2446,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -2215,12 +2461,13 @@
             }
           },
           {
-            "name": "page",
+            "name": "cursor",
             "in": "query",
             "required": false,
+            "description": "Opaque keyset pagination cursor returned as nextCursor from the previous page.",
             "schema": {
-              "type": "integer",
-              "minimum": 1
+              "type": "string",
+              "maxLength": 256
             }
           },
           {
@@ -2240,6 +2487,7 @@
             "schema": {
               "type": "string",
               "enum": [
+                "all",
                 "valid",
                 "warning",
                 "error"
@@ -2257,7 +2505,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Paginated normalized roster rows.",
+            "description": "Cursor-paginated normalized roster rows.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2272,7 +2520,7 @@
             "bearer": []
           }
         ],
-        "summary": "Paginate normalized roster rows with severity and search filters",
+        "summary": "Cursor-paginate normalized roster rows with severity and search filters",
         "tags": [
           "Rosters"
         ]
@@ -2285,6 +2533,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -2347,6 +2596,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -2411,15 +2661,36 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Opaque keyset pagination cursor returned as nextCursor from the previous page.",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "Workspace webhook endpoints.",
+            "description": "Cursor-paginated workspace webhook endpoints.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2434,7 +2705,7 @@
             "bearer": []
           }
         ],
-        "summary": "List workspace webhook endpoints",
+        "summary": "List workspace webhook endpoints with cursor pagination",
         "tags": [
           "Webhooks"
         ]
@@ -2445,6 +2716,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -2491,6 +2763,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -2535,6 +2808,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -2587,6 +2861,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -2631,6 +2906,7 @@
           {
             "name": "Credify-Version",
             "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
             "required": false,
             "schema": {
               "type": "string"
@@ -2645,12 +2921,13 @@
             }
           },
           {
-            "name": "page",
+            "name": "cursor",
             "in": "query",
             "required": false,
+            "description": "Opaque keyset pagination cursor returned as nextCursor from the previous page.",
             "schema": {
-              "type": "integer",
-              "minimum": 1
+              "type": "string",
+              "maxLength": 256
             }
           },
           {
@@ -2662,24 +2939,11 @@
               "minimum": 1,
               "maximum": 100
             }
-          },
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "PENDING",
-                "SUCCEEDED",
-                "FAILED"
-              ]
-            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Paginated webhook delivery attempts.",
+            "description": "Cursor-paginated webhook delivery attempts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2694,7 +2958,7 @@
             "bearer": []
           }
         ],
-        "summary": "List paginated delivery attempts for a webhook endpoint",
+        "summary": "List cursor-paginated delivery attempts for a webhook endpoint",
         "tags": [
           "Webhooks"
         ]
@@ -2704,7 +2968,7 @@
   "info": {
     "title": "Credify B2B Issuance API",
     "description": "Open-source Open Badges 3.0 & W3C Verifiable Credentials B2B Issuance, Batch, Designs, Achievements, and Webhooks API.",
-    "version": "2026-11-01",
+    "version": "2027-01-01",
     "contact": {}
   },
   "tags": [],
@@ -2742,6 +3006,7 @@
           "defaultCryptosuite",
           "defaultMandatoryPointers",
           "defaultExpiresInDays",
+          "defaultStatusMode",
           "emailSubjectTemplate",
           "emailIntroText",
           "attachedEndorsements",
@@ -2753,16 +3018,13 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "name": {
             "type": "string"
@@ -2776,12 +3038,10 @@
           },
           "certificateDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "badgeDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "certificateDesign": {
@@ -2993,6 +3253,14 @@
             "type": "integer",
             "nullable": true
           },
+          "defaultStatusMode": {
+            "type": "string",
+            "enum": [
+              "REVOCATION_ONLY",
+              "SUSPENSION_ONLY",
+              "REVOCATION_AND_SUSPENSION"
+            ]
+          },
           "emailSubjectTemplate": {
             "type": "string",
             "nullable": true
@@ -3082,16 +3350,13 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "type": {
@@ -3147,7 +3412,6 @@
           },
           "createdByUserId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "errorSummary": {
@@ -3197,12 +3461,10 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "jobId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "step": {
             "type": "string"
@@ -3281,8 +3543,7 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "credentialId": {
             "type": "string"
@@ -3342,16 +3603,13 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "actorType": {
@@ -3413,16 +3671,13 @@
         ],
         "properties": {
           "achievementId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "certificateDesignId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "badgeDesignId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "isTest": {
             "type": "boolean"
@@ -3764,9 +4019,22 @@
                   "type": "string",
                   "format": "date-time"
                 },
-                "expiresAt": {
+                "validFrom": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "statusMode": {
+                  "type": "string",
+                  "enum": [
+                    "REVOCATION_ONLY",
+                    "SUSPENSION_ONLY",
+                    "REVOCATION_AND_SUSPENSION"
+                  ]
+                },
+                "expiresAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "nullable": true
                 },
                 "externalId": {
                   "type": "string",
@@ -3862,12 +4130,10 @@
           },
           "certificateDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "badgeDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "achievementType": {
@@ -4071,6 +4337,14 @@
             "maximum": 36500,
             "nullable": true
           },
+          "defaultStatusMode": {
+            "type": "string",
+            "enum": [
+              "REVOCATION_ONLY",
+              "SUSPENSION_ONLY",
+              "REVOCATION_AND_SUSPENSION"
+            ]
+          },
           "emailSubjectTemplate": {
             "type": "string",
             "maxLength": 200,
@@ -4231,8 +4505,7 @@
             "type": "string"
           },
           "achievementId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "isTest": {
             "type": "boolean"
@@ -4278,6 +4551,8 @@
                 "credential.issued",
                 "credential.rendered",
                 "credential.updated",
+                "credential.suspended",
+                "credential.reinstated",
                 "credential.revoked",
                 "batch.completed"
               ]
@@ -4694,8 +4969,7 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "name": {
             "type": "string"
@@ -4781,16 +5055,13 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "name": {
             "type": "string"
@@ -4912,6 +5183,10 @@
           },
           "sendRecipientEmail": {
             "type": "boolean"
+          },
+          "validFrom": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -4928,12 +5203,10 @@
         ],
         "properties": {
           "preflightId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "batchId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "status": {
             "type": "string",
@@ -4998,22 +5271,27 @@
               "ecdsa-sd-2023"
             ]
           },
+          "statusMode": {
+            "type": "string",
+            "enum": [
+              "REVOCATION_ONLY",
+              "SUSPENSION_ONLY",
+              "REVOCATION_AND_SUSPENSION"
+            ]
+          },
           "issuerDid": {
             "type": "string"
           },
           "achievementId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "certificateDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "badgeDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "warnings": {
@@ -5038,8 +5316,7 @@
         ],
         "properties": {
           "batchId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "status": {
             "type": "string",
@@ -5076,30 +5353,24 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "achievementId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "certificateDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "badgeDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "status": {
@@ -5181,16 +5452,13 @@
             ]
           },
           "achievementId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "certificateDesignId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "badgeDesignId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "recipientName": {
             "type": "string",
@@ -5515,6 +5783,18 @@
             "type": "string",
             "format": "date-time"
           },
+          "validFrom": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "statusMode": {
+            "type": "string",
+            "enum": [
+              "REVOCATION_ONLY",
+              "SUSPENSION_ONLY",
+              "REVOCATION_AND_SUSPENSION"
+            ]
+          },
           "expiresAt": {
             "type": "string",
             "format": "date-time",
@@ -5595,10 +5875,12 @@
         "type": "object",
         "required": [
           "id",
+          "publicCode",
           "organizationId",
           "workspaceId",
           "standardType",
           "cryptosuite",
+          "statusMode",
           "status",
           "effectiveStatus",
           "revision",
@@ -5618,9 +5900,12 @@
           "publicCredentialUrl",
           "portalUrl",
           "issuedAt",
+          "validFrom",
           "expiresAt",
           "revokedAt",
           "revocationReason",
+          "suspendedAt",
+          "suspensionReason",
           "certificatePdfKey",
           "certificatePngKey",
           "certificateSvgKey",
@@ -5632,16 +5917,16 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
+          },
+          "publicCode": {
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "standardType": {
             "type": "string",
@@ -5665,12 +5950,21 @@
             },
             "nullable": true
           },
+          "statusMode": {
+            "type": "string",
+            "enum": [
+              "REVOCATION_ONLY",
+              "SUSPENSION_ONLY",
+              "REVOCATION_AND_SUSPENSION"
+            ]
+          },
           "status": {
             "type": "string",
             "enum": [
               "PENDING",
               "PROCESSING",
               "ACTIVE",
+              "SUSPENDED",
               "REVOKED",
               "EXPIRED",
               "FAILED"
@@ -5682,9 +5976,11 @@
               "PENDING",
               "PROCESSING",
               "ACTIVE",
+              "SUSPENDED",
               "REVOKED",
               "EXPIRED",
-              "FAILED"
+              "FAILED",
+              "NOT_YET_VALID"
             ]
           },
           "revision": {
@@ -6059,6 +6355,10 @@
             "type": "string",
             "format": "date-time"
           },
+          "validFrom": {
+            "type": "string",
+            "format": "date-time"
+          },
           "expiresAt": {
             "type": "string",
             "format": "date-time",
@@ -6070,6 +6370,15 @@
             "nullable": true
           },
           "revocationReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "suspendedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "suspensionReason": {
             "type": "string",
             "nullable": true
           },
@@ -6099,22 +6408,18 @@
           },
           "achievementId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "certificateDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "badgeDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "batchId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "externalId": {
@@ -6181,16 +6486,13 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "status": {
             "type": "string",
@@ -6198,6 +6500,7 @@
               "PENDING",
               "PROCESSING",
               "ACTIVE",
+              "SUSPENDED",
               "REVOKED",
               "EXPIRED",
               "FAILED"
@@ -6271,14 +6574,23 @@
       "ListAchievementsResponseDto": {
         "type": "object",
         "required": [
-          "items"
+          "data",
+          "nextCursor",
+          "hasMore"
         ],
         "properties": {
-          "items": {
+          "data": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AchievementDto"
             }
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "hasMore": {
+            "type": "boolean"
           }
         }
       },
@@ -6299,162 +6611,161 @@
       "ListDesignsResponseDto": {
         "type": "object",
         "required": [
-          "items"
+          "data",
+          "nextCursor",
+          "hasMore"
         ],
         "properties": {
-          "items": {
+          "data": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DesignTemplateDto"
             }
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "hasMore": {
+            "type": "boolean"
           }
         }
       },
       "ListWebhookEndpointsResponseDto": {
         "type": "object",
         "required": [
-          "items"
+          "data",
+          "nextCursor",
+          "hasMore"
         ],
         "properties": {
-          "items": {
+          "data": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WebhookEndpointDto"
             }
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "hasMore": {
+            "type": "boolean"
           }
         }
       },
       "PaginatedAsyncJobsDto": {
         "type": "object",
         "required": [
-          "items",
-          "total",
-          "page",
-          "limit"
+          "data",
+          "nextCursor",
+          "hasMore"
         ],
         "properties": {
-          "items": {
+          "data": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AsyncJobDto"
             }
           },
-          "total": {
-            "type": "integer"
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
           },
-          "page": {
-            "type": "integer"
-          },
-          "limit": {
-            "type": "integer"
+          "hasMore": {
+            "type": "boolean"
           }
         }
       },
       "PaginatedAuditLogsDto": {
         "type": "object",
         "required": [
-          "items",
-          "total",
-          "page",
-          "limit"
+          "data",
+          "nextCursor",
+          "hasMore"
         ],
         "properties": {
-          "items": {
+          "data": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AuditLogDto"
             }
           },
-          "total": {
-            "type": "integer"
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
           },
-          "page": {
-            "type": "integer"
-          },
-          "limit": {
-            "type": "integer"
+          "hasMore": {
+            "type": "boolean"
           }
         }
       },
       "PaginatedBatchesDto": {
         "type": "object",
         "required": [
-          "items",
-          "total",
-          "page",
-          "limit"
+          "data",
+          "nextCursor",
+          "hasMore"
         ],
         "properties": {
-          "items": {
+          "data": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/IssuanceBatchDto"
             }
           },
-          "total": {
-            "type": "integer"
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
           },
-          "page": {
-            "type": "integer"
-          },
-          "limit": {
-            "type": "integer"
+          "hasMore": {
+            "type": "boolean"
           }
         }
       },
       "PaginatedCredentialsDto": {
         "type": "object",
         "required": [
-          "items",
-          "total",
-          "page",
-          "limit"
+          "data",
+          "nextCursor",
+          "hasMore"
         ],
         "properties": {
-          "items": {
+          "data": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/IssuedCredentialDto"
             }
           },
-          "total": {
-            "type": "integer"
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
           },
-          "page": {
-            "type": "integer"
-          },
-          "limit": {
-            "type": "integer"
+          "hasMore": {
+            "type": "boolean"
           }
         }
       },
       "PaginatedEndorsementsDto": {
         "type": "object",
         "required": [
-          "items",
-          "total",
-          "page",
-          "limit",
-          "totalPages"
+          "data",
+          "nextCursor",
+          "hasMore"
         ],
         "properties": {
-          "items": {
+          "data": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/IssuedEndorsementDto"
             }
           },
-          "total": {
-            "type": "integer"
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
           },
-          "page": {
-            "type": "integer"
-          },
-          "limit": {
-            "type": "integer"
-          },
-          "totalPages": {
-            "type": "integer"
+          "hasMore": {
+            "type": "boolean"
           }
         }
       },
@@ -6462,56 +6773,49 @@
         "type": "object",
         "required": [
           "preflightId",
-          "items",
-          "total",
-          "page",
-          "limit"
+          "data",
+          "nextCursor",
+          "hasMore"
         ],
         "properties": {
           "preflightId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
-          "items": {
+          "data": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RosterNormalizedRowDto"
             }
           },
-          "total": {
-            "type": "integer"
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
           },
-          "page": {
-            "type": "integer"
-          },
-          "limit": {
-            "type": "integer"
+          "hasMore": {
+            "type": "boolean"
           }
         }
       },
       "PaginatedWebhookDeliveriesDto": {
         "type": "object",
         "required": [
-          "items",
-          "total",
-          "page",
-          "limit"
+          "data",
+          "nextCursor",
+          "hasMore"
         ],
         "properties": {
-          "items": {
+          "data": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WebhookDeliveryDto"
             }
           },
-          "total": {
-            "type": "integer"
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
           },
-          "page": {
-            "type": "integer"
-          },
-          "limit": {
-            "type": "integer"
+          "hasMore": {
+            "type": "boolean"
           }
         }
       },
@@ -6841,6 +7145,10 @@
             },
             "nullable": true
           },
+          "validFrom": {
+            "type": "string",
+            "format": "date-time"
+          },
           "expiresAt": {
             "type": "string",
             "format": "date-time",
@@ -6881,6 +7189,13 @@
               }
             },
             "nullable": true
+          },
+          "reRenderDesignSource": {
+            "type": "string",
+            "enum": [
+              "snapshot",
+              "live"
+            ]
           }
         }
       },
@@ -6974,6 +7289,52 @@
           },
           "isTest": {
             "type": "boolean"
+          }
+        }
+      },
+      "ReRenderCredentialDto": {
+        "type": "object",
+        "properties": {
+          "designSource": {
+            "type": "string",
+            "enum": [
+              "live",
+              "snapshot"
+            ]
+          }
+        }
+      },
+      "ReRenderCredentialResponseDto": {
+        "type": "object",
+        "required": [
+          "credentialId",
+          "jobId",
+          "temporalWorkflowId",
+          "designSource",
+          "status"
+        ],
+        "properties": {
+          "credentialId": {
+            "type": "string"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "temporalWorkflowId": {
+            "type": "string"
+          },
+          "designSource": {
+            "type": "string",
+            "enum": [
+              "live",
+              "snapshot"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "QUEUED"
+            ]
           }
         }
       },
@@ -7223,20 +7584,16 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "achievementId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "status": {
@@ -7294,7 +7651,6 @@
           },
           "dispatchedBatchId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "expiresAt": {
@@ -7372,6 +7728,15 @@
           }
         }
       },
+      "SuspendCredentialDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
       "UpdateAchievementDto": {
         "type": "object",
         "properties": {
@@ -7392,12 +7757,10 @@
           },
           "certificateDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "badgeDesignId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "achievementType": {
@@ -7604,6 +7967,14 @@
             "maximum": 36500,
             "nullable": true
           },
+          "defaultStatusMode": {
+            "type": "string",
+            "enum": [
+              "REVOCATION_ONLY",
+              "SUSPENSION_ONLY",
+              "REVOCATION_AND_SUSPENSION"
+            ]
+          },
           "emailSubjectTemplate": {
             "type": "string",
             "maxLength": 200,
@@ -7708,7 +8079,6 @@
         "properties": {
           "achievementId": {
             "type": "string",
-            "format": "uuid",
             "nullable": true
           },
           "isTest": {
@@ -7745,6 +8115,8 @@
                 "credential.issued",
                 "credential.rendered",
                 "credential.updated",
+                "credential.suspended",
+                "credential.reinstated",
                 "credential.revoked",
                 "batch.completed"
               ]
@@ -7779,20 +8151,16 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "webhookEndpointId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "eventId": {
             "type": "string"
@@ -7803,6 +8171,8 @@
               "credential.issued",
               "credential.rendered",
               "credential.updated",
+              "credential.suspended",
+              "credential.reinstated",
               "credential.revoked",
               "batch.completed"
             ]
@@ -7876,16 +8246,13 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "organizationId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "workspaceId": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "url": {
             "type": "string",
@@ -7903,6 +8270,8 @@
                 "credential.issued",
                 "credential.rendered",
                 "credential.updated",
+                "credential.suspended",
+                "credential.reinstated",
                 "credential.revoked",
                 "batch.completed"
               ]

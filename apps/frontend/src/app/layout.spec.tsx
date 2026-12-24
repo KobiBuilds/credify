@@ -57,3 +57,56 @@ describe("RootLayout SSR support channel validation (F029 AC-6)", () => {
     expect(extractVariableContextProps(xssTree).supportUrl).toBeNull();
   });
 });
+
+describe("RootLayout SSR PLG marketingUrl & showRuntimeDiagnostics (F037)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("defaults marketingUrl to FRONTEND_URL/register and validates explicit MARKETING_URL safely", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("FRONTEND_URL", "https://app.credify.example/");
+    vi.stubEnv("MARKETING_URL", "");
+
+    const defaultProps = extractVariableContextProps(await RootLayout({ children: null }));
+    expect(defaultProps.marketingUrl).toBe("https://app.credify.example/register");
+
+    vi.stubEnv("MARKETING_URL", "https://credify.example/signup?ref=portal");
+    const validProps = extractVariableContextProps(await RootLayout({ children: null }));
+    expect(validProps.marketingUrl).toBe("https://credify.example/signup?ref=portal");
+
+    // Production rejects insecure http:// and credential-bearing MARKETING_URL, falling back safely
+    vi.stubEnv("MARKETING_URL", "http://insecure.example/signup");
+    const insecureProps = extractVariableContextProps(await RootLayout({ children: null }));
+    expect(insecureProps.marketingUrl).toBe("https://app.credify.example/register");
+
+    vi.stubEnv("MARKETING_URL", "https://user:pass@credify.example/signup");
+    const credsProps = extractVariableContextProps(await RootLayout({ children: null }));
+    expect(credsProps.marketingUrl).toBe("https://app.credify.example/register");
+  });
+
+  it("defaults showRuntimeDiagnostics to selfHosted (!BILLING_ENABLED) and respects explicit overrides", async () => {
+    vi.stubEnv("BILLING_ENABLED", "false");
+    vi.stubEnv("SHOW_RUNTIME_DIAGNOSTICS", "");
+    expect(
+      extractVariableContextProps(await RootLayout({ children: null })).showRuntimeDiagnostics,
+    ).toBe(true);
+
+    vi.stubEnv("BILLING_ENABLED", "true");
+    vi.stubEnv("SHOW_RUNTIME_DIAGNOSTICS", "");
+    expect(
+      extractVariableContextProps(await RootLayout({ children: null })).showRuntimeDiagnostics,
+    ).toBe(false);
+
+    vi.stubEnv("SHOW_RUNTIME_DIAGNOSTICS", "true");
+    expect(
+      extractVariableContextProps(await RootLayout({ children: null })).showRuntimeDiagnostics,
+    ).toBe(true);
+
+    vi.stubEnv("BILLING_ENABLED", "false");
+    vi.stubEnv("SHOW_RUNTIME_DIAGNOSTICS", "false");
+    expect(
+      extractVariableContextProps(await RootLayout({ children: null })).showRuntimeDiagnostics,
+    ).toBe(false);
+  });
+});

@@ -10,6 +10,18 @@ import { UserRepository } from "./database/repositories/user.repository.js";
 import { OAuthIdentityRepository } from "./database/repositories/oauth-identity.repository.js";
 import { RefreshTokenRepository } from "./database/repositories/refresh-token.repository.js";
 import { PasswordResetTokenRepository } from "./database/repositories/password-reset-token.repository.js";
+import { EmailVerificationTokenRepository } from "./database/repositories/email-verification-token.repository.js";
+import { EmailSuppressionRepository } from "./database/repositories/email-suppression.repository.js";
+import {
+  CAPTCHA_VERIFIER_PORT,
+  CloudflareTurnstileProvider,
+  EnvAwareCaptchaVerifier,
+  NoopCaptchaProvider,
+} from "./providers/auth/captcha-verifier.port.js";
+import { EmailVerificationGateService } from "./domains/auth/email-verification-gate.service.js";
+import { OrgDomainVerificationService } from "./domains/domains/org-domain-verification.service.js";
+import { EmailVelocityRampService } from "./domains/mail/email-velocity-ramp.service.js";
+import { MailWebhooksService } from "./domains/mail/mail-webhooks.service.js";
 import { OrganizationRepository } from "./database/repositories/organization.repository.js";
 import { OrgMemberRepository } from "./database/repositories/org-member.repository.js";
 import { OrgInviteRepository } from "./database/repositories/org-invite.repository.js";
@@ -44,6 +56,7 @@ import { S3StorageProvider } from "./providers/storage/s3-storage.provider.js";
 import { GcsStorageProvider } from "./providers/storage/gcs-storage.provider.js";
 import { StorageProviderManager } from "./providers/storage/storage-provider.manager.js";
 import { StorageService } from "./providers/storage/storage.service.js";
+import { OrgStorageAccountingService } from "./providers/storage/org-storage-accounting.service.js";
 import { AUTH_MAILER_PORT } from "./providers/mail/auth-mailer.port.js";
 import { ConsoleEmailProvider } from "./providers/mail/console-email.provider.js";
 import { NodemailerSmtpProvider } from "./providers/mail/nodemailer-smtp.provider.js";
@@ -71,6 +84,10 @@ import { RolesService } from "./domains/rbac/roles.service.js";
 import { JwtTokenService } from "./domains/auth/jwt.service.js";
 import { RateLimiterService } from "./domains/auth/rate-limiter.service.js";
 import { BillingService } from "./domains/billing/billing.service.js";
+import {
+  BILLING_EMAIL_PORT,
+  BILLING_STORAGE_QUOTA_PORT,
+} from "./domains/billing/billing.tokens.js";
 import { OrgInvitesService } from "./domains/organizations/org-invites.service.js";
 import { OrganizationsService } from "./domains/organizations/organizations.service.js";
 import { WorkspacesService } from "./domains/workspaces/workspaces.service.js";
@@ -139,6 +156,8 @@ import { HealthProbeService } from "./domains/health/health-probe.service.js";
 import { RuntimeFlagsService } from "./domains/runtime/runtime-flags.service.js";
 import { AuditLogService } from "./domains/governance/audit-log.service.js";
 import { PrivacyDsarService } from "./domains/governance/privacy-dsar.service.js";
+import { PlaygroundService } from "./domains/playground/playground.service.js";
+import { WorkspaceActivationService } from "./domains/workspaces/workspace-activation.service.js";
 import { ASYNC_JOBS_SERVICE } from "./domains/jobs/async-jobs.tokens.js";
 
 const REPOSITORIES = [
@@ -148,6 +167,8 @@ const REPOSITORIES = [
   OAuthIdentityRepository,
   RefreshTokenRepository,
   PasswordResetTokenRepository,
+  EmailVerificationTokenRepository,
+  EmailSuppressionRepository,
   OrganizationRepository,
   OrgMemberRepository,
   OrgInviteRepository,
@@ -201,6 +222,13 @@ const PROVIDERS = [
   GitHubOAuthProvider,
   GenericOidcProvider,
   AuthProviderManager,
+  NoopCaptchaProvider,
+  CloudflareTurnstileProvider,
+  EnvAwareCaptchaVerifier,
+  {
+    provide: CAPTCHA_VERIFIER_PORT,
+    useExisting: EnvAwareCaptchaVerifier,
+  },
   LocalAesGcmProvider,
   AwsKmsProvider,
   GcpKmsProvider,
@@ -265,16 +293,29 @@ const SERVICES = [
   HealthProbeService,
   RuntimeFlagsService,
   BillingService,
+  {
+    provide: BILLING_EMAIL_PORT,
+    useExisting: BillingService,
+  },
+  {
+    provide: BILLING_STORAGE_QUOTA_PORT,
+    useExisting: BillingService,
+  },
+  OrgStorageAccountingService,
   DomainsResolverAdapter,
   {
     provide: DOMAIN_RESOLVER_PORT,
     useExisting: DomainsResolverAdapter,
   },
   DomainsService,
+  OrgDomainVerificationService,
   OrgEmailService,
+  EmailVelocityRampService,
+  MailWebhooksService,
   OrgInvitesService,
   OrganizationsService,
   WorkspacesService,
+  EmailVerificationGateService,
   AuthService,
   DidService,
   SigningKeyService,
@@ -313,6 +354,8 @@ const SERVICES = [
   LmsConnectorService,
   AuditLogService,
   PrivacyDsarService,
+  PlaygroundService,
+  WorkspaceActivationService,
 ];
 
 @Global()

@@ -59,8 +59,61 @@ export interface OrganizationDidSummaryDto {
   keys: PublicOrganizationKeyDto[];
 }
 
+export type CredentialStatusMode =
+  "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
+
+export const ALL_CREDENTIAL_STATUS_MODES: readonly CredentialStatusMode[] = [
+  "REVOCATION_ONLY",
+  "SUSPENSION_ONLY",
+  "REVOCATION_AND_SUSPENSION",
+];
+
 export type CredentialStatusKey =
-  "PENDING" | "PROCESSING" | "ACTIVE" | "REVOKED" | "EXPIRED" | "FAILED";
+  "PENDING" | "PROCESSING" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "FAILED";
+
+export type EffectiveCredentialStatusKey = CredentialStatusKey | "NOT_YET_VALID";
+
+export interface EffectiveCredentialStatusInput {
+  status: CredentialStatusKey;
+  validFrom?: Date | string | null;
+  expiresAt?: Date | string | null;
+}
+
+function toTimestampMs(value: Date | string | null | undefined): number | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const ms = value instanceof Date ? value.getTime() : Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Deterministic effective credential status precedence (F032 §4.1):
+ * `REVOKED > SUSPENDED > NOT_YET_VALID > EXPIRED > status`.
+ */
+export function computeEffectiveCredentialStatus(
+  cred: EffectiveCredentialStatusInput,
+  now: Date = new Date(),
+): EffectiveCredentialStatusKey {
+  if (cred.status === "REVOKED") {
+    return "REVOKED";
+  }
+  if (cred.status === "SUSPENDED") {
+    return "SUSPENDED";
+  }
+  if (cred.status === "ACTIVE") {
+    const nowMs = now.getTime();
+    const validFromMs = toTimestampMs(cred.validFrom);
+    if (validFromMs !== null && validFromMs > nowMs) {
+      return "NOT_YET_VALID";
+    }
+    const expiresAtMs = toTimestampMs(cred.expiresAt);
+    if (expiresAtMs !== null && expiresAtMs <= nowMs) {
+      return "EXPIRED";
+    }
+  }
+  return cred.status;
+}
 
 export interface CredentialEvidenceItem {
   id?: string;
@@ -68,15 +121,27 @@ export interface CredentialEvidenceItem {
   narrative?: string;
 }
 
+export type ReRenderDesignSource = "live" | "snapshot";
+
+export interface ReRenderCredentialResponseDto {
+  credentialId: string;
+  jobId: string;
+  temporalWorkflowId: string;
+  designSource: ReRenderDesignSource;
+  status: "QUEUED";
+}
+
 export interface IssuedCredentialDto {
   id: string;
+  publicCode: string;
   organizationId: string;
   workspaceId: string;
   standardType: CredentialStandardKey;
   cryptosuite?: CredentialCryptosuiteKey;
   mandatoryPointers?: string[] | null;
   status: CredentialStatusKey;
-  effectiveStatus: CredentialStatusKey;
+  statusMode: CredentialStatusMode;
+  effectiveStatus: EffectiveCredentialStatusKey;
   revision: number;
   recipientName: string;
   recipientEmail: string;
@@ -94,7 +159,10 @@ export interface IssuedCredentialDto {
   publicCredentialUrl: string;
   portalUrl: string;
   issuedAt: string;
+  validFrom: string;
   expiresAt: string | null;
+  suspendedAt: string | null;
+  suspensionReason: string | null;
   revokedAt: string | null;
   revocationReason: string | null;
   certificatePdfKey: string | null;
@@ -127,12 +195,14 @@ export interface PaginatedCredentialsDto {
 
 export interface PublicCredentialResponseDto {
   id: string;
+  publicCode: string;
   organizationId: string;
   workspaceId: string;
   standardType: CredentialStandardKey;
   cryptosuite?: CredentialCryptosuiteKey;
   status: CredentialStatusKey;
-  effectiveStatus: CredentialStatusKey;
+  statusMode: CredentialStatusMode;
+  effectiveStatus: EffectiveCredentialStatusKey;
   revision: number;
   recipientName: string;
   achievementName: string;
@@ -148,7 +218,10 @@ export interface PublicCredentialResponseDto {
   publicCredentialUrl: string;
   portalUrl: string;
   issuedAt: string;
+  validFrom: string;
   expiresAt: string | null;
+  suspendedAt: string | null;
+  suspensionReason: string | null;
   revokedAt: string | null;
   revocationReason: string | null;
   certificatePdfKey: string | null;
@@ -191,6 +264,8 @@ export interface VerificationResultDto {
   issuedAt: string | null;
   awardedAt?: string | null;
   expiresAt: string | null;
+  suspendedAt?: string | null;
+  suspensionReason?: string | null;
   revokedAt: string | null;
   revocationReason: string | null;
   statusMessage?: string | null;

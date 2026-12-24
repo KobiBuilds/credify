@@ -117,37 +117,115 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     });
   }
 
+  function makeQuotas(
+    overrides: Partial<BillingSummaryDto["quotas"]> = {},
+  ): BillingSummaryDto["quotas"] {
+    return {
+      monthlyIssued: null,
+      annualIssued: null,
+      activeHosted: null,
+      testCredentialsMonthly: null,
+      maxBatchSize: 5_000,
+      maxConcurrentBatches: 10,
+      rerendersPerDay: 1_000,
+      dsarExportsPerDay: 20,
+      designs: null,
+      achievements: null,
+      workspaces: null,
+      members: null,
+      customDomains: null,
+      apiKeys: 200,
+      webhooks: 100,
+      lmsRegistrations: null,
+      lmsCourseRules: 500,
+      signingKeys: 20,
+      stagedRosters: 25,
+      storageMb: null,
+      emailsPerDay: 10_000,
+      webhookDeliveriesPerDay: 50_000,
+      apiRateLimitPerMin: 1_200,
+      mcpRateLimitPerMin: 600,
+      auditLogRetentionDays: null,
+      ...overrides,
+    };
+  }
+
+  function makeUsage(
+    overrides: Partial<BillingSummaryDto["usage"]> = {},
+  ): BillingSummaryDto["usage"] {
+    return {
+      monthlyIssued: 0,
+      annualIssued: 0,
+      activeHosted: 0,
+      testCredentialsMonthly: 0,
+      maxBatchSize: 0,
+      maxConcurrentBatches: 0,
+      rerendersPerDay: 0,
+      dsarExportsPerDay: 0,
+      designs: 0,
+      achievements: 0,
+      workspaces: 0,
+      members: 0,
+      customDomains: 0,
+      apiKeys: 0,
+      webhooks: 0,
+      lmsRegistrations: 0,
+      lmsCourseRules: 0,
+      signingKeys: 1,
+      stagedRosters: 0,
+      storageMb: 0,
+      emailsPerDay: 0,
+      webhookDeliveriesPerDay: 0,
+      apiRateLimitPerMin: 0,
+      mcpRateLimitPerMin: 0,
+      auditLogRetentionDays: 0,
+      ...overrides,
+    };
+  }
+
   it("renders Self-Hosted · Unlimited with live usage and zero paywall CTAs when billingEnabled=false", async () => {
     mockTenant = makeTenant("OWNER");
     const summary: BillingSummaryDto = {
       billingEnabled: false,
       meteredOverageEnabled: false,
       mode: "self-hosted",
-      planTier: "FREE",
+      planKey: "free",
+      planLabel: "Self-Hosted · Unlimited",
+      isHiddenPlan: false,
+      billingInterval: null,
+      hasHadSubscription: false,
+      trialEndsAt: null,
+      overage: { mode: "hard_block" },
+      inGraceBuffer: false,
       extraCredits: 0,
+      storageUsedBytes: 0,
+      overQuotaMetrics: [],
       hasBillingCustomer: false,
       hasActiveSubscription: false,
       billingPeriodStart: null,
       billingPeriodEnd: null,
       annualPeriodStart: null,
       annualPeriodEnd: null,
-      limits: {
-        credentials: null,
-        annualCredentials: null,
-        activeHostedCredentials: null,
-        workspaces: null,
-        members: null,
-        templates: null,
-      },
-      usage: {
-        credentials: 12,
-        annualCredentials: 12,
-        activeHostedCredentials: 10,
+      quotas: makeQuotas(),
+      usage: makeUsage({
+        monthlyIssued: 12,
+        annualIssued: 12,
+        activeHosted: 10,
+        designs: 2,
         workspaces: 3,
         members: 4,
-        templates: 2,
+        customDomains: 1,
+      }),
+      entitlements: {
+        hideCredifyBranding: true,
+        customEmail: true,
+        sso: true,
+        walletPasses: true,
+        lms: true,
+        mcp: true,
       },
       availablePlans: [],
+      availableCreditPacks: [],
     };
     globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse(summary));
 
@@ -159,93 +237,156 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     expect(container!.textContent).toContain("Unlimited");
     expect(container!.textContent).toContain("Active Hosted Credentials");
     expect(container!.textContent).toContain("Annual Issuance");
+    expect(container!.textContent).toContain("Custom Domains");
     expect(container!.textContent).not.toContain("Upgrade to Starter");
     expect(container!.textContent).not.toContain("Manage Subscription");
+    expect(container!.textContent).not.toContain("Credit Packs");
   });
 
-  it("renders dynamic plan upgrade cards from availablePlans and Manage Subscription when billingEnabled=true", async () => {
+  it("renders F034 v2 interval toggle, badges, contact_sales CTA, Credit Packs, and Legacy/Grace/Trial banners when billingEnabled=true", async () => {
     mockTenant = makeTenant("OWNER");
+    const futureTrial = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
     const summary: BillingSummaryDto = {
       billingEnabled: true,
-      meteredOverageEnabled: true,
+      meteredOverageEnabled: false,
       mode: "cloud",
-      planTier: "FREE",
+      planKey: "legacy_founder_2025",
+      planLabel: "Legacy Founder",
+      isHiddenPlan: true,
+      billingInterval: "month",
+      hasHadSubscription: false,
+      trialEndsAt: futureTrial,
+      overage: { mode: "grace_buffer", gracePercent: 10 },
+      inGraceBuffer: true,
       extraCredits: 50,
+      storageUsedBytes: 2_097_152,
+      overQuotaMetrics: ["designs", "customDomains"],
       hasBillingCustomer: true,
-      hasActiveSubscription: false,
+      hasActiveSubscription: true,
       billingPeriodStart: "2026-11-01T00:00:00.000Z",
       billingPeriodEnd: "2026-12-01T00:00:00.000Z",
       annualPeriodStart: "2026-01-01T00:00:00.000Z",
       annualPeriodEnd: "2027-01-01T00:00:00.000Z",
-      limits: {
-        credentials: 300,
-        annualCredentials: 1050,
-        activeHostedCredentials: 1050,
+      quotas: makeQuotas({
+        monthlyIssued: 250,
+        annualIssued: 1000,
+        activeHosted: 1000,
+        designs: 5,
+        achievements: 10,
         workspaces: 2,
         members: 5,
-        templates: 5,
-      },
-      usage: {
-        credentials: 42,
-        annualCredentials: 120,
-        activeHostedCredentials: 88,
+        customDomains: 1,
+        storageMb: 500,
+        apiRateLimitPerMin: 120,
+      }),
+      usage: makeUsage({
+        monthlyIssued: 310,
+        annualIssued: 310,
+        activeHosted: 88,
+        designs: 6,
+        achievements: 2,
         workspaces: 1,
         members: 2,
-        templates: 1,
+        customDomains: 2,
+        storageMb: 2,
+      }),
+      entitlements: {
+        hideCredifyBranding: false,
+        customEmail: false,
+        sso: false,
+        walletPasses: true,
+        lms: false,
+        mcp: true,
       },
       availablePlans: [
         {
-          tier: "FREE",
+          key: "free",
           label: "Sandbox",
           summary: "Free evaluation plan.",
-          limits: {
-            credentials: 250,
-            annualCredentials: 1000,
-            activeHostedCredentials: 1000,
+          visibility: "public",
+          sortOrder: 0,
+          allowPromoCodes: false,
+          prices: [],
+          quotas: makeQuotas({
+            monthlyIssued: 250,
+            annualIssued: 1000,
+            activeHosted: 1000,
+            designs: 5,
             workspaces: 2,
             members: 5,
-            templates: 5,
+            customDomains: 0,
+          }),
+          entitlements: {
+            hideCredifyBranding: false,
+            customEmail: false,
+            sso: false,
+            walletPasses: true,
+            lms: false,
+            mcp: true,
           },
+          overage: { mode: "hard_block" },
         },
         {
-          tier: "STARTER",
-          label: "Starter",
-          summary: "Configured starter summary.",
-          priceLabel: "Tier A",
-          limits: {
-            credentials: 2500,
-            annualCredentials: 25000,
-            activeHostedCredentials: 25000,
+          key: "pro_v2",
+          label: "Pro",
+          summary: "Configured pro summary.",
+          visibility: "public",
+          sortOrder: 10,
+          badge: "Most Popular",
+          trialDays: 14,
+          allowPromoCodes: true,
+          prices: [
+            { key: "monthly", priceLabel: "$49 / mo", interval: "month" },
+            { key: "annual", priceLabel: "$490 / yr", interval: "year" },
+          ],
+          quotas: makeQuotas({
+            monthlyIssued: 2500,
+            annualIssued: null,
+            activeHosted: 25000,
+            designs: null,
             workspaces: null,
             members: null,
-            templates: null,
+            customDomains: 3,
+          }),
+          entitlements: {
+            hideCredifyBranding: true,
+            customEmail: true,
+            sso: true,
+            walletPasses: true,
+            lms: true,
+            mcp: true,
           },
+          overage: { mode: "grace_buffer", gracePercent: 10 },
         },
         {
-          tier: "GROWTH",
-          label: "Growth",
-          summary: "Configured growth summary.",
-          limits: {
-            credentials: 15000,
-            annualCredentials: 150000,
-            activeHostedCredentials: 150000,
-            workspaces: null,
-            members: null,
-            templates: null,
+          key: "enterprise",
+          label: "Enterprise",
+          summary: "Custom SLAs and volume pricing.",
+          visibility: "contact_sales",
+          sortOrder: 20,
+          contactUrl: "https://credify.example.com/sales",
+          allowPromoCodes: false,
+          prices: [],
+          quotas: makeQuotas(),
+          entitlements: {
+            hideCredifyBranding: true,
+            customEmail: true,
+            sso: true,
+            walletPasses: true,
+            lms: true,
+            mcp: true,
           },
+          overage: { mode: "hard_block" },
         },
+      ],
+      availableCreditPacks: [
         {
-          tier: "SCALE",
-          label: "Enterprise Scale",
-          summary: "Configured scale summary.",
-          limits: {
-            credentials: null,
-            annualCredentials: null,
-            activeHostedCredentials: null,
-            workspaces: null,
-            members: null,
-            templates: null,
-          },
+          key: "pack_500",
+          label: "500 Credit Boost",
+          summary: "One-time issuance top-up.",
+          credits: 500,
+          priceLabel: "$25 one-time",
+          sortOrder: 10,
         },
       ],
     };
@@ -253,20 +394,210 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
 
     await renderUI(<BillingPage />, true);
     await vi.waitFor(() => {
-      expect(container!.textContent).toContain("Burst Overage Protection Enabled");
-    });
-    expect(container!.textContent).toContain("Sandbox");
-    expect(container!.textContent).toContain("Active Hosted Credentials");
-    expect(container!.textContent).toContain("Annual Issuance");
-    await vi.waitFor(() => {
-      expect(container!.textContent).toContain("Upgrade to Starter");
+      expect(container!.textContent).toContain("Legacy Founder");
     });
 
-    expect(container!.textContent).toContain("Tier A");
-    expect(container!.textContent).toContain("Upgrade to Growth");
-    expect(container!.textContent).toContain("Upgrade to Enterprise Scale");
-    expect(container!.textContent).toContain("Unlimited / period");
+    expect(container!.textContent).toContain("Legacy Plan");
+    expect(container!.textContent).toContain("Grace Buffer Active:");
+    expect(container!.textContent).toContain("Over Quota — Read-Only for New Items:");
+    expect(container!.textContent).toContain("Active Achievements");
+    expect(container!.textContent).toContain("Storage Used");
+    expect(container!.textContent).toContain("Trial Active (");
+    expect(container!.textContent).toContain("Most Popular");
+    expect(container!.textContent).toContain("$49 / mo");
+    expect(container!.textContent).toContain("Includes 14-day free trial");
+    expect(container!.textContent).toContain("Contact Sales");
+    expect(container!.textContent).toContain("Credit Packs");
+    expect(container!.textContent).toContain("500 Credit Boost");
     expect(container!.textContent).toContain("Manage Subscription");
+
+    // Verify F035 Technical & Safety Limits collapsible disclosure starts collapsed and expands on click
+    const techDisclosureBtn = Array.from(container!.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Technical & Safety Limits"),
+    );
+    expect(techDisclosureBtn).toBeDefined();
+    expect(techDisclosureBtn?.getAttribute("aria-expanded")).toBe("false");
+    expect(container!.textContent).not.toContain("B2B API Rate Limit");
+    await act(async () => {
+      techDisclosureBtn!.click();
+    });
+    expect(techDisclosureBtn?.getAttribute("aria-expanded")).toBe("true");
+    expect(container!.textContent).toContain("B2B API Rate Limit");
+    expect(container!.textContent).toContain("120 req/min");
+    expect(container!.textContent).toContain("Test Credentials (Rolling 30d)");
+
+    // Toggle to Annual interval
+    const annualBtn = Array.from(container!.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "Annual",
+    );
+    expect(annualBtn).toBeDefined();
+    await act(async () => {
+      annualBtn!.click();
+    });
+    expect(container!.textContent).toContain("$490 / yr");
+  });
+
+  it("shows enabled Subscribe CTA for an organization manually trialing a paid plan without an active Stripe subscription (F034 Mode B)", async () => {
+    mockTenant = makeTenant("OWNER");
+    const trialingSummary: BillingSummaryDto = {
+      billingEnabled: true,
+      meteredOverageEnabled: false,
+      mode: "cloud",
+      planKey: "pro_v2",
+      planLabel: "Pro",
+      isHiddenPlan: false,
+      billingInterval: null,
+      hasHadSubscription: false,
+      trialEndsAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+      overage: { mode: "grace_buffer", gracePercent: 10 },
+      inGraceBuffer: false,
+      extraCredits: 0,
+      storageUsedBytes: 0,
+      overQuotaMetrics: [],
+      hasBillingCustomer: false,
+      hasActiveSubscription: false,
+      billingPeriodStart: "2026-11-01T00:00:00.000Z",
+      billingPeriodEnd: "2026-12-01T00:00:00.000Z",
+      annualPeriodStart: "2026-01-01T00:00:00.000Z",
+      annualPeriodEnd: "2027-01-01T00:00:00.000Z",
+      quotas: makeQuotas({
+        monthlyIssued: 2500,
+        annualIssued: null,
+        activeHosted: 25000,
+        designs: null,
+        workspaces: null,
+        members: null,
+        customDomains: 3,
+      }),
+      usage: makeUsage({
+        monthlyIssued: 10,
+        annualIssued: 10,
+        activeHosted: 10,
+        designs: 1,
+        workspaces: 1,
+        members: 1,
+        customDomains: 0,
+      }),
+      entitlements: {
+        hideCredifyBranding: true,
+        customEmail: true,
+        sso: true,
+        walletPasses: true,
+        lms: true,
+        mcp: true,
+      },
+      availablePlans: [
+        {
+          key: "pro_v2",
+          label: "Pro",
+          summary: "Configured pro summary.",
+          visibility: "public",
+          sortOrder: 10,
+          badge: "Most Popular",
+          trialDays: 14,
+          allowPromoCodes: true,
+          prices: [{ key: "monthly", priceLabel: "$49 / mo", interval: "month" }],
+          quotas: makeQuotas({
+            monthlyIssued: 2500,
+            annualIssued: null,
+            activeHosted: 25000,
+            designs: null,
+            workspaces: null,
+            members: null,
+            customDomains: 3,
+          }),
+          entitlements: {
+            hideCredifyBranding: true,
+            customEmail: true,
+            sso: true,
+            walletPasses: true,
+            lms: true,
+            mcp: true,
+          },
+          overage: { mode: "grace_buffer", gracePercent: 10 },
+        },
+      ],
+      availableCreditPacks: [],
+    };
+    globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse(trialingSummary));
+    await renderUI(<BillingPage />, true);
+    await vi.waitFor(() => {
+      expect(container!.textContent).toContain("Subscribe to Pro");
+    });
+    expect(container!.textContent).toContain("Trialing");
+    const subscribeBtn = Array.from(container!.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "Subscribe to Pro",
+    );
+    expect(subscribeBtn).toBeDefined();
+    expect(subscribeBtn?.disabled).toBe(false);
+  });
+
+  it("disables hideCredifyBranding toggle with upgrade link on /domains when canHideCredifyBranding=false (F034 AC-8)", async () => {
+    mockTenant = makeTenant("OWNER");
+    globalThis.fetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("/orgs/current/domains")) {
+        return Promise.resolve(
+          jsonResponse({ domains: [], activeProvider: "caddy", cnameTarget: "localhost" }),
+        );
+      }
+      if (url.includes("/orgs/current/branding")) {
+        return Promise.resolve(
+          jsonResponse({
+            branding: {
+              logoUrl: null,
+              brandPrimaryColor: null,
+              faviconUrl: null,
+              hideCredifyBranding: false,
+              canHideCredifyBranding: false,
+              issuerWebsiteUrl: null,
+              portalSupportEmail: null,
+              portalFooterText: null,
+            },
+          }),
+        );
+      }
+      if (url.includes("/orgs/current/email-config")) {
+        return Promise.resolve(
+          jsonResponse({
+            config: {
+              id: null,
+              organizationId: "org-1",
+              activeMode: "PLATFORM_DEFAULT",
+              configuredMode: "PLATFORM_DEFAULT",
+              verificationStatus: "UNVERIFIED",
+              fromName: null,
+              fromAddress: null,
+              replyTo: null,
+              smtpHost: null,
+              smtpPort: null,
+              smtpSecure: false,
+              smtpUsername: null,
+              hasSmtpPassword: false,
+              sesDomain: null,
+              sesRegion: null,
+              dkimRecords: [],
+              sesDkimAvailable: false,
+              verifiedAt: null,
+              lastTestedAt: null,
+              lastError: null,
+              updatedAt: null,
+            },
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+
+    await renderUI(<DomainsPage />, true);
+    await vi.waitFor(() => {
+      expect(container!.textContent).toContain("Upgrade Required");
+    });
+    expect(container!.textContent).toContain("Upgrade on Billing");
+    const hideBox = Array.from(container!.querySelectorAll("label"))
+      .find((lbl) => lbl.textContent?.includes("Powered by Credify"))
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(hideBox).not.toBeNull();
+    expect(hideBox?.disabled).toBe(true);
   });
 
   it("blocks MEMBER/VIEWER from fetching /orgs/current/billing on /billing", async () => {
@@ -348,7 +679,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
       if (url.includes("/achievements") || url.includes("/designs")) {
         return Promise.resolve(jsonResponse({ items: [] }));
       }
-      if (url.includes("/v1/batches")) {
+      if (url.includes("/batches")) {
         return Promise.resolve(jsonResponse({ items: [], total: 0, page: 1, limit: 10 }));
       }
       return Promise.resolve(jsonResponse({}));

@@ -1,5 +1,5 @@
 import { IsOptional, IsString, IsUrl, Matches, MaxLength, MinLength } from "class-validator";
-import { SLUG_REGEX } from "@credify/helpers";
+import { BRAND_HEX_COLOR_REGEX, SLUG_REGEX } from "@credify/helpers";
 
 export { SLUG_REGEX };
 
@@ -22,4 +22,11 @@ export class CreateOrganizationDto {
     { message: "logoUrl must be a valid http:// or https:// URL." },
   )
   logoUrl?: string;
+
+  @IsOptional()
+  @IsString({ message: "brandPrimaryColor must be a string." })
+  @Matches(BRAND_HEX_COLOR_REGEX, {
+    message: "brandPrimaryColor must be a valid #RRGGBB hex color.",
+  })
+  brandPrimaryColor?: string;
 }

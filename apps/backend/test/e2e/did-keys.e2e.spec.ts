@@ -7,6 +7,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 describe("F005 did:web Discovery & Org Signing Keys E2E (live PG 18.7 + Redis 8)", () => {
@@ -53,6 +54,7 @@ describe("F005 did:web Discovery & Org Signing Keys E2E (live PG 18.7 + Redis 8)
       body: JSON.stringify({ email, name, password: "Password123!" }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, email);
     const regJson = (await reg.json()) as { accessToken: string; user: { id: string } };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {
@@ -91,8 +93,8 @@ describe("F005 did:web Discovery & Org Signing Keys E2E (live PG 18.7 + Redis 8)
     expect(key1.status).toBe("ACTIVE");
     expect("encryptedPrivateKey" in key1).toBe(false);
 
-    // Public path did.json works with configured Host
-    const pathDidRes = await fetch(`${live.baseUrl}/orgs/${owner.orgSlug}/did.json`);
+    // Public path did.json works with immutable orgId and configured Host (F031 AC-3)
+    const pathDidRes = await fetch(`${live.baseUrl}/orgs/${owner.orgId}/did.json`);
     expect(pathDidRes.status).toBe(200);
     expect(pathDidRes.headers.get("content-type")).toContain("application/did+json");
     const pathDidDoc = (await pathDidRes.json()) as {
@@ -100,11 +102,15 @@ describe("F005 did:web Discovery & Org Signing Keys E2E (live PG 18.7 + Redis 8)
       verificationMethod: Array<{ id: string }>;
       assertionMethod: string[];
     };
-    expect(pathDidDoc.id).toContain(`:orgs:${owner.orgSlug}`);
+    expect(pathDidDoc.id).toContain(`:orgs:${owner.orgId}`);
     expect(pathDidDoc.verificationMethod).toHaveLength(1);
     expect(pathDidDoc.assertionMethod).toHaveLength(1);
 
-    // Root /.well-known/did.json works when single active org exists
+    // Root /.well-known/did.json requires explicit DEFAULT_ISSUER_ORG_ID (or legacy DEFAULT_ISSUER_ORG_SLUG)
+    const unconfiguredRootRes = await fetch(`${live.baseUrl}/.well-known/did.json`);
+    expect(unconfiguredRootRes.status).toBe(404);
+
+    process.env.DEFAULT_ISSUER_ORG_ID = owner.orgId;
     const rootDidRes = await fetch(`${live.baseUrl}/.well-known/did.json`);
     expect(rootDidRes.status).toBe(200);
     const rootDidDoc = (await rootDidRes.json()) as { id: string };
@@ -168,7 +174,8 @@ describe("F005 did:web Discovery & Org Signing Keys E2E (live PG 18.7 + Redis 8)
     expect(revokeJson.revokedKey.status).toBe("REVOKED");
     expect(revokeJson.replacementKey?.status).toBe("ACTIVE");
 
-    // Second org makes /.well-known/did.json ambiguous (404) until DEFAULT_ISSUER_ORG_SLUG is set
+    // Second org without DEFAULT_ISSUER_ORG_ID/SLUG -> 404; legacy DEFAULT_ISSUER_ORG_SLUG fallback still works
+    delete process.env.DEFAULT_ISSUER_ORG_ID;
     const owner2 = await registerAndCreateOrg("owner2@did.test", "Owner Two", "beta-edu");
     const ambiguousRoot = await fetch(`${live.baseUrl}/.well-known/did.json`);
     expect(ambiguousRoot.status).toBe(404);
@@ -176,6 +183,7 @@ describe("F005 did:web Discovery & Org Signing Keys E2E (live PG 18.7 + Redis 8)
     process.env.DEFAULT_ISSUER_ORG_SLUG = owner.orgSlug;
     const defaultRoot = await fetch(`${live.baseUrl}/.well-known/did.json`);
     expect(defaultRoot.status).toBe(200);
+    delete process.env.DEFAULT_ISSUER_ORG_SLUG;
 
     // Cross-org access -> 403
     const crossOrgRes = await fetch(`${live.baseUrl}/api/orgs/current/keys`, {

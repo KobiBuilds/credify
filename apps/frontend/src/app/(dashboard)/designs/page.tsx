@@ -1,8 +1,8 @@
 "use client";
 
-import { type ChangeEvent, type FormEvent, useMemo, useState } from "react";
+import { type ChangeEvent, type FormEvent, Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Award, Check, FileText, Palette, Plus, Sparkles, Trash2, Upload } from "lucide-react";
 import {
   ApiError,
@@ -30,6 +30,7 @@ import {
 import { StarterPreviewImage } from "../../../components/starter-preview-image";
 import { useTenant } from "../../../context/tenant-context";
 import { isLoopbackOriginUrl, sanitizeExternalUrl } from "../../../lib/navigation";
+import { clearTryDraft, readTryDraft, type TryPlaygroundDraft } from "../../../lib/try-draft";
 
 type LibraryTab = "ALL" | "CERTIFICATE" | "BADGE" | "STARTERS";
 
@@ -61,8 +62,9 @@ function readPngAsBase64(file: File): Promise<string> {
   });
 }
 
-export default function DesignsPage() {
+function DesignsPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { apiBaseUrl, mainUrl } = useVariables();
   const { toast } = useToast();
   const { activeOrg, activeWorkspace } = useTenant();
@@ -88,6 +90,18 @@ export default function DesignsPage() {
   const [starterFilter, setStarterFilter] = useState<"ALL" | DesignKindValue>("ALL");
   const [starterTintPreview, setStarterTintPreview] = useState<DesignTintModeValue>("ORG_BRAND");
   const [cloningStarterKey, setCloningStarterKey] = useState<DesignStarterKey | null>(null);
+  const [tryDraft, setTryDraft] = useState<TryPlaygroundDraft | null>(null);
+  const [creatingFromTryDraft, setCreatingFromTryDraft] = useState(false);
+
+  const fromTry = searchParams.get("from") === "try";
+
+  useEffect(() => {
+    if (!fromTry) return;
+    const loaded = readTryDraft();
+    if (loaded) {
+      setTryDraft(loaded);
+    }
+  }, [fromTry]);
 
   // + New Design Modal state
   const [createOpen, setCreateOpen] = useState(false);
@@ -318,6 +332,55 @@ export default function DesignsPage() {
     }
   }
 
+  async function handleCreateFromTryDraft() {
+    if (!orgId || !workspaceId || !tryDraft) return;
+    const starter = starters.find((s) => s.key === tryDraft.starterKey);
+    if (!starter) {
+      toast({
+        variant: "error",
+        title: "Starter still loading",
+        description: "Please wait a moment for the starter catalog to finish loading.",
+      });
+      return;
+    }
+    setCreatingFromTryDraft(true);
+    try {
+      const created = await createDesign(
+        orgId,
+        workspaceId,
+        {
+          name: tryDraft.achievementName.trim() || starter.name,
+          description: tryDraft.achievementDescription?.trim() || starter.description,
+          kind: starter.kind,
+          preset: starter.preset,
+          transparentBg: starter.transparentBg,
+          starterKey: starter.key,
+          tintMode: "CUSTOM",
+          accentColorHex: tryDraft.accentColorHex,
+          elements: starter.defaultElements,
+        },
+        apiBaseUrl,
+      );
+      clearTryDraft();
+      setTryDraft(null);
+      await designsQuery.mutate();
+      toast({
+        variant: "success",
+        title: `Created "${created.name}" from Playground`,
+        description: "Opening studio so you can fine-tune layout or pair with a Credential.",
+      });
+      router.push(`/designs/${created.id}`);
+    } catch (err) {
+      toast({
+        variant: "error",
+        title: "Failed to save playground design",
+        description: err instanceof ApiError ? err.message : "Could not create design.",
+      });
+    } finally {
+      setCreatingFromTryDraft(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -349,6 +412,61 @@ export default function DesignsPage() {
           </div>
         )}
       </div>
+
+      {/* 1-Click Starter Playground Draft Handoff Banner (F037 §4.4) */}
+      {tryDraft && canManage ? (
+        <section
+          role="region"
+          aria-label="Finish your Playground design"
+          data-testid="try-draft-banner"
+          className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-brand/40 bg-brand/5 p-5"
+        >
+          <div className="flex items-start gap-3">
+            <span
+              className="mt-0.5 h-8 w-8 shrink-0 rounded-lg border border-border shadow-xs"
+              style={{ backgroundColor: tryDraft.accentColorHex }}
+              aria-hidden="true"
+            />
+            <div className="space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold text-fg">
+                  Finish saving your Starter Playground design
+                </h2>
+                <Badge variant="brand">{tryDraft.accentColorHex}</Badge>
+              </div>
+              <p className="text-xs text-muted">
+                Ready to save <strong>{tryDraft.achievementName}</strong> using starter{" "}
+                <span className="font-mono">{tryDraft.starterKey}</span> into {activeWorkspace.name}
+                .
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                clearTryDraft();
+                setTryDraft(null);
+              }}
+              data-testid="dismiss-try-draft-button"
+            >
+              Dismiss
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              loading={creatingFromTryDraft}
+              onClick={() => void handleCreateFromTryDraft()}
+              data-testid="create-from-try-draft-button"
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              Create this design in my workspace
+            </Button>
+          </div>
+        </section>
+      ) : null}
 
       {/* Tabs */}
       <div
@@ -908,5 +1026,13 @@ export default function DesignsPage() {
         </p>
       </Dialog>
     </div>
+  );
+}
+
+export default function DesignsPage() {
+  return (
+    <Suspense fallback={<p className="text-sm text-muted">Loading designs...</p>}>
+      <DesignsPageContent />
+    </Suspense>
   );
 }

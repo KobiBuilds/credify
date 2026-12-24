@@ -1,17 +1,19 @@
 import {
-  findDuplicateEffectiveStripePriceIds,
+  findCatalogStripeMeteredPlans,
   parseBillingPlansJson,
-  resolveEffectiveStripePriceIds,
-  type BillingPlanCatalogMap,
+  type BillingCatalogV2,
 } from "../contracts/billing.contracts.js";
 import { SLUG_REGEX } from "../contracts/credentials.contracts.js";
 import { DOMAIN_HOSTNAME_REGEX } from "../contracts/domains.contracts.js";
 import {
   RUNTIME_FLAG_KEYS,
   SAFE_APP_VERSION_REGEX,
+  validateMarketingUrl,
   validateSupportEmail,
   validateSupportUrl,
 } from "../contracts/runtime.contracts.js";
+import { isPrefixedId } from "../utils/prefixed-id.util.js";
+import { EXTRA_RESERVED_SLUG_REGEX } from "../utils/reserved-slugs.util.js";
 
 export type ConfigSeverity = "error" | "warning";
 
@@ -52,6 +54,8 @@ const VALID_LOG_LEVELS = new Set(["debug", "info", "warn", "error"]);
 const VALID_LOG_FORMATS = new Set(["json", "pretty"]);
 const GCP_PROJECT_ID_REGEX = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const TEMPORAL_NAMESPACE_REGEX = /^[a-zA-Z0-9._-]{1,128}$/;
+const RESEND_WEBHOOK_SECRET_REGEX = /^whsec_[A-Za-z0-9+/=_-]{16,}$/;
+const AWS_SNS_TOPIC_ARN_REGEX = /^arn:aws[a-z-]*:sns:[a-z0-9-]+:\d{12}:[A-Za-z0-9_-]{1,256}$/;
 
 export class ConfigurationChecker {
   private readonly env: Record<string, string | undefined>;
@@ -97,6 +101,7 @@ export class ConfigurationChecker {
     this.checkRuntimeHardening();
     this.checkObservability();
     this.checkSupportChannel();
+    this.checkTrustAndDeliverability();
 
     return this.getIssues();
   }
@@ -266,13 +271,30 @@ export class ConfigurationChecker {
       }
     }
 
-    const defaultOrgSlug = this.get("DEFAULT_ISSUER_ORG_SLUG");
-    if (defaultOrgSlug && !SLUG_REGEX.test(defaultOrgSlug)) {
+    const defaultOrgId = this.get("DEFAULT_ISSUER_ORG_ID");
+    if (defaultOrgId && !isPrefixedId(defaultOrgId, "org")) {
       this.addIssue(
-        "DEFAULT_ISSUER_ORG_SLUG",
+        "DEFAULT_ISSUER_ORG_ID",
         "error",
-        "DEFAULT_ISSUER_ORG_SLUG must be 3-63 lowercase alphanumeric characters or hyphens.",
+        'DEFAULT_ISSUER_ORG_ID must be a valid prefixed organization ID ("org_<26-char Base32 UUIDv7>").',
       );
+    }
+
+    const defaultOrgSlug = this.get("DEFAULT_ISSUER_ORG_SLUG");
+    if (defaultOrgSlug) {
+      if (!SLUG_REGEX.test(defaultOrgSlug)) {
+        this.addIssue(
+          "DEFAULT_ISSUER_ORG_SLUG",
+          "error",
+          "DEFAULT_ISSUER_ORG_SLUG must be 3-63 lowercase alphanumeric characters or hyphens.",
+        );
+      } else if (!defaultOrgId) {
+        this.addIssue(
+          "DEFAULT_ISSUER_ORG_SLUG",
+          "warning",
+          "DEFAULT_ISSUER_ORG_SLUG is deprecated; configure immutable DEFAULT_ISSUER_ORG_ID (org_...) instead.",
+        );
+      }
     }
 
     this.checkEnum("ALLOW_HTTP_DID_WEB", VALID_BOOLEAN_STRINGS, false);
@@ -738,7 +760,7 @@ export class ConfigurationChecker {
 
     const plansJson = this.get("BILLING_PLANS_JSON");
     const plansFile = this.get("BILLING_PLANS_FILE");
-    let parsedCatalog: BillingPlanCatalogMap | null = null;
+    let parsedCatalog: BillingCatalogV2 | null = null;
 
     if (plansJson && plansFile) {
       this.addIssue(
@@ -796,52 +818,16 @@ export class ConfigurationChecker {
       }
     }
 
-    const effectivePrices = resolveEffectiveStripePriceIds(parsedCatalog, this.env);
-    const starter = effectivePrices.STARTER;
-    const growth = effectivePrices.GROWTH;
-    const scale = effectivePrices.SCALE;
-
-    if (!starter) {
-      this.addIssue(
-        "STRIPE_PRICE_STARTER",
-        "error",
-        "STRIPE_PRICE_STARTER (or STARTER.stripePriceId in billing plans catalog) is required when BILLING_ENABLED=true.",
-      );
-    }
-    if (!growth) {
-      this.addIssue(
-        "STRIPE_PRICE_GROWTH",
-        "error",
-        "STRIPE_PRICE_GROWTH (or GROWTH.stripePriceId in billing plans catalog) is required when BILLING_ENABLED=true.",
-      );
-    }
-    if (!scale) {
-      this.addIssue(
-        "STRIPE_PRICE_SCALE",
-        "error",
-        "STRIPE_PRICE_SCALE (or SCALE.stripePriceId in billing plans catalog) is required when BILLING_ENABLED=true.",
-      );
-    }
-
-    if (findDuplicateEffectiveStripePriceIds(effectivePrices).length > 0) {
-      this.addIssue(
-        "STRIPE_PRICE_STARTER",
-        "error",
-        "Stripe price IDs for STARTER, GROWTH, and SCALE must be distinct.",
-      );
-    }
-
-    this.checkEnum("STRIPE_METER_OVERAGE_ENABLED", VALID_BOOLEAN_STRINGS, false);
-    const overageEnabled = this.get("STRIPE_METER_OVERAGE_ENABLED") === "true";
+    const meteredPlans = parsedCatalog ? findCatalogStripeMeteredPlans(parsedCatalog) : [];
     const issuedEvent = this.get("STRIPE_METER_EVENT_ISSUED");
     const activeHostedEvent = this.get("STRIPE_METER_EVENT_ACTIVE_HOSTED");
     const meterEventRegex = /^[a-zA-Z0-9._-]{1,100}$/;
 
-    if (overageEnabled && !issuedEvent) {
+    if (meteredPlans.length > 0 && !issuedEvent) {
       this.addIssue(
         "STRIPE_METER_EVENT_ISSUED",
         "error",
-        "STRIPE_METER_EVENT_ISSUED is required when BILLING_ENABLED=true and STRIPE_METER_OVERAGE_ENABLED=true.",
+        `STRIPE_METER_EVENT_ISSUED is required when BILLING_ENABLED=true and plan(s) [${meteredPlans.join(", ")}] configure overage.mode="stripe_metered".`,
       );
     }
     if (issuedEvent && !meterEventRegex.test(issuedEvent)) {
@@ -1447,7 +1433,31 @@ export class ConfigurationChecker {
 
   private checkMaintenanceCleanup(): void {
     this.checkPositiveIntRange("RETENTION_WEBHOOK_DAYS", 7, 3650);
+    this.checkPositiveIntRange("RETENTION_WEBHOOK_DELETE_DAYS", 30, 3650);
     this.checkPositiveIntRange("RETENTION_JOBS_DAYS", 7, 3650);
+    this.checkPositiveIntRange("RETENTION_AUDIT_LOG_DAYS", 30, 3650);
+
+    const webhookDaysRaw = this.get("RETENTION_WEBHOOK_DAYS");
+    const webhookDeleteDaysRaw = this.get("RETENTION_WEBHOOK_DELETE_DAYS");
+    if (webhookDeleteDaysRaw && /^\d+$/.test(webhookDeleteDaysRaw)) {
+      const deleteDays = Number(webhookDeleteDaysRaw);
+      const compactDays =
+        webhookDaysRaw && /^\d+$/.test(webhookDaysRaw) ? Number(webhookDaysRaw) : 90;
+      if (
+        Number.isInteger(deleteDays) &&
+        deleteDays >= 30 &&
+        deleteDays <= 3650 &&
+        Number.isInteger(compactDays) &&
+        deleteDays < compactDays
+      ) {
+        this.addIssue(
+          "RETENTION_WEBHOOK_DELETE_DAYS",
+          "error",
+          `RETENTION_WEBHOOK_DELETE_DAYS (${deleteDays}) must be greater than or equal to RETENTION_WEBHOOK_DAYS (${compactDays}).`,
+        );
+      }
+    }
+
     this.checkEnum("MAINTENANCE_CLEANUP_ENABLED", VALID_BOOLEAN_STRINGS, false);
 
     const cronExpr = this.get("MAINTENANCE_CLEANUP_CRON");
@@ -1471,6 +1481,36 @@ export class ConfigurationChecker {
         "AUDIT_IP_HASH_SALT must be at least 16 characters when configured.",
       );
     }
+
+    this.checkSafetyQuotas();
+  }
+
+  private checkSafetyQuotas(): void {
+    this.checkPositiveIntRange("MAX_FREE_ORGS_PER_USER", 1, 100);
+    this.checkPositiveIntRange("MAX_UPLOAD_DESIGN_BYTES", 1024, 16 * 1024 * 1024);
+    this.checkPositiveIntRange("MAX_UPLOAD_LOGO_BYTES", 1024, 8 * 1024 * 1024);
+    this.checkPositiveIntRange("MAX_UPLOAD_ROSTER_BYTES", 1024, 32 * 1024 * 1024);
+    this.checkPositiveIntRange("MAX_LEARNER_EXTERNAL_CREDENTIALS", 1, 100_000);
+    this.checkPositiveIntRange("MAX_OAUTH_DCR_CLIENTS_PER_IP_DAY", 1, 10_000);
+    this.checkPositiveIntRange("TRY_PLAYGROUND_RENDERS_PER_IP_MIN", 1, 1_000);
+    this.checkPositiveIntRange("TEST_CREDENTIAL_RETENTION_DAYS", 0, 3650);
+
+    this.checkPositiveIntRange("SAFETY_TEST_CREDENTIALS_MONTHLY", 0, 10_000_000);
+    this.checkPositiveIntRange("SAFETY_MAX_BATCH_SIZE", 1, 50_000);
+    this.checkPositiveIntRange("SAFETY_MAX_CONCURRENT_BATCHES", 1, 1_000);
+    this.checkPositiveIntRange("SAFETY_RERENDERS_PER_DAY", 1, 1_000_000);
+    this.checkPositiveIntRange("SAFETY_DSAR_EXPORTS_PER_DAY", 1, 10_000);
+    this.checkPositiveIntRange("SAFETY_MAX_API_KEYS", 1, 10_000);
+    this.checkPositiveIntRange("SAFETY_MAX_WEBHOOKS", 1, 10_000);
+    this.checkPositiveIntRange("SAFETY_MAX_LMS_RULES", 1, 100_000);
+    this.checkPositiveIntRange("SAFETY_MAX_SIGNING_KEYS", 1, 1_000);
+    this.checkPositiveIntRange("SAFETY_MAX_STAGED_ROSTERS", 1, 10_000);
+    this.checkPositiveIntRange("SAFETY_MAX_STORAGE_MB", 0, 10_000_000);
+    this.checkPositiveIntRange("SAFETY_EMAILS_PER_DAY", 1, 10_000_000);
+    this.checkPositiveIntRange("SAFETY_WEBHOOK_DELIVERIES_PER_DAY", 1, 50_000_000);
+    this.checkPositiveIntRange("SAFETY_API_RATE_LIMIT_PER_MIN", 1, 1_000_000);
+    this.checkPositiveIntRange("SAFETY_MCP_RATE_LIMIT_PER_MIN", 1, 1_000_000);
+    this.checkPositiveIntRange("SAFETY_MCP_IP_RATE_LIMIT_PER_MIN", 1, 1_000_000);
   }
 
   private checkSupportChannel(): void {
@@ -1485,6 +1525,104 @@ export class ConfigurationChecker {
     const emailCheck = validateSupportEmail(this.env["SUPPORT_EMAIL"]);
     if (!emailCheck.valid && emailCheck.error) {
       this.addIssue("SUPPORT_EMAIL", "error", emailCheck.error);
+    }
+
+    const marketingCheck = validateMarketingUrl(this.env["MARKETING_URL"], {
+      allowLoopbackHttp: nodeEnv !== "production",
+    });
+    if (!marketingCheck.valid && marketingCheck.error) {
+      this.addIssue("MARKETING_URL", "error", marketingCheck.error);
+    }
+
+    this.checkEnum("SHOW_RUNTIME_DIAGNOSTICS", VALID_BOOLEAN_STRINGS, false);
+  }
+
+  private checkTrustAndDeliverability(): void {
+    const turnstileSiteKey = this.get("TURNSTILE_SITE_KEY");
+    const turnstileSecretKey = this.get("TURNSTILE_SECRET_KEY");
+    if (Boolean(turnstileSiteKey) !== Boolean(turnstileSecretKey)) {
+      if (!turnstileSiteKey) {
+        this.addIssue(
+          "TURNSTILE_SITE_KEY",
+          "error",
+          "TURNSTILE_SITE_KEY is required when TURNSTILE_SECRET_KEY is configured.",
+        );
+      }
+      if (!turnstileSecretKey) {
+        this.addIssue(
+          "TURNSTILE_SECRET_KEY",
+          "error",
+          "TURNSTILE_SECRET_KEY is required when TURNSTILE_SITE_KEY is configured.",
+        );
+      }
+    } else if (turnstileSiteKey && turnstileSecretKey) {
+      if (/\s/.test(turnstileSiteKey)) {
+        this.addIssue(
+          "TURNSTILE_SITE_KEY",
+          "error",
+          "TURNSTILE_SITE_KEY must not contain whitespace.",
+        );
+      }
+      if (/\s/.test(turnstileSecretKey)) {
+        this.addIssue(
+          "TURNSTILE_SECRET_KEY",
+          "error",
+          "TURNSTILE_SECRET_KEY must not contain whitespace.",
+        );
+      }
+    }
+
+    const extraReservedSlugs = this.get("EXTRA_RESERVED_SLUGS");
+    if (extraReservedSlugs) {
+      const parts = extraReservedSlugs
+        .split(",")
+        .map((part) => part.trim().toLowerCase())
+        .filter(Boolean);
+      for (const slug of parts) {
+        if (!EXTRA_RESERVED_SLUG_REGEX.test(slug)) {
+          this.addIssue(
+            "EXTRA_RESERVED_SLUGS",
+            "error",
+            `EXTRA_RESERVED_SLUGS contains invalid slug "${slug}". Each slug must match /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.`,
+          );
+          break;
+        }
+      }
+    }
+
+    const resendWebhookSecret = this.get("RESEND_WEBHOOK_SECRET");
+    if (resendWebhookSecret && !RESEND_WEBHOOK_SECRET_REGEX.test(resendWebhookSecret)) {
+      this.addIssue(
+        "RESEND_WEBHOOK_SECRET",
+        "error",
+        "RESEND_WEBHOOK_SECRET must start with 'whsec_' followed by at least 16 Base64/token characters.",
+      );
+    }
+
+    const sesSnsTopicArn = this.get("SES_SNS_TOPIC_ARN");
+    if (sesSnsTopicArn && !AWS_SNS_TOPIC_ARN_REGEX.test(sesSnsTopicArn)) {
+      this.addIssue(
+        "SES_SNS_TOPIC_ARN",
+        "error",
+        "SES_SNS_TOPIC_ARN must be a valid AWS SNS topic ARN (arn:aws:sns:<region>:<account-id>:<topic>).",
+      );
+    }
+
+    this.checkPositiveIntRange("NEW_ORG_EMAIL_RAMP_DAY1", 1, 100_000);
+    this.checkPositiveIntRange("NEW_ORG_EMAIL_RAMP_DAY7", 1, 1_000_000);
+
+    const day1Raw = this.get("NEW_ORG_EMAIL_RAMP_DAY1");
+    const day7Raw = this.get("NEW_ORG_EMAIL_RAMP_DAY7");
+    if (day1Raw && day7Raw && /^\d+$/.test(day1Raw) && /^\d+$/.test(day7Raw)) {
+      const day1 = Number(day1Raw);
+      const day7 = Number(day7Raw);
+      if (Number.isInteger(day1) && Number.isInteger(day7) && day7 < day1) {
+        this.addIssue(
+          "NEW_ORG_EMAIL_RAMP_DAY7",
+          "error",
+          `NEW_ORG_EMAIL_RAMP_DAY7 (${day7}) must be greater than or equal to NEW_ORG_EMAIL_RAMP_DAY1 (${day1}).`,
+        );
+      }
     }
   }
 }

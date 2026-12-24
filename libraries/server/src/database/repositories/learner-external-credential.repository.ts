@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
@@ -110,7 +111,10 @@ export class LearnerExternalCredentialRepository {
     db: DbClient = this.prisma,
   ): Promise<LearnerExternalCredentialRecord> {
     return db.learnerExternalCredential.create({
-      data,
+      data: {
+        id: generatePrefixedId("lec"),
+        ...data,
+      },
       select: LEARNER_EXTERNAL_CREDENTIAL_SELECT,
     });
   }

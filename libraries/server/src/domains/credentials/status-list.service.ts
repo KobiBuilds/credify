@@ -1,6 +1,12 @@
-import { randomUUID } from "node:crypto";
-import { forwardRef, Inject, Injectable, NotFoundException } from "@nestjs/common";
-import type { Prisma } from "../../database/generated/prisma/client.js";
+import {
+  ConflictException,
+  forwardRef,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+import { generatePrefixedId, isPrefixedId } from "@credify/helpers";
+import type { Prisma, StatusListPurpose } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import {
@@ -15,12 +21,14 @@ import { SigningKeyService } from "../keys/signing-key.service.js";
 import {
   DEFAULT_BITSTRING_LENGTH,
   createEmptyEncodedBitstring,
+  getBitstringBit,
   setBitstringBit,
 } from "./bitstring.util.js";
 
 export interface AllocatedStatusListSlot {
   statusListId: string;
   shardNumber: number;
+  purpose: StatusListPurpose;
   statusListIndex: number;
   statusListUrl: string;
 }
@@ -36,9 +44,9 @@ export class StatusListService implements KeyLifecyclePort {
     private readonly signingKeyService: SigningKeyService,
   ) {}
 
-  buildStatusListUrl(orgSlug: string, statusListId: string): string {
+  buildStatusListUrl(orgId: string, statusListId: string): string {
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
-    return `${baseOrigin}/orgs/${encodeURIComponent(orgSlug)}/status-lists/${encodeURIComponent(statusListId)}`;
+    return `${baseOrigin}/orgs/${encodeURIComponent(orgId)}/status-lists/${encodeURIComponent(statusListId)}`;
   }
 
   /**
@@ -48,12 +56,13 @@ export class StatusListService implements KeyLifecyclePort {
   async allocateIndex(
     tx: Prisma.TransactionClient,
     organizationId: string,
+    purpose: StatusListPurpose = "REVOCATION",
     bitLengthOverride?: number,
   ): Promise<AllocatedStatusListSlot> {
     const org = await tx.organization.update({
       where: { id: organizationId },
       data: { updatedAt: new Date() },
-      select: { id: true, slug: true, deletedAt: true },
+      select: { id: true, deletedAt: true },
     });
     if (org.deletedAt !== null) {
       throw new NotFoundException("Organization not found.");
@@ -61,7 +70,7 @@ export class StatusListService implements KeyLifecyclePort {
 
     let shard = await this.statusListRepository.findActiveAvailableShard(
       organizationId,
-      "REVOCATION",
+      purpose,
       tx,
     );
 
@@ -72,19 +81,19 @@ export class StatusListService implements KeyLifecyclePort {
 
       const latestShard = await this.statusListRepository.findLatestShardNumber(
         organizationId,
-        "REVOCATION",
+        purpose,
         tx,
       );
       const nextShardNumber = latestShard + 1;
-      const newListId = randomUUID();
+      const newListId = generatePrefixedId("stl");
       const bitLength = bitLengthOverride ?? DEFAULT_BITSTRING_LENGTH;
       const encodedList = createEmptyEncodedBitstring(bitLength);
       const { signedDocument, signingKeyId } = await this.signStatusListDocumentTx(
         tx,
         organizationId,
-        org.slug,
         newListId,
         encodedList,
+        purpose,
       );
 
       shard = await this.statusListRepository.create(
@@ -93,7 +102,7 @@ export class StatusListService implements KeyLifecyclePort {
           organizationId,
           signingKeyId,
           shardNumber: nextShardNumber,
-          purpose: "REVOCATION",
+          purpose,
           bitLength,
           nextAvailableIndex: 0,
           encodedList,
@@ -120,47 +129,63 @@ export class StatusListService implements KeyLifecyclePort {
     return {
       statusListId: shard.id,
       shardNumber: shard.shardNumber,
+      purpose,
       statusListIndex: claimedIndex,
-      statusListUrl: this.buildStatusListUrl(org.slug, shard.id),
+      statusListUrl: this.buildStatusListUrl(org.id, shard.id),
     };
   }
 
   /**
    * Atomically flips a bit on a StatusList shard and re-signs signedListCredentialJson inside `tx`.
+   * Enforces irreversible `false -> true` transitions on `REVOCATION` lists while allowing
+   * reversible `false <-> true` transitions on `SUSPENSION` lists (F032 §4.1, §5).
    */
   async setBit(
     tx: Prisma.TransactionClient,
     statusListId: string,
     index: number,
     value: boolean,
+    organizationId?: string,
   ): Promise<StatusListRecord> {
-    // Row lock via update on target StatusList
+    // Law #4 zero-raw-SQL concurrency-safe row lock via Prisma update
     const locked = await tx.statusList.update({
       where: { id: statusListId },
       data: { updatedAt: new Date() },
       select: {
         id: true,
         organizationId: true,
+        purpose: true,
         bitLength: true,
         encodedList: true,
       },
     });
 
+    if (organizationId && locked.organizationId !== organizationId) {
+      throw new NotFoundException(`Status list "${statusListId}" not found.`);
+    }
+
     const org = await tx.organization.findFirst({
       where: { id: locked.organizationId, deletedAt: null },
-      select: { id: true, slug: true },
+      select: { id: true },
     });
     if (!org) {
       throw new NotFoundException("Organization not found for status list.");
+    }
+
+    if (locked.purpose === "REVOCATION" && !value && getBitstringBit(locked.encodedList, index)) {
+      throw new ConflictException({
+        code: "REVOCATION_IRREVERSIBLE",
+        message: "Revocation status list bits are permanent and cannot be unset.",
+      });
     }
 
     const updatedEncodedList = setBitstringBit(locked.encodedList, index, value, locked.bitLength);
     const { signedDocument, signingKeyId } = await this.signStatusListDocumentTx(
       tx,
       org.id,
-      org.slug,
       locked.id,
       updatedEncodedList,
+      locked.purpose,
     );
 
     return this.statusListRepository.update(
@@ -181,7 +206,7 @@ export class StatusListService implements KeyLifecyclePort {
   async onSigningKeyChanged(tx: Prisma.TransactionClient, organizationId: string): Promise<void> {
     const org = await tx.organization.findFirst({
       where: { id: organizationId, deletedAt: null },
-      select: { id: true, slug: true },
+      select: { id: true },
     });
     if (!org) {
       return;
@@ -192,9 +217,9 @@ export class StatusListService implements KeyLifecyclePort {
       const { signedDocument, signingKeyId } = await this.signStatusListDocumentTx(
         tx,
         org.id,
-        org.slug,
         shard.id,
         shard.encodedList,
+        shard.purpose,
       );
       await this.statusListRepository.update(
         shard.id,
@@ -212,12 +237,16 @@ export class StatusListService implements KeyLifecyclePort {
    * Lazily re-signs if cached document is missing or signed by a non-ACTIVE key.
    */
   async getSignedStatusListCredential(
-    orgSlug: string,
+    orgId: string,
     statusListId: string,
   ): Promise<Record<string, unknown>> {
-    const org = await this.organizationRepository.findActiveBySlug(orgSlug);
+    if (!isPrefixedId(orgId, "org") || !isPrefixedId(statusListId, "stl")) {
+      throw new NotFoundException(`Status list "${statusListId}" not found.`);
+    }
+
+    const org = await this.organizationRepository.findActiveById(orgId);
     if (!org) {
-      throw new NotFoundException(`Organization "${orgSlug}" not found.`);
+      throw new NotFoundException(`Organization "${orgId}" not found.`);
     }
 
     const shard = await this.statusListRepository.findByIdInOrg(org.id, statusListId);
@@ -234,9 +263,9 @@ export class StatusListService implements KeyLifecyclePort {
       const { signedDocument, signingKeyId } = await this.signStatusListDocumentTx(
         tx,
         org.id,
-        org.slug,
         shard.id,
         shard.encodedList,
+        shard.purpose,
       );
       await this.statusListRepository.update(
         shard.id,
@@ -253,16 +282,17 @@ export class StatusListService implements KeyLifecyclePort {
   private async signStatusListDocumentTx(
     tx: Prisma.TransactionClient,
     organizationId: string,
-    orgSlug: string,
     statusListId: string,
     encodedList: string,
+    purpose: StatusListPurpose = "REVOCATION",
   ): Promise<{ signedDocument: Record<string, unknown>; signingKeyId: string }> {
     const signingMaterial = await this.signingKeyService.getActiveSigningMaterial(
       organizationId,
       tx,
     );
-    const listUrl = this.buildStatusListUrl(orgSlug, statusListId);
+    const listUrl = this.buildStatusListUrl(organizationId, statusListId);
     const nowIso = new Date().toISOString();
+    const statusPurpose = purpose === "SUSPENSION" ? "suspension" : "revocation";
 
     const document: Record<string, unknown> = {
       "@context": [W3C_VC_V2_CONTEXT_URL],
@@ -273,7 +303,7 @@ export class StatusListService implements KeyLifecyclePort {
       credentialSubject: {
         id: `${listUrl}#list`,
         type: "BitstringStatusList",
-        statusPurpose: "revocation",
+        statusPurpose,
         encodedList,
       },
     };

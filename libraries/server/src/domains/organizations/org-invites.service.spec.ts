@@ -62,6 +62,7 @@ describe("OrgInvitesService (Quota Enforcement)", () => {
     mailer = {
       sendPasswordResetEmail: vi.fn().mockResolvedValue(undefined),
       sendOrgInviteEmail: vi.fn().mockResolvedValue(undefined),
+      sendEmailVerificationEmail: vi.fn().mockResolvedValue(undefined),
     };
 
     const roleRepo = {
@@ -92,7 +93,7 @@ describe("OrgInvitesService (Quota Enforcement)", () => {
     billingService.assertMemberQuotaTx.mockRejectedValueOnce(
       new PlanLimitExceededException({
         metric: "members",
-        planTier: "FREE",
+        planKey: "free",
         currentUsage: 5,
         requestedDelta: 1,
         effectiveLimit: 5,

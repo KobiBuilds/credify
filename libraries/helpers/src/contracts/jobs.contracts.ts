@@ -103,6 +103,7 @@ export interface MaintenanceCleanupResultDto {
   executedAt: string;
   refreshTokensDeleted: number;
   passwordResetTokensDeleted: number;
+  emailVerificationTokensDeleted?: number;
   idempotencyRecordsDeleted: number;
   learnerMagicLinksDeleted: number;
   mcpAuthCodesDeleted: number;
@@ -110,8 +111,14 @@ export interface MaintenanceCleanupResultDto {
   rosterPreflightObjectsDeleted: number;
   rosterPreflightsDeleted: number;
   webhookDeliveriesCompacted: number;
+  webhookDeliveriesDeleted: number;
   asyncJobsDeleted: number;
   dsarExportsDeleted: number;
+  auditLogsDeleted: number;
   obv3AuthCodesDeleted?: number;
   obv3TokensDeleted?: number;
+  testCredentialsPruned: number;
+  testArtifactsDeleted: number;
+  storageOrgsReconciled: number;
+  orgAuditLogsDeleted: number;
 }

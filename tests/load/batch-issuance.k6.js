@@ -40,6 +40,7 @@ export default function (data) {
   const headers = {
     Authorization: `Bearer ${data.apiKey}`,
     "Content-Type": "application/json",
+    "Credify-Version": "2027-01-01",
     "Idempotency-Key": `k6-batch-${runId}`,
   };
 
@@ -74,7 +75,10 @@ export default function (data) {
 
   while (Date.now() < deadline) {
     const jobsRes = http.get(`${API_BASE_URL}/v1/jobs?type=BATCH_ISSUANCE&limit=20`, {
-      headers: { Authorization: `Bearer ${data.apiKey}` },
+      headers: {
+        Authorization: `Bearer ${data.apiKey}`,
+        "Credify-Version": "2027-01-01",
+      },
       tags: { endpoint: "jobs_poll" },
     });
     check(jobsRes, {
@@ -85,8 +89,8 @@ export default function (data) {
       const payload = jobsRes.json();
       const matched =
         payload &&
-        Array.isArray(payload.items) &&
-        payload.items.find((job) => job.resourceId === batchId);
+        Array.isArray(payload.data) &&
+        payload.data.find((job) => job.resourceId === batchId);
       if (
         matched &&
         (matched.status === "SUCCEEDED" ||

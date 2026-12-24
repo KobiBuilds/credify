@@ -23,6 +23,8 @@ import { AuditLogService } from "../governance/audit-log.service.js";
 import { RolesService } from "../rbac/roles.service.js";
 import { isOrgAdminRole } from "../rbac/rbac.constants.js";
 import { generateOpaqueToken, hashOpaqueToken, normalizeEmail } from "../auth/auth.crypto.js";
+import { EmailVerificationGateService } from "../auth/email-verification-gate.service.js";
+import { EmailVelocityRampService } from "../mail/email-velocity-ramp.service.js";
 import type { CreateOrgInviteDto } from "../../dtos/organizations/create-org-invite.dto.js";
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -53,6 +55,8 @@ export class OrgInvitesService {
     private readonly billingService: BillingService,
     @Inject(AUTH_MAILER_PORT) private readonly authMailer: AuthMailerPort,
     @Optional() private readonly auditLogService?: AuditLogService,
+    @Optional() private readonly emailVerificationGate?: EmailVerificationGateService,
+    @Optional() private readonly emailVelocityRampService?: EmailVelocityRampService,
   ) {}
 
   async listPendingInvites(organizationId: string): Promise<PublicOrgInvite[]> {
@@ -85,7 +89,18 @@ export class OrgInvitesService {
     const role = await this.rolesService.getRequiredRoleByKey(dto.roleKey);
     const inviter = await this.userRepository.findPublicById(actorUserId);
 
+    this.emailVerificationGate?.assertCanSendOrgInvite(inviter);
+
     const normalizedEmail = normalizeEmail(dto.email);
+    await this.emailVelocityRampService?.assertWithinVelocityRamp(
+      organizationId,
+      [normalizedEmail],
+      {
+        mode: "sync",
+        excludeEmail: inviter?.email ?? null,
+      },
+    );
+
     const rawToken = generateOpaqueToken(32);
     const tokenHash = hashOpaqueToken(rawToken);
     const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
@@ -110,14 +125,23 @@ export class OrgInvitesService {
     const frontendUrl = (process.env.FRONTEND_URL ?? "http://localhost:3000").replace(/\/+$/, "");
     const inviteUrl = `${frontendUrl}/invites/accept?token=${encodeURIComponent(rawToken)}`;
 
-    await this.authMailer.sendOrgInviteEmail({
-      to: normalizedEmail,
-      organizationName: organization.name,
-      invitedByName: inviter?.name ?? "A team administrator",
-      roleName: role.displayName,
-      inviteUrl,
-      expiresAt,
-    });
+    try {
+      await this.authMailer.sendOrgInviteEmail({
+        organizationId,
+        to: normalizedEmail,
+        organizationName: organization.name,
+        invitedByName: inviter?.name ?? "A team administrator",
+        roleName: role.displayName,
+        inviteUrl,
+        expiresAt,
+      });
+    } catch (err) {
+      // Roll back the pending invite row if outbound email failed (e.g., emailsPerDay 429) so the org does not leak a members quota slot (F035 §4.1 #21)
+      if (typeof this.orgInviteRepository.revokeById === "function") {
+        await this.orgInviteRepository.revokeById(organizationId, invite.id).catch(() => undefined);
+      }
+      throw err;
+    }
 
     await this.auditLogService?.recordBestEffort({
       organizationId,

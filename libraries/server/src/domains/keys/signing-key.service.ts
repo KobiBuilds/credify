@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes, randomUUID, type KeyObject } from "node:crypto";
+import { generateKeyPairSync, randomBytes, type KeyObject } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
@@ -9,6 +9,7 @@ import {
 } from "@nestjs/common";
 import {
   AUDIT_ACTIONS,
+  generatePrefixedId,
   type Ed25519PublicJwk,
   type OrganizationDidSummaryDto,
   type P256PublicJwk,
@@ -35,6 +36,7 @@ import {
 } from "../../providers/credentials/p256-multikey.util.js";
 import type { SigningKeyMaterial } from "../../providers/credentials/credential-standard-provider.interface.js";
 import type { ImportByokKeyDto } from "../../dtos/keys/import-byok-key.dto.js";
+import { BillingService } from "../billing/billing.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "./did.service.js";
 import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "./domain-resolver.port.js";
@@ -117,6 +119,8 @@ export class SigningKeyService {
     private readonly domainResolver?: DomainResolverPort,
     @Optional()
     private readonly auditLogService?: AuditLogService,
+    @Optional()
+    private readonly billingService?: BillingService,
   ) {}
 
   /**
@@ -129,7 +133,7 @@ export class SigningKeyService {
     }
 
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
-    const pathDidUri = this.didService.buildDidWebForHostAndPath(baseOrigin, ["orgs", org.slug]);
+    const pathDidUri = this.didService.buildDidWebForHostAndPath(baseOrigin, ["orgs", org.id]);
 
     const primaryDomain =
       this.domainResolver &&
@@ -159,7 +163,7 @@ export class SigningKeyService {
       rootDidUri,
       pathDidUri,
       activeDidUri,
-      pathDidDocumentUrl: `${baseOrigin}/orgs/${encodeURIComponent(org.slug)}/did.json`,
+      pathDidDocumentUrl: `${baseOrigin}/orgs/${encodeURIComponent(org.id)}/did.json`,
       rootDidDocumentUrl,
       keys: keys.map((row) => toPublicKeyDto(row, activeDidUri)),
     };
@@ -222,6 +226,9 @@ export class SigningKeyService {
     keyFragment?: string,
     algorithm: SigningKeyAlgorithm = "Ed25519",
   ): Promise<PublicOrganizationKeyDto> {
+    if (this.billingService) {
+      await this.billingService.assertPlanLimit(organizationId, "signingKeys", 1);
+    }
     const activeDidUri = await this.didService.resolveActiveIssuerDid(organizationId);
     const fragment = keyFragment?.trim() || generateDefaultKeyFragment(algorithm);
 
@@ -278,6 +285,9 @@ export class SigningKeyService {
     organizationId: string,
     dto: ImportByokKeyDto,
   ): Promise<PublicOrganizationKeyDto> {
+    if (this.billingService) {
+      await this.billingService.assertPlanLimit(organizationId, "signingKeys", 1);
+    }
     const algorithm: SigningKeyAlgorithm = dto.algorithm ?? "Ed25519";
     const activeDidUri = await this.didService.resolveActiveIssuerDid(organizationId);
     const activateImmediately = dto.activateImmediately !== false;
@@ -317,7 +327,7 @@ export class SigningKeyService {
         ? extractP256PublicMaterial(parsed.publicKey)
         : extractEd25519PublicMaterial(parsed.publicKey);
 
-    const keyId = randomUUID();
+    const keyId = generatePrefixedId("key");
     const aad = buildKeyAad(organizationId, keyId);
     const pemBuffer = Buffer.from(parsed.pkcs8Pem, "utf8");
     let encryptedPrivateKey: string;
@@ -526,7 +536,7 @@ export class SigningKeyService {
     explicitFragment?: string,
     algorithm: SigningKeyAlgorithm = "Ed25519",
   ): Promise<OrganizationKeyPublicRecord> {
-    const keyId = randomUUID();
+    const keyId = generatePrefixedId("key");
     const fragment = explicitFragment || generateDefaultKeyFragment(algorithm);
 
     const { publicKey, privateKey } =

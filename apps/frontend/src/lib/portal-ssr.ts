@@ -9,7 +9,10 @@ import {
 } from "@credify/helpers";
 
 export type PortalSsrResult<T> =
-  { status: "ok"; data: T } | { status: "not_found" } | { status: "error"; httpStatus: number };
+  | { status: "ok"; data: T }
+  | { status: "not_found" }
+  | { status: "quarantined" }
+  | { status: "error"; httpStatus: number };
 
 export function resolveTrustedRequestHost(hdrs: {
   get(name: string): string | null;
@@ -66,6 +69,9 @@ export const fetchPortalHostContext = cache(
       if (response.status === 404) {
         return { status: "not_found" };
       }
+      if (response.status === 451) {
+        return { status: "quarantined" };
+      }
       if (!response.ok) {
         return { status: "error", httpStatus: response.status };
       }
@@ -97,6 +103,9 @@ export const fetchPortalCredential = cache(
       );
       if (response.status === 404) {
         return { status: "not_found" };
+      }
+      if (response.status === 451) {
+        return { status: "quarantined" };
       }
       if (!response.ok) {
         return { status: "error", httpStatus: response.status };

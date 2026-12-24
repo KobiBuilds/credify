@@ -10,6 +10,7 @@ import {
   flushE2eRedis,
   resolveE2eDatabaseSchema,
   type LiveBackendApp,
+  verifyE2eUserEmail,
 } from "./helpers/e2e-app.js";
 
 describe("F018 Live E2E: Dual-Axis Cloud Metering, Law #5 Revocation Free Slot & Stripe Meter Outbox", () => {
@@ -37,64 +38,99 @@ describe("F018 Live E2E: Dual-Axis Cloud Metering, Law #5 Revocation Free Slot &
     process.env.ALLOW_HTTP_DID_WEB = "true";
     process.env.BILLING_ENABLED = "true";
     process.env.BILLING_PLANS_JSON = JSON.stringify({
-      FREE: {
-        label: "Free",
-        summary: "Free e2e tier.",
-        limits: {
-          credentials: 250,
-          annualCredentials: 1_000,
-          activeHostedCredentials: 1_000,
-          workspaces: 2,
-          members: 5,
-          templates: 5,
+      schemaVersion: 2,
+      defaultPlanKey: "free",
+      plans: {
+        free: {
+          label: "Free",
+          summary: "Free e2e tier.",
+          visibility: "public",
+          sortOrder: 0,
+          quotas: {
+            monthlyIssued: 250,
+            annualIssued: 1_000,
+            activeHosted: 1_000,
+            designs: 5,
+            workspaces: 2,
+            members: 5,
+            customDomains: 0,
+          },
+          overage: { mode: "hard_block" },
         },
-      },
-      STARTER: {
-        label: "Starter",
-        summary: "Starter e2e tier.",
-        priceLabel: "E2E Starter",
-        stripePriceId: "price_catalog_ignored_by_env",
-        limits: {
-          credentials: 2_500,
-          annualCredentials: 25_000,
-          activeHostedCredentials: 25_000,
-          workspaces: null,
-          members: null,
-          templates: null,
+        starter: {
+          label: "Starter",
+          summary: "Starter e2e tier.",
+          visibility: "public",
+          sortOrder: 10,
+          prices: {
+            monthly: {
+              stripePriceId: "price_e2e_starter",
+              priceLabel: "E2E Starter",
+              interval: "month",
+            },
+          },
+          quotas: {
+            monthlyIssued: 2_500,
+            annualIssued: 25_000,
+            activeHosted: 25_000,
+            designs: null,
+            workspaces: null,
+            members: null,
+            customDomains: 1,
+          },
+          overage: { mode: "stripe_metered" },
         },
-      },
-      GROWTH: {
-        label: "Growth",
-        summary: "Growth e2e tier.",
-        limits: {
-          credentials: 15_000,
-          annualCredentials: 150_000,
-          activeHostedCredentials: 150_000,
-          workspaces: null,
-          members: null,
-          templates: null,
+        growth: {
+          label: "Growth",
+          summary: "Growth e2e tier.",
+          visibility: "public",
+          sortOrder: 20,
+          prices: {
+            monthly: {
+              stripePriceId: "price_e2e_growth",
+              priceLabel: "E2E Growth",
+              interval: "month",
+            },
+          },
+          quotas: {
+            monthlyIssued: 15_000,
+            annualIssued: 150_000,
+            activeHosted: 150_000,
+            designs: null,
+            workspaces: null,
+            members: null,
+            customDomains: 5,
+          },
+          overage: { mode: "stripe_metered" },
         },
-      },
-      SCALE: {
-        label: "Scale",
-        summary: "Scale e2e tier.",
-        limits: {
-          credentials: 100_000,
-          annualCredentials: 1_000_000,
-          activeHostedCredentials: 1_000_000,
-          workspaces: null,
-          members: null,
-          templates: null,
+        scale: {
+          label: "Scale",
+          summary: "Scale e2e tier.",
+          visibility: "public",
+          sortOrder: 30,
+          prices: {
+            monthly: {
+              stripePriceId: "price_e2e_scale",
+              priceLabel: "E2E Scale",
+              interval: "month",
+            },
+          },
+          quotas: {
+            monthlyIssued: 100_000,
+            annualIssued: 1_000_000,
+            activeHosted: 1_000_000,
+            designs: null,
+            workspaces: null,
+            members: null,
+            customDomains: null,
+          },
+          overage: { mode: "stripe_metered" },
         },
       },
     });
     delete process.env.BILLING_PLANS_FILE;
     process.env.STRIPE_SECRET_KEY = "stripe-e2e-dummy-key";
     process.env.STRIPE_WEBHOOK_SECRET = "stripe-e2e-dummy-webhook";
-    process.env.STRIPE_PRICE_STARTER = "price_e2e_starter";
-    process.env.STRIPE_PRICE_GROWTH = "price_e2e_growth";
-    process.env.STRIPE_PRICE_SCALE = "price_e2e_scale";
-    process.env.STRIPE_METER_OVERAGE_ENABLED = "true";
     process.env.STRIPE_METER_EVENT_ISSUED = "credify.credentials_issued";
     process.env.STRIPE_METER_EVENT_ACTIVE_HOSTED = "credify.active_hosted_credentials";
 
@@ -127,6 +163,7 @@ describe("F018 Live E2E: Dual-Axis Cloud Metering, Law #5 Revocation Free Slot &
       }),
     });
     expect(reg.status).toBe(201);
+    await verifyE2eUserEmail(live.app, "cloud-owner@acme.edu");
     const { accessToken } = (await reg.json()) as { accessToken: string };
 
     const orgRes = await fetch(`${live.baseUrl}/api/orgs`, {
@@ -197,22 +234,24 @@ describe("F018 Live E2E: Dual-Axis Cloud Metering, Law #5 Revocation Free Slot &
       await fetch(`${live.baseUrl}/api/orgs/current/billing`, { headers })
     ).json()) as {
       meteredOverageEnabled: boolean;
-      usage: { credentials: number; annualCredentials: number; activeHostedCredentials: number };
-      availablePlans: Array<Record<string, unknown>>;
+      usage: { monthlyIssued: number; annualIssued: number; activeHosted: number };
+      availablePlans: Array<{ key: string; prices: Array<Record<string, unknown>> }>;
     };
-    expect(summary1.meteredOverageEnabled).toBe(true);
-    expect(summary1.usage.activeHostedCredentials).toBe(3);
-    expect(summary1.usage.annualCredentials).toBe(3);
-    expect(summary1.usage.credentials).toBe(3);
-    expect(summary1.availablePlans.map((p) => p.tier)).toEqual([
-      "FREE",
-      "STARTER",
-      "GROWTH",
-      "SCALE",
+    expect(summary1.meteredOverageEnabled).toBe(false);
+    expect(summary1.usage.activeHosted).toBe(3);
+    expect(summary1.usage.annualIssued).toBe(3);
+    expect(summary1.usage.monthlyIssued).toBe(3);
+    expect(summary1.availablePlans.map((p) => p.key)).toEqual([
+      "free",
+      "starter",
+      "growth",
+      "scale",
     ]);
-    expect(summary1.availablePlans.every((p) => !("stripePriceId" in p))).toBe(true);
+    expect(
+      summary1.availablePlans.every((p) => p.prices.every((pr) => !("stripePriceId" in pr))),
+    ).toBe(true);
 
-    // 2. Revoke 1 credential (deletedAt === null) + issue 1 isTest credential -> activeHostedCredentials === 2
+    // 2. Revoke 1 credential (deletedAt === null) + issue 1 isTest credential -> activeHosted === 2
     const revokeRes = await fetch(`${live.baseUrl}/api/v1/credentials/${issuedIds[0]}/revoke`, {
       method: "POST",
       headers: {
@@ -241,8 +280,8 @@ describe("F018 Live E2E: Dual-Axis Cloud Metering, Law #5 Revocation Free Slot &
 
     const summary2 = (await (
       await fetch(`${live.baseUrl}/api/orgs/current/billing`, { headers })
-    ).json()) as { usage: { activeHostedCredentials: number } };
-    expect(summary2.usage.activeHostedCredentials).toBe(2);
+    ).json()) as { usage: { activeHosted: number } };
+    expect(summary2.usage.activeHosted).toBe(2);
 
     // Revoked credential still serves HTTP 200 REVOKED publicly (Law #5)
     const publicRevoked = await fetch(
@@ -253,7 +292,7 @@ describe("F018 Live E2E: Dual-Axis Cloud Metering, Law #5 Revocation Free Slot &
       ((await publicRevoked.json()) as { credential: { status: string } }).credential.status,
     ).toBe("REVOKED");
 
-    // 3. FREE tier hard-stops at 250 with 402 PlanLimitExceededException in PlanGateGuard
+    // 3. free tier hard-stops at 250 with 402 PlanLimitExceededException in PlanGateGuard
     await prisma.organization.update({
       where: { id: orgId },
       data: { periodCredentialsIssued: 250 },
@@ -269,17 +308,17 @@ describe("F018 Live E2E: Dual-Axis Cloud Metering, Law #5 Revocation Free Slot &
         recipientName: "Blocked Earner",
         recipientEmail: "blocked@acme.edu",
         achievementName: "Blocked",
-        achievementDescription: "Should 402 on FREE.",
+        achievementDescription: "Should 402 on free.",
         sendRecipientEmail: false,
       }),
     });
     expect(freeBlockedRes.status).toBe(402);
 
-    // 4. Upgrade org to STARTER with active Stripe subscription + exceed 2,500 base cap -> passes PlanGateGuard (201) + creates 1 BillingMeterDelivery
+    // 4. Upgrade org to starter (stripe_metered) with active Stripe subscription + exceed 2,500 base cap -> passes PlanGateGuard (201) + creates 1 BillingMeterDelivery
     await prisma.organization.update({
       where: { id: orgId },
       data: {
-        planTier: "STARTER",
+        planKey: "starter",
         stripeCustomerId: "cus_e2e_starter_1",
         stripeSubscriptionId: "sub_e2e_starter_1",
         periodCredentialsIssued: 2500,
@@ -287,6 +326,11 @@ describe("F018 Live E2E: Dual-Axis Cloud Metering, Law #5 Revocation Free Slot &
       },
       select: { id: true },
     });
+
+    const summaryStarter = (await (
+      await fetch(`${live.baseUrl}/api/orgs/current/billing`, { headers })
+    ).json()) as { meteredOverageEnabled: boolean };
+    expect(summaryStarter.meteredOverageEnabled).toBe(true);
 
     const paidBurstRes = await fetch(`${live.baseUrl}/api/v1/credentials`, {
       method: "POST",

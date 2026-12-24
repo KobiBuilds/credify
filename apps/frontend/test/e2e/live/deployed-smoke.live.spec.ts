@@ -193,11 +193,11 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
       "x-credify-workspace": workspaceId,
     };
 
-    // Negative cross-tenant isolation probe (random org UUID must return 403)
+    // Negative cross-tenant isolation probe (unknown prefixed org ID must return 403/404)
     const crossTenantProbe = await request.get(`${target.apiBaseUrl}/orgs/current`, {
       headers: {
         Cookie: authCookie,
-        "x-credify-org": "00000000-0000-4000-8000-000000000099",
+        "x-credify-org": "org_00000000000000000000000099",
       },
     });
     expect([403, 404]).toContain(crossTenantProbe.status());
@@ -210,7 +210,7 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
     expect(rotateRes.status()).toBe(201);
 
     const didDocRes = await request.get(
-      `${target.apiOrigin}/orgs/${encodeURIComponent(orgSlug)}/did.json`,
+      `${target.apiOrigin}/orgs/${encodeURIComponent(orgId)}/did.json`,
     );
     expect(didDocRes.status()).toBe(200);
     const didDoc = (await didDocRes.json()) as { verificationMethod?: unknown[] };
@@ -494,7 +494,7 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
       defaultDesignId: certDesign.id,
     });
     const designs = await compat.designs.list();
-    expect(designs.items.some((d) => d.id === certDesign.id)).toBe(true);
+    expect(designs.data.some((d) => d.id === certDesign.id)).toBe(true);
 
     // Journey 9: Outbound Webhook Lifecycle
     const echoUrl = process.env.LIVE_WEBHOOK_ECHO_URL?.trim();
@@ -507,7 +507,7 @@ test.describe("F024 Pillar 1 — Deployed-Environment 12-Journey Live E2E Suite"
       expect(whCreate.secret).toMatch(/^cred_whs_/);
     } else {
       const whList = await sdkClient.webhooks.listEndpoints();
-      expect(Array.isArray(whList.items)).toBe(true);
+      expect(Array.isArray(whList.data)).toBe(true);
     }
 
     // Journey 10: MCP OAuth 2.1 Discovery + Streamable HTTP Tool Execution (get_workspace_context, list_jobs)

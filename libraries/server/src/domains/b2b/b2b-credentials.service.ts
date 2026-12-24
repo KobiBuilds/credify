@@ -10,19 +10,29 @@ import {
 import {
   AUDIT_ACTIONS,
   BRAND_HEX_COLOR_REGEX,
+  generatePrefixedId,
   type AchievementMetadataDto,
   type AchievementSubjectMetadataDto,
   type ApiKeyModeValue,
   type BatchStatusValue,
   type CredentialCryptosuiteKey,
+  type CredentialStatusMode,
+  type CursorPaginatedResponseDto,
   type DryRunCredentialResponseDto,
+  type EmailSuppressionReasonValue,
   type EnqueueBatchResponseDto,
   type IssuanceBatchDto,
   type IssuanceBatchErrorItem,
   type IssuedCredentialDto,
-  type PaginatedCredentialsDto,
+  type ReRenderCredentialResponseDto,
   type RenderWarningDto,
 } from "@credify/helpers";
+import {
+  DEFAULT_V1_CURSOR_LIMIT,
+  finalizeKeysetPage,
+  normalizeCursorLimit,
+  parseKeysetCursorOrThrow,
+} from "../../common/cursor-pagination.util.js";
 import { Prisma, type IssuanceBatch } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
 import {
@@ -35,15 +45,20 @@ import {
 } from "../../database/repositories/design-template.repository.js";
 import { IssuanceBatchRepository } from "../../database/repositories/issuance-batch.repository.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
+import { OrgMemberRepository } from "../../database/repositories/org-member.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import type {
   BatchCredentialItemDto,
   BatchIssueCredentialsDto,
 } from "../../dtos/b2b/batch-issue-credentials.dto.js";
 import type { IssueV1CredentialDto } from "../../dtos/b2b/issue-v1-credential.dto.js";
-import type { ListCredentialsQueryDto } from "../../dtos/credentials/list-credentials-query.dto.js";
+import type {
+  V1ListBatchesQueryDto,
+  V1ListCredentialsQueryDto,
+} from "../../dtos/b2b/v1-cursor-query.dtos.js";
 import { validateObv3RichInputs } from "../../dtos/credentials/obv3-rich.dto.js";
 import type { PatchCredentialDto } from "../../dtos/credentials/patch-credential.dto.js";
+import type { ReRenderCredentialDto } from "../../dtos/credentials/re-render-credential.dto.js";
 import { OBV3_ACHIEVEMENT_SCHEMA_URL } from "../../providers/credentials/obv3-schema-validator.util.js";
 import {
   OBV3_CONTEXT_3_0_3_URL,
@@ -51,6 +66,7 @@ import {
   W3C_VC_V2_CONTEXT_URL,
 } from "../../providers/credentials/offline-context-loader.js";
 import { EmailService } from "../../providers/mail/email.service.js";
+import { OrgStorageAccountingService } from "../../providers/storage/org-storage-accounting.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 import { toRenderDesignConfig } from "../../rendering/credential-artifact.service.js";
 import {
@@ -61,8 +77,14 @@ import {
 import { RequestContextStore } from "../../observability/request-context.store.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
 import { normalizeEmail } from "../auth/auth.crypto.js";
+import {
+  EmailVerificationGateService,
+  type EmailVerificationActorUser,
+} from "../auth/email-verification-gate.service.js";
 import { BillingService } from "../billing/billing.service.js";
+import { OrganizationSuspendedError } from "../billing/suspension.exceptions.js";
 import { CredentialsService } from "../credentials/credentials.service.js";
+import { EmailVelocityRampService } from "../mail/email-velocity-ramp.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
 import {
@@ -113,13 +135,12 @@ export interface StoredBatchItem {
   achievementType?: string;
   achievementMetadata?: AchievementMetadataDto;
   subjectMetadata?: AchievementSubjectMetadataDto;
+  validFrom?: string;
+  statusMode?: CredentialStatusMode;
   expiresAt?: string | null;
   customFields?: Record<string, string | number | boolean>;
   evidence?: Array<{ id?: string; name?: string; narrative?: string }>;
   sendRecipientEmail: boolean;
-}
-
-export interface StoredBatchItemV2 extends StoredBatchItem {
   externalId?: string;
   issuedAt?: string;
   revokedAt?: string;
@@ -154,7 +175,47 @@ export class B2bCredentialsService {
     private readonly asyncJobsService?: AsyncJobsService,
     @Optional()
     private readonly auditLogService?: AuditLogService,
+    @Optional()
+    private readonly orgStorageAccounting?: OrgStorageAccountingService,
+    @Optional()
+    private readonly emailVerificationGate?: EmailVerificationGateService,
+    @Optional()
+    private readonly emailVelocityRampService?: EmailVelocityRampService,
+    @Optional()
+    private readonly orgMemberRepository?: OrgMemberRepository,
   ) {}
+
+  private async uploadBatchObject(input: {
+    organizationId: string;
+    key: string;
+    body: Buffer;
+    enforceQuota?: boolean;
+  }): Promise<void> {
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.uploadForOrg({
+        organizationId: input.organizationId,
+        category: "batch",
+        enforceQuota: input.enforceQuota,
+        key: input.key,
+        body: input.body,
+        contentType: "application/json",
+      });
+    } else {
+      await this.storageService.upload({
+        key: input.key,
+        body: input.body,
+        contentType: "application/json",
+      });
+    }
+  }
+
+  private async deleteBatchObject(organizationId: string, key: string): Promise<void> {
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.deleteForOrg(organizationId, key).catch(() => undefined);
+    } else {
+      await this.storageService.delete(key).catch(() => undefined);
+    }
+  }
 
   resolveIsTestFlag(requestedIsTest: boolean | undefined, apiKeyMode?: ApiKeyModeValue): boolean {
     if (apiKeyMode === "TEST") {
@@ -286,6 +347,7 @@ export class B2bCredentialsService {
       achievementMetadata?: AchievementMetadataDto;
       cryptosuite?: CredentialCryptosuiteKey;
       mandatoryPointers?: string[];
+      statusMode?: CredentialStatusMode;
     },
   ): Promise<{
     achievement: AchievementRecord | null;
@@ -301,6 +363,7 @@ export class B2bCredentialsService {
     achievementMetadata?: AchievementMetadataDto;
     cryptosuite: CredentialCryptosuiteKey;
     mandatoryPointers?: string[];
+    statusMode: CredentialStatusMode;
   }> {
     const [achievement, adHocDesigns] = await Promise.all([
       input.achievementId
@@ -378,6 +441,10 @@ export class B2bCredentialsService {
       : undefined;
     const mandatoryPointers =
       input.mandatoryPointers !== undefined ? input.mandatoryPointers : achievementPointers;
+    const statusMode: CredentialStatusMode =
+      input.statusMode ??
+      (achievement?.defaultStatusMode as CredentialStatusMode | undefined) ??
+      "REVOCATION_ONLY";
 
     return {
       achievement,
@@ -393,11 +460,12 @@ export class B2bCredentialsService {
       achievementMetadata,
       cryptosuite,
       mandatoryPointers,
+      statusMode,
     };
   }
 
   /**
-   * Stateless ?dry_run=true preflight (F008 §4.5 / F030 §4.2):
+   * Stateless ?dry_run=true preflight (F008 §4.5 / F030 §4.2 / F032 §4.2):
    * Zero DB writes, zero StatusList allocation, zero Temporal workflows, zero Cloud quota consumed.
    */
   async dryRunCredential(
@@ -421,6 +489,7 @@ export class B2bCredentialsService {
     const historical = this.credentialsService.parseHistoricalImportFields({
       externalId: dto.externalId,
       issuedAt: dto.issuedAt,
+      validFrom: dto.validFrom,
       expiresAt: dto.expiresAt,
       revokedAt: dto.revokedAt,
       revocationReason: dto.revocationReason,
@@ -430,8 +499,16 @@ export class B2bCredentialsService {
       ...dto,
       achievementMetadata: dto.achievementMetadata as AchievementMetadataDto | undefined,
     });
+    const isPreRevoked = historical.revokedAt !== null && historical.revocationReason !== null;
+    if (isPreRevoked && resolved.statusMode === "SUSPENSION_ONLY") {
+      throw new BadRequestException({
+        code: "CREDENTIAL_REVOCATION_UNSUPPORTED",
+        message: "Pre-revoked credentials cannot be issued in SUSPENSION_ONLY status mode.",
+      });
+    }
     const previewId = `dry-run-${randomUUID()}`;
     const issuedAt = historical.issuedAt;
+    const effectiveValidFrom = historical.validFrom;
     let effectiveExpiresAt = historical.expiresAt;
     if (
       dto.expiresAt === undefined &&
@@ -439,7 +516,7 @@ export class B2bCredentialsService {
       resolved.achievement?.defaultExpiresInDays !== undefined
     ) {
       effectiveExpiresAt = new Date(
-        issuedAt.getTime() + resolved.achievement.defaultExpiresInDays * 86_400_000,
+        effectiveValidFrom.getTime() + resolved.achievement.defaultExpiresInDays * 86_400_000,
       );
     }
 
@@ -599,7 +676,7 @@ export class B2bCredentialsService {
         ...(issuerImageUrl ? { image: { id: issuerImageUrl, type: "Image" } } : {}),
       },
       awardedDate: issuedAt.toISOString(),
-      validFrom: issuedAt.toISOString(),
+      validFrom: effectiveValidFrom.toISOString(),
       ...(effectiveExpiresAt ? { validUntil: effectiveExpiresAt.toISOString() } : {}),
       credentialSchema: [
         {
@@ -620,6 +697,7 @@ export class B2bCredentialsService {
       isTest,
       standardType: "OBV3",
       cryptosuite: resolved.cryptosuite,
+      statusMode: resolved.statusMode,
       issuerDid,
       achievementId: resolved.achievementId,
       certificateDesignId: resolved.certificateDesignId,
@@ -637,12 +715,17 @@ export class B2bCredentialsService {
     workspaceId: string,
     dto: IssueV1CredentialDto,
     apiKeyMode?: ApiKeyModeValue,
+    actorOptions?: {
+      actorUser?: EmailVerificationActorUser | null;
+      authKind?: "jwt" | "api_key" | "mcp_oauth";
+    },
   ): Promise<IssuedCredentialDto> {
     const result = await this.issueCredentialV1WithMeta(
       organizationId,
       workspaceId,
       dto,
       apiKeyMode,
+      actorOptions,
     );
     return result.credential;
   }
@@ -652,6 +735,10 @@ export class B2bCredentialsService {
     workspaceId: string,
     dto: IssueV1CredentialDto,
     apiKeyMode?: ApiKeyModeValue,
+    actorOptions?: {
+      actorUser?: EmailVerificationActorUser | null;
+      authKind?: "jwt" | "api_key" | "mcp_oauth";
+    },
   ): Promise<{ credential: IssuedCredentialDto; deduplicated: boolean }> {
     validateObv3RichInputs({
       achievementType: dto.achievementType,
@@ -667,6 +754,38 @@ export class B2bCredentialsService {
     const isPreRevoked = dto.revokedAt !== undefined || dto.revocationReason !== undefined;
     const sendRecipientEmail = isTest || isPreRevoked ? false : (dto.sendRecipientEmail ?? true);
 
+    if (sendRecipientEmail) {
+      await this.emailVerificationGate?.assertCanSendLiveSingleCredentialEmail(
+        actorOptions?.actorUser,
+        dto.recipientEmail,
+      );
+
+      let isExistingDedup = false;
+      const trimmedExternalId = dto.externalId?.trim();
+      if (trimmedExternalId) {
+        const matches = await this.issuedCredentialRepository.findExistingExternalIdsInWorkspace(
+          organizationId,
+          workspaceId,
+          [trimmedExternalId],
+        );
+        isExistingDedup = matches.length > 0;
+      }
+
+      if (!isExistingDedup) {
+        if (typeof this.billingService.assertPlanLimit === "function") {
+          await this.billingService.assertPlanLimit(organizationId, "credentials", 1);
+        }
+        await this.emailVelocityRampService?.assertWithinVelocityRamp(
+          organizationId,
+          [dto.recipientEmail],
+          {
+            mode: "sync",
+            excludeEmail: actorOptions?.actorUser?.email ?? null,
+          },
+        );
+      }
+    }
+
     const { credential: issued, deduplicated } =
       await this.credentialsService.issueDirectCredentialWithMeta(
         organizationId,
@@ -675,6 +794,7 @@ export class B2bCredentialsService {
           standardType: dto.standardType ?? "OBV3",
           cryptosuite: resolved.cryptosuite,
           mandatoryPointers: resolved.mandatoryPointers,
+          statusMode: resolved.statusMode,
           recipientName: dto.recipientName,
           recipientEmail: dto.recipientEmail,
           achievementName: resolved.achievementName,
@@ -685,6 +805,7 @@ export class B2bCredentialsService {
           achievementMetadata:
             resolved.achievementMetadata as IssueV1CredentialDto["achievementMetadata"],
           subjectMetadata: dto.subjectMetadata,
+          validFrom: dto.validFrom,
           expiresAt: dto.expiresAt,
           customFields: dto.customFields,
           evidence: dto.evidence,
@@ -695,6 +816,8 @@ export class B2bCredentialsService {
           badgeDesignId: resolved.badgeDesignId,
           externalId: dto.externalId,
           issuedAt: dto.issuedAt,
+          validFrom: dto.validFrom,
+          statusMode: resolved.statusMode,
           revokedAt: dto.revokedAt,
           revocationReason: dto.revocationReason,
           isTest,
@@ -743,7 +866,7 @@ export class B2bCredentialsService {
     }
 
     try {
-      const { workflowId } = await this.temporalClient.startIssueCredentialWorkflowV2({
+      const { workflowId } = await this.temporalClient.startIssueCredentialWorkflow({
         organizationId,
         workspaceId,
         credentialId: issued.id,
@@ -761,7 +884,7 @@ export class B2bCredentialsService {
       return { credential: { ...issued, temporalWorkflowId: workflowId }, deduplicated: false };
     } catch (err) {
       this.logger.warn(
-        `Credential ${issued.id} issued synchronously, but Temporal V2 workflow dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Credential ${issued.id} issued synchronously, but Temporal workflow dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
       return { credential: issued, deduplicated: false };
     }
@@ -777,11 +900,28 @@ export class B2bCredentialsService {
     createdByUserId: string | null,
     dto: BatchIssueCredentialsDto,
     apiKeyMode?: ApiKeyModeValue,
+    surfaceCap = 500,
+    actorOptions?: {
+      actorUser?: EmailVerificationActorUser | null;
+      authKind?: "jwt" | "api_key" | "mcp_oauth";
+    },
   ): Promise<EnqueueBatchResponseDto> {
     await this.runtimeFlagsService?.assertFeatureEnabled("batch_ingestion_enabled");
     const isTest = this.resolveIsTestFlag(dto.isTest, apiKeyMode);
-    if (!Array.isArray(dto.items) || dto.items.length < 1 || dto.items.length > 500) {
-      throw new BadRequestException("Batch items must contain between 1 and 500 entries.");
+    if (!Array.isArray(dto.items)) {
+      throw new BadRequestException(
+        `Batch items must contain between 1 and ${surfaceCap} entries.`,
+      );
+    }
+    if (typeof this.billingService.assertBatchSizeLimit === "function") {
+      await this.billingService.assertBatchSizeLimit(organizationId, dto.items.length, surfaceCap);
+    } else if (dto.items.length < 1 || dto.items.length > surfaceCap) {
+      throw new BadRequestException(
+        `Batch items must contain between 1 and ${surfaceCap} entries.`,
+      );
+    }
+    if (typeof this.billingService.assertConcurrentBatchesLimit === "function") {
+      await this.billingService.assertConcurrentBatchesLimit(organizationId);
     }
 
     const [achievement, adHocDesigns] = await Promise.all([
@@ -817,7 +957,7 @@ export class B2bCredentialsService {
 
     const defaultSendEmail = isTest ? false : (dto.sendRecipientEmail ?? true);
     const seenExternalIds = new Set<string>();
-    const normalizedItems: StoredBatchItemV2[] = dto.items.map(
+    const normalizedItems: StoredBatchItem[] = dto.items.map(
       (item: BatchCredentialItemDto, index: number) => {
         validateObv3RichInputs({
           achievementType: item.achievementType,
@@ -837,6 +977,7 @@ export class B2bCredentialsService {
         const historical = this.credentialsService.parseHistoricalImportFields({
           externalId: item.externalId,
           issuedAt: item.issuedAt,
+          validFrom: item.validFrom,
           expiresAt: item.expiresAt,
           revokedAt: item.revokedAt,
           revocationReason: item.revocationReason,
@@ -852,6 +993,16 @@ export class B2bCredentialsService {
         }
 
         const isPreRevoked = historical.revokedAt !== null;
+        const itemStatusMode: CredentialStatusMode =
+          item.statusMode ??
+          (achievement?.defaultStatusMode as CredentialStatusMode | undefined) ??
+          "REVOCATION_ONLY";
+        if (isPreRevoked && itemStatusMode === "SUSPENSION_ONLY") {
+          throw new BadRequestException({
+            code: "CREDENTIAL_REVOCATION_UNSUPPORTED",
+            message: `Batch item at index ${index} cannot be pre-revoked in SUSPENSION_ONLY status mode.`,
+          });
+        }
         const mergedAchievementMeta = mergeAchievementAndOverrideMeta(
           (achievement?.achievementMetadataJson as AchievementMetadataDto | null) ?? null,
           item.achievementMetadata as AchievementMetadataDto | undefined,
@@ -891,8 +1042,10 @@ export class B2bCredentialsService {
           achievementMetadata: mergedAchievementMeta,
           subjectMetadata: item.subjectMetadata as AchievementSubjectMetadataDto | undefined,
           ...(itemCryptosuite ? { cryptosuite: itemCryptosuite } : {}),
+          statusMode: itemStatusMode,
           ...(itemMandatoryPointers ? { mandatoryPointers: itemMandatoryPointers } : {}),
           issuedAt: item.issuedAt ? historical.issuedAt.toISOString() : undefined,
+          ...(item.validFrom ? { validFrom: historical.validFrom.toISOString() } : {}),
           ...(itemExpiresAt !== undefined ? { expiresAt: itemExpiresAt } : {}),
           externalId: historical.externalId ?? undefined,
           revokedAt: historical.revokedAt ? historical.revokedAt.toISOString() : undefined,
@@ -903,6 +1056,13 @@ export class B2bCredentialsService {
             isTest || isPreRevoked ? false : (item.sendRecipientEmail ?? defaultSendEmail),
         };
       },
+    );
+
+    // F036 §4.3 Vector #2: block ALL live batch rows with sendRecipientEmail !== false for unverified users
+    this.emailVerificationGate?.assertCanDispatchLiveBatchEmails(
+      actorOptions?.actorUser,
+      isTest,
+      normalizedItems,
     );
 
     const existingMatches =
@@ -918,23 +1078,53 @@ export class B2bCredentialsService {
         );
       }
     }
+    const existingExternalIdSet = new Set(existingMatches.map((m) => m.externalId));
     const netNewCount = Math.max(0, normalizedItems.length - existingMatches.length);
 
-    const batchId = randomUUID();
+    if (!isTest && netNewCount > 0) {
+      await this.billingService.assertPlanLimit(organizationId, "credentials", netNewCount);
+    }
+
+    if (!isTest) {
+      const emailRecipients = normalizedItems
+        .filter(
+          (item) =>
+            item.sendRecipientEmail &&
+            !(item.externalId && existingExternalIdSet.has(item.externalId)),
+        )
+        .map((item) => item.recipientEmail);
+      if (emailRecipients.length > 0) {
+        await this.emailVelocityRampService?.assertWithinVelocityRamp(
+          organizationId,
+          emailRecipients,
+          { mode: "sync" },
+        );
+      }
+    }
+
+    const batchId = generatePrefixedId("bat");
     RequestContextStore.patch({ batchId });
     const itemsStorageKey = `batches/${organizationId}/${batchId}/items.json`;
+    const itemsBody = Buffer.from(JSON.stringify(normalizedItems), "utf8");
+    if (typeof this.billingService.assertStorageQuota === "function") {
+      await this.billingService.assertStorageQuota(organizationId, itemsBody.byteLength);
+    }
 
-    let v1MeterQueued = false;
+    let v1Reservation: Awaited<ReturnType<BillingService["reserveCredentialsQuota"]>> | null = null;
     await this.prisma.$transaction(async (tx) => {
-      if (!isTest && netNewCount > 0) {
-        v1MeterQueued = Boolean(
-          await this.billingService.reserveCredentialsQuota(
+      if (netNewCount > 0) {
+        if (isTest) {
+          if (typeof this.billingService.reserveTestCredentialsQuota === "function") {
+            await this.billingService.reserveTestCredentialsQuota(tx, organizationId, netNewCount);
+          }
+        } else {
+          v1Reservation = await this.billingService.reserveCredentialsQuota(
             tx,
             organizationId,
             netNewCount,
             `batch:${batchId}`,
-          ),
-        );
+          );
+        }
       }
 
       await this.batchRepository.create(
@@ -954,14 +1144,22 @@ export class B2bCredentialsService {
       );
     });
 
-    if (v1MeterQueued && typeof this.billingService.triggerMeterFlushBestEffort === "function") {
-      this.billingService.triggerMeterFlushBestEffort();
+    if (v1Reservation) {
+      if (typeof this.billingService.flushPostCommitReservationEffects === "function") {
+        await this.billingService.flushPostCommitReservationEffects(v1Reservation);
+      } else if (
+        (v1Reservation as { meterQueued?: boolean }).meterQueued &&
+        typeof this.billingService.triggerMeterFlushBestEffort === "function"
+      ) {
+        this.billingService.triggerMeterFlushBestEffort();
+      }
     }
 
-    await this.storageService.upload({
+    await this.uploadBatchObject({
+      organizationId,
       key: itemsStorageKey,
-      body: Buffer.from(JSON.stringify(normalizedItems), "utf8"),
-      contentType: "application/json",
+      body: itemsBody,
+      enforceQuota: false,
     });
 
     let batchJobId: string | null = null;
@@ -993,7 +1191,7 @@ export class B2bCredentialsService {
     }
 
     try {
-      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV5({
+      const { workflowId } = await this.temporalClient.startIssueBatchWorkflow({
         organizationId,
         workspaceId,
         batchId,
@@ -1010,7 +1208,7 @@ export class B2bCredentialsService {
       }
     } catch (err) {
       this.logger.warn(
-        `Batch ${batchId} persisted, but Temporal V5 dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Batch ${batchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
 
@@ -1053,45 +1251,76 @@ export class B2bCredentialsService {
     beforeCommitTx?: (tx: Prisma.TransactionClient, batchId: string) => Promise<void>;
     afterBatchCreateTx?: (tx: Prisma.TransactionClient, batchId: string) => Promise<void>;
   }): Promise<{ batchId: string; status: "QUEUED"; totalCount: number; isTest: boolean }> {
-    if (input.items.length < 1 || input.items.length > 5000) {
+    if (typeof this.billingService.assertBatchSizeLimit === "function") {
+      await this.billingService.assertBatchSizeLimit(
+        input.organizationId,
+        input.items.length,
+        5000,
+      );
+    } else if (input.items.length < 1 || input.items.length > 5000) {
       throw new BadRequestException(
         "Prepared batch items must contain between 1 and 5000 entries.",
       );
     }
+    if (typeof this.billingService.assertConcurrentBatchesLimit === "function") {
+      await this.billingService.assertConcurrentBatchesLimit(input.organizationId);
+    }
 
-    if (!input.isTest) {
+    if (input.isTest) {
+      await this.billingService.assertPlanLimit(
+        input.organizationId,
+        "testCredentialsMonthly",
+        input.items.length,
+      );
+    } else {
       await this.billingService.assertPlanLimit(
         input.organizationId,
         "credentials",
         input.items.length,
       );
+      const emailRecipients = input.items
+        .filter((item) => item.sendRecipientEmail)
+        .map((item) => item.recipientEmail);
+      if (emailRecipients.length > 0) {
+        await this.emailVelocityRampService?.assertWithinVelocityRamp(
+          input.organizationId,
+          emailRecipients,
+          { mode: "sync" },
+        );
+      }
     }
 
-    const batchId = randomUUID();
+    const batchId = generatePrefixedId("bat");
     RequestContextStore.patch({ batchId });
     const itemsStorageKey = `batches/${input.organizationId}/${batchId}/items.json`;
 
-    await this.storageService.upload({
+    await this.uploadBatchObject({
+      organizationId: input.organizationId,
       key: itemsStorageKey,
       body: Buffer.from(JSON.stringify(input.items), "utf8"),
-      contentType: "application/json",
     });
 
-    let v2MeterQueued = false;
+    let v2Reservation: Awaited<ReturnType<BillingService["reserveCredentialsQuota"]>> | null = null;
     try {
       await this.prisma.$transaction(async (tx) => {
         if (input.beforeCommitTx) {
           await input.beforeCommitTx(tx, batchId);
         }
 
-        if (!input.isTest) {
-          v2MeterQueued = Boolean(
-            await this.billingService.reserveCredentialsQuota(
+        if (input.isTest) {
+          if (typeof this.billingService.reserveTestCredentialsQuota === "function") {
+            await this.billingService.reserveTestCredentialsQuota(
               tx,
               input.organizationId,
               input.items.length,
-              `batch:${batchId}`,
-            ),
+            );
+          }
+        } else {
+          v2Reservation = await this.billingService.reserveCredentialsQuota(
+            tx,
+            input.organizationId,
+            input.items.length,
+            `batch:${batchId}`,
           );
         }
 
@@ -1117,12 +1346,19 @@ export class B2bCredentialsService {
         }
       });
     } catch (err) {
-      await this.storageService.delete(itemsStorageKey).catch(() => undefined);
+      await this.deleteBatchObject(input.organizationId, itemsStorageKey);
       throw err;
     }
 
-    if (v2MeterQueued && typeof this.billingService.triggerMeterFlushBestEffort === "function") {
-      this.billingService.triggerMeterFlushBestEffort();
+    if (v2Reservation) {
+      if (typeof this.billingService.flushPostCommitReservationEffects === "function") {
+        await this.billingService.flushPostCommitReservationEffects(v2Reservation);
+      } else if (
+        (v2Reservation as { meterQueued?: boolean }).meterQueued &&
+        typeof this.billingService.triggerMeterFlushBestEffort === "function"
+      ) {
+        this.billingService.triggerMeterFlushBestEffort();
+      }
     }
 
     let preparedJobId: string | null = null;
@@ -1157,7 +1393,7 @@ export class B2bCredentialsService {
     }
 
     try {
-      const { workflowId } = await this.temporalClient.startIssueBatchWorkflowV5({
+      const { workflowId } = await this.temporalClient.startIssueBatchWorkflow({
         organizationId: input.organizationId,
         workspaceId: input.workspaceId,
         batchId,
@@ -1174,7 +1410,7 @@ export class B2bCredentialsService {
       }
     } catch (err) {
       this.logger.warn(
-        `Batch V5 ${batchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Batch ${batchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
 
@@ -1225,6 +1461,29 @@ export class B2bCredentialsService {
       page,
       limit,
     };
+  }
+
+  async listBatchesCursor(
+    organizationId: string,
+    workspaceId: string,
+    query: V1ListBatchesQueryDto,
+    apiKeyMode?: ApiKeyModeValue,
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<IssuanceBatchDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "bat");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+    const isTestFilter =
+      apiKeyMode === "TEST" ? true : apiKeyMode === "LIVE" ? false : query.isTest;
+
+    const rows = await this.batchRepository.listInWorkspaceCursor({
+      organizationId,
+      workspaceId,
+      isTest: isTestFilter,
+      limit,
+      cursor,
+    });
+
+    return finalizeKeysetPage(rows, limit, (row) => this.toBatchDto(row));
   }
 
   async recordBatchProgress(
@@ -1283,16 +1542,18 @@ export class B2bCredentialsService {
   async listCredentialsV1(
     organizationId: string,
     workspaceId: string,
-    query: ListCredentialsQueryDto,
+    query: V1ListCredentialsQueryDto,
     queryIsTest: string | undefined,
     apiKeyMode?: ApiKeyModeValue,
-  ): Promise<PaginatedCredentialsDto> {
-    const isTestFilter = this.resolveReadIsTestFilter(queryIsTest, apiKeyMode);
-    return this.credentialsService.listCredentials(
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<IssuedCredentialDto>> {
+    const isTestFilter = this.resolveReadIsTestFilter(queryIsTest ?? query.isTest, apiKeyMode);
+    return this.credentialsService.listCredentialsCursor(
       organizationId,
       workspaceId,
       query,
       isTestFilter,
+      defaultLimit,
     );
   }
 
@@ -1328,6 +1589,24 @@ export class B2bCredentialsService {
     );
   }
 
+  async reRenderCredentialV1(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+    dto: ReRenderCredentialDto = {},
+    apiKeyMode?: ApiKeyModeValue,
+    actorUserId?: string | null,
+  ): Promise<ReRenderCredentialResponseDto> {
+    const isTestFilter = this.resolveReadIsTestFilter(undefined, apiKeyMode);
+    return this.credentialsService.reRenderCredential(
+      organizationId,
+      workspaceId,
+      credentialId,
+      dto,
+      { isTestFilter, actorUserId: actorUserId ?? null },
+    );
+  }
+
   async revokeCredentialV1(
     organizationId: string,
     workspaceId: string,
@@ -1341,6 +1620,38 @@ export class B2bCredentialsService {
       workspaceId,
       credentialId,
       reason,
+      isTestFilter,
+    );
+  }
+
+  async suspendCredentialV1(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+    reason?: string,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<IssuedCredentialDto> {
+    const isTestFilter = this.resolveReadIsTestFilter(undefined, apiKeyMode);
+    return this.credentialsService.suspendCredential(
+      organizationId,
+      workspaceId,
+      credentialId,
+      reason,
+      isTestFilter,
+    );
+  }
+
+  async reinstateCredentialV1(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<IssuedCredentialDto> {
+    const isTestFilter = this.resolveReadIsTestFilter(undefined, apiKeyMode);
+    return this.credentialsService.reinstateCredential(
+      organizationId,
+      workspaceId,
+      credentialId,
       isTestFilter,
     );
   }
@@ -1382,94 +1693,11 @@ export class B2bCredentialsService {
     organizationId: string;
     workspaceId: string;
     batchId: string;
-    templateId?: string | null;
     achievementId?: string | null;
     certificateDesignId?: string | null;
     badgeDesignId?: string | null;
     isTest: boolean;
     item: StoredBatchItem;
-  }): Promise<{ credentialId: string; revision: number; sendRecipientEmail: boolean }> {
-    const issued = await this.credentialsService.issueDirectCredential(
-      input.organizationId,
-      input.workspaceId,
-      {
-        standardType: "OBV3",
-        recipientName: input.item.recipientName,
-        recipientEmail: input.item.recipientEmail,
-        achievementName: input.item.achievementName,
-        achievementDescription: input.item.achievementDescription,
-        achievementCriteriaNarrative: input.item.achievementCriteriaNarrative,
-        achievementImageUrl: input.item.achievementImageUrl,
-        expiresAt: input.item.expiresAt,
-        customFields: input.item.customFields,
-        evidence: input.item.evidence,
-      },
-      {
-        achievementId: input.achievementId ?? input.templateId ?? null,
-        certificateDesignId: input.certificateDesignId ?? null,
-        badgeDesignId: input.badgeDesignId ?? null,
-        batchId: input.batchId,
-        isTest: input.isTest,
-        sendRecipientEmail: input.isTest ? false : input.item.sendRecipientEmail,
-        skipQuotaReservation: true,
-      },
-    );
-
-    return {
-      credentialId: issued.id,
-      revision: issued.revision,
-      sendRecipientEmail: issued.sendRecipientEmail ?? false,
-    };
-  }
-
-  async loadBatchSliceV2(
-    itemsStorageKey: string,
-    offset: number,
-    limit: number,
-  ): Promise<StoredBatchItemV2[]> {
-    const obj = await this.storageService.get(itemsStorageKey);
-    const items = JSON.parse(obj.body.toString("utf8")) as StoredBatchItemV2[];
-    return items.slice(offset, offset + limit);
-  }
-
-  async signSingleBatchItemV2(input: {
-    organizationId: string;
-    workspaceId: string;
-    batchId: string;
-    templateId?: string | null;
-    isTest: boolean;
-    item: StoredBatchItemV2;
-  }): Promise<{
-    credentialId: string;
-    revision: number;
-    sendRecipientEmail: boolean;
-    skipChildWorkflow: boolean;
-  }> {
-    const out = await this.signSingleBatchItemV3({
-      organizationId: input.organizationId,
-      workspaceId: input.workspaceId,
-      batchId: input.batchId,
-      achievementId: input.templateId ?? null,
-      isTest: input.isTest,
-      item: input.item,
-    });
-    return {
-      credentialId: out.credentialId,
-      revision: out.revision,
-      sendRecipientEmail: out.sendRecipientEmail,
-      skipChildWorkflow: out.skipChildWorkflow,
-    };
-  }
-
-  async signSingleBatchItemV3(input: {
-    organizationId: string;
-    workspaceId: string;
-    batchId: string;
-    achievementId?: string | null;
-    certificateDesignId?: string | null;
-    badgeDesignId?: string | null;
-    isTest: boolean;
-    item: StoredBatchItemV2;
   }): Promise<{
     credentialId: string;
     revision: number;
@@ -1479,6 +1707,13 @@ export class B2bCredentialsService {
     skipChildWorkflow: boolean;
     deduplicated: boolean;
   }> {
+    if (typeof this.organizationRepository.findSuspensionStateById === "function") {
+      const susp = await this.organizationRepository.findSuspensionStateById(input.organizationId);
+      if (susp?.suspendedAt) {
+        throw new OrganizationSuspendedError(input.organizationId);
+      }
+    }
+
     const { credential, deduplicated } =
       await this.credentialsService.issueDirectCredentialWithMeta(
         input.organizationId,
@@ -1486,6 +1721,7 @@ export class B2bCredentialsService {
         {
           standardType: "OBV3",
           ...(input.item.cryptosuite ? { cryptosuite: input.item.cryptosuite } : {}),
+          ...(input.item.statusMode ? { statusMode: input.item.statusMode } : {}),
           ...(input.item.mandatoryPointers
             ? { mandatoryPointers: input.item.mandatoryPointers }
             : {}),
@@ -1499,6 +1735,7 @@ export class B2bCredentialsService {
           achievementMetadata: input.item
             .achievementMetadata as IssueV1CredentialDto["achievementMetadata"],
           subjectMetadata: input.item.subjectMetadata as IssueV1CredentialDto["subjectMetadata"],
+          ...(input.item.validFrom ? { validFrom: input.item.validFrom } : {}),
           expiresAt: input.item.expiresAt,
           customFields: input.item.customFields,
           evidence: input.item.evidence,
@@ -1510,6 +1747,8 @@ export class B2bCredentialsService {
           batchId: input.batchId,
           externalId: input.item.externalId,
           issuedAt: input.item.issuedAt,
+          validFrom: input.item.validFrom,
+          statusMode: input.item.statusMode,
           revokedAt: input.item.revokedAt,
           revocationReason: input.item.revocationReason,
           isTest: input.isTest,
@@ -1563,10 +1802,11 @@ export class B2bCredentialsService {
     }
 
     try {
-      await this.storageService.upload({
+      await this.uploadBatchObject({
+        organizationId,
         key,
         body: Buffer.from(JSON.stringify(mergedErrors), "utf8"),
-        contentType: "application/json",
+        enforceQuota: false,
       });
       return { key, mergedErrors };
     } catch (err) {
@@ -1740,7 +1980,19 @@ export class B2bCredentialsService {
     organizationId: string;
     workspaceId: string;
     credentialId: string;
-  }): Promise<{ sent: boolean; messageId?: string }> {
+  }): Promise<{
+    sent: boolean;
+    suppressed?: boolean;
+    suppressionReason?: EmailSuppressionReasonValue;
+    messageId?: string | null;
+  }> {
+    if (typeof this.organizationRepository.findSuspensionStateById === "function") {
+      const susp = await this.organizationRepository.findSuspensionStateById(input.organizationId);
+      if (susp?.suspendedAt) {
+        throw new OrganizationSuspendedError(input.organizationId);
+      }
+    }
+
     const [org, credential] = await Promise.all([
       this.organizationRepository.findPortalProfileById(input.organizationId),
       this.issuedCredentialRepository.findInternalForClaimEmail(
@@ -1757,6 +2009,23 @@ export class B2bCredentialsService {
     if (credential.isTest || !credential.sendRecipientEmail) {
       return { sent: false };
     }
+
+    const isSelfMemberEmail =
+      this.orgMemberRepository &&
+      typeof this.orgMemberRepository.hasActiveMemberEmail === "function"
+        ? await this.orgMemberRepository.hasActiveMemberEmail(
+            input.organizationId,
+            credential.recipientEmail,
+          )
+        : false;
+    await this.emailVelocityRampService?.assertWithinVelocityRamp(
+      input.organizationId,
+      [credential.recipientEmail],
+      {
+        mode: "async",
+        excludeEmail: isSelfMemberEmail ? credential.recipientEmail : null,
+      },
+    );
 
     const achievement =
       credential.achievementId && this.achievementRepository
@@ -1795,8 +2064,11 @@ export class B2bCredentialsService {
 
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
     const basePortalUrl = this.portalUrlService
-      ? await this.portalUrlService.buildCredentialPortalUrl(input.organizationId, credential.id)
-      : `${baseOrigin}/c/${encodeURIComponent(credential.id)}`;
+      ? await this.portalUrlService.buildCredentialPortalUrl(
+          input.organizationId,
+          credential.publicCode,
+        )
+      : `${baseOrigin}/c/${encodeURIComponent(credential.publicCode)}`;
     const claimToken = generateCredentialClaimToken(credential.id, credential.identitySalt);
     const portalUrl = `${basePortalUrl}?claim=${encodeURIComponent(claimToken)}`;
 
@@ -1833,6 +2105,13 @@ export class B2bCredentialsService {
       ? `<p style="margin:12px 0;color:#334155;">${escapeHtml(achievement.emailIntroText.trim())}</p>`
       : "";
 
+    const entitlements =
+      typeof this.billingService.getEffectiveEntitlements === "function"
+        ? await this.billingService.getEffectiveEntitlements(input.organizationId)
+        : { hideCredifyBranding: true };
+    const effectiveHideCredifyBranding =
+      org.hideCredifyBranding && entitlements.hideCredifyBranding;
+
     const footerParts: string[] = [];
     if (org.portalFooterText) {
       footerParts.push(escapeHtml(org.portalFooterText));
@@ -1840,7 +2119,7 @@ export class B2bCredentialsService {
     if (org.portalSupportEmail) {
       footerParts.push(`Support: ${escapeHtml(org.portalSupportEmail)}`);
     }
-    if (!org.hideCredifyBranding) {
+    if (!effectiveHideCredifyBranding) {
       footerParts.push("Powered by Credify");
     }
     const footerHtml =
@@ -1872,12 +2151,97 @@ export class B2bCredentialsService {
       : "";
 
     try {
-      const result = await this.emailService.sendForOrganization(input.organizationId, {
-        to: credential.recipientEmail,
-        subject,
-        text: `Hello ${credential.recipientName},\n\n${org.name} has issued you the digital credential "${credential.achievementName}".${introTextLine}\n\nView, verify, and share your credential: ${portalUrl}`,
-        html,
-      });
+      const result = await this.emailService.sendForOrganization(
+        input.organizationId,
+        {
+          to: credential.recipientEmail,
+          subject,
+          text: `Hello ${credential.recipientName},\n\n${org.name} has issued you the digital credential "${credential.achievementName}".${introTextLine}\n\nView, verify, and share your credential: ${portalUrl}`,
+          html,
+        },
+        { quotaMode: "async" },
+      );
+
+      if (result.provider === "rate_limited_skip") {
+        if (this.asyncJobsService) {
+          if (emailJobId) {
+            await this.asyncJobsService
+              .recordStep(
+                emailJobId,
+                "email_skipped",
+                "warning",
+                "Skipped recipient email: daily emailsPerDay safety ceiling reached.",
+              )
+              .catch(() => undefined);
+            await this.asyncJobsService
+              .markFailed(emailJobId, "Daily emailsPerDay safety ceiling reached.", {
+                progressCurrent: 0,
+                failedCount: 1,
+              })
+              .catch(() => undefined);
+          }
+          const renderJob = await this.asyncJobsService
+            .findLatestByResource({
+              organizationId: input.organizationId,
+              workspaceId: input.workspaceId,
+              type: "CREDENTIAL_RENDER",
+              resourceType: "credential",
+              resourceId: credential.id,
+            })
+            .catch(() => null);
+          if (renderJob) {
+            await this.asyncJobsService
+              .recordStep(
+                renderJob.id,
+                "email_skipped",
+                "warning",
+                "Skipped recipient email: daily emailsPerDay safety ceiling reached.",
+              )
+              .catch(() => undefined);
+          }
+        }
+        return { sent: false };
+      }
+
+      if ("suppressed" in result && result.suppressed === true) {
+        const suppressionDetail = result.suppressionReason
+          ? `Recipient email suppressed (${result.suppressionReason}).`
+          : "Recipient email suppressed.";
+        if (this.asyncJobsService) {
+          if (emailJobId) {
+            await this.asyncJobsService
+              .recordStep(emailJobId, "email_suppressed", "warning", suppressionDetail)
+              .catch(() => undefined);
+            await this.asyncJobsService
+              .markSucceeded(emailJobId, {
+                progressCurrent: 1,
+                progressTotal: 1,
+                message: suppressionDetail,
+              })
+              .catch(() => undefined);
+          }
+          const renderJob = await this.asyncJobsService
+            .findLatestByResource({
+              organizationId: input.organizationId,
+              workspaceId: input.workspaceId,
+              type: "CREDENTIAL_RENDER",
+              resourceType: "credential",
+              resourceId: credential.id,
+            })
+            .catch(() => null);
+          if (renderJob) {
+            await this.asyncJobsService
+              .recordStep(renderJob.id, "email_suppressed", "warning", suppressionDetail)
+              .catch(() => undefined);
+          }
+        }
+        return {
+          sent: false,
+          suppressed: true,
+          ...(result.suppressionReason ? { suppressionReason: result.suppressionReason } : {}),
+          messageId: null,
+        };
+      }
 
       if (this.asyncJobsService) {
         if (emailJobId) {

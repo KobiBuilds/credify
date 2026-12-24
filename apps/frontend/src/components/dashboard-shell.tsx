@@ -8,6 +8,7 @@ import {
   Activity,
   Award,
   BarChart3,
+  Blocks,
   CreditCard,
   FileCheck2,
   FileSpreadsheet,
@@ -17,6 +18,7 @@ import {
   LayoutDashboard,
   LifeBuoy,
   LogOut,
+  Mail,
   Menu,
   Palette,
   Plus,
@@ -37,6 +39,7 @@ import {
   createOrganization,
   createWorkspace,
   logout,
+  resendVerificationEmail,
   useToast,
   useVariables,
 } from "@credify/react-shared";
@@ -49,10 +52,11 @@ interface NavItem {
   label: string;
   icon: typeof LayoutDashboard;
   adminOnly?: boolean;
+  exactMatch?: boolean;
 }
 
 const NAV_ITEMS: readonly NavItem[] = [
-  { href: "/", label: "Overview", icon: LayoutDashboard },
+  { href: "/", label: "Overview", icon: LayoutDashboard, exactMatch: true },
   { href: "/credentials", label: "Credentials", icon: Award },
   { href: "/designs", label: "Designs", icon: Palette },
   { href: "/issued", label: "Issued", icon: FileCheck2 },
@@ -60,6 +64,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: "/batch", label: "Batch Studio", icon: FileSpreadsheet },
   { href: "/jobs", label: "Jobs", icon: Activity },
   { href: "/domains", label: "Domains", icon: Globe },
+  { href: "/integrations", label: "Integrations", icon: Blocks, exactMatch: true },
   { href: "/integrations/lms", label: "LMS (LTI 1.3)", icon: GraduationCap },
   { href: "/webhooks", label: "Webhooks", icon: Webhook },
   { href: "/api-keys", label: "API Keys", icon: KeyRound },
@@ -108,6 +113,32 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const [creatingWs, setCreatingWs] = useState(false);
 
   const [signingOut, setSigningOut] = useState(false);
+  const [resendingVerification, setResendingVerification] = useState(false);
+
+  async function handleResendVerification() {
+    setResendingVerification(true);
+    try {
+      const res = await resendVerificationEmail(apiBaseUrl);
+      if (res.alreadyVerified) {
+        await refreshSession();
+        toast({ title: "Your email is already verified", variant: "success" });
+      } else {
+        toast({
+          title: "Verification email sent",
+          description: `Check ${user.email} for your 24-hour verification link.`,
+          variant: "success",
+        });
+      }
+    } catch (err) {
+      toast({
+        title: "Could not resend verification email",
+        description: err instanceof ApiError ? err.message : "Please try again shortly.",
+        variant: "error",
+      });
+    } finally {
+      setResendingVerification(false);
+    }
+  }
 
   async function handleCreateOrg(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -266,12 +297,15 @@ export function DashboardShell({ children }: { children: ReactNode }) {
       <nav aria-label="Main navigation" className="flex-1 space-y-1 overflow-y-auto">
         {visibleNavItems.map((item) => {
           const Icon = item.icon;
-          const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+          const active = item.exactMatch
+            ? pathname === item.href
+            : pathname === item.href || pathname.startsWith(`${item.href}/`);
           return (
             <Link
               key={item.href}
               href={item.href}
               onClick={onNavigate}
+              aria-current={active ? "page" : undefined}
               className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                 active
                   ? "bg-brand/10 text-brand"
@@ -349,7 +383,38 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           <ThemeToggle />
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-8">{children}</main>
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-8">
+          {user.emailVerifiedAt === null ? (
+            <div
+              role="status"
+              data-testid="unverified-email-banner"
+              className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-fg"
+            >
+              <div className="flex items-start gap-2.5">
+                <Mail className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+                <div>
+                  <p className="font-semibold text-fg">Verify your email address ({user.email})</p>
+                  <p className="text-xs text-muted">
+                    Test credentials, TEST API keys, and live previews to your own email work right
+                    away. Verify your email to send live credentials to external recipients, invite
+                    teammates, or create LIVE API keys.
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={resendingVerification}
+                onClick={() => void handleResendVerification()}
+                data-testid="resend-verification-button"
+              >
+                Resend verification email
+              </Button>
+            </div>
+          ) : null}
+          {children}
+        </main>
       </div>
 
       {/* Mobile Navigation Drawer built on owned native <dialog> */}

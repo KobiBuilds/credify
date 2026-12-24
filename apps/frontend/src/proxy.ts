@@ -43,11 +43,12 @@ function resolveApiOrigin(allowLocalFallback: boolean): string | null {
   return null;
 }
 
-function buildContentSecurityPolicy(pathname: string, nonce: string): string {
+export function buildContentSecurityPolicy(pathname: string, nonce: string): string {
   const isDev = process.env.NODE_ENV !== "production";
   const allowHttpDidWeb = process.env.ALLOW_HTTP_DID_WEB?.trim() === "true";
   const allowDevHttpOrigins = isDev || allowHttpDidWeb;
   const apiOrigin = resolveApiOrigin(allowDevHttpOrigins);
+  const turnstileSiteKey = process.env.TURNSTILE_SITE_KEY?.trim() ?? "";
 
   const isEmbeddableRoute =
     pathname === "/c" ||
@@ -56,10 +57,19 @@ function buildContentSecurityPolicy(pathname: string, nonce: string): string {
     pathname.startsWith("/lti/deep-link/");
   const isLtiDeepLinkRoute =
     pathname === "/lti/deep-link" || pathname.startsWith("/lti/deep-link/");
+  const isTurnstileRoute =
+    pathname === "/register" ||
+    pathname === "/forgot-password" ||
+    pathname === "/backpack" ||
+    pathname.startsWith("/backpack/");
+  const allowTurnstile = Boolean(turnstileSiteKey) && isTurnstileRoute;
 
   const scriptSources = [`'self'`, `'nonce-${nonce}'`];
   if (isDev) {
     scriptSources.push("'unsafe-eval'");
+  }
+  if (allowTurnstile) {
+    scriptSources.push("https://challenges.cloudflare.com");
   }
 
   const imgSources = ["'self'", "data:", "blob:", "https:"];
@@ -71,9 +81,14 @@ function buildContentSecurityPolicy(pathname: string, nonce: string): string {
   if (apiOrigin) {
     connectSources.push(apiOrigin);
   }
+  if (allowTurnstile) {
+    connectSources.push("https://challenges.cloudflare.com");
+  }
   if (isDev) {
     connectSources.push("ws:", "wss:");
   }
+
+  const frameSrc = allowTurnstile ? "https://challenges.cloudflare.com" : "'none'";
 
   const frameAncestors = isEmbeddableRoute
     ? allowDevHttpOrigins
@@ -94,7 +109,7 @@ function buildContentSecurityPolicy(pathname: string, nonce: string): string {
     `img-src ${imgSources.join(" ")}`,
     "font-src 'self' data:",
     `connect-src ${connectSources.join(" ")}`,
-    "frame-src 'none'",
+    `frame-src ${frameSrc}`,
     "object-src 'none'",
     "base-uri 'self'",
     `frame-ancestors ${frameAncestors}`,

@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
@@ -37,6 +38,7 @@ export class LearnerMagicLinkRepository {
   ): Promise<LearnerMagicLinkMetadataRecord> {
     return db.learnerMagicLinkToken.create({
       data: {
+        id: generatePrefixedId("lml"),
         email: input.email,
         tokenHash: input.tokenHash,
         contextCredentialId: input.contextCredentialId,

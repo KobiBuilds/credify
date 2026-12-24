@@ -1,5 +1,6 @@
-import { IsEmail, IsIn, IsOptional, IsUUID } from "class-validator";
+import { IsEmail, IsIn, IsOptional } from "class-validator";
 import { SYSTEM_ROLE_KEYS, type SystemRoleKey } from "../../domains/rbac/rbac.constants.js";
+import { IsEntityId } from "../common/is-entity-id.decorator.js";
 
 export class CreateOrgInviteDto {
   @IsEmail({}, { message: "A valid email address is required." })
@@ -11,6 +12,6 @@ export class CreateOrgInviteDto {
   roleKey!: SystemRoleKey;
 
   @IsOptional()
-  @IsUUID("4", { message: "workspaceId must be a valid UUID." })
+  @IsEntityId("ws")
   workspaceId?: string;
 }

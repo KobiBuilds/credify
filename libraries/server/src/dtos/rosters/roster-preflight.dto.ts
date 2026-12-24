@@ -4,10 +4,10 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
+  IsISO8601,
   IsObject,
   IsOptional,
   IsString,
-  IsUUID,
   Max,
   MaxLength,
   Min,
@@ -15,6 +15,7 @@ import {
   ValidateNested,
 } from "class-validator";
 import type { RosterTargetField } from "@credify/helpers";
+import { IsEntityId } from "../common/is-entity-id.decorator.js";
 
 function parseStrictBoolean({ value }: { value: unknown }): unknown {
   if (value === undefined || value === null || value === "") {
@@ -59,7 +60,7 @@ export class CreateRosterPreflightDto {
 
   @IsOptional()
   @Transform(({ value }) => (typeof value === "string" && value.trim() === "" ? undefined : value))
-  @IsUUID("4", { message: "achievementId must be a valid UUID." })
+  @IsEntityId("ach")
   achievementId?: string;
 
   @IsOptional()
@@ -87,7 +88,7 @@ export class UpdateRosterMappingDto {
   @IsOptional()
   @Transform(({ value }) => (typeof value === "string" && value.trim() === "" ? null : value))
   @ValidateIf((_obj, value) => value !== null && value !== undefined)
-  @IsUUID("4", { message: "achievementId must be a valid UUID or null." })
+  @IsEntityId("ach")
   achievementId?: string | null;
 
   @IsOptional()
@@ -157,6 +158,10 @@ export class DispatchRosterDto {
   @IsOptional()
   @IsBoolean({ message: "sendRecipientEmail must be a boolean." })
   sendRecipientEmail?: boolean;
+
+  @IsOptional()
+  @IsISO8601({}, { message: "validFrom must be a valid ISO-8601 date-time." })
+  validFrom?: string;
 }
 
 export class ListRosterRowsQueryDto {

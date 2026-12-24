@@ -1,12 +1,16 @@
 import type {
+  BillingCreditPackDto,
+  BillingInterval,
+  BillingOverageConfig,
   BillingPlanCatalogItemDto,
-  PlanLimitsMap,
-  PlanTierKey,
+  CloudEntitlementsMap,
+  PlanQuotasMap,
   PlanUsageMap,
 } from "@credify/helpers";
 
 export {
   ALL_API_KEY_SCOPES,
+  ALL_CREDENTIAL_STATUS_MODES,
   ALL_DESIGN_KINDS,
   ALL_DESIGN_PRESETS,
   ALL_DESIGN_STARTER_KEYS,
@@ -15,16 +19,25 @@ export {
   DESIGN_PRESET_DIMENSIONS,
   SLUG_REGEX,
   SUPPORTED_CREDIFY_API_VERSIONS,
+  buildAttributionUrl,
+  computeEffectiveCredentialStatus,
+  validateMarketingUrl,
   type AchievementDto,
   type ApiKeyDto,
   type ApiKeyModeValue,
   type ApiKeyScope,
   type BatchStatusValue,
+  type PlaygroundPreviewRequestDto,
+  type PublicPlaygroundStarterItemDto,
+  type QuickIssueSelfResponseDto,
+  type WorkspaceActivationStatusDto,
   type CreateApiKeyResponseDto,
   type CreateWebhookEndpointResponseDto,
   type CredentialEvidenceItem,
   type CredentialStandardKey,
   type CredentialStatusKey,
+  type CredentialStatusMode,
+  type EffectiveCredentialStatusKey,
   type DesignElementAlign,
   type DesignFontFamily,
   type DesignImageElement,
@@ -69,10 +82,13 @@ export {
   type DomainProviderId,
   type EmailConfigModeValue,
   type EmailVerificationStatusValue,
+  type InitOrgDomainVerificationResponseDto,
   type ListOrgDomainsResponseDto,
+  type OrgDomainVerificationStatusDto,
   type OrgEmailConfigDto,
   type OrganizationBrandingDto,
   type TestOrgSmtpResponseDto,
+  type VerifiedDomainSourceValue,
   ROSTER_MAX_CELL_CHARS,
   ROSTER_MAX_COLUMNS,
   ROSTER_MAX_FILE_BYTES,
@@ -201,12 +217,20 @@ export {
   type P256PublicJwk,
   type SelectiveDisclosureVerificationSummary,
   type SigningKeyAlgorithm,
+  COMMERCIAL_PRIMARY_QUOTA_KEYS,
+  SAFETY_SECONDARY_QUOTA_KEYS,
+  type BillingCreditPackDto,
+  type BillingInterval,
+  type BillingOverageConfig,
   type BillingPlanCatalogItemDto,
-  type PaidPlanTierKey,
-  type PlanLimitKey,
-  type PlanLimitsMap,
-  type PlanTierKey,
+  type BillingPlanPriceDto,
+  type CloudEntitlementKey,
+  type CloudEntitlementsMap,
+  type OverageMode,
+  type PlanQuotaKey,
+  type PlanQuotasMap,
   type PlanUsageMap,
+  type PlanVisibility,
 } from "@credify/helpers";
 
 export type SystemRoleKey = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
@@ -377,19 +401,30 @@ export interface WorkspaceMemberDto {
 
 export interface BillingSummaryDto {
   billingEnabled: boolean;
-  meteredOverageEnabled?: boolean;
+  meteredOverageEnabled: boolean;
   mode: "self-hosted" | "cloud";
-  planTier: PlanTierKey;
+  planKey: string;
+  planLabel: string;
+  isHiddenPlan: boolean;
+  billingInterval: BillingInterval | null;
+  hasHadSubscription: boolean;
+  trialEndsAt: string | null;
+  overage: BillingOverageConfig;
+  inGraceBuffer: boolean;
   extraCredits: number;
+  storageUsedBytes?: number;
+  overQuotaMetrics?: string[];
   hasBillingCustomer: boolean;
   hasActiveSubscription: boolean;
   billingPeriodStart: string | null;
   billingPeriodEnd: string | null;
-  annualPeriodStart?: string | null;
-  annualPeriodEnd?: string | null;
-  limits: PlanLimitsMap;
+  annualPeriodStart: string | null;
+  annualPeriodEnd: string | null;
+  quotas: PlanQuotasMap;
   usage: PlanUsageMap;
+  entitlements: CloudEntitlementsMap;
   availablePlans: BillingPlanCatalogItemDto[];
+  availableCreditPacks: BillingCreditPackDto[];
 }
 
 export interface BillingCheckoutResponseDto {

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   BadRequestException,
   ForbiddenException,
@@ -12,6 +12,9 @@ import {
   AUDIT_ACTIONS,
   BRAND_HEX_COLOR_REGEX,
   DESIGN_PRESET_DIMENSIONS,
+  generatePrefixedId,
+  resolveMaxUploadDesignBytes,
+  type CursorPaginatedResponseDto,
   type DesignKindValue,
   type DesignOverlayElement,
   type DesignPresetValue,
@@ -22,6 +25,12 @@ import {
   type DesignTemplateDto,
   type RenderWarningDto,
 } from "@credify/helpers";
+import {
+  DEFAULT_V1_CURSOR_LIMIT,
+  finalizeKeysetPageAsync,
+  normalizeCursorLimit,
+  parseKeysetCursorOrThrow,
+} from "../../common/cursor-pagination.util.js";
 import {
   type DesignKind,
   type DesignPreset,
@@ -39,6 +48,7 @@ import { OrganizationRepository } from "../../database/repositories/organization
 import type { CreateDesignDto } from "../../dtos/designs/create-design.dto.js";
 import type { PreviewDesignDto } from "../../dtos/designs/preview-design.dto.js";
 import type { UpdateDesignDto } from "../../dtos/designs/update-design.dto.js";
+import { OrgStorageAccountingService } from "../../providers/storage/org-storage-accounting.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 import { canonicalizeStorageKey } from "../../providers/storage/storage-validation.util.js";
 import { toRenderDesignConfig } from "../../rendering/credential-artifact.service.js";
@@ -49,10 +59,10 @@ import {
 import { StarterAssetService } from "../../rendering/starter-asset.service.js";
 import { SvgTemplateImporter } from "../../rendering/svg-template-importer.js";
 import { BillingService } from "../billing/billing.service.js";
+import { PortalQuarantinedException } from "../billing/suspension.exceptions.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
 
-const MAX_BACKGROUND_BYTES = 5 * 1024 * 1024; // 5 MB
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function parsePngDimensions(pngBuf: Buffer): { width: number; height: number } {
@@ -187,7 +197,42 @@ export class DesignsService {
     private readonly achievementRepository?: AchievementRepository,
     @Optional()
     private readonly auditLogService?: AuditLogService,
+    @Optional()
+    private readonly orgStorageAccounting?: OrgStorageAccountingService,
   ) {}
+
+  private async uploadDesignBackground(input: {
+    organizationId: string;
+    key: string;
+    body: Buffer;
+    contentType: string;
+    replacingKey?: string | null;
+  }): Promise<void> {
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.uploadForOrg({
+        organizationId: input.organizationId,
+        category: "design_bg",
+        replacingKey: input.replacingKey,
+        key: input.key,
+        body: input.body,
+        contentType: input.contentType,
+      });
+    } else {
+      await this.storageService.upload({
+        key: input.key,
+        body: input.body,
+        contentType: input.contentType,
+      });
+    }
+  }
+
+  private async deleteDesignBackground(organizationId: string, key: string): Promise<void> {
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.deleteForOrg(organizationId, key).catch(() => undefined);
+    } else {
+      await this.storageService.delete(key).catch(() => undefined);
+    }
+  }
 
   listStarters(): { items: DesignStarterCatalogItemDto[] } {
     return { items: this.starterAssetService.listCatalog() };
@@ -265,23 +310,49 @@ export class DesignsService {
     };
   }
 
+  private parseDesignKindFilter(kindRaw?: string): DesignKind | undefined {
+    if (!kindRaw || kindRaw.trim().length === 0) {
+      return undefined;
+    }
+    const normalized = kindRaw.trim().toUpperCase();
+    if (!(ALL_DESIGN_KINDS as readonly string[]).includes(normalized)) {
+      throw new BadRequestException(`kind must be one of: ${ALL_DESIGN_KINDS.join(", ")}.`);
+    }
+    return normalized as DesignKind;
+  }
+
   async listDesigns(
     organizationId: string,
     workspaceId: string,
     kindRaw?: string,
   ): Promise<{ items: DesignTemplateDto[] }> {
-    let kind: DesignKind | undefined;
-    if (kindRaw && kindRaw.trim().length > 0) {
-      const normalized = kindRaw.trim().toUpperCase();
-      if (!(ALL_DESIGN_KINDS as readonly string[]).includes(normalized)) {
-        throw new BadRequestException(`kind must be one of: ${ALL_DESIGN_KINDS.join(", ")}.`);
-      }
-      kind = normalized as DesignKind;
-    }
-
+    const kind = this.parseDesignKindFilter(kindRaw);
     const rows = await this.designRepository.listInWorkspace(organizationId, workspaceId, kind);
     const items = await Promise.all(rows.map((row) => this.toDto(row)));
     return { items };
+  }
+
+  async listDesignsCursor(
+    organizationId: string,
+    workspaceId: string,
+    query: { cursor?: string; limit?: number; kind?: string } = {},
+    defaultLimit = DEFAULT_V1_CURSOR_LIMIT,
+  ): Promise<CursorPaginatedResponseDto<DesignTemplateDto>> {
+    const cursor = parseKeysetCursorOrThrow(query.cursor, "dsn");
+    const limit = normalizeCursorLimit(query.limit, defaultLimit);
+    const kind = this.parseDesignKindFilter(query.kind);
+
+    const rows = await this.designRepository.listInWorkspaceCursor({
+      organizationId,
+      workspaceId,
+      kind,
+      limit,
+      cursor,
+    });
+
+    return finalizeKeysetPageAsync(rows, limit, (pageRows) =>
+      Promise.all(pageRows.map((row) => this.toDto(row))),
+    );
   }
 
   async getDesign(
@@ -393,16 +464,17 @@ export class DesignsService {
       dto.accentColorHex,
     );
 
-    const designId = randomUUID();
+    const designId = generatePrefixedId("dsn");
     const starterKey: string | null = starter ? starter.key : null;
     let backgroundStorageKey: string | null = null;
     let backgroundContentType: string | null = null;
     let uploadedNewBackgroundKey: string | null = null;
 
+    const maxBgBytes = resolveMaxUploadDesignBytes();
     if (dto.backgroundSvg) {
       const svgBuf = Buffer.from(dto.backgroundSvg, "utf8");
-      if (svgBuf.length > MAX_BACKGROUND_BYTES) {
-        throw new BadRequestException("Uploaded SVG exceeds the 5 MB size limit.");
+      if (svgBuf.length > maxBgBytes) {
+        throw new BadRequestException(`Uploaded SVG exceeds the ${maxBgBytes} byte size limit.`);
       }
       const imported = this.svgTemplateImporter.importSvg(svgBuf);
       if (!dto.preset) {
@@ -417,7 +489,8 @@ export class DesignsService {
       const cleanedBuf = Buffer.from(imported.cleanedSvg, "utf8");
       const shortHash = createHash("sha256").update(cleanedBuf).digest("hex").slice(0, 12);
       const key = `public/designs/${organizationId}/${designId}/bg-${shortHash}.svg`;
-      await this.storageService.upload({
+      await this.uploadDesignBackground({
+        organizationId,
         key,
         body: cleanedBuf,
         contentType: "image/svg+xml",
@@ -428,8 +501,10 @@ export class DesignsService {
     } else if (dto.backgroundPngBase64) {
       const cleanBase64 = dto.backgroundPngBase64.replace(/^data:image\/png;base64,/i, "");
       const pngBuf = Buffer.from(cleanBase64, "base64");
-      if (pngBuf.length === 0 || pngBuf.length > MAX_BACKGROUND_BYTES) {
-        throw new BadRequestException("Uploaded PNG must be non-empty and at most 5 MB.");
+      if (pngBuf.length === 0 || pngBuf.length > maxBgBytes) {
+        throw new BadRequestException(
+          `Uploaded PNG must be non-empty and at most ${maxBgBytes} bytes.`,
+        );
       }
       const dims = parsePngDimensions(pngBuf);
       if (!dto.preset) {
@@ -440,7 +515,8 @@ export class DesignsService {
 
       const shortHash = createHash("sha256").update(pngBuf).digest("hex").slice(0, 12);
       const key = `public/designs/${organizationId}/${designId}/bg-${shortHash}.png`;
-      await this.storageService.upload({
+      await this.uploadDesignBackground({
+        organizationId,
         key,
         body: pngBuf,
         contentType: "image/png",
@@ -460,7 +536,7 @@ export class DesignsService {
     let created: DesignTemplateRecord;
     try {
       created = await this.prisma.$transaction(async (tx) => {
-        await this.billingService.reserveTemplatesQuota(tx, organizationId, 1);
+        await this.billingService.reserveDesignsQuota(tx, organizationId, 1);
         return this.designRepository.create(
           {
             id: designId,
@@ -485,7 +561,7 @@ export class DesignsService {
       });
     } catch (err) {
       if (uploadedNewBackgroundKey) {
-        await this.storageService.delete(uploadedNewBackgroundKey).catch(() => undefined);
+        await this.deleteDesignBackground(organizationId, uploadedNewBackgroundKey);
       }
       throw err;
     }
@@ -553,6 +629,7 @@ export class DesignsService {
 
     let uploadedNewBackgroundKey: string | null = null;
     const previousBackgroundKey = existing.backgroundStorageKey;
+    const maxBgBytes = resolveMaxUploadDesignBytes();
 
     if (dto.starterKey === null) {
       starterKey = null;
@@ -577,8 +654,8 @@ export class DesignsService {
       if (dto.transparentBg === undefined) transparentBg = starter.transparentBg;
     } else if (dto.backgroundSvg) {
       const svgBuf = Buffer.from(dto.backgroundSvg, "utf8");
-      if (svgBuf.length > MAX_BACKGROUND_BYTES) {
-        throw new BadRequestException("Uploaded SVG exceeds the 5 MB size limit.");
+      if (svgBuf.length > maxBgBytes) {
+        throw new BadRequestException(`Uploaded SVG exceeds the ${maxBgBytes} byte size limit.`);
       }
       const imported = this.svgTemplateImporter.importSvg(svgBuf);
       if (dto.preset === undefined) preset = "CUSTOM";
@@ -590,10 +667,12 @@ export class DesignsService {
       const cleanedBuf = Buffer.from(imported.cleanedSvg, "utf8");
       const shortHash = createHash("sha256").update(cleanedBuf).digest("hex").slice(0, 12);
       const key = `public/designs/${organizationId}/${designId}/bg-${shortHash}.svg`;
-      await this.storageService.upload({
+      await this.uploadDesignBackground({
+        organizationId,
         key,
         body: cleanedBuf,
         contentType: "image/svg+xml",
+        replacingKey: previousBackgroundKey,
       });
       starterKey = null;
       backgroundStorageKey = key;
@@ -602,8 +681,10 @@ export class DesignsService {
     } else if (dto.backgroundPngBase64) {
       const cleanBase64 = dto.backgroundPngBase64.replace(/^data:image\/png;base64,/i, "");
       const pngBuf = Buffer.from(cleanBase64, "base64");
-      if (pngBuf.length === 0 || pngBuf.length > MAX_BACKGROUND_BYTES) {
-        throw new BadRequestException("Uploaded PNG must be non-empty and at most 5 MB.");
+      if (pngBuf.length === 0 || pngBuf.length > maxBgBytes) {
+        throw new BadRequestException(
+          `Uploaded PNG must be non-empty and at most ${maxBgBytes} bytes.`,
+        );
       }
       const dims = parsePngDimensions(pngBuf);
       if (dto.preset === undefined) preset = "CUSTOM";
@@ -612,10 +693,12 @@ export class DesignsService {
 
       const shortHash = createHash("sha256").update(pngBuf).digest("hex").slice(0, 12);
       const key = `public/designs/${organizationId}/${designId}/bg-${shortHash}.png`;
-      await this.storageService.upload({
+      await this.uploadDesignBackground({
+        organizationId,
         key,
         body: pngBuf,
         contentType: "image/png",
+        replacingKey: previousBackgroundKey,
       });
       starterKey = null;
       backgroundStorageKey = key;
@@ -654,7 +737,7 @@ export class DesignsService {
       });
     } catch (err) {
       if (uploadedNewBackgroundKey && uploadedNewBackgroundKey !== previousBackgroundKey) {
-        await this.storageService.delete(uploadedNewBackgroundKey).catch(() => undefined);
+        await this.deleteDesignBackground(organizationId, uploadedNewBackgroundKey);
       }
       throw err;
     }
@@ -664,7 +747,7 @@ export class DesignsService {
       previousBackgroundKey !== backgroundStorageKey &&
       previousBackgroundKey.startsWith(`public/designs/${organizationId}/${designId}/`)
     ) {
-      await this.storageService.delete(previousBackgroundKey).catch(() => undefined);
+      await this.deleteDesignBackground(organizationId, previousBackgroundKey);
     }
 
     await this.auditLogService?.recordBestEffort({
@@ -700,7 +783,7 @@ export class DesignsService {
       }
 
       await this.designRepository.softDelete(existing.id, new Date(), tx);
-      await this.billingService.releaseTemplatesQuota(tx, organizationId, 1);
+      await this.billingService.releaseDesignsQuota(tx, organizationId, 1);
     });
 
     await this.auditLogService?.recordBestEffort({
@@ -834,6 +917,9 @@ export class DesignsService {
     const org = await this.organizationRepository.findPortalProfileById(design.organizationId);
     if (!org) {
       throw new NotFoundException("Badge design emblem not found.");
+    }
+    if (org.quarantinePublicPortal) {
+      throw new PortalQuarantinedException();
     }
 
     const pngBuf = await this.renderService.renderStaticBadgeEmblemPng({

@@ -6,7 +6,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -32,6 +31,7 @@ import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 
 @Controller("designs")
 @UseGuards(JwtAuthGuard, OrgContextGuard, WorkspaceContextGuard, WorkspaceRolesGuard)
@@ -81,7 +81,7 @@ export class DesignsController {
   @HttpCode(HttpStatus.CREATED)
   @UseGuards(PlanGateGuard)
   @RequireWorkspacePermissions("workspace:designs:manage")
-  @RequiresPlanLimit("templates")
+  @RequiresPlanLimit("designs")
   async create(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
@@ -95,7 +95,7 @@ export class DesignsController {
   async getById(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("dsn")) id: string,
   ): Promise<DesignTemplateDto> {
     return this.designsService.getDesign(orgId, workspaceId, id);
   }
@@ -105,7 +105,7 @@ export class DesignsController {
   async update(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("dsn")) id: string,
     @Body() dto: UpdateDesignDto,
   ): Promise<DesignTemplateDto> {
     return this.designsService.updateDesign(orgId, workspaceId, id, dto);
@@ -116,7 +116,7 @@ export class DesignsController {
   async remove(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("dsn")) id: string,
   ): Promise<{ deleted: true }> {
     return this.designsService.deleteDesign(orgId, workspaceId, id);
   }
@@ -127,7 +127,7 @@ export class DesignsController {
   async preview(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id", ParseUUIDPipe) id: string,
+    @Param("id", new ParseEntityIdPipe("dsn")) id: string,
     @Body() dto: PreviewDesignDto,
     @Query("raw") raw: string | undefined,
     @Res() res: Response,

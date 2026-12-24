@@ -1,8 +1,9 @@
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
-import type {
-  CustomDomainStatusValue,
-  DnsInstructionRecord,
-  DomainProviderId,
+import {
+  generatePrefixedId,
+  type CustomDomainStatusValue,
+  type DnsInstructionRecord,
+  type DomainProviderId,
 } from "@credify/helpers";
 import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
@@ -160,18 +161,31 @@ export class CustomDomainRepository {
     return Boolean(row);
   }
 
-  async create(input: {
-    organizationId: string;
-    hostname: string;
-    provider: DomainProviderId;
-    providerExternalId: string | null;
-    status: CustomDomainStatusValue;
-    verificationToken: string;
-    cnameTarget: string;
-    dnsRecords: DnsInstructionRecord[];
-  }): Promise<CustomDomainRecord> {
-    const row = await this.prisma.customDomain.create({
+  async countActiveInOrg(
+    organizationId: string,
+    db: PrismaService | Prisma.TransactionClient = this.prisma,
+  ): Promise<number> {
+    return db.customDomain.count({
+      where: { organizationId, deletedAt: null },
+    });
+  }
+
+  async create(
+    input: {
+      organizationId: string;
+      hostname: string;
+      provider: DomainProviderId;
+      providerExternalId: string | null;
+      status: CustomDomainStatusValue;
+      verificationToken: string;
+      cnameTarget: string;
+      dnsRecords: DnsInstructionRecord[];
+    },
+    db: PrismaService | Prisma.TransactionClient = this.prisma,
+  ): Promise<CustomDomainRecord> {
+    const row = await db.customDomain.create({
       data: {
+        id: generatePrefixedId("dom"),
         organizationId: input.organizationId,
         hostname: input.hostname,
         isPrimary: false,

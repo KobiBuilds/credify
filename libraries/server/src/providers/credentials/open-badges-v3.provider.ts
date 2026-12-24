@@ -551,7 +551,14 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
     }
 
     const awardedAtIso = (request.subject.awardedAt ?? request.subject.issuedAt).toISOString();
-    const validFromIso = request.subject.issuedAt.toISOString();
+    const effectiveValidFrom = request.subject.validFrom ?? request.subject.issuedAt;
+    if (
+      request.subject.expiresAt &&
+      effectiveValidFrom.getTime() >= request.subject.expiresAt.getTime()
+    ) {
+      throw new Error("Credential validFrom must be strictly earlier than expiresAt.");
+    }
+    const validFromIso = effectiveValidFrom.toISOString();
 
     const document: Record<string, unknown> = {
       "@context": [W3C_VC_V2_CONTEXT_URL, OBV3_CONTEXT_3_0_3_URL, OBV3_EXTENSIONS_CONTEXT_URL],
@@ -581,14 +588,30 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
       };
     }
 
-    if (request.subject.statusListEntry) {
+    const statusEntries =
+      request.subject.statusEntries && request.subject.statusEntries.length > 0
+        ? request.subject.statusEntries
+        : request.subject.statusListEntry
+          ? [request.subject.statusListEntry]
+          : [];
+
+    if (statusEntries.length === 1) {
+      const entry = statusEntries[0]!;
       document.credentialStatus = {
-        id: request.subject.statusListEntry.id,
+        id: entry.id,
         type: "BitstringStatusListEntry",
-        statusPurpose: request.subject.statusListEntry.statusPurpose,
-        statusListIndex: request.subject.statusListEntry.statusListIndex,
-        statusListCredential: request.subject.statusListEntry.statusListCredential,
+        statusPurpose: entry.statusPurpose,
+        statusListIndex: entry.statusListIndex,
+        statusListCredential: entry.statusListCredential,
       };
+    } else if (statusEntries.length > 1) {
+      document.credentialStatus = statusEntries.map((entry) => ({
+        id: entry.id,
+        type: "BitstringStatusListEntry",
+        statusPurpose: entry.statusPurpose,
+        statusListIndex: entry.statusListIndex,
+        statusListCredential: entry.statusListCredential,
+      }));
     }
 
     if (request.subject.evidence && request.subject.evidence.length > 0) {

@@ -15,6 +15,7 @@ import { Redis } from "ioredis";
 import { SignJWT, jwtVerify } from "jose";
 import {
   AUDIT_ACTIONS,
+  generatePrefixedId,
   trimTrailingSlashes,
   type CompleteLtiDeepLinkResponseDto,
   type CreateLmsCourseRuleResponseDto,
@@ -33,6 +34,7 @@ import {
   type LmsIssuanceEventRecord,
   type LmsRegistrationPublicRecord,
 } from "../../database/repositories/lms.repository.js";
+import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import type {
   CompleteLtiDeepLinkDto,
   CreateLmsCourseRuleDto,
@@ -42,6 +44,12 @@ import type {
   UpdateLmsRegistrationDto,
 } from "../../dtos/lms/lms.dto.js";
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
+import {
+  EmailVerificationGateService,
+  type EmailVerificationActorUser,
+} from "../auth/email-verification-gate.service.js";
+import { BillingService } from "../billing/billing.service.js";
+import { createOrganizationSuspendedException } from "../billing/suspension.exceptions.js";
 import { LmsProviderManager } from "../../providers/lms/lms-provider.manager.js";
 import { B2bCredentialsService } from "../b2b/b2b-credentials.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
@@ -205,6 +213,9 @@ export class LmsConnectorService implements OnModuleDestroy {
     @Optional() private readonly runtimeFlagsService?: RuntimeFlagsService,
     @Optional() private readonly asyncJobsService?: AsyncJobsService,
     @Optional() private readonly auditLogService?: AuditLogService,
+    @Optional() private readonly billingService?: BillingService,
+    @Optional() private readonly organizationRepository?: OrganizationRepository,
+    @Optional() private readonly emailVerificationGate?: EmailVerificationGateService,
   ) {
     const redisUrl = process.env.REDIS_URL?.trim();
     const disableRedisInTests =
@@ -580,6 +591,9 @@ export class LmsConnectorService implements OnModuleDestroy {
     workspaceId: string,
     dto: CreateLmsRegistrationDto,
   ): Promise<LmsRegistrationDto> {
+    if (this.billingService && typeof this.billingService.assertPlanLimit === "function") {
+      await this.billingService.assertPlanLimit(organizationId, "lmsRegistrations", 1);
+    }
     const provider = this.lmsProviderManager.getProvider(dto.provider ?? "lti-1.3");
     const issuer = validateLmsEndpointUrl(dto.issuer, "issuer");
     const authLoginUrl = validateLmsEndpointUrl(dto.authLoginUrl, "authLoginUrl");
@@ -590,7 +604,7 @@ export class LmsConnectorService implements OnModuleDestroy {
       "platformInstanceOrigin",
     );
 
-    const id = randomUUID();
+    const id = generatePrefixedId("lms");
     const { kid, publicKeyJwk, privateKeyPem } = await provider.generateRegistrationKeypair();
     const encryptedToolPrivateKey = await this.encryptionService.encrypt(
       privateKeyPem,
@@ -734,7 +748,16 @@ export class LmsConnectorService implements OnModuleDestroy {
     organizationId: string,
     workspaceId: string,
     dto: CreateLmsCourseRuleDto,
+    actorUser?: EmailVerificationActorUser | null,
   ): Promise<CreateLmsCourseRuleResponseDto> {
+    this.emailVerificationGate?.assertCanSaveLiveEmailLmsRule(
+      actorUser,
+      dto.isTest ?? false,
+      dto.sendRecipientEmail ?? true,
+    );
+    if (this.billingService && typeof this.billingService.assertPlanLimit === "function") {
+      await this.billingService.assertPlanLimit(organizationId, "lmsCourseRules", 1);
+    }
     const reg = await this.lmsRepository.findRegistrationByIdInWorkspace(
       organizationId,
       workspaceId,
@@ -757,7 +780,7 @@ export class LmsConnectorService implements OnModuleDestroy {
       ? validateLmsEndpointUrl(dto.agsLineItemUrl, "agsLineItemUrl")
       : null;
 
-    const ruleId = randomUUID();
+    const ruleId = generatePrefixedId("lmr");
     const rawWebhookSecret = randomBytes(32).toString("hex");
     const encryptedWebhookSecret = await this.encryptionService.encrypt(
       rawWebhookSecret,
@@ -793,6 +816,7 @@ export class LmsConnectorService implements OnModuleDestroy {
     workspaceId: string,
     id: string,
     dto: UpdateLmsCourseRuleDto,
+    actorUser?: EmailVerificationActorUser | null,
   ): Promise<LmsCourseRuleDto> {
     const existing = await this.lmsRepository.findRuleByIdInWorkspace(
       organizationId,
@@ -802,6 +826,14 @@ export class LmsConnectorService implements OnModuleDestroy {
     if (!existing) {
       throw new NotFoundException("LMS course rule not found.");
     }
+
+    const mergedIsTest = dto.isTest ?? existing.isTest;
+    const mergedSendRecipientEmail = dto.sendRecipientEmail ?? existing.sendRecipientEmail;
+    this.emailVerificationGate?.assertCanSaveLiveEmailLmsRule(
+      actorUser,
+      mergedIsTest,
+      mergedSendRecipientEmail,
+    );
 
     if (dto.achievementId !== undefined) {
       const achievement = await this.achievementRepository.findActiveByIdInWorkspace(
@@ -1050,6 +1082,40 @@ export class LmsConnectorService implements OnModuleDestroy {
           heading: "LMS Integration Disabled",
           message: "This LTI 1.3 registration is no longer active.",
         };
+      }
+
+      if (
+        this.organizationRepository &&
+        typeof this.organizationRepository.findSuspensionStateById === "function"
+      ) {
+        const susp = await this.organizationRepository.findSuspensionStateById(
+          registration.organizationId,
+        );
+        if (susp?.suspendedAt) {
+          return {
+            kind: "html",
+            status: HttpStatus.FORBIDDEN,
+            title: "Organization Suspended",
+            heading: "Organization Suspended",
+            message: "This organization has been suspended.",
+          };
+        }
+      }
+
+      if (this.billingService) {
+        const entitlements = await this.billingService.getEffectiveEntitlements(
+          registration.organizationId,
+        );
+        if (!entitlements.lms) {
+          return {
+            kind: "html",
+            status: HttpStatus.FORBIDDEN,
+            title: "LMS Integration Unavailable",
+            heading: "LMS Integration Unavailable",
+            message:
+              "LMS integrations are not enabled on this organization's current plan. Please contact your institution administrator.",
+          };
+        }
       }
 
       const provider = this.lmsProviderManager.getProvider(registration.provider);
@@ -1462,6 +1528,15 @@ export class LmsConnectorService implements OnModuleDestroy {
     if (!registration || !registration.isActive) {
       throw new NotFoundException("LTI 1.3 registration is no longer active.");
     }
+    if (
+      this.organizationRepository &&
+      typeof this.organizationRepository.findSuspensionStateById === "function"
+    ) {
+      const susp = await this.organizationRepository.findSuspensionStateById(claims.organizationId);
+      if (susp?.suspendedAt) {
+        throw createOrganizationSuspendedException();
+      }
+    }
     this.assertTrustedDeepLinkReturnUrl(claims.deepLinkReturnUrl, registration);
 
     const [achievements, existingRules] = await Promise.all([
@@ -1506,6 +1581,15 @@ export class LmsConnectorService implements OnModuleDestroy {
     );
     if (!registration) {
       throw new NotFoundException("LTI 1.3 registration is no longer active.");
+    }
+    if (
+      this.organizationRepository &&
+      typeof this.organizationRepository.findSuspensionStateById === "function"
+    ) {
+      const susp = await this.organizationRepository.findSuspensionStateById(claims.organizationId);
+      if (susp?.suspendedAt) {
+        throw createOrganizationSuspendedException();
+      }
     }
 
     this.assertTrustedDeepLinkReturnUrl(claims.deepLinkReturnUrl, registration);
@@ -1600,6 +1684,40 @@ export class LmsConnectorService implements OnModuleDestroy {
           httpStatus: HttpStatus.NOT_FOUND,
           body: { received: false, error: "LMS course rule not found or inactive." },
         };
+      }
+
+      if (
+        this.organizationRepository &&
+        typeof this.organizationRepository.findSuspensionStateById === "function"
+      ) {
+        const susp = await this.organizationRepository.findSuspensionStateById(rule.organizationId);
+        if (susp?.suspendedAt) {
+          return {
+            httpStatus: HttpStatus.FORBIDDEN,
+            body: {
+              received: false,
+              code: "ORGANIZATION_SUSPENDED",
+              error: "This organization has been suspended.",
+            },
+          };
+        }
+      }
+
+      if (this.billingService) {
+        const entitlements = await this.billingService.getEffectiveEntitlements(
+          rule.organizationId,
+        );
+        if (!entitlements.lms) {
+          return {
+            httpStatus: HttpStatus.FORBIDDEN,
+            body: {
+              received: false,
+              code: "PLAN_ENTITLEMENT_REQUIRED",
+              entitlement: "lms",
+              error: "LMS integrations are not enabled on this organization's current plan.",
+            },
+          };
+        }
       }
 
       if (!rawBody || rawBody.length === 0) {

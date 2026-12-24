@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import { PrismaService } from "../prisma.service.js";
 
 export type BillingWebhookStatusKey = "PROCESSING" | "PROCESSED" | "IGNORED" | "FAILED";
@@ -50,6 +51,7 @@ export class BillingWebhookEventRepository {
     await this.prisma.billingWebhookEvent.createMany({
       data: [
         {
+          id: generatePrefixedId("bwe"),
           stripeEventId,
           type,
           status: "PROCESSING",
@@ -68,6 +70,7 @@ export class BillingWebhookEventRepository {
         errorMessage: null,
       },
       create: {
+        id: generatePrefixedId("bwe"),
         stripeEventId,
         type,
         status: "PROCESSING",
@@ -92,6 +95,7 @@ export class BillingWebhookEventRepository {
         ...(organizationId !== undefined ? { organizationId } : {}),
       },
       create: {
+        id: generatePrefixedId("bwe"),
         stripeEventId,
         type,
         status: "FAILED",

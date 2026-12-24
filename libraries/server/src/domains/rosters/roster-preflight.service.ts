@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
@@ -8,26 +7,34 @@ import {
   Optional,
   UnprocessableEntityException,
 } from "@nestjs/common";
-import type {
-  AchievementMetadataDto,
-  ApiKeyModeValue,
-  CredentialCryptosuiteKey,
-  DesignOverlayElement,
-  DesignPreviewResponseDto,
-  DispatchRosterResponseDto,
-  PaginatedRosterRowsDto,
-  RenderWarningDto,
-  RosterColumnMappingDto,
-  RosterFileFormatValue,
-  RosterNormalizedRowDto,
-  RosterOverflowPreviewDto,
-  RosterPreflightDto,
-  RosterPreflightStatusValue,
-  RosterPreflightSummaryDto,
-  RosterRowIssueDto,
-  RosterRowOverrideInput,
-  RosterTargetField,
+import {
+  encodeRowIndexCursor,
+  generatePrefixedId,
+  type AchievementMetadataDto,
+  type ApiKeyModeValue,
+  type CredentialCryptosuiteKey,
+  type DesignOverlayElement,
+  type DesignPreviewResponseDto,
+  type DispatchRosterResponseDto,
+  type PaginatedRosterRowsDto,
+  type RenderWarningDto,
+  type RosterColumnMappingDto,
+  type RosterFileFormatValue,
+  type RosterNormalizedRowDto,
+  type RosterOverflowPreviewDto,
+  type RosterPreflightDto,
+  type RosterPreflightStatusValue,
+  type RosterPreflightSummaryDto,
+  type RosterRowIssueDto,
+  type RosterRowOverrideInput,
+  type RosterRowsCursorPaginatedResponseDto,
+  type RosterTargetField,
 } from "@credify/helpers";
+import {
+  DEFAULT_V1_ROSTER_ROWS_CURSOR_LIMIT,
+  normalizeCursorLimit,
+  parseRowIndexCursorOrThrow,
+} from "../../common/cursor-pagination.util.js";
 import type { Prisma, RosterPreflight } from "../../database/generated/prisma/client.js";
 import {
   AchievementRepository,
@@ -39,6 +46,7 @@ import {
 } from "../../database/repositories/design-template.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { RosterPreflightRepository } from "../../database/repositories/roster-preflight.repository.js";
+import type { V1ListRosterRowsQueryDto } from "../../dtos/b2b/v1-cursor-query.dtos.js";
 import type {
   CreateRosterPreflightDto,
   DispatchRosterDto,
@@ -48,7 +56,12 @@ import type {
   UpdateRosterMappingDto,
 } from "../../dtos/rosters/roster-preflight.dto.js";
 import { RequestContextStore } from "../../observability/request-context.store.js";
+import { OrgStorageAccountingService } from "../../providers/storage/org-storage-accounting.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
+import {
+  EmailVerificationGateService,
+  type EmailVerificationActorUser,
+} from "../auth/email-verification-gate.service.js";
 import { toRenderDesignConfig } from "../../rendering/credential-artifact.service.js";
 import {
   CredentialRenderService,
@@ -56,7 +69,8 @@ import {
   type RenderDesignConfig,
   type RenderOrgBranding,
 } from "../../rendering/credential-render.service.js";
-import { B2bCredentialsService, type StoredBatchItemV2 } from "../b2b/b2b-credentials.service.js";
+import { B2bCredentialsService, type StoredBatchItem } from "../b2b/b2b-credentials.service.js";
+import { BillingService } from "../billing/billing.service.js";
 import { DidService } from "../keys/did.service.js";
 import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 import { serializeCsvRows } from "./csv-escape.util.js";
@@ -129,7 +143,44 @@ export class RosterPreflightService {
     private readonly b2bCredentialsService: B2bCredentialsService,
     @Optional()
     private readonly runtimeFlagsService?: RuntimeFlagsService,
+    @Optional()
+    private readonly billingService?: BillingService,
+    @Optional()
+    private readonly orgStorageAccounting?: OrgStorageAccountingService,
+    @Optional()
+    private readonly emailVerificationGate?: EmailVerificationGateService,
   ) {}
+
+  private async uploadRosterObject(input: {
+    organizationId: string;
+    key: string;
+    body: Buffer;
+    contentType: string;
+  }): Promise<void> {
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.uploadForOrg({
+        organizationId: input.organizationId,
+        category: "roster",
+        key: input.key,
+        body: input.body,
+        contentType: input.contentType,
+      });
+    } else {
+      await this.storageService.upload({
+        key: input.key,
+        body: input.body,
+        contentType: input.contentType,
+      });
+    }
+  }
+
+  private async deleteRosterObject(organizationId: string, key: string): Promise<void> {
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.deleteForOrg(organizationId, key).catch(() => undefined);
+    } else {
+      await this.storageService.delete(key).catch(() => undefined);
+    }
+  }
 
   private resolveIsTestLockFilter(apiKeyMode?: ApiKeyModeValue): boolean | undefined {
     if (apiKeyMode === "TEST") return true;
@@ -672,7 +723,8 @@ export class RosterPreflightService {
     }
 
     const storageKey = `rosters/${input.organizationId}/${input.preflightId}/overflow-previews.json`;
-    await this.storageService.upload({
+    await this.uploadRosterObject({
+      organizationId: input.organizationId,
       key: storageKey,
       body: Buffer.from(JSON.stringify(previews), "utf8"),
       contentType: "application/json",
@@ -730,9 +782,9 @@ export class RosterPreflightService {
         workspaceId,
       );
       await Promise.all([
-        this.storageService.delete(preflight.rawStorageKey).catch(() => undefined),
+        this.deleteRosterObject(organizationId, preflight.rawStorageKey),
         preflight.overflowPreviewsStorageKey
-          ? this.storageService.delete(preflight.overflowPreviewsStorageKey).catch(() => undefined)
+          ? this.deleteRosterObject(organizationId, preflight.overflowPreviewsStorageKey)
           : Promise.resolve(),
       ]);
       throw new GoneException({
@@ -801,6 +853,9 @@ export class RosterPreflightService {
     apiKeyMode?: ApiKeyModeValue;
   }): Promise<RosterPreflightDto> {
     await this.runtimeFlagsService?.assertFeatureEnabled("batch_ingestion_enabled");
+    if (this.billingService) {
+      await this.billingService.assertPlanLimit(input.organizationId, "stagedRosters", 1);
+    }
     const isTest = this.b2bCredentialsService.resolveIsTestFlag(input.dto.isTest, input.apiKeyMode);
 
     const [org, orgBranding, achievementCtx] = await Promise.all([
@@ -893,7 +948,7 @@ export class RosterPreflightService {
       mappings = this.mergeManualMappings(mappings, initialOverrides);
     }
 
-    const preflightId = randomUUID();
+    const preflightId = generatePrefixedId("rst");
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
     const evaluated = this.evaluateRows({
       rawRows: parsedTable.rows,
@@ -905,7 +960,8 @@ export class RosterPreflightService {
     });
 
     const rawStorageKey = `rosters/${input.organizationId}/${preflightId}/parsed-raw.json`;
-    await this.storageService.upload({
+    await this.uploadRosterObject({
+      organizationId: input.organizationId,
       key: rawStorageKey,
       body: Buffer.from(
         JSON.stringify({
@@ -976,13 +1032,13 @@ export class RosterPreflightService {
     return this.toDto(preflight, previews);
   }
 
-  async listRows(
+  private async loadFilteredNormalizedRows(
     organizationId: string,
     workspaceId: string,
     preflightId: string,
-    query: ListRosterRowsQueryDto,
+    query: { severity?: "all" | "valid" | "warning" | "error"; search?: string },
     apiKeyMode?: ApiKeyModeValue,
-  ): Promise<PaginatedRosterRowsDto> {
+  ): Promise<{ preflight: RosterPreflight; filtered: RosterNormalizedRowDto[] }> {
     const preflight = await this.loadPreflightOrThrow(
       organizationId,
       workspaceId,
@@ -1011,19 +1067,39 @@ export class RosterPreflightService {
     const severityFilter = query.severity ?? "all";
     const search = query.search?.trim().toLowerCase() ?? "";
 
-    const filtered = evaluated.normalizedRows.filter((row) => {
-      if (severityFilter !== "all" && row.severity !== severityFilter) {
-        return false;
-      }
-      if (search) {
-        const hay =
-          `${row.recipientName} ${row.recipientEmail} ${row.achievementName}`.toLowerCase();
-        if (!hay.includes(search)) {
+    const filtered = evaluated.normalizedRows
+      .filter((row) => {
+        if (severityFilter !== "all" && row.severity !== severityFilter) {
           return false;
         }
-      }
-      return true;
-    });
+        if (search) {
+          const hay =
+            `${row.recipientName} ${row.recipientEmail} ${row.achievementName}`.toLowerCase();
+          if (!hay.includes(search)) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .sort((a, b) => a.rowIndex - b.rowIndex);
+
+    return { preflight, filtered };
+  }
+
+  async listRows(
+    organizationId: string,
+    workspaceId: string,
+    preflightId: string,
+    query: ListRosterRowsQueryDto,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<PaginatedRosterRowsDto> {
+    const { preflight, filtered } = await this.loadFilteredNormalizedRows(
+      organizationId,
+      workspaceId,
+      preflightId,
+      query,
+      apiKeyMode,
+    );
 
     const page = Math.max(1, query.page ?? 1);
     const limit = Math.min(200, Math.max(1, query.limit ?? 50));
@@ -1035,6 +1111,39 @@ export class RosterPreflightService {
       total: filtered.length,
       page,
       limit,
+    };
+  }
+
+  async listRowsCursor(
+    organizationId: string,
+    workspaceId: string,
+    preflightId: string,
+    query: V1ListRosterRowsQueryDto,
+    apiKeyMode?: ApiKeyModeValue,
+  ): Promise<RosterRowsCursorPaginatedResponseDto<RosterNormalizedRowDto>> {
+    const cursor = parseRowIndexCursorOrThrow(query.cursor);
+    const limit = normalizeCursorLimit(query.limit, DEFAULT_V1_ROSTER_ROWS_CURSOR_LIMIT);
+
+    const { preflight, filtered } = await this.loadFilteredNormalizedRows(
+      organizationId,
+      workspaceId,
+      preflightId,
+      query,
+      apiKeyMode,
+    );
+
+    const afterCursor =
+      cursor !== undefined ? filtered.filter((row) => row.rowIndex > cursor.rowIndex) : filtered;
+    const hasMore = afterCursor.length > limit;
+    const pageRows = hasMore ? afterCursor.slice(0, limit) : afterCursor;
+    const last = pageRows.length > 0 ? pageRows[pageRows.length - 1] : undefined;
+    const nextCursor = hasMore && last !== undefined ? encodeRowIndexCursor(last.rowIndex) : null;
+
+    return {
+      preflightId: preflight.id,
+      data: pageRows,
+      nextCursor,
+      hasMore,
     };
   }
 
@@ -1352,6 +1461,8 @@ export class RosterPreflightService {
     preflightId: string;
     dto: DispatchRosterDto;
     apiKeyMode?: ApiKeyModeValue;
+    actorUser?: EmailVerificationActorUser | null;
+    authKind?: "jwt" | "api_key" | "mcp_oauth";
   }): Promise<DispatchRosterResponseDto> {
     await this.runtimeFlagsService?.assertFeatureEnabled("batch_ingestion_enabled");
     const preflight = await this.loadPreflightOrThrow(
@@ -1392,8 +1503,20 @@ export class RosterPreflightService {
     }
 
     const achievement = achievementCtx.achievement;
+    let dispatchValidFromIso: string | undefined;
+    if (input.dto.validFrom !== undefined) {
+      const parsedValidFrom = new Date(input.dto.validFrom);
+      if (Number.isNaN(parsedValidFrom.getTime())) {
+        throw new BadRequestException({
+          code: "INVALID_VALIDITY_WINDOW",
+          message: "validFrom must be a valid ISO-8601 date-time.",
+        });
+      }
+      dispatchValidFromIso = parsedValidFrom.toISOString();
+    }
     const defaultCryptosuite: CredentialCryptosuiteKey | undefined =
       achievement?.defaultCryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : undefined;
+    const defaultStatusMode = achievement?.defaultStatusMode ?? undefined;
     const defaultMandatoryPointers = Array.isArray(achievement?.defaultMandatoryPointersJson)
       ? achievement.defaultMandatoryPointersJson.filter((p): p is string => typeof p === "string")
       : undefined;
@@ -1402,7 +1525,7 @@ export class RosterPreflightService {
     const defaultSendEmail = input.dto.sendRecipientEmail ?? true;
     const deduplicateEmails = input.dto.deduplicateEmails === true;
     const seenEmails = new Set<string>();
-    const dispatchableItems: StoredBatchItemV2[] = [];
+    const dispatchableItems: StoredBatchItem[] = [];
     let skippedErrorCount = 0;
     let skippedDuplicateCount = 0;
 
@@ -1420,6 +1543,17 @@ export class RosterPreflightService {
         seenEmails.add(row.recipientEmail);
       }
 
+      if (
+        dispatchValidFromIso &&
+        row.expiresAt &&
+        new Date(dispatchValidFromIso).getTime() >= new Date(row.expiresAt).getTime()
+      ) {
+        throw new BadRequestException({
+          code: "INVALID_VALIDITY_WINDOW",
+          message: `Row ${row.rowIndex}: validFrom must be strictly before expiresAt.`,
+        });
+      }
+
       dispatchableItems.push({
         index: row.rowIndex,
         recipientName: row.recipientName,
@@ -1433,7 +1567,9 @@ export class RosterPreflightService {
         ...(achievement?.achievementType ? { achievementType: achievement.achievementType } : {}),
         ...(defaultAchievementMeta ? { achievementMetadata: defaultAchievementMeta } : {}),
         ...(defaultCryptosuite ? { cryptosuite: defaultCryptosuite } : {}),
+        ...(defaultStatusMode ? { statusMode: defaultStatusMode } : {}),
         ...(defaultMandatoryPointers ? { mandatoryPointers: defaultMandatoryPointers } : {}),
+        ...(dispatchValidFromIso ? { validFrom: dispatchValidFromIso } : {}),
         ...(row.expiresAt ? { expiresAt: row.expiresAt } : {}),
         ...(row.customFields ? { customFields: row.customFields } : {}),
         sendRecipientEmail: preflight.isTest ? false : (row.sendRecipientEmail ?? defaultSendEmail),
@@ -1446,6 +1582,13 @@ export class RosterPreflightService {
         message: "Zero valid rows remain to dispatch after applying skip/deduplication filters.",
       });
     }
+
+    // F036 §4.3 Vector #3: block ALL live roster rows with sendRecipientEmail !== false for unverified users
+    this.emailVerificationGate?.assertCanDispatchLiveRosterEmails(
+      input.actorUser,
+      preflight.isTest,
+      dispatchableItems,
+    );
 
     const enqueued = await this.b2bCredentialsService.enqueuePreparedBatchV2({
       organizationId: input.organizationId,

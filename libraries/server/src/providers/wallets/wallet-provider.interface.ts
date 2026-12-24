@@ -1,4 +1,9 @@
-import type { CredentialStatusKey, WalletProviderId, WalletShareActionDto } from "@credify/helpers";
+import type {
+  CredentialStatusKey,
+  EffectiveCredentialStatusKey,
+  WalletProviderId,
+  WalletShareActionDto,
+} from "@credify/helpers";
 
 export interface WalletShareInput {
   organizationId: string;
@@ -12,10 +17,15 @@ export interface WalletShareInput {
   badgeImageUrl?: string | null;
   apiBaseUrl: string;
   status: CredentialStatusKey;
+  effectiveStatus?: EffectiveCredentialStatusKey;
   isTest: boolean;
   issuedAt: Date;
+  validFrom?: Date | null;
   expiresAt: Date | null;
+  suspendedAt?: Date | null;
+  suspensionReason?: string | null;
   portalUrl: string;
+  walletPassesEnabled?: boolean;
 }
 
 export interface WalletPassRenderInput {
@@ -32,11 +42,14 @@ export interface WalletPassRenderInput {
   apiBaseUrl: string;
   canonicalPortalUrl: string;
   status: CredentialStatusKey;
-  effectiveStatus: CredentialStatusKey;
+  effectiveStatus: EffectiveCredentialStatusKey;
   issuedAt: Date;
+  validFrom?: Date | null;
   expiresAt: Date | null;
   revokedAt?: Date | null;
   revocationReason?: string | null;
+  suspendedAt?: Date | null;
+  suspensionReason?: string | null;
 }
 
 export interface WalletProvider {

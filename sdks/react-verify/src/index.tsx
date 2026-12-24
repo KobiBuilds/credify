@@ -43,6 +43,7 @@ export interface VerifiedCredentialData {
   valid: boolean;
   status: VerificationStatus;
   credentialId: string | null;
+  publicCode?: string | null;
   issuerDid: string | null;
   issuerName: string | null;
   issuerLogoUrl: string | null;
@@ -345,6 +346,7 @@ export function useCredentialVerification({
           const body = (await res.json()) as {
             credential?: {
               id?: string;
+              publicCode?: string | null;
               recipientName?: string;
               achievementName?: string;
               achievementDescription?: string;
@@ -369,6 +371,7 @@ export function useCredentialVerification({
             valid: Boolean(v?.valid),
             status: v?.status ?? "MALFORMED",
             credentialId: c?.id ?? credentialId,
+            publicCode: c?.publicCode ?? null,
             issuerDid: v?.issuerDid ?? body.issuer?.activeDidUri ?? null,
             issuerName: body.issuer?.name ?? null,
             issuerLogoUrl: sanitizeHrefOrAssetUrl(body.issuer?.logoUrl, normalizedBase),

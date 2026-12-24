@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import type { DsarRequestStatus, DsarRequestType, Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
@@ -45,7 +46,7 @@ export class DataSubjectRequestRepository {
   ): Promise<DataSubjectRequestRecord> {
     return db.dataSubjectRequest.create({
       data: {
-        ...(data.id ? { id: data.id } : {}),
+        id: data.id ?? generatePrefixedId("dsr"),
         organizationId: data.organizationId,
         type: data.type,
         status: data.status ?? "PROCESSING",
@@ -126,7 +127,7 @@ export class DataSubjectRequestRepository {
     cutoff: Date,
     batchSize: number,
     db: DbClient = this.prisma,
-  ): Promise<Array<{ id: string; exportStorageKey: string | null }>> {
+  ): Promise<Array<{ id: string; organizationId: string; exportStorageKey: string | null }>> {
     return db.dataSubjectRequest.findMany({
       where: {
         type: "EXPORT",
@@ -136,6 +137,7 @@ export class DataSubjectRequestRepository {
       take: batchSize,
       select: {
         id: true,
+        organizationId: true,
         exportStorageKey: true,
       },
     });

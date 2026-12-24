@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { generatePrefixedId } from "@credify/helpers";
 import { PrismaService } from "../prisma.service.js";
 import type { SystemRoleDefinition } from "../../domains/rbac/rbac.constants.js";
 
@@ -34,6 +35,7 @@ export class RoleRepository {
         isSystem: definition.isSystem,
       },
       create: {
+        id: generatePrefixedId("rol"),
         key: definition.key,
         displayName: definition.displayName,
         description: definition.description,

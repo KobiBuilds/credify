@@ -6,7 +6,6 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  IsUUID,
   Matches,
   Max,
   MaxLength,
@@ -16,7 +15,12 @@ import {
   ValidateIf,
   ValidateNested,
 } from "class-validator";
-import type { CredentialCryptosuiteKey } from "@credify/helpers";
+import {
+  ALL_CREDENTIAL_STATUS_MODES,
+  type CredentialCryptosuiteKey,
+  type CredentialStatusMode,
+} from "@credify/helpers";
+import { IsEntityId } from "../common/is-entity-id.decorator.js";
 import {
   AchievementMetadataInputDto,
   IsObv3AchievementTypeConstraint,
@@ -44,12 +48,12 @@ export class UpdateAchievementDto {
 
   @IsOptional()
   @ValidateIf((_obj, value) => value !== null && value !== undefined)
-  @IsUUID()
+  @IsEntityId("dsn")
   certificateDesignId?: string | null;
 
   @IsOptional()
   @ValidateIf((_obj, value) => value !== null && value !== undefined)
-  @IsUUID()
+  @IsEntityId("dsn")
   badgeDesignId?: string | null;
 
   @IsOptional()
@@ -78,6 +82,10 @@ export class UpdateAchievementDto {
     message: "Each defaultMandatoryPointers entry must be a valid RFC 6901 JSON Pointer.",
   })
   defaultMandatoryPointers?: string[] | null;
+
+  @IsOptional()
+  @IsIn(ALL_CREDENTIAL_STATUS_MODES)
+  defaultStatusMode?: CredentialStatusMode;
 
   @IsOptional()
   @ValidateIf((_obj, value) => value !== null && value !== undefined)

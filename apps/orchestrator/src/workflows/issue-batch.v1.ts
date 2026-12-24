@@ -1,96 +1,120 @@
-import { ParentClosePolicy, executeChild, proxyActivities, startChild } from "@temporalio/workflow";
+import {
+  ParentClosePolicy,
+  continueAsNew,
+  defineSignal,
+  executeChild,
+  proxyActivities,
+  setHandler,
+  startChild,
+  workflowInfo,
+} from "@temporalio/workflow";
+import type { IssuanceBatchErrorItem } from "@credify/helpers";
+import type { MainQueueActivities } from "../activities/main-queue.activities.js";
+import type { WebhookQueueActivities } from "../activities/webhook-queue.activities.js";
 import { deliverWebhookWorkflowV1 } from "./deliver-webhook.v1.js";
 import { issueCredentialWorkflowV1 } from "./issue-credential.v1.js";
+
+export const cancelBatchSignal = defineSignal("cancelBatch");
+
+const mainActivities = proxyActivities<
+  Pick<
+    MainQueueActivities,
+    | "markBatchProcessingV1"
+    | "loadBatchSliceV1"
+    | "signSingleBatchItemV1"
+    | "recordBatchProgressV1"
+    | "finalizeBatchV1"
+    | "markBatchCancelledV1"
+    | "appendBatchErrorsV1"
+  >
+>({
+  taskQueue: "main",
+  startToCloseTimeout: "5m",
+  retry: {
+    maximumAttempts: 3,
+    initialInterval: "1s",
+    backoffCoefficient: 2,
+  },
+});
+
+const webhookActivities = proxyActivities<
+  Pick<WebhookQueueActivities, "enqueueWebhookDeliveriesV1">
+>({
+  taskQueue: "webhooks",
+  startToCloseTimeout: "2m",
+  retry: {
+    maximumAttempts: 3,
+    initialInterval: "1s",
+    backoffCoefficient: 2,
+  },
+});
 
 export interface IssueBatchWorkflowInput {
   organizationId: string;
   workspaceId: string;
   batchId: string;
-  templateId?: string | null;
+  achievementId?: string | null;
+  certificateDesignId?: string | null;
+  badgeDesignId?: string | null;
   isTest: boolean;
   itemsStorageKey: string;
+  totalCount?: number;
+  nextOffset?: number;
+  processedCount?: number;
+  failedCount?: number;
+  errors?: IssuanceBatchErrorItem[];
 }
-
-interface StoredBatchItem {
-  index: number;
-  recipientName: string;
-  recipientEmail: string;
-  achievementName: string;
-  achievementDescription: string;
-  achievementCriteriaNarrative?: string;
-  achievementImageUrl?: string;
-  expiresAt?: string;
-  customFields?: Record<string, string | number | boolean>;
-  evidence?: Array<{ id?: string; name?: string; narrative?: string }>;
-  sendRecipientEmail: boolean;
-}
-
-interface MainBatchActivitiesProxy {
-  markBatchProcessingV1(input: { batchId: string }): Promise<{ totalCount: number }>;
-  loadBatchSliceV1(input: {
-    itemsStorageKey: string;
-    offset: number;
-    limit: number;
-  }): Promise<StoredBatchItem[]>;
-  signSingleBatchItemV1(input: {
-    organizationId: string;
-    workspaceId: string;
-    batchId: string;
-    templateId?: string | null;
-    isTest: boolean;
-    item: StoredBatchItem;
-  }): Promise<{ credentialId: string; revision: number; sendRecipientEmail: boolean }>;
-  finalizeBatchV1(input: {
-    batchId: string;
-    processedCount: number;
-    failedCount: number;
-    errors: Array<{ index: number; recipientEmail?: string; reason: string }>;
-  }): Promise<{ status: string }>;
-}
-
-interface WebhookEnqueueActivitiesProxy {
-  enqueueWebhookDeliveriesV1(input: {
-    organizationId: string;
-    workspaceId: string;
-    eventType: "batch.completed";
-    isTest: boolean;
-    payload: Record<string, unknown>;
-  }): Promise<string[]>;
-}
-
-const mainActivities = proxyActivities<MainBatchActivitiesProxy>({
-  taskQueue: "main",
-  startToCloseTimeout: "1m",
-  retry: {
-    initialInterval: "2s",
-    maximumAttempts: 3,
-  },
-});
-
-const webhookActivities = proxyActivities<WebhookEnqueueActivitiesProxy>({
-  taskQueue: "webhooks",
-  startToCloseTimeout: "30s",
-  retry: {
-    initialInterval: "2s",
-    maximumAttempts: 3,
-  },
-});
 
 const SLICE_SIZE = 25;
+const IN_SLICE_CONCURRENCY = 5;
+const ITEMS_PER_CONTINUE_AS_NEW = 200;
 
+/**
+ * Clean v1.0 dual-artifact batch issuance workflow with cooperative `cancelBatch` signal
+ * and continueAsNew support (F031 §4.4, CONSTITUTION.md Law #7).
+ */
 export async function issueBatchWorkflowV1(input: IssueBatchWorkflowInput): Promise<{
   batchId: string;
   status: string;
+  totalCount: number;
   processedCount: number;
   failedCount: number;
 }> {
-  const { totalCount } = await mainActivities.markBatchProcessingV1({ batchId: input.batchId });
+  let cancelled = false;
+  setHandler(cancelBatchSignal, () => {
+    cancelled = true;
+  });
 
-  let processedCount = 0;
-  let failedCount = 0;
-  const errors: Array<{ index: number; recipientEmail?: string; reason: string }> = [];
+  let offset = input.nextOffset ?? 0;
+  let processedCount = input.processedCount ?? 0;
+  let failedCount = input.failedCount ?? 0;
+  const errors: IssuanceBatchErrorItem[] = Array.isArray(input.errors) ? [...input.errors] : [];
 
-  for (let offset = 0; offset < totalCount; offset += SLICE_SIZE) {
+  let totalCount = input.totalCount ?? 0;
+  if (offset === 0) {
+    const started = await mainActivities.markBatchProcessingV1({ batchId: input.batchId });
+    totalCount = started.totalCount;
+  }
+
+  let itemsProcessedInRun = 0;
+
+  while (offset < totalCount) {
+    if (cancelled) {
+      await mainActivities.markBatchCancelledV1({
+        batchId: input.batchId,
+        processedCount,
+        failedCount,
+        errors,
+      });
+      return {
+        batchId: input.batchId,
+        status: "CANCELLED",
+        totalCount,
+        processedCount,
+        failedCount,
+      };
+    }
+
     const slice = await mainActivities.loadBatchSliceV1({
       itemsStorageKey: input.itemsStorageKey,
       offset,
@@ -100,43 +124,183 @@ export async function issueBatchWorkflowV1(input: IssueBatchWorkflowInput): Prom
       break;
     }
 
-    for (const item of slice) {
-      try {
-        const signed = await mainActivities.signSingleBatchItemV1({
-          organizationId: input.organizationId,
-          workspaceId: input.workspaceId,
+    for (let i = 0; i < slice.length; i += IN_SLICE_CONCURRENCY) {
+      if (cancelled) {
+        await mainActivities.markBatchCancelledV1({
           batchId: input.batchId,
-          templateId: input.templateId ?? null,
-          isTest: input.isTest,
-          item,
+          processedCount,
+          failedCount,
+          errors,
         });
+        return {
+          batchId: input.batchId,
+          status: "CANCELLED",
+          totalCount,
+          processedCount,
+          failedCount,
+        };
+      }
 
-        await executeChild(issueCredentialWorkflowV1, {
-          taskQueue: "main",
-          workflowId: `issue-credential:${signed.credentialId}:r${signed.revision}`,
-          args: [
-            {
+      let orgSuspended = false;
+      const chunk = slice.slice(i, i + IN_SLICE_CONCURRENCY);
+      const chunkResults = await Promise.all(
+        chunk.map(async (item) => {
+          try {
+            const signed = await mainActivities.signSingleBatchItemV1({
               organizationId: input.organizationId,
               workspaceId: input.workspaceId,
-              credentialId: signed.credentialId,
-              revision: signed.revision,
-              templateId: input.templateId ?? null,
+              batchId: input.batchId,
+              achievementId: input.achievementId ?? null,
+              certificateDesignId: input.certificateDesignId ?? null,
+              badgeDesignId: input.badgeDesignId ?? null,
               isTest: input.isTest,
-              sendRecipientEmail: signed.sendRecipientEmail,
-            },
-          ],
-        });
+              item,
+            });
 
-        processedCount += 1;
-      } catch (err) {
-        failedCount += 1;
-        errors.push({
-          index: item.index,
-          recipientEmail: item.recipientEmail,
-          reason: err instanceof Error ? err.message : String(err),
+            if (!signed.skipChildWorkflow) {
+              await executeChild(issueCredentialWorkflowV1, {
+                workflowId: `issue-credential:${signed.credentialId}:r${signed.revision}`,
+                args: [
+                  {
+                    organizationId: input.organizationId,
+                    workspaceId: input.workspaceId,
+                    credentialId: signed.credentialId,
+                    revision: signed.revision,
+                    certificateDesignId: signed.certificateDesignId,
+                    badgeDesignId: signed.badgeDesignId,
+                    isTest: input.isTest,
+                    sendRecipientEmail: signed.sendRecipientEmail,
+                  },
+                ],
+              });
+            }
+
+            return { ok: true as const, suspended: false as const };
+          } catch (err) {
+            const causeType =
+              typeof err === "object" && err !== null && "cause" in err
+                ? (err as { cause?: { type?: unknown } }).cause?.type
+                : undefined;
+            const errType =
+              typeof err === "object" && err !== null && "type" in err
+                ? (err as { type?: unknown }).type
+                : undefined;
+            const errMessage = err instanceof Error ? err.message : String(err);
+            const suspended =
+              causeType === "ORGANIZATION_SUSPENDED" ||
+              errType === "ORGANIZATION_SUSPENDED" ||
+              errMessage.includes("ORGANIZATION_SUSPENDED") ||
+              errMessage.includes("has been suspended");
+            return {
+              ok: false as const,
+              suspended,
+              error: {
+                index: item.index,
+                recipientEmail: item.recipientEmail,
+                reason: errMessage,
+              },
+            };
+          }
+        }),
+      );
+
+      for (const res of chunkResults) {
+        if (res.ok) {
+          processedCount += 1;
+        } else {
+          failedCount += 1;
+          errors.push(res.error);
+          if (res.suspended) {
+            orgSuspended = true;
+          }
+        }
+      }
+
+      if (orgSuspended) {
+        const finalized = await mainActivities.finalizeBatchV1({
+          batchId: input.batchId,
+          processedCount,
+          failedCount,
+          errors,
         });
+        return {
+          batchId: input.batchId,
+          status: finalized.status,
+          totalCount,
+          processedCount,
+          failedCount,
+        };
       }
     }
+
+    offset += slice.length;
+    itemsProcessedInRun += slice.length;
+
+    await mainActivities.recordBatchProgressV1({
+      batchId: input.batchId,
+      processedCount,
+      failedCount,
+    });
+
+    if (cancelled) {
+      await mainActivities.markBatchCancelledV1({
+        batchId: input.batchId,
+        processedCount,
+        failedCount,
+        errors,
+      });
+      return {
+        batchId: input.batchId,
+        status: "CANCELLED",
+        totalCount,
+        processedCount,
+        failedCount,
+      };
+    }
+
+    if (
+      offset < totalCount &&
+      (workflowInfo().continueAsNewSuggested || itemsProcessedInRun >= ITEMS_PER_CONTINUE_AS_NEW)
+    ) {
+      if (errors.length > 0) {
+        await mainActivities.appendBatchErrorsV1({
+          organizationId: input.organizationId,
+          batchId: input.batchId,
+          errors,
+        });
+      }
+      return continueAsNew<typeof issueBatchWorkflowV1>({
+        organizationId: input.organizationId,
+        workspaceId: input.workspaceId,
+        batchId: input.batchId,
+        achievementId: input.achievementId ?? null,
+        certificateDesignId: input.certificateDesignId ?? null,
+        badgeDesignId: input.badgeDesignId ?? null,
+        isTest: input.isTest,
+        itemsStorageKey: input.itemsStorageKey,
+        totalCount,
+        nextOffset: offset,
+        processedCount,
+        failedCount,
+        errors: [],
+      });
+    }
+  }
+
+  if (cancelled) {
+    await mainActivities.markBatchCancelledV1({
+      batchId: input.batchId,
+      processedCount,
+      failedCount,
+      errors,
+    });
+    return {
+      batchId: input.batchId,
+      status: "CANCELLED",
+      totalCount,
+      processedCount,
+      failedCount,
+    };
   }
 
   const finalized = await mainActivities.finalizeBatchV1({
@@ -173,6 +337,7 @@ export async function issueBatchWorkflowV1(input: IssueBatchWorkflowInput): Prom
   return {
     batchId: input.batchId,
     status: finalized.status,
+    totalCount,
     processedCount,
     failedCount,
   };

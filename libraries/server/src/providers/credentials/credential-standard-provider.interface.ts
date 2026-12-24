@@ -16,6 +16,13 @@ export interface SigningKeyMaterial {
   algorithm?: SigningKeyAlgorithm;
 }
 
+export interface CredentialStatusEntryInput {
+  id: string;
+  statusListCredential: string;
+  statusListIndex: string;
+  statusPurpose: "revocation" | "suspension";
+}
+
 export interface CredentialSubjectInput {
   id?: string;
   recipientName: string;
@@ -33,13 +40,13 @@ export interface CredentialSubjectInput {
   credentialEndorsements?: AttachedEndorsementRecord[];
   awardedAt?: Date;
   issuedAt: Date;
+  validFrom?: Date;
   expiresAt?: Date;
-  statusListEntry?: {
-    id: string;
-    statusListCredential: string;
-    statusListIndex: string;
-    statusPurpose: "revocation";
-  };
+  /**
+   * @deprecated Prefer `statusEntries` (F032 §4.1). Retained for single-entry call-site compatibility.
+   */
+  statusListEntry?: CredentialStatusEntryInput;
+  statusEntries?: CredentialStatusEntryInput[];
   customFields?: Record<string, string | number | boolean>;
   evidence?: Array<{ id?: string; name?: string; narrative?: string }>;
 }

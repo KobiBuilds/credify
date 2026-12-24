@@ -13,12 +13,15 @@ import {
   type DnsInstructionRecord,
   type ListOrgDomainsResponseDto,
 } from "@credify/helpers";
+import { PrismaService } from "../../database/prisma.service.js";
 import {
   CustomDomainRepository,
   type CustomDomainRecord,
 } from "../../database/repositories/custom-domain.repository.js";
+import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import type { CreateCustomDomainDto } from "../../dtos/domains/create-custom-domain.dto.js";
 import { DomainProviderManager } from "../../providers/domains/domain-provider.manager.js";
+import { BillingService } from "../billing/billing.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DomainsResolverAdapter } from "./domains-resolver.adapter.js";
 import {
@@ -68,6 +71,9 @@ export class DomainsService {
     private readonly domainProviderManager: DomainProviderManager,
     private readonly domainsResolverAdapter: DomainsResolverAdapter,
     @Optional() private readonly auditLogService?: AuditLogService,
+    @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly billingService?: BillingService,
+    @Optional() private readonly organizationRepository?: OrganizationRepository,
   ) {}
 
   async listDomains(organizationId: string): Promise<ListOrgDomainsResponseDto> {
@@ -88,6 +94,10 @@ export class DomainsService {
       rejectPlatformHosts: true,
     });
 
+    if (this.billingService) {
+      await this.billingService.assertPlanLimit(organizationId, "customDomains", 1);
+    }
+
     const existing = await this.customDomainRepository.findLiveByHostname(hostname);
     if (existing) {
       throw new ConflictException({
@@ -101,16 +111,34 @@ export class DomainsService {
     const provisioned = await provider.provision({ hostname, verificationToken });
 
     try {
-      const created = await this.customDomainRepository.create({
-        organizationId,
-        hostname,
-        provider: provider.id,
-        providerExternalId: provisioned.providerExternalId,
-        status: provisioned.status,
-        verificationToken,
-        cnameTarget: provisioned.cnameTarget,
-        dnsRecords: provisioned.dnsRecords,
-      });
+      const created =
+        this.prisma && this.billingService
+          ? await this.prisma.$transaction(async (tx) => {
+              await this.billingService!.assertCustomDomainQuotaTx(tx, organizationId);
+              return this.customDomainRepository.create(
+                {
+                  organizationId,
+                  hostname,
+                  provider: provider.id,
+                  providerExternalId: provisioned.providerExternalId,
+                  status: provisioned.status,
+                  verificationToken,
+                  cnameTarget: provisioned.cnameTarget,
+                  dnsRecords: provisioned.dnsRecords,
+                },
+                tx,
+              );
+            })
+          : await this.customDomainRepository.create({
+              organizationId,
+              hostname,
+              provider: provider.id,
+              providerExternalId: provisioned.providerExternalId,
+              status: provisioned.status,
+              verificationToken,
+              cnameTarget: provisioned.cnameTarget,
+              dnsRecords: provisioned.dnsRecords,
+            });
 
       await this.auditLogService?.recordBestEffort({
         organizationId,
@@ -126,13 +154,13 @@ export class DomainsService {
 
       return { domain: toDomainDto(created) };
     } catch (err) {
+      await provider
+        .deprovision({
+          hostname,
+          providerExternalId: provisioned.providerExternalId,
+        })
+        .catch(() => undefined);
       if (isUniqueConstraintError(err)) {
-        await provider
-          .deprovision({
-            hostname,
-            providerExternalId: provisioned.providerExternalId,
-          })
-          .catch(() => undefined);
         throw new ConflictException({
           code: "DOMAIN_ALREADY_CLAIMED",
           message: `Hostname "${hostname}" is already registered.`,
@@ -169,6 +197,19 @@ export class DomainsService {
     });
 
     await this.domainsResolverAdapter.invalidateDomainCache(organizationId, [domain.hostname]);
+
+    if (
+      updated.status === "ACTIVE" &&
+      this.organizationRepository &&
+      typeof this.organizationRepository.setVerifiedDomainIfUnset === "function"
+    ) {
+      await this.organizationRepository.setVerifiedDomainIfUnset(
+        organizationId,
+        updated.hostname,
+        "custom_domain",
+        updated.verifiedAt ?? new Date(),
+      );
+    }
 
     await this.auditLogService?.recordBestEffort({
       organizationId,
@@ -225,6 +266,13 @@ export class DomainsService {
 
     await this.customDomainRepository.softDelete(organizationId, domain.id);
     await this.domainsResolverAdapter.invalidateDomainCache(organizationId, [domain.hostname]);
+
+    if (
+      this.organizationRepository &&
+      typeof this.organizationRepository.recomputeVerifiedDomain === "function"
+    ) {
+      await this.organizationRepository.recomputeVerifiedDomain(organizationId);
+    }
 
     await this.auditLogService?.recordBestEffort({
       organizationId,

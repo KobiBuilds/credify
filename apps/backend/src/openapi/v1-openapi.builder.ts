@@ -1,6 +1,7 @@
 import type { INestApplication } from "@nestjs/common";
 import { DocumentBuilder, SwaggerModule, type OpenAPIObject } from "@nestjs/swagger";
 import {
+  ALL_CREDENTIAL_STATUS_MODES,
   ALL_DESIGN_KINDS,
   ALL_DESIGN_PRESETS,
   ALL_DESIGN_STARTER_KEYS,
@@ -27,7 +28,17 @@ const DESIGN_PRESETS = [...ALL_DESIGN_PRESETS];
 const DESIGN_STARTER_KEYS = [...ALL_DESIGN_STARTER_KEYS];
 const DESIGN_TINT_MODES = [...ALL_DESIGN_TINT_MODES];
 
-const CREDENTIAL_STATUSES = ["PENDING", "PROCESSING", "ACTIVE", "REVOKED", "EXPIRED", "FAILED"];
+const CREDENTIAL_STATUS_MODES = [...ALL_CREDENTIAL_STATUS_MODES];
+const CREDENTIAL_STATUSES = [
+  "PENDING",
+  "PROCESSING",
+  "ACTIVE",
+  "SUSPENDED",
+  "REVOKED",
+  "EXPIRED",
+  "FAILED",
+];
+const EFFECTIVE_CREDENTIAL_STATUSES = [...CREDENTIAL_STATUSES, "NOT_YET_VALID"];
 
 const BATCH_STATUSES = [
   "QUEUED",
@@ -257,7 +268,9 @@ const BATCH_CREDENTIAL_ITEM_SCHEMA: SchemaObject = {
     achievementMetadata: ACHIEVEMENT_METADATA_SCHEMA,
     subjectMetadata: ACHIEVEMENT_SUBJECT_METADATA_SCHEMA,
     issuedAt: { type: "string", format: "date-time" },
-    expiresAt: { type: "string", format: "date-time" },
+    validFrom: { type: "string", format: "date-time" },
+    statusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
+    expiresAt: { type: "string", format: "date-time", nullable: true },
     externalId: { type: "string", minLength: 1, maxLength: 255 },
     revokedAt: { type: "string", format: "date-time" },
     revocationReason: { type: "string", minLength: 1, maxLength: 500 },
@@ -285,7 +298,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "attachedAt",
     ],
     properties: {
-      id: { type: "string", format: "uuid" },
+      id: { type: "string" },
       credentialId: { type: "string" },
       format: { type: "string", enum: ["DATA_INTEGRITY", "VC_JWT"] },
       endorserDid: { type: "string" },
@@ -366,9 +379,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "updatedAt",
     ],
     properties: {
-      id: { type: "string", format: "uuid" },
-      organizationId: { type: "string", format: "uuid" },
-      workspaceId: { type: "string", format: "uuid" },
+      id: { type: "string" },
+      organizationId: { type: "string" },
+      workspaceId: { type: "string" },
       status: { type: "string", enum: CREDENTIAL_STATUSES },
       name: { type: "string" },
       description: { type: "string", nullable: true },
@@ -389,13 +402,11 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   PaginatedEndorsementsDto: {
     type: "object",
-    required: ["items", "total", "page", "limit", "totalPages"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: { type: "array", items: { $ref: "#/components/schemas/IssuedEndorsementDto" } },
-      total: { type: "integer" },
-      page: { type: "integer" },
-      limit: { type: "integer" },
-      totalPages: { type: "integer" },
+      data: { type: "array", items: { $ref: "#/components/schemas/IssuedEndorsementDto" } },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   DesignOverlayElementDto: {
@@ -539,9 +550,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "updatedAt",
     ],
     properties: {
-      id: { type: "string", format: "uuid" },
-      organizationId: { type: "string", format: "uuid" },
-      workspaceId: { type: "string", format: "uuid" },
+      id: { type: "string" },
+      organizationId: { type: "string" },
+      workspaceId: { type: "string" },
       name: { type: "string" },
       description: { type: "string", nullable: true },
       kind: { type: "string", enum: DESIGN_KINDS },
@@ -578,7 +589,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "backgroundUrl",
     ],
     properties: {
-      id: { type: "string", format: "uuid" },
+      id: { type: "string" },
       name: { type: "string" },
       kind: { type: "string", enum: DESIGN_KINDS },
       preset: { type: "string", enum: DESIGN_PRESETS },
@@ -592,12 +603,14 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   ListDesignsResponseDto: {
     type: "object",
-    required: ["items"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: {
+      data: {
         type: "array",
         items: { $ref: "#/components/schemas/DesignTemplateDto" },
       },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   DesignPreviewResponseDto: {
@@ -619,13 +632,14 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       name: { type: "string", minLength: 1, maxLength: 200 },
       description: { type: "string", minLength: 1, maxLength: 4000 },
       criteriaNarrative: { type: "string", maxLength: 4000 },
-      certificateDesignId: { type: "string", format: "uuid", nullable: true },
-      badgeDesignId: { type: "string", format: "uuid", nullable: true },
+      certificateDesignId: { type: "string", nullable: true },
+      badgeDesignId: { type: "string", nullable: true },
       achievementType: { type: "string", maxLength: 100 },
       achievementMetadata: ACHIEVEMENT_METADATA_SCHEMA,
       defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
       defaultMandatoryPointers: MANDATORY_POINTERS_SCHEMA,
       defaultExpiresInDays: { type: "integer", minimum: 1, maximum: 36500, nullable: true },
+      defaultStatusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
       emailSubjectTemplate: { type: "string", maxLength: 200, nullable: true },
       emailIntroText: { type: "string", maxLength: 1000, nullable: true },
     },
@@ -636,13 +650,14 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       name: { type: "string", minLength: 1, maxLength: 200 },
       description: { type: "string", minLength: 1, maxLength: 4000 },
       criteriaNarrative: { type: "string", maxLength: 4000, nullable: true },
-      certificateDesignId: { type: "string", format: "uuid", nullable: true },
-      badgeDesignId: { type: "string", format: "uuid", nullable: true },
+      certificateDesignId: { type: "string", nullable: true },
+      badgeDesignId: { type: "string", nullable: true },
       achievementType: { type: "string", maxLength: 100, nullable: true },
       achievementMetadata: { ...ACHIEVEMENT_METADATA_SCHEMA, nullable: true },
       defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
       defaultMandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
       defaultExpiresInDays: { type: "integer", minimum: 1, maximum: 36500, nullable: true },
+      defaultStatusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
       emailSubjectTemplate: { type: "string", maxLength: 200, nullable: true },
       emailIntroText: { type: "string", maxLength: 1000, nullable: true },
     },
@@ -665,6 +680,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "defaultCryptosuite",
       "defaultMandatoryPointers",
       "defaultExpiresInDays",
+      "defaultStatusMode",
       "emailSubjectTemplate",
       "emailIntroText",
       "attachedEndorsements",
@@ -675,14 +691,14 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "updatedAt",
     ],
     properties: {
-      id: { type: "string", format: "uuid" },
-      organizationId: { type: "string", format: "uuid" },
-      workspaceId: { type: "string", format: "uuid" },
+      id: { type: "string" },
+      organizationId: { type: "string" },
+      workspaceId: { type: "string" },
       name: { type: "string" },
       description: { type: "string" },
       criteriaNarrative: { type: "string", nullable: true },
-      certificateDesignId: { type: "string", format: "uuid", nullable: true },
-      badgeDesignId: { type: "string", format: "uuid", nullable: true },
+      certificateDesignId: { type: "string", nullable: true },
+      badgeDesignId: { type: "string", nullable: true },
       certificateDesign: { $ref: "#/components/schemas/DesignSummaryDto", nullable: true },
       badgeDesign: { $ref: "#/components/schemas/DesignSummaryDto", nullable: true },
       achievementType: { type: "string", nullable: true },
@@ -690,6 +706,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
       defaultMandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
       defaultExpiresInDays: { type: "integer", nullable: true },
+      defaultStatusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
       emailSubjectTemplate: { type: "string", nullable: true },
       emailIntroText: { type: "string", nullable: true },
       attachedEndorsements: {
@@ -706,12 +723,14 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   ListAchievementsResponseDto: {
     type: "object",
-    required: ["items"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: {
+      data: {
         type: "array",
         items: { $ref: "#/components/schemas/AchievementDto" },
       },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   DeletedResponseDto: {
@@ -726,9 +745,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
     required: ["recipientName", "recipientEmail"],
     properties: {
       standardType: { type: "string", enum: ["OBV3"] },
-      achievementId: { type: "string", format: "uuid" },
-      certificateDesignId: { type: "string", format: "uuid" },
-      badgeDesignId: { type: "string", format: "uuid" },
+      achievementId: { type: "string" },
+      certificateDesignId: { type: "string" },
+      badgeDesignId: { type: "string" },
       recipientName: { type: "string", minLength: 1, maxLength: 200 },
       recipientEmail: { type: "string", format: "email", maxLength: 320 },
       achievementName: { type: "string", minLength: 1, maxLength: 200 },
@@ -739,6 +758,8 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       achievementMetadata: ACHIEVEMENT_METADATA_SCHEMA,
       subjectMetadata: ACHIEVEMENT_SUBJECT_METADATA_SCHEMA,
       issuedAt: { type: "string", format: "date-time" },
+      validFrom: { type: "string", format: "date-time" },
+      statusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
       expiresAt: { type: "string", format: "date-time", nullable: true },
       externalId: { type: "string", minLength: 1, maxLength: 255 },
       revokedAt: { type: "string", format: "date-time" },
@@ -755,10 +776,12 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
     type: "object",
     required: [
       "id",
+      "publicCode",
       "organizationId",
       "workspaceId",
       "standardType",
       "cryptosuite",
+      "statusMode",
       "status",
       "effectiveStatus",
       "revision",
@@ -778,9 +801,12 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "publicCredentialUrl",
       "portalUrl",
       "issuedAt",
+      "validFrom",
       "expiresAt",
       "revokedAt",
       "revocationReason",
+      "suspendedAt",
+      "suspensionReason",
       "certificatePdfKey",
       "certificatePngKey",
       "certificateSvgKey",
@@ -791,14 +817,16 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "updatedAt",
     ],
     properties: {
-      id: { type: "string", format: "uuid" },
-      organizationId: { type: "string", format: "uuid" },
-      workspaceId: { type: "string", format: "uuid" },
+      id: { type: "string" },
+      publicCode: { type: "string" },
+      organizationId: { type: "string" },
+      workspaceId: { type: "string" },
       standardType: { type: "string", enum: ["OBV3"] },
       cryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
       mandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
+      statusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
       status: { type: "string", enum: CREDENTIAL_STATUSES },
-      effectiveStatus: { type: "string", enum: CREDENTIAL_STATUSES },
+      effectiveStatus: { type: "string", enum: EFFECTIVE_CREDENTIAL_STATUSES },
       revision: { type: "integer" },
       recipientName: { type: "string" },
       recipientEmail: { type: "string", format: "email" },
@@ -816,19 +844,22 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       publicCredentialUrl: { type: "string", format: "uri" },
       portalUrl: { type: "string", format: "uri" },
       issuedAt: { type: "string", format: "date-time" },
+      validFrom: { type: "string", format: "date-time" },
       expiresAt: { type: "string", format: "date-time", nullable: true },
       revokedAt: { type: "string", format: "date-time", nullable: true },
       revocationReason: { type: "string", nullable: true },
+      suspendedAt: { type: "string", format: "date-time", nullable: true },
+      suspensionReason: { type: "string", nullable: true },
       certificatePdfKey: { type: "string", nullable: true },
       certificatePngKey: { type: "string", nullable: true },
       certificateSvgKey: { type: "string", nullable: true },
       badgePngKey: { type: "string", nullable: true },
       badgeSvgKey: { type: "string", nullable: true },
       ogImageKey: { type: "string", nullable: true },
-      achievementId: { type: "string", format: "uuid", nullable: true },
-      certificateDesignId: { type: "string", format: "uuid", nullable: true },
-      badgeDesignId: { type: "string", format: "uuid", nullable: true },
-      batchId: { type: "string", format: "uuid", nullable: true },
+      achievementId: { type: "string", nullable: true },
+      certificateDesignId: { type: "string", nullable: true },
+      badgeDesignId: { type: "string", nullable: true },
+      batchId: { type: "string", nullable: true },
       externalId: { type: "string", nullable: true },
       isTest: { type: "boolean" },
       sendRecipientEmail: { type: "boolean" },
@@ -842,12 +873,11 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   PaginatedCredentialsDto: {
     type: "object",
-    required: ["items", "total", "page", "limit"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: { type: "array", items: { $ref: "#/components/schemas/IssuedCredentialDto" } },
-      total: { type: "integer" },
-      page: { type: "integer" },
-      limit: { type: "integer" },
+      data: { type: "array", items: { $ref: "#/components/schemas/IssuedCredentialDto" } },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   DryRunCredentialResponseDto: {
@@ -870,10 +900,11 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       isTest: { type: "boolean" },
       standardType: { type: "string", enum: ["OBV3"] },
       cryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      statusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
       issuerDid: { type: "string" },
-      achievementId: { type: "string", format: "uuid", nullable: true },
-      certificateDesignId: { type: "string", format: "uuid", nullable: true },
-      badgeDesignId: { type: "string", format: "uuid", nullable: true },
+      achievementId: { type: "string", nullable: true },
+      certificateDesignId: { type: "string", nullable: true },
+      badgeDesignId: { type: "string", nullable: true },
       warnings: { type: "array", items: { $ref: "#/components/schemas/RenderWarningDto" } },
       previewPayloadJson: { type: "object", additionalProperties: true },
     },
@@ -882,9 +913,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
     type: "object",
     required: ["items"],
     properties: {
-      achievementId: { type: "string", format: "uuid" },
-      certificateDesignId: { type: "string", format: "uuid" },
-      badgeDesignId: { type: "string", format: "uuid" },
+      achievementId: { type: "string" },
+      certificateDesignId: { type: "string" },
+      badgeDesignId: { type: "string" },
       isTest: { type: "boolean" },
       sendRecipientEmail: { type: "boolean" },
       items: {
@@ -899,7 +930,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
     type: "object",
     required: ["batchId", "status", "totalCount", "isTest"],
     properties: {
-      batchId: { type: "string", format: "uuid" },
+      batchId: { type: "string" },
       status: { type: "string", enum: ["QUEUED"] },
       totalCount: { type: "integer" },
       isTest: { type: "boolean" },
@@ -934,12 +965,12 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "updatedAt",
     ],
     properties: {
-      id: { type: "string", format: "uuid" },
-      organizationId: { type: "string", format: "uuid" },
-      workspaceId: { type: "string", format: "uuid" },
-      achievementId: { type: "string", format: "uuid", nullable: true },
-      certificateDesignId: { type: "string", format: "uuid", nullable: true },
-      badgeDesignId: { type: "string", format: "uuid", nullable: true },
+      id: { type: "string" },
+      organizationId: { type: "string" },
+      workspaceId: { type: "string" },
+      achievementId: { type: "string", nullable: true },
+      certificateDesignId: { type: "string", nullable: true },
+      badgeDesignId: { type: "string", nullable: true },
       status: { type: "string", enum: BATCH_STATUSES },
       isTest: { type: "boolean" },
       sourceFileName: { type: "string", nullable: true },
@@ -957,12 +988,11 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   PaginatedBatchesDto: {
     type: "object",
-    required: ["items", "total", "page", "limit"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: { type: "array", items: { $ref: "#/components/schemas/IssuanceBatchDto" } },
-      total: { type: "integer" },
-      page: { type: "integer" },
-      limit: { type: "integer" },
+      data: { type: "array", items: { $ref: "#/components/schemas/IssuanceBatchDto" } },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   PatchCredentialDto: {
@@ -977,9 +1007,28 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       achievementType: { type: "string", maxLength: 100, nullable: true },
       achievementMetadata: { ...ACHIEVEMENT_METADATA_SCHEMA, nullable: true },
       subjectMetadata: { ...ACHIEVEMENT_SUBJECT_METADATA_SCHEMA, nullable: true },
+      validFrom: { type: "string", format: "date-time" },
       expiresAt: { type: "string", format: "date-time", nullable: true },
       customFields: { ...CUSTOM_FIELDS_SCHEMA, nullable: true },
       evidence: { type: "array", items: CREDENTIAL_EVIDENCE_ITEM_SCHEMA, nullable: true },
+      reRenderDesignSource: { type: "string", enum: ["snapshot", "live"] },
+    },
+  },
+  ReRenderCredentialDto: {
+    type: "object",
+    properties: {
+      designSource: { type: "string", enum: ["live", "snapshot"] },
+    },
+  },
+  ReRenderCredentialResponseDto: {
+    type: "object",
+    required: ["credentialId", "jobId", "temporalWorkflowId", "designSource", "status"],
+    properties: {
+      credentialId: { type: "string" },
+      jobId: { type: "string" },
+      temporalWorkflowId: { type: "string" },
+      designSource: { type: "string", enum: ["live", "snapshot"] },
+      status: { type: "string", enum: ["QUEUED"] },
     },
   },
   RevokeCredentialDto: {
@@ -987,6 +1036,12 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
     required: ["reason"],
     properties: {
       reason: { type: "string", minLength: 1, maxLength: 500 },
+    },
+  },
+  SuspendCredentialDto: {
+    type: "object",
+    properties: {
+      reason: { type: "string", maxLength: 500 },
     },
   },
   CreateWebhookEndpointDto: {
@@ -1030,9 +1085,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "updatedAt",
     ],
     properties: {
-      id: { type: "string", format: "uuid" },
-      organizationId: { type: "string", format: "uuid" },
-      workspaceId: { type: "string", format: "uuid" },
+      id: { type: "string" },
+      organizationId: { type: "string" },
+      workspaceId: { type: "string" },
       url: { type: "string", format: "uri" },
       description: { type: "string", nullable: true },
       events: { type: "array", items: { type: "string", enum: [...ALL_WEBHOOK_EVENTS] } },
@@ -1043,9 +1098,11 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   ListWebhookEndpointsResponseDto: {
     type: "object",
-    required: ["items"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: { type: "array", items: { $ref: "#/components/schemas/WebhookEndpointDto" } },
+      data: { type: "array", items: { $ref: "#/components/schemas/WebhookEndpointDto" } },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   CreateWebhookEndpointResponseDto: {
@@ -1079,10 +1136,10 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "updatedAt",
     ],
     properties: {
-      id: { type: "string", format: "uuid" },
-      organizationId: { type: "string", format: "uuid" },
-      workspaceId: { type: "string", format: "uuid" },
-      webhookEndpointId: { type: "string", format: "uuid" },
+      id: { type: "string" },
+      organizationId: { type: "string" },
+      workspaceId: { type: "string" },
+      webhookEndpointId: { type: "string" },
       eventId: { type: "string" },
       eventType: { type: "string", enum: [...ALL_WEBHOOK_EVENTS] },
       isTest: { type: "boolean" },
@@ -1101,12 +1158,11 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   PaginatedWebhookDeliveriesDto: {
     type: "object",
-    required: ["items", "total", "page", "limit"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: { type: "array", items: { $ref: "#/components/schemas/WebhookDeliveryDto" } },
-      total: { type: "integer" },
-      page: { type: "integer" },
-      limit: { type: "integer" },
+      data: { type: "array", items: { $ref: "#/components/schemas/WebhookDeliveryDto" } },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   RosterMappingEntryDto: {
@@ -1240,10 +1296,10 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "updatedAt",
     ],
     properties: {
-      id: { type: "string", format: "uuid" },
-      organizationId: { type: "string", format: "uuid" },
-      workspaceId: { type: "string", format: "uuid" },
-      achievementId: { type: "string", format: "uuid", nullable: true },
+      id: { type: "string" },
+      organizationId: { type: "string" },
+      workspaceId: { type: "string" },
+      achievementId: { type: "string", nullable: true },
       status: { type: "string", enum: ["STAGED", "DISPATCHED", "EXPIRED"] },
       isTest: { type: "boolean" },
       fileName: { type: "string" },
@@ -1257,7 +1313,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
         type: "array",
         items: { $ref: "#/components/schemas/RosterOverflowPreviewDto" },
       },
-      dispatchedBatchId: { type: "string", format: "uuid", nullable: true },
+      dispatchedBatchId: { type: "string", nullable: true },
       expiresAt: { type: "string", format: "date-time" },
       createdAt: { type: "string", format: "date-time" },
       updatedAt: { type: "string", format: "date-time" },
@@ -1265,13 +1321,12 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   PaginatedRosterRowsDto: {
     type: "object",
-    required: ["preflightId", "items", "total", "page", "limit"],
+    required: ["preflightId", "data", "nextCursor", "hasMore"],
     properties: {
-      preflightId: { type: "string", format: "uuid" },
-      items: { type: "array", items: { $ref: "#/components/schemas/RosterNormalizedRowDto" } },
-      total: { type: "integer" },
-      page: { type: "integer" },
-      limit: { type: "integer" },
+      preflightId: { type: "string" },
+      data: { type: "array", items: { $ref: "#/components/schemas/RosterNormalizedRowDto" } },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   PatchRosterRowResponseDto: {
@@ -1294,8 +1349,8 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "isTest",
     ],
     properties: {
-      preflightId: { type: "string", format: "uuid" },
-      batchId: { type: "string", format: "uuid" },
+      preflightId: { type: "string" },
+      batchId: { type: "string" },
       status: { type: "string", enum: ["QUEUED"] },
       totalCount: { type: "integer" },
       skippedErrorCount: { type: "integer" },
@@ -1308,7 +1363,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
     properties: {
       fileName: { type: "string", maxLength: 255 },
       csvText: { type: "string" },
-      achievementId: { type: "string", format: "uuid" },
+      achievementId: { type: "string" },
       isTest: { type: "boolean" },
       sheetName: { type: "string", maxLength: 128 },
       mappingJson: { type: "string" },
@@ -1322,7 +1377,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
     type: "object",
     required: ["mappings"],
     properties: {
-      achievementId: { type: "string", format: "uuid", nullable: true },
+      achievementId: { type: "string", nullable: true },
       isTest: { type: "boolean" },
       mappings: {
         type: "array",
@@ -1350,14 +1405,15 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       skipInvalidRows: { type: "boolean" },
       deduplicateEmails: { type: "boolean" },
       sendRecipientEmail: { type: "boolean" },
+      validFrom: { type: "string", format: "date-time" },
     },
   },
   AsyncJobEventDto: {
     type: "object",
     required: ["id", "jobId", "step", "status", "message", "detailJson", "createdAt"],
     properties: {
-      id: { type: "string", format: "uuid" },
-      jobId: { type: "string", format: "uuid" },
+      id: { type: "string" },
+      jobId: { type: "string" },
       step: { type: "string" },
       status: { type: "string", enum: ["info", "ok", "warning", "error"] },
       message: { type: "string" },
@@ -1392,9 +1448,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "updatedAt",
     ],
     properties: {
-      id: { type: "string", format: "uuid" },
-      organizationId: { type: "string", format: "uuid" },
-      workspaceId: { type: "string", format: "uuid", nullable: true },
+      id: { type: "string" },
+      organizationId: { type: "string" },
+      workspaceId: { type: "string", nullable: true },
       type: { type: "string", enum: ASYNC_JOB_TYPES },
       status: { type: "string", enum: ASYNC_JOB_STATUSES },
       isTest: { type: "boolean" },
@@ -1406,7 +1462,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       failedCount: { type: "integer" },
       attemptCount: { type: "integer" },
       temporalWorkflowId: { type: "string", nullable: true },
-      createdByUserId: { type: "string", format: "uuid", nullable: true },
+      createdByUserId: { type: "string", nullable: true },
       errorSummary: { type: "string", nullable: true },
       metadataJson: { type: "object", additionalProperties: true, nullable: true },
       cancelRequestedAt: { type: "string", format: "date-time", nullable: true },
@@ -1433,15 +1489,14 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   PaginatedAsyncJobsDto: {
     type: "object",
-    required: ["items", "total", "page", "limit"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: {
+      data: {
         type: "array",
         items: { $ref: "#/components/schemas/AsyncJobDto" },
       },
-      total: { type: "integer" },
-      page: { type: "integer" },
-      limit: { type: "integer" },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
   AuditLogDto: {
@@ -1463,9 +1518,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "createdAt",
     ],
     properties: {
-      id: { type: "string", format: "uuid" },
-      organizationId: { type: "string", format: "uuid" },
-      workspaceId: { type: "string", format: "uuid", nullable: true },
+      id: { type: "string" },
+      organizationId: { type: "string" },
+      workspaceId: { type: "string", nullable: true },
       actorType: { type: "string", enum: AUDIT_ACTOR_TYPES },
       actorId: { type: "string", nullable: true },
       actorLabel: { type: "string", nullable: true },
@@ -1481,15 +1536,14 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   },
   PaginatedAuditLogsDto: {
     type: "object",
-    required: ["items", "total", "page", "limit"],
+    required: ["data", "nextCursor", "hasMore"],
     properties: {
-      items: {
+      data: {
         type: "array",
         items: { $ref: "#/components/schemas/AuditLogDto" },
       },
-      total: { type: "integer" },
-      page: { type: "integer" },
-      limit: { type: "integer" },
+      nextCursor: { type: "string", nullable: true },
+      hasMore: { type: "boolean" },
     },
   },
 };
@@ -1499,11 +1553,12 @@ interface OperationEnrichment {
   responses: Record<string, { description: string; schema?: SchemaObject; contentType?: string }>;
 }
 
-const PAGE_QUERY_PARAM: ParameterObject = {
-  name: "page",
+const CURSOR_QUERY_PARAM: ParameterObject = {
+  name: "cursor",
   in: "query",
   required: false,
-  schema: { type: "integer", minimum: 1 },
+  description: "Opaque keyset pagination cursor returned as nextCursor from the previous page.",
+  schema: { type: "string", maxLength: 256 },
 };
 
 const LIMIT_QUERY_PARAM: ParameterObject = {
@@ -1516,7 +1571,7 @@ const LIMIT_QUERY_PARAM: ParameterObject = {
 const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
   V1AuditLogsController_list: {
     queryParams: [
-      PAGE_QUERY_PARAM,
+      CURSOR_QUERY_PARAM,
       LIMIT_QUERY_PARAM,
       { name: "action", in: "query", required: false, schema: { type: "string" } },
       {
@@ -1529,7 +1584,7 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
         name: "workspaceId",
         in: "query",
         required: false,
-        schema: { type: "string", format: "uuid" },
+        schema: { type: "string" },
       },
       { name: "resourceType", in: "query", required: false, schema: { type: "string" } },
       {
@@ -1547,14 +1602,14 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     ],
     responses: {
       "200": {
-        description: "Paginated immutable tenant audit log entries.",
+        description: "Cursor-paginated immutable tenant audit log entries.",
         schema: { $ref: "#/components/schemas/PaginatedAuditLogsDto" },
       },
     },
   },
   V1CredentialsController_list: {
     queryParams: [
-      PAGE_QUERY_PARAM,
+      CURSOR_QUERY_PARAM,
       LIMIT_QUERY_PARAM,
       {
         name: "status",
@@ -1567,9 +1622,9 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
         name: "achievementId",
         in: "query",
         required: false,
-        schema: { type: "string", format: "uuid" },
+        schema: { type: "string" },
       },
-      { name: "batchId", in: "query", required: false, schema: { type: "string", format: "uuid" } },
+      { name: "batchId", in: "query", required: false, schema: { type: "string" } },
       { name: "externalId", in: "query", required: false, schema: { type: "string" } },
       {
         name: "hasExternalId",
@@ -1580,7 +1635,7 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     ],
     responses: {
       "200": {
-        description: "Paginated workspace credentials.",
+        description: "Cursor-paginated workspace credentials.",
         schema: { $ref: "#/components/schemas/PaginatedCredentialsDto" },
       },
     },
@@ -1621,6 +1676,14 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
       },
     },
   },
+  V1CredentialsController_reRender: {
+    responses: {
+      "202": {
+        description: "Asynchronous dual-artifact re-render queued.",
+        schema: { $ref: "#/components/schemas/ReRenderCredentialResponseDto" },
+      },
+    },
+  },
   V1CredentialsController_revoke: {
     responses: {
       "200": {
@@ -1629,20 +1692,36 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
       },
     },
   },
+  V1CredentialsController_suspend: {
+    responses: {
+      "200": {
+        description: "Suspended credential record.",
+        schema: { $ref: "#/components/schemas/IssuedCredentialDto" },
+      },
+    },
+  },
+  V1CredentialsController_reinstate: {
+    responses: {
+      "200": {
+        description: "Reinstated credential record.",
+        schema: { $ref: "#/components/schemas/IssuedCredentialDto" },
+      },
+    },
+  },
   V1BatchesController_list: {
     queryParams: [
-      PAGE_QUERY_PARAM,
+      CURSOR_QUERY_PARAM,
       LIMIT_QUERY_PARAM,
       {
-        name: "status",
+        name: "isTest",
         in: "query",
         required: false,
-        schema: { type: "string", enum: BATCH_STATUSES },
+        schema: { type: "boolean" },
       },
     ],
     responses: {
       "200": {
-        description: "Paginated workspace issuance batches.",
+        description: "Cursor-paginated workspace issuance batches.",
         schema: { $ref: "#/components/schemas/PaginatedBatchesDto" },
       },
     },
@@ -1673,9 +1752,10 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     },
   },
   V1DesignsController_list: {
+    queryParams: [CURSOR_QUERY_PARAM, LIMIT_QUERY_PARAM],
     responses: {
       "200": {
-        description: "Active Certificate and Badge designs in workspace.",
+        description: "Cursor-paginated active Certificate and Badge designs in workspace.",
         schema: { $ref: "#/components/schemas/ListDesignsResponseDto" },
       },
     },
@@ -1721,9 +1801,10 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     },
   },
   V1AchievementsController_list: {
+    queryParams: [CURSOR_QUERY_PARAM, LIMIT_QUERY_PARAM],
     responses: {
       "200": {
-        description: "Active credential definitions (Achievements) in workspace.",
+        description: "Cursor-paginated active credential definitions (Achievements) in workspace.",
         schema: { $ref: "#/components/schemas/ListAchievementsResponseDto" },
       },
     },
@@ -1778,19 +1859,19 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
   },
   V1RostersController_listRows: {
     queryParams: [
-      PAGE_QUERY_PARAM,
+      CURSOR_QUERY_PARAM,
       LIMIT_QUERY_PARAM,
       {
         name: "severity",
         in: "query",
         required: false,
-        schema: { type: "string", enum: ["valid", "warning", "error"] },
+        schema: { type: "string", enum: ["all", "valid", "warning", "error"] },
       },
       { name: "search", in: "query", required: false, schema: { type: "string" } },
     ],
     responses: {
       "200": {
-        description: "Paginated normalized roster rows.",
+        description: "Cursor-paginated normalized roster rows.",
         schema: { $ref: "#/components/schemas/PaginatedRosterRowsDto" },
       },
     },
@@ -1845,9 +1926,10 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     },
   },
   V1WebhooksController_list: {
+    queryParams: [CURSOR_QUERY_PARAM, LIMIT_QUERY_PARAM],
     responses: {
       "200": {
-        description: "Workspace webhook endpoints.",
+        description: "Cursor-paginated workspace webhook endpoints.",
         schema: { $ref: "#/components/schemas/ListWebhookEndpointsResponseDto" },
       },
     },
@@ -1877,19 +1959,10 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     },
   },
   V1WebhooksController_listDeliveries: {
-    queryParams: [
-      PAGE_QUERY_PARAM,
-      LIMIT_QUERY_PARAM,
-      {
-        name: "status",
-        in: "query",
-        required: false,
-        schema: { type: "string", enum: ["PENDING", "SUCCEEDED", "FAILED"] },
-      },
-    ],
+    queryParams: [CURSOR_QUERY_PARAM, LIMIT_QUERY_PARAM],
     responses: {
       "200": {
-        description: "Paginated webhook delivery attempts.",
+        description: "Cursor-paginated webhook delivery attempts.",
         schema: { $ref: "#/components/schemas/PaginatedWebhookDeliveriesDto" },
       },
     },
@@ -1904,7 +1977,7 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
   },
   V1JobsController_list: {
     queryParams: [
-      PAGE_QUERY_PARAM,
+      CURSOR_QUERY_PARAM,
       LIMIT_QUERY_PARAM,
       {
         name: "type",
@@ -1928,7 +2001,7 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     ],
     responses: {
       "200": {
-        description: "Paginated workspace asynchronous jobs.",
+        description: "Cursor-paginated workspace asynchronous jobs.",
         schema: { $ref: "#/components/schemas/PaginatedAsyncJobsDto" },
       },
     },
@@ -1984,7 +2057,7 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
   },
   V1EndorsementsController_list: {
     queryParams: [
-      PAGE_QUERY_PARAM,
+      CURSOR_QUERY_PARAM,
       LIMIT_QUERY_PARAM,
       {
         name: "status",
@@ -2002,7 +2075,7 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     ],
     responses: {
       "200": {
-        description: "Paginated issued OB 3.0 EndorsementCredentials.",
+        description: "Cursor-paginated issued OB 3.0 EndorsementCredentials.",
         schema: { $ref: "#/components/schemas/PaginatedEndorsementsDto" },
       },
     },

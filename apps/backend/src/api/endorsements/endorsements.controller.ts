@@ -27,6 +27,7 @@ import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 
 @Controller("endorsements")
 @UseGuards(JwtAuthGuard, OrgContextGuard, WorkspaceContextGuard, WorkspaceRolesGuard)
@@ -47,7 +48,7 @@ export class EndorsementsController {
   @HttpCode(HttpStatus.CREATED)
   @UseGuards(PlanGateGuard)
   @RequireWorkspacePermissions("workspace:credentials:write")
-  @RequiresPlanLimit("credentials", () => 1, (req) => req.body?.isTest === true)
+  @RequiresPlanLimit("credentials", () => 1)
   async issue(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
@@ -61,7 +62,7 @@ export class EndorsementsController {
   async getById(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("end")) id: string,
   ): Promise<IssuedEndorsementDto> {
     return this.endorsementsService.getEndorsement(orgId, workspaceId, id);
   }
@@ -72,7 +73,7 @@ export class EndorsementsController {
   async revoke(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Param("id") id: string,
+    @Param("id", new ParseEntityIdPipe("end")) id: string,
     @Body() dto: RevokeCredentialDto,
   ): Promise<IssuedEndorsementDto> {
     return this.endorsementsService.revokeEndorsement(orgId, workspaceId, id, dto.reason);

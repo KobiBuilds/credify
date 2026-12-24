@@ -33,7 +33,6 @@ describe("AuthService", () => {
   let userRepo: {
     findPublicById: ReturnType<typeof vi.fn>;
     findPublicByEmail: ReturnType<typeof vi.fn>;
-    findAnyByEmailIncludingDeleted: ReturnType<typeof vi.fn>;
     findAuthCredentialsByEmail: ReturnType<typeof vi.fn>;
     countActiveUsers: ReturnType<typeof vi.fn>;
     createUser: ReturnType<typeof vi.fn>;
@@ -107,7 +106,6 @@ describe("AuthService", () => {
     userRepo = {
       findPublicById: vi.fn(),
       findPublicByEmail: vi.fn(),
-      findAnyByEmailIncludingDeleted: vi.fn(),
       findAuthCredentialsByEmail: vi.fn(),
       countActiveUsers: vi.fn(),
       createUser: vi.fn(),
@@ -165,6 +163,7 @@ describe("AuthService", () => {
     mailer = {
       sendPasswordResetEmail: vi.fn().mockResolvedValue(undefined),
       sendOrgInviteEmail: vi.fn().mockResolvedValue(undefined),
+      sendEmailVerificationEmail: vi.fn().mockResolvedValue(undefined),
     };
     prismaMock = {
       $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})),
@@ -237,7 +236,7 @@ describe("AuthService", () => {
   });
 
   it("registers and logs in a user with scrypt + HS256 JWT without exposing passwordHash or tokenHash (AC-1)", async () => {
-    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValue(null);
+    userRepo.findPublicByEmail.mockResolvedValue(null);
     userRepo.createUser.mockResolvedValue(baseUser);
     refreshTokenRepo.create.mockResolvedValue({ id: "rt-1" });
 
@@ -323,7 +322,7 @@ describe("AuthService", () => {
 
     // Bootstrap (userCount === 0) allowed
     userRepo.countActiveUsers.mockResolvedValueOnce(0);
-    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValue(null);
+    userRepo.findPublicByEmail.mockResolvedValue(null);
     userRepo.createUser.mockResolvedValue(baseUser);
     refreshTokenRepo.create.mockResolvedValue({ id: "rt-1" });
 
@@ -386,7 +385,7 @@ describe("AuthService", () => {
       name: "JIT User",
     });
     oauthIdentityRepo.findByProviderAccount.mockResolvedValueOnce(null);
-    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValueOnce(null);
+    userRepo.findPublicByEmail.mockResolvedValueOnce(null);
     userRepo.createUser.mockResolvedValueOnce({
       ...baseUser,
       id: "user-jit",
@@ -451,7 +450,7 @@ describe("AuthService", () => {
       name: "Alice GH",
     });
     oauthIdentityRepo.findByProviderAccount.mockResolvedValueOnce(null);
-    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValueOnce({
+    userRepo.findPublicByEmail.mockResolvedValueOnce({
       ...baseUser,
       deletedAt: null,
     });
@@ -543,7 +542,7 @@ describe("AuthService", () => {
       name: "Victim",
     });
     oauthIdentityRepo.findByProviderAccount.mockResolvedValueOnce(null);
-    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValueOnce({
+    userRepo.findPublicByEmail.mockResolvedValueOnce({
       ...baseUser,
       email: "victim@example.com",
       emailVerifiedAt: null,
@@ -568,7 +567,7 @@ describe("AuthService", () => {
       name: "Verified User",
     });
     oauthIdentityRepo.findByProviderAccount.mockResolvedValueOnce(null);
-    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValueOnce({
+    userRepo.findPublicByEmail.mockResolvedValueOnce({
       ...baseUser,
       id: "user-verified",
       email: "verified@example.com",
@@ -600,7 +599,7 @@ describe("AuthService", () => {
       name: "Unverified New",
     });
     oauthIdentityRepo.findByProviderAccount.mockResolvedValueOnce(null);
-    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValueOnce(null);
+    userRepo.findPublicByEmail.mockResolvedValueOnce(null);
 
     await expect(
       service.completeOAuthCallback(
@@ -614,7 +613,7 @@ describe("AuthService", () => {
     // 4. Invite-based password register MUST NOT set emailVerifiedAt because createInvite returns inviteUrl
     //    directly to org admins (preventing self-issued org-invite pre-ATO before OAuth linking).
     orgInvitesService.validatePendingInviteForEmail.mockResolvedValueOnce({ id: "inv-sec-h1" });
-    userRepo.findAnyByEmailIncludingDeleted.mockResolvedValueOnce(null);
+    userRepo.findPublicByEmail.mockResolvedValueOnce(null);
     userRepo.createUser.mockResolvedValueOnce({
       ...baseUser,
       id: "user-invited-unverified",
@@ -652,5 +651,55 @@ describe("AuthService", () => {
 
     await expect(service.refresh("concurrent-raw-token")).rejects.toThrow(UnauthorizedException);
     expect(refreshTokenRepo.revokeFamily).toHaveBeenCalledWith("fam-race");
+  });
+
+  it("rejects generic-oidc JIT organization join with 402 when sso entitlement is disabled (F034)", async () => {
+    const makeTxCookie = (state: string) =>
+      encryptOAuthTx(
+        {
+          provider: "generic-oidc",
+          state,
+          codeVerifier: "verifier-jit-1234567890",
+          nonce: "nc-sso-1",
+          returnTo: "/dashboard",
+        },
+        jwtSecret,
+      );
+
+    vi.mocked(oidcProviderMock.exchangeCallback!).mockResolvedValueOnce({
+      provider: "generic-oidc",
+      providerAccountId: "oidc-sub-sso-1",
+      email: "sso.user@example.edu",
+      emailVerified: true,
+      name: "SSO Learner",
+    });
+    oauthIdentityRepo.findByProviderAccount.mockResolvedValueOnce(null);
+    userRepo.findPublicByEmail.mockResolvedValueOnce(null);
+    userRepo.createUser.mockResolvedValueOnce({
+      ...baseUser,
+      id: "user-sso-1",
+      email: "sso.user@example.edu",
+      emailVerifiedAt: now,
+    });
+    orgRepo.findSoleActive.mockResolvedValueOnce({
+      id: "org-sso-1",
+      name: "Acme",
+      slug: "acme",
+    });
+    orgMemberRepo.findMembership.mockResolvedValueOnce(null);
+
+    const ssoError = Object.assign(new Error("SSO entitlement required"), { status: 402 });
+    (
+      billingService as unknown as { assertEntitlement: ReturnType<typeof vi.fn> }
+    ).assertEntitlement = vi.fn().mockRejectedValueOnce(ssoError);
+
+    await expect(
+      service.completeOAuthCallback(
+        "generic-oidc",
+        new URL("http://localhost:4000/api/auth/oauth/generic-oidc/callback?code=c&state=st-sso"),
+        makeTxCookie("st-sso"),
+      ),
+    ).rejects.toBe(ssoError);
+    expect(orgMemberRepo.create).not.toHaveBeenCalled();
   });
 });

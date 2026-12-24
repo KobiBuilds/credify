@@ -4,9 +4,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  ArrowRight,
   Award,
   Bookmark,
   CheckCircle2,
+  Clock,
   Code2,
   Copy,
   Download,
@@ -21,7 +23,7 @@ import {
   ShieldCheck,
   XCircle,
 } from "lucide-react";
-import { trimTrailingSlashes } from "@credify/helpers";
+import { buildAttributionUrl, trimTrailingSlashes, validateMarketingUrl } from "@credify/helpers";
 import {
   Badge,
   Button,
@@ -62,6 +64,21 @@ function formatUtcDate(iso: string | null): string {
   });
 }
 
+function formatUtcDateTime(iso: string | null | undefined): string {
+  if (!iso) return "Scheduled date";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return `${dt.toLocaleString("en-US", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "UTC",
+  })} UTC`;
+}
+
 export function RecipientPortalClient({
   portal,
   embed = false,
@@ -70,7 +87,7 @@ export function RecipientPortalClient({
   onVerify,
   extraActions,
 }: RecipientPortalClientProps) {
-  const { apiBaseUrl, frontendUrl, mainUrl } = useVariables();
+  const { apiBaseUrl, frontendUrl, mainUrl, marketingUrl } = useVariables();
   const { toast } = useToast();
   const [proofDrawerOpen, setProofDrawerOpen] = useState(false);
   const [embedDialogOpen, setEmbedDialogOpen] = useState(false);
@@ -83,9 +100,25 @@ export function RecipientPortalClient({
   const didFireMountBeacons = useRef(false);
 
   const { credential, issuer, deliverables, downloads, shareActions, canonicalPortalUrl } = portal;
-  const isRevoked = credential.status === "REVOKED" || verification.status === "REVOKED";
+  const isRevoked =
+    credential.status === "REVOKED" ||
+    credential.effectiveStatus === "REVOKED" ||
+    verification.status === "REVOKED";
+  const isSuspended =
+    !isRevoked &&
+    (credential.status === "SUSPENDED" ||
+      credential.effectiveStatus === "SUSPENDED" ||
+      verification.status === "SUSPENDED");
+  const isNotYetValid =
+    !isRevoked &&
+    !isSuspended &&
+    (credential.effectiveStatus === "NOT_YET_VALID" || verification.status === "NOT_YET_VALID");
   const isExpired =
-    !isRevoked && (credential.effectiveStatus === "EXPIRED" || verification.status === "EXPIRED");
+    !isRevoked &&
+    !isSuspended &&
+    !isNotYetValid &&
+    (credential.effectiveStatus === "EXPIRED" || verification.status === "EXPIRED");
+  const isContained = isRevoked || isSuspended || isNotYetValid;
   const isTest = Boolean(credential.isTest);
 
   const allowLoopbackHttp = isLoopbackOriginUrl(mainUrl) || isLoopbackOriginUrl(apiBaseUrl);
@@ -125,18 +158,20 @@ export function RecipientPortalClient({
       ? (safeBadgePreviewUrl ?? safeFallbackPreviewUrl)
       : (safeCertPreviewUrl ?? safeFallbackPreviewUrl);
 
-  const linkedInAction = shareActions.find((a) => a.provider === "linkedin") ?? null;
+  const linkedInAction = !isContained
+    ? (shareActions.find((a) => a.provider === "linkedin") ?? null)
+    : null;
   const safeLinkedInUrl = sanitizeExternalUrl(linkedInAction?.url, { allowLoopbackHttp });
   const appleWalletAction =
-    !isRevoked && !isExpired && !isTest
+    !isContained && !isExpired && !isTest
       ? (shareActions.find((a) => a.provider === "apple_wallet") ?? null)
       : null;
   const googleWalletAction =
-    !isRevoked && !isExpired && !isTest
+    !isContained && !isExpired && !isTest
       ? (shareActions.find((a) => a.provider === "google_wallet") ?? null)
       : null;
   const showBackpackButton =
-    !isTest && !isRevoked && (!portal.isCustomDomain || !issuer.hideCredifyBranding);
+    !isTest && !isContained && (!portal.isCustomDomain || !issuer.hideCredifyBranding);
   const safeBackpackHref = sanitizeExternalUrl(
     `${trimTrailingSlashes(frontendUrl || mainUrl)}/backpack?credentialId=${encodeURIComponent(credential.id)}`,
     { allowLoopbackHttp },
@@ -163,7 +198,7 @@ export function RecipientPortalClient({
         const nextRelative = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
         window.history.replaceState(window.history.state, "", nextRelative);
 
-        if (!isRevoked && !isTest) {
+        if (!isContained && !isTest) {
           void recordPublicAnalyticsEvent(
             {
               credentialId: credential.id,
@@ -181,7 +216,7 @@ export function RecipientPortalClient({
         }
       }
     }
-  }, [apiBaseUrl, credential.id, isRevoked, isTest]);
+  }, [apiBaseUrl, credential.id, isContained, isTest]);
 
   function trackShare(channel: AnalyticsShareChannel) {
     onShare?.(channel);
@@ -279,6 +314,12 @@ export function RecipientPortalClient({
     }
   }
 
+  const suspensionReasonText =
+    credential.suspensionReason ||
+    verification.suspensionReason ||
+    "The issuer temporarily suspended this credential.";
+  const suspendedAtIso = credential.suspendedAt ?? verification.suspendedAt ?? null;
+
   return (
     <div className="space-y-6">
       {embed && safeCanonicalPortalUrl ? (
@@ -339,6 +380,49 @@ export function RecipientPortalClient({
         </div>
       ) : null}
 
+      {isSuspended ? (
+        <div
+          role="alert"
+          data-testid="portal-suspended-banner"
+          className="flex items-start gap-3 rounded-xl border border-warning/40 bg-warning/10 p-4 text-warning"
+        >
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+          <div className="space-y-1 text-sm">
+            <p className="font-semibold">This credential is currently SUSPENDED</p>
+            <p className="text-fg/90">
+              {suspensionReasonText}
+              {suspendedAtIso ? ` (Suspended on ${formatUtcDate(suspendedAtIso)})` : ""}
+            </p>
+            <p className="text-xs text-muted">
+              Visual downloads, LinkedIn sharing, and wallet passes are temporarily withheld while
+              this credential is suspended. The cryptographic proof and OBv3 JSON-LD remain
+              auditable.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {isNotYetValid ? (
+        <div
+          role="status"
+          data-testid="portal-not-yet-valid-banner"
+          className="flex items-start gap-3 rounded-xl border border-brand/40 bg-brand/10 p-4 text-brand"
+        >
+          <Clock className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+          <div className="space-y-1 text-sm">
+            <p className="font-semibold">This credential is NOT YET VALID</p>
+            <p className="text-fg/90">
+              Scheduled to become active on{" "}
+              <span className="font-semibold">{formatUtcDateTime(credential.validFrom)}</span>.
+            </p>
+            <p className="text-xs text-muted">
+              Visual previews, downloads, LinkedIn sharing, and wallet passes will unlock
+              automatically once the scheduled start time arrives.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
       {isExpired ? (
         <div
           role="status"
@@ -373,7 +457,7 @@ export function RecipientPortalClient({
         {/* Visual Preview Column */}
         <section className="lg:col-span-7 space-y-4">
           {/* Paired Deliverable Switcher when both Certificate & Digital Badge exist */}
-          {!isRevoked && deliverables.hasCertificate && deliverables.hasBadge ? (
+          {!isContained && deliverables.hasCertificate && deliverables.hasBadge ? (
             <div
               role="tablist"
               aria-label="Credential deliverable view"
@@ -420,6 +504,24 @@ export function RecipientPortalClient({
                   {issuer.name}.
                 </p>
               </div>
+            ) : isSuspended ? (
+              <div className="flex aspect-[16/11] flex-col items-center justify-center bg-surface-elevated p-8 text-center">
+                <AlertTriangle className="h-12 w-12 text-warning" aria-hidden="true" />
+                <p className="mt-3 text-base font-semibold text-fg">Credential Suspended</p>
+                <p className="mt-1 max-w-sm text-xs text-muted">
+                  The rendered visual artifact is temporarily withheld while this credential is
+                  suspended by {issuer.name}.
+                </p>
+              </div>
+            ) : isNotYetValid ? (
+              <div className="flex aspect-[16/11] flex-col items-center justify-center bg-surface-elevated p-8 text-center">
+                <Clock className="h-12 w-12 text-brand" aria-hidden="true" />
+                <p className="mt-3 text-base font-semibold text-fg">Scheduled Credential</p>
+                <p className="mt-1 max-w-sm text-xs text-muted">
+                  The visual artifact will become available on{" "}
+                  {formatUtcDateTime(credential.validFrom)}.
+                </p>
+              </div>
             ) : activePreviewUrl ? (
               effectiveView === "badge" ? (
                 <div
@@ -454,34 +556,36 @@ export function RecipientPortalClient({
           {/* Action Bar */}
           <div className="rounded-2xl border border-border bg-surface p-5 shadow-sm space-y-4">
             <div className="flex flex-wrap items-center gap-2.5">
-              {linkedInAction && safeLinkedInUrl ? (
-                <a
-                  href={safeLinkedInUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => trackShare("linkedin")}
-                  className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-sm font-medium text-white transition-colors hover:bg-brand-hover"
-                >
-                  <Share2 className="h-4 w-4" aria-hidden="true" />
-                  {linkedInAction.label}
-                </a>
-              ) : (
-                <Button
-                  variant="primary"
-                  disabled
-                  title="LinkedIn sharing unavailable for revoked or test credentials"
-                >
-                  <Share2 className="h-4 w-4" aria-hidden="true" />
-                  Add to LinkedIn Profile
-                </Button>
-              )}
+              {!isSuspended && !isNotYetValid ? (
+                linkedInAction && safeLinkedInUrl ? (
+                  <a
+                    href={safeLinkedInUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => trackShare("linkedin")}
+                    className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-sm font-medium text-white transition-colors hover:bg-brand-hover"
+                  >
+                    <Share2 className="h-4 w-4" aria-hidden="true" />
+                    {linkedInAction.label}
+                  </a>
+                ) : (
+                  <Button
+                    variant="primary"
+                    disabled
+                    title="LinkedIn sharing unavailable for revoked or test credentials"
+                  >
+                    <Share2 className="h-4 w-4" aria-hidden="true" />
+                    Add to LinkedIn Profile
+                  </Button>
+                )
+              ) : null}
 
               <Button variant="secondary" onClick={handleCopyLink}>
                 <Copy className="h-4 w-4" aria-hidden="true" />
                 Copy Link
               </Button>
 
-              {!isRevoked && deliverables.hasBadge && deliverables.badgeEmbedHtml ? (
+              {!isContained && deliverables.hasBadge && deliverables.badgeEmbedHtml ? (
                 <Button
                   variant="secondary"
                   data-testid="copy-badge-embed-button"
@@ -571,7 +675,9 @@ export function RecipientPortalClient({
                 Downloads
               </p>
               <div className="flex flex-wrap gap-2">
-                {deliverables.hasCertificate &&
+                {!isSuspended &&
+                  !isNotYetValid &&
+                  deliverables.hasCertificate &&
                   (downloads.enabled && safeCertPdfUrl ? (
                     <a
                       href={safeCertPdfUrl}
@@ -589,7 +695,9 @@ export function RecipientPortalClient({
                     </Button>
                   ))}
 
-                {deliverables.hasCertificate &&
+                {!isSuspended &&
+                  !isNotYetValid &&
+                  deliverables.hasCertificate &&
                   (downloads.enabled && safeCertPngUrl ? (
                     <a
                       href={safeCertPngUrl}
@@ -607,7 +715,9 @@ export function RecipientPortalClient({
                     </Button>
                   ))}
 
-                {deliverables.hasCertificate &&
+                {!isSuspended &&
+                  !isNotYetValid &&
+                  deliverables.hasCertificate &&
                   (downloads.enabled && safeCertSvgUrl ? (
                     <a
                       href={safeCertSvgUrl}
@@ -625,7 +735,9 @@ export function RecipientPortalClient({
                     </Button>
                   ))}
 
-                {deliverables.hasBadge &&
+                {!isSuspended &&
+                  !isNotYetValid &&
+                  deliverables.hasBadge &&
                   (downloads.enabled && safeBadgePngUrl ? (
                     <a
                       href={safeBadgePngUrl}
@@ -643,7 +755,9 @@ export function RecipientPortalClient({
                     </Button>
                   ))}
 
-                {deliverables.hasBadge &&
+                {!isSuspended &&
+                  !isNotYetValid &&
+                  deliverables.hasBadge &&
                   (downloads.enabled && safeBadgeSvgUrl ? (
                     <a
                       href={safeBadgeSvgUrl}
@@ -685,9 +799,7 @@ export function RecipientPortalClient({
                 variant={
                   isRevoked
                     ? "danger"
-                    : isExpired ||
-                        verification.status === "SUSPENDED" ||
-                        verification.status === "NOT_YET_VALID"
+                    : isSuspended || isNotYetValid || isExpired
                       ? "warning"
                       : verification.valid
                         ? "success"
@@ -696,11 +808,15 @@ export function RecipientPortalClient({
               >
                 {isRevoked
                   ? "REVOKED"
-                  : isExpired
-                    ? "EXPIRED"
-                    : verification.valid
-                      ? "VERIFIED"
-                      : verification.status}
+                  : isSuspended
+                    ? "SUSPENDED"
+                    : isNotYetValid
+                      ? "NOT YET VALID"
+                      : isExpired
+                        ? "EXPIRED"
+                        : verification.valid
+                          ? "VERIFIED"
+                          : verification.status}
               </Badge>
               <span className="text-xs font-mono text-muted">
                 {credential.standardType} · Rev {credential.revision}
@@ -934,7 +1050,24 @@ export function RecipientPortalClient({
 
             {/* Issuer Identity */}
             <div className="border-t border-border pt-4">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted">Issued By</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                  Issued By
+                </p>
+                {issuer.isDomainVerified && issuer.verifiedDomain ? (
+                  <span
+                    data-testid="issuer-domain-verified-badge"
+                    className="inline-flex items-center gap-1 rounded-full border border-success/40 bg-success/10 px-2.5 py-0.5 text-xs font-semibold text-success"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Verified Domain · {issuer.verifiedDomain}</span>
+                  </span>
+                ) : (
+                  <Badge variant="neutral" data-testid="issuer-self-declared-badge">
+                    Self-Declared Issuer
+                  </Badge>
+                )}
+              </div>
               <div className="mt-2.5 flex items-center gap-3">
                 {safeLogoUrl ? (
                   <img
@@ -1009,6 +1142,106 @@ export function RecipientPortalClient({
           </div>
         </aside>
       </div>
+
+      {/* Platform-only PLG Acquisition CTA Card (F037 §4.4) */}
+      {(() => {
+        const effectiveHideBranding = Boolean(issuer.hideCredifyBranding);
+        const rawMarketingBase =
+          marketingUrl?.trim() || `${trimTrailingSlashes(frontendUrl || mainUrl)}/register`;
+        const marketingValidation = validateMarketingUrl(rawMarketingBase, { allowLoopbackHttp });
+        const safeMarketingBase =
+          marketingValidation.valid && marketingValidation.normalized
+            ? marketingValidation.normalized
+            : null;
+        const ctaHref = safeMarketingBase
+          ? buildAttributionUrl(safeMarketingBase, {
+              source: "portal",
+              medium: "referral",
+              campaign: "cta_card",
+            })
+          : null;
+        const poweredByHref = safeMarketingBase
+          ? buildAttributionUrl(safeMarketingBase, {
+              source: "portal",
+              medium: "referral",
+              campaign: "powered_by",
+            })
+          : null;
+
+        const showPlatformCtaCard =
+          !portal.isCustomDomain && !effectiveHideBranding && !embed && Boolean(ctaHref);
+        const showPoweredByFooter = !effectiveHideBranding && !embed && Boolean(poweredByHref);
+        const showIssuerFooter =
+          !embed && Boolean(issuer.portalFooterText || issuer.portalSupportEmail);
+
+        return (
+          <>
+            {showPlatformCtaCard && ctaHref ? (
+              <section
+                aria-label="Issue verifiable credentials with Credify"
+                data-testid="portal-plg-cta-card"
+                className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-surface px-6 py-4 shadow-xs"
+              >
+                <div className="space-y-0.5">
+                  <p className="text-sm font-semibold text-fg">
+                    Issue verifiable credentials for your organization
+                  </p>
+                  <p className="text-xs text-muted">
+                    Launch Open Badges 3.0 certificates and digital badges with cryptographic
+                    verification in minutes.
+                  </p>
+                </div>
+                <a
+                  href={ctaHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="portal-plg-cta-link"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-brand/40 bg-brand/10 px-4 py-2 text-xs font-semibold text-brand transition-colors hover:bg-brand/15"
+                >
+                  <span>Issue verifiable credentials for your organization</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              </section>
+            ) : null}
+
+            {showIssuerFooter || showPoweredByFooter ? (
+              <footer
+                data-testid="portal-credential-footer"
+                className="border-t border-border pt-5 text-xs text-muted"
+              >
+                <div className="flex flex-col items-center justify-between gap-2 sm:flex-row">
+                  <div className="flex flex-wrap items-center gap-3">
+                    {issuer.portalFooterText ? (
+                      <span data-testid="portal-issuer-footer-text">{issuer.portalFooterText}</span>
+                    ) : null}
+                    {issuer.portalSupportEmail ? (
+                      <a
+                        href={`mailto:${issuer.portalSupportEmail}`}
+                        data-testid="portal-issuer-support-email"
+                        className="underline hover:text-fg transition-colors"
+                      >
+                        Support: {issuer.portalSupportEmail}
+                      </a>
+                    ) : null}
+                  </div>
+                  {showPoweredByFooter && poweredByHref ? (
+                    <a
+                      href={poweredByHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="portal-powered-by-link"
+                      className="inline-flex items-center gap-1 font-medium text-muted underline-offset-4 hover:text-fg hover:underline transition-colors"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
+                      <span>Verified &amp; Powered by Credify</span>
+                    </a>
+                  ) : null}
+                </div>
+              </footer>
+            ) : null}
+          </>
+        );
+      })()}
 
       {/* Cryptographic Proof Drawer */}
       <Dialog

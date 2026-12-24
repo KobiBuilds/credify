@@ -8,6 +8,7 @@ export interface PasswordResetEmailInput {
 }
 
 export interface OrgInviteEmailInput {
+  organizationId?: string;
   to: string;
   organizationName: string;
   invitedByName: string;
@@ -16,7 +17,15 @@ export interface OrgInviteEmailInput {
   expiresAt: Date;
 }
 
+export interface EmailVerificationEmailInput {
+  to: string;
+  name: string;
+  verifyUrl: string;
+  expiresInHours: number;
+}
+
 export interface AuthMailerPort {
   sendPasswordResetEmail(input: PasswordResetEmailInput): Promise<void>;
   sendOrgInviteEmail(input: OrgInviteEmailInput): Promise<void>;
+  sendEmailVerificationEmail(input: EmailVerificationEmailInput): Promise<void>;
 }

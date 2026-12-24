@@ -178,6 +178,7 @@ function BatchStudioPageContent() {
   const [skipInvalidRows, setSkipInvalidRows] = useState(false);
   const [deduplicateEmails, setDeduplicateEmails] = useState(true);
   const [sendRecipientEmail, setSendRecipientEmail] = useState(true);
+  const [scheduledValidFrom, setScheduledValidFrom] = useState("");
   const [dispatching, setDispatching] = useState(false);
   const [activeBatchId, setActiveBatchId] = useState<string | null>(null);
 
@@ -404,6 +405,19 @@ function BatchStudioPageContent() {
 
   async function handleDispatchBatch() {
     if (!orgId || !workspaceId || !preflight) return;
+    const trimmedValidFrom = scheduledValidFrom.trim();
+    const parsedValidFrom = trimmedValidFrom
+      ? new Date(trimmedValidFrom.endsWith("Z") ? trimmedValidFrom : `${trimmedValidFrom}Z`)
+      : null;
+    if (parsedValidFrom && Number.isNaN(parsedValidFrom.getTime())) {
+      toast({
+        title: "Invalid Valid From date",
+        description: "Enter a valid UTC date and time for scheduled activation.",
+        variant: "error",
+      });
+      return;
+    }
+
     setDispatching(true);
     try {
       const idempotencyKey =
@@ -418,6 +432,7 @@ function BatchStudioPageContent() {
           skipInvalidRows,
           deduplicateEmails,
           sendRecipientEmail,
+          ...(parsedValidFrom ? { validFrom: parsedValidFrom.toISOString() } : {}),
         },
         { idempotencyKey, baseUrl: apiBaseUrl },
       );
@@ -951,6 +966,16 @@ function BatchStudioPageContent() {
                   />
                   Send credential notification emails to recipients
                 </label>
+              </div>
+
+              <div className="max-w-sm">
+                <Input
+                  label="Valid From (Scheduled Start, UTC — optional)"
+                  type="datetime-local"
+                  value={scheduledValidFrom}
+                  onChange={(e) => setScheduledValidFrom(e.target.value)}
+                  hint="Leave blank to activate immediately. Interpreted in UTC."
+                />
               </div>
 
               <Button

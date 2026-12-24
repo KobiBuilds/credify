@@ -31,7 +31,7 @@
     "db:generate": "pnpm --filter @credify/server run db:generate",
     "db:migrate": "pnpm --filter @credify/server run db:migrate",
     "db:migrate:deploy": "pnpm --filter @credify/server run db:migrate:deploy",
-    "db:seed": "pnpm --filter @credify/server run db:seed",
+    "db:seed": "pnpm --filter @credify/helpers run build && pnpm --filter @credify/server run db:seed",
     "config:check": "pnpm --filter @credify/commands run config:check",
     "temporal:ping": "pnpm --filter @credify/commands run temporal:ping",
     "changeset": "changeset",

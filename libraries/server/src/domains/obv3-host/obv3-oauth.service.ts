@@ -4,6 +4,7 @@ import { HttpStatus, Injectable } from "@nestjs/common";
 import {
   ALL_OBV3_OAUTH_SCOPES,
   OBV3_OAUTH_SCOPES,
+  generatePrefixedId,
   type Obv3AuthorizeContextDto,
   type Obv3ConnectedAppGrantDto,
   type Obv3OAuthScope,
@@ -972,7 +973,7 @@ export class Obv3OAuthService {
         nextScopes = requested;
       }
 
-      const nextTokenId = randomUUID();
+      const nextTokenId = generatePrefixedId("oot");
       const rawAccessToken = `${OBV3_ACCESS_TOKEN_PREFIX}${randomBytes(24).toString("base64url")}`;
       const rawRefreshToken = `${OBV3_REFRESH_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
       const includeRefresh = nextScopes.includes(OBV3_OAUTH_SCOPES.OFFLINE_ACCESS);
