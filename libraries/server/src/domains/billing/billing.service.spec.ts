@@ -1012,7 +1012,7 @@ describe("BillingService (F034 Flexible Billing Engine)", () => {
 
   it("requires active stripeSubscriptionId before emitting metered overage outbox or snapshots, clears stale trialEndsAt on override reset, and fails closed on missing credit pack sessionId / null intervals", async () => {
     process.env.BILLING_ENABLED = "true";
-    process.env.STRIPE_WEBHOOK_SECRET = "whsec_test_f034_mode_b";
+    process.env.STRIPE_WEBHOOK_SECRET = "stripe-unit-webhook-secret-f034";
     const signPayload = (body: string) => {
       const ts = Math.floor(Date.now() / 1000);
       const sig = createHmac("sha256", process.env.STRIPE_WEBHOOK_SECRET!)
