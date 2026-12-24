@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ExternalLink,
@@ -107,7 +107,17 @@ export default function IssuedCredentialsPage() {
   const [suspending, setSuspending] = useState(false);
   const [reinstatingId, setReinstatingId] = useState<string | null>(null);
 
+  const [issueModeManuallyChosen, setIssueModeManuallyChosen] = useState(false);
+
+  useEffect(() => {
+    if (issueOpen && !issueModeManuallyChosen && achievements.length > 0) {
+      setIssueMode("DEFINITION");
+      setSelectedAchId((prev) => prev || achievements[0]!.id);
+    }
+  }, [achievements, issueModeManuallyChosen, issueOpen]);
+
   function openIssueModal() {
+    setIssueModeManuallyChosen(false);
     setIssueMode(achievements.length > 0 ? "DEFINITION" : "ADHOC");
     setSelectedAchId(achievements[0]?.id ?? "");
     setAdhocCertDesignId("");
@@ -609,7 +619,11 @@ export default function IssuedCredentialsPage() {
             <button
               type="button"
               disabled={achievements.length === 0}
-              onClick={() => setIssueMode("DEFINITION")}
+              onClick={() => {
+                setIssueModeManuallyChosen(true);
+                setIssueMode("DEFINITION");
+                setSelectedAchId((prev) => prev || achievements[0]?.id || "");
+              }}
               className={`flex-1 rounded-lg border px-3 py-2 text-xs font-medium cursor-pointer disabled:opacity-40 ${
                 issueMode === "DEFINITION"
                   ? "border-brand bg-brand/10 text-brand"
@@ -620,7 +634,10 @@ export default function IssuedCredentialsPage() {
             </button>
             <button
               type="button"
-              onClick={() => setIssueMode("ADHOC")}
+              onClick={() => {
+                setIssueModeManuallyChosen(true);
+                setIssueMode("ADHOC");
+              }}
               className={`flex-1 rounded-lg border px-3 py-2 text-xs font-medium cursor-pointer ${
                 issueMode === "ADHOC"
                   ? "border-brand bg-brand/10 text-brand"
