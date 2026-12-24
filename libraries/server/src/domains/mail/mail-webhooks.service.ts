@@ -1,6 +1,9 @@
 import { X509Certificate, createHmac, createVerify, timingSafeEqual } from "node:crypto";
 import { HttpStatus, Injectable, Logger, Optional } from "@nestjs/common";
-import { EmailSuppressionRepository } from "../../database/repositories/email-suppression.repository.js";
+import {
+  EmailSuppressionRepository,
+  extractEmailDomainPreview,
+} from "../../database/repositories/email-suppression.repository.js";
 import { SsrfSafeHttpClient } from "../verifier/ssrf-safe-http.client.js";
 
 const SVIX_MAX_TOLERANCE_SECONDS = 300;
@@ -287,6 +290,7 @@ export class MailWebhooksService {
             sourceEventId: svixId,
             diagnosticCode: diagnostic,
           });
+          this.logSuppressionRecorded("resend", "HARD_BOUNCE", email);
           suppressed += 1;
         }
       }
@@ -300,6 +304,7 @@ export class MailWebhooksService {
           sourceEventId: svixId,
           diagnosticCode: "complaint",
         });
+        this.logSuppressionRecorded("resend", "COMPLAINT", email);
         suppressed += 1;
       }
     }
@@ -569,6 +574,7 @@ export class MailWebhooksService {
               sourceEventId,
               diagnosticCode: diag,
             });
+            this.logSuppressionRecorded("ses", "HARD_BOUNCE", emailAddress);
             suppressed += 1;
           }
         }
@@ -597,6 +603,7 @@ export class MailWebhooksService {
               sourceEventId,
               diagnosticCode: feedbackType,
             });
+            this.logSuppressionRecorded("ses", "COMPLAINT", emailAddress);
             suppressed += 1;
           }
         }
@@ -622,6 +629,22 @@ export class MailWebhooksService {
         suppressed: 0,
       },
     };
+  }
+
+  private logSuppressionRecorded(
+    provider: "resend" | "ses",
+    reason: "HARD_BOUNCE" | "COMPLAINT",
+    email: string,
+  ): void {
+    const rawDomain = extractEmailDomainPreview(email)?.replace(/>+$/, "");
+    const domainPreview = rawDomain && /^[a-z0-9.-]+$/.test(rawDomain) ? rawDomain : "unknown";
+    this.logger.warn("Recorded email suppression from deliverability webhook.", {
+      event: "email.suppressed",
+      errorCode: "EMAIL_SUPPRESSED",
+      provider,
+      reason,
+      domainPreview,
+    });
   }
 
   private async fetchSigningCertificatePem(certUrl: string): Promise<string> {

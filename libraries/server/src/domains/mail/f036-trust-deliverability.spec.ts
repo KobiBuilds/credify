@@ -5,6 +5,7 @@ import { AUDIT_ACTIONS } from "@credify/helpers";
 import { hashSuppressedEmail } from "../../database/repositories/email-suppression.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { MetricsService } from "../../observability/metrics.service.js";
+import { createCredifyLogger } from "../../observability/structured-logger.service.js";
 import {
   CloudflareTurnstileProvider,
   NoopCaptchaProvider,
@@ -425,53 +426,82 @@ describe("F036 Day-1 Trust, Email Verification, Turnstile & Deliverability Spine
       );
       expect(expired.httpStatus).toBe(401);
 
-      // Valid rotated signature + Permanent bounce -> 200 & suppressed
-      const okBounce = await service.handleResendWebhook(
-        Buffer.from(permanentBouncePayload),
-        signSvixHeaders(svixSecret, permanentBouncePayload, {
-          extraSignaturePrefix: "v1,invalidOldKeySig== ",
-        }),
-      );
-      expect(okBounce.httpStatus).toBe(200);
-      expect(upserted).toHaveLength(1);
-      expect(upserted[0]).toMatchObject({
-        email: "hardbounce@example.edu",
-        reason: "HARD_BOUNCE",
-        provider: "resend",
-      });
+      // Valid rotated signature + Permanent bounce -> 200 & suppressed + structured WARN log
+      const warnSpy = vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+      try {
+        const okBounce = await service.handleResendWebhook(
+          Buffer.from(permanentBouncePayload),
+          signSvixHeaders(svixSecret, permanentBouncePayload, {
+            extraSignaturePrefix: "v1,invalidOldKeySig== ",
+          }),
+        );
+        expect(okBounce.httpStatus).toBe(200);
+        expect(upserted).toHaveLength(1);
+        expect(upserted[0]).toMatchObject({
+          email: "hardbounce@example.edu",
+          reason: "HARD_BOUNCE",
+          provider: "resend",
+        });
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.objectContaining({
+            event: "email.suppressed",
+            errorCode: "EMAIL_SUPPRESSED",
+            provider: "resend",
+            reason: "HARD_BOUNCE",
+            domainPreview: "example.edu",
+          }),
+        );
+        expect(JSON.stringify(warnSpy.mock.calls)).not.toContain("hardbounce@example.edu");
 
-      // Transient soft bounce -> 200 & ignored (not suppressed!)
-      const softBouncePayload = JSON.stringify({
-        type: "email.bounced",
-        data: {
-          email_id: "em_2",
-          to: ["softbounce@example.edu"],
-          bounce: { type: "Transient", message: "451 Mailbox full" },
-        },
-      });
-      const softRes = await service.handleResendWebhook(
-        Buffer.from(softBouncePayload),
-        signSvixHeaders(svixSecret, softBouncePayload),
-      );
-      expect(softRes.httpStatus).toBe(200);
-      expect(upserted).toHaveLength(1);
+        // Transient soft bounce -> 200 & ignored (not suppressed, no EMAIL_SUPPRESSED log!)
+        warnSpy.mockClear();
+        const softBouncePayload = JSON.stringify({
+          type: "email.bounced",
+          data: {
+            email_id: "em_2",
+            to: ["softbounce@example.edu"],
+            bounce: { type: "Transient", message: "451 Mailbox full" },
+          },
+        });
+        const softRes = await service.handleResendWebhook(
+          Buffer.from(softBouncePayload),
+          signSvixHeaders(svixSecret, softBouncePayload),
+        );
+        expect(softRes.httpStatus).toBe(200);
+        expect(upserted).toHaveLength(1);
+        expect(warnSpy).not.toHaveBeenCalled();
 
-      // Complaint -> 200 & suppressed
-      const complaintPayload = JSON.stringify({
-        type: "email.complained",
-        data: { email_id: "em_3", to: ["complained@example.edu"] },
-      });
-      const complaintRes = await service.handleResendWebhook(
-        Buffer.from(complaintPayload),
-        signSvixHeaders(svixSecret, complaintPayload),
-      );
-      expect(complaintRes.httpStatus).toBe(200);
-      expect(upserted).toHaveLength(2);
-      expect(upserted[1]).toMatchObject({
-        email: "complained@example.edu",
-        reason: "COMPLAINT",
-        provider: "resend",
-      });
+        // Complaint -> 200 & suppressed + structured WARN log
+        const complaintPayload = JSON.stringify({
+          type: "email.complained",
+          data: { email_id: "em_3", to: ["complained@example.edu"] },
+        });
+        const complaintRes = await service.handleResendWebhook(
+          Buffer.from(complaintPayload),
+          signSvixHeaders(svixSecret, complaintPayload),
+        );
+        expect(complaintRes.httpStatus).toBe(200);
+        expect(upserted).toHaveLength(2);
+        expect(upserted[1]).toMatchObject({
+          email: "complained@example.edu",
+          reason: "COMPLAINT",
+          provider: "resend",
+        });
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.objectContaining({
+            event: "email.suppressed",
+            errorCode: "EMAIL_SUPPRESSED",
+            provider: "resend",
+            reason: "COMPLAINT",
+            domainPreview: "example.edu",
+          }),
+        );
+        expect(JSON.stringify(warnSpy.mock.calls)).not.toContain("complained@example.edu");
+      } finally {
+        warnSpy.mockRestore();
+      }
     });
 
     it("verifies AWS SES SNS RSA-SHA1/SHA256 signatures, enforces SigningCertURL & cert validity, confirms SubscriptionConfirmation post-verify, and suppresses Permanent bounces & complaints", async () => {
@@ -599,16 +629,103 @@ describe("F036 Day-1 Trust, Email Verification, Turnstile & Deliverability Spine
         validCert.privateKey,
         "2",
       );
-      const bounceRes = await service.handleSesSnsWebhook(
-        Buffer.from(JSON.stringify(bounceNotification)),
-        undefined,
+      const sesStdoutLines: string[] = [];
+      const sesCredifyLogger = createCredifyLogger("credify-backend", {
+        format: "json",
+        level: "warn",
+        stdout: { write: (chunk) => sesStdoutLines.push(chunk) },
+        stderr: { write: () => {} },
+      });
+      const complaintNotification = signEnvelope(
+        {
+          Type: "Notification",
+          MessageId: "m-complaint-1",
+          TopicArn: topicArn,
+          Subject: "Amazon SES Email Event Notification",
+          Message: JSON.stringify({
+            notificationType: "Complaint",
+            complaint: {
+              complaintFeedbackType: "abuse",
+              complainedRecipients: [
+                { emailAddress: "ses-complaint@example.edu" },
+                { emailAddress: "pii@example.edu (Alice Smith)" },
+              ],
+            },
+          }),
+          Timestamp: new Date().toISOString(),
+          SigningCertURL: certUrlValid,
+        },
+        validCert.privateKey,
+        "2",
       );
+
+      Logger.overrideLogger(sesCredifyLogger);
+      let bounceRes: Awaited<ReturnType<typeof service.handleSesSnsWebhook>>;
+      let complaintRes: Awaited<ReturnType<typeof service.handleSesSnsWebhook>>;
+      try {
+        bounceRes = await service.handleSesSnsWebhook(
+          Buffer.from(JSON.stringify(bounceNotification)),
+          undefined,
+        );
+        complaintRes = await service.handleSesSnsWebhook(
+          Buffer.from(JSON.stringify(complaintNotification)),
+          undefined,
+        );
+      } finally {
+        Logger.overrideLogger(new Logger());
+      }
       expect(bounceRes.httpStatus).toBe(200);
-      expect(upserted).toHaveLength(1);
+      expect(complaintRes.httpStatus).toBe(200);
+      expect(upserted).toHaveLength(3);
       expect(upserted[0]).toMatchObject({
         email: "ses-bounce@example.edu",
         reason: "HARD_BOUNCE",
         provider: "ses",
+      });
+      expect(upserted[1]).toMatchObject({
+        email: "ses-complaint@example.edu",
+        reason: "COMPLAINT",
+        provider: "ses",
+      });
+      expect(sesStdoutLines).toHaveLength(3);
+      expect(sesStdoutLines.join("\n")).not.toContain("ses-bounce@example.edu");
+      expect(sesStdoutLines.join("\n")).not.toContain("ses-complaint@example.edu");
+      expect(sesStdoutLines.join("\n")).not.toContain("Alice Smith");
+      expect(JSON.parse(sesStdoutLines[0]!)).toMatchObject({
+        severity: "WARNING",
+        service: "credify-backend",
+        errorCode: "EMAIL_SUPPRESSED",
+        meta: {
+          event: "email.suppressed",
+          errorCode: "EMAIL_SUPPRESSED",
+          provider: "ses",
+          reason: "HARD_BOUNCE",
+          domainPreview: "example.edu",
+        },
+      });
+      expect(JSON.parse(sesStdoutLines[1]!)).toMatchObject({
+        severity: "WARNING",
+        service: "credify-backend",
+        errorCode: "EMAIL_SUPPRESSED",
+        meta: {
+          event: "email.suppressed",
+          errorCode: "EMAIL_SUPPRESSED",
+          provider: "ses",
+          reason: "COMPLAINT",
+          domainPreview: "example.edu",
+        },
+      });
+      expect(JSON.parse(sesStdoutLines[2]!)).toMatchObject({
+        severity: "WARNING",
+        service: "credify-backend",
+        errorCode: "EMAIL_SUPPRESSED",
+        meta: {
+          event: "email.suppressed",
+          errorCode: "EMAIL_SUPPRESSED",
+          provider: "ses",
+          reason: "COMPLAINT",
+          domainPreview: "unknown",
+        },
       });
 
       // Expired X.509 cert rejected with 401
@@ -632,7 +749,7 @@ describe("F036 Day-1 Trust, Email Verification, Turnstile & Deliverability Spine
         undefined,
       );
       expect(expiredRes.httpStatus).toBe(401);
-      expect(upserted).toHaveLength(1);
+      expect(upserted).toHaveLength(3);
     });
   });
 

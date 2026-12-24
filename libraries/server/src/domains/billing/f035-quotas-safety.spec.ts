@@ -1,5 +1,7 @@
+import { Logger } from "@nestjs/common";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { AUDIT_ACTIONS } from "@credify/helpers";
+import { createCredifyLogger } from "../../observability/structured-logger.service.js";
 import { BillingProviderManager } from "../../providers/billing/billing-provider.manager.js";
 import { StripeMeteredProvider } from "../../providers/billing/stripe-metered.provider.js";
 import { UnlimitedSelfHostProvider } from "../../providers/billing/unlimited-selfhost.provider.js";
@@ -708,5 +710,97 @@ describe("F035 Universal Quotas, Storage Accounting & Maintenance Cleanup", () =
 
     const summary = await billingService.getBillingSummary(orgId);
     expect(summary.overQuotaMetrics).toEqual(expect.arrayContaining(["designs", "customDomains"]));
+  });
+
+  it("emits top-level JSON errorCode and httpStatus through CredifyLoggerService on quota and safety rejections", () => {
+    const stdoutLines: string[] = [];
+    const credifyLogger = createCredifyLogger("credify-backend", {
+      format: "json",
+      level: "warn",
+      stdout: { write: (chunk) => stdoutLines.push(chunk) },
+      stderr: { write: () => {} },
+    });
+    const metricsService = { recordQuotaRejection: vi.fn() };
+    const billingService = new BillingService(
+      {} as never,
+      new BillingProviderManager(new UnlimitedSelfHostProvider(), undefined as never),
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      undefined,
+      metricsService as never,
+    );
+
+    Logger.overrideLogger(credifyLogger);
+    try {
+      billingService.recordQuotaRejection(
+        "PLAN_LIMIT_EXCEEDED",
+        "monthlyIssued",
+        402,
+        "org_0196f8a2b3c47abc8def012345",
+      );
+      billingService.recordQuotaRejection(
+        "SAFETY_LIMIT_EXCEEDED",
+        "maxBatchSize",
+        429,
+        "org_0196f8a2b3c47abc8def012345",
+      );
+      billingService.recordQuotaRejection(
+        "RATE_LIMIT_EXCEEDED",
+        "apiRateLimitPerMin",
+        429,
+        "org_0196f8a2b3c47abc8def012345",
+        "usr_0196f8a2b3c47abc8def012345",
+      );
+    } finally {
+      Logger.overrideLogger(new Logger());
+    }
+
+    expect(stdoutLines).toHaveLength(3);
+    const planLog = JSON.parse(stdoutLines[0]!) as Record<string, unknown>;
+    expect(planLog).toMatchObject({
+      severity: "WARNING",
+      service: "credify-backend",
+      errorCode: "PLAN_LIMIT_EXCEEDED",
+      httpStatus: 402,
+      meta: {
+        event: "quota.rejected",
+        errorCode: "PLAN_LIMIT_EXCEEDED",
+        metric: "monthlyIssued",
+        httpStatus: 402,
+        organizationId: "org_0196f8a2b3c47abc8def012345",
+      },
+    });
+    const safetyLog = JSON.parse(stdoutLines[1]!) as Record<string, unknown>;
+    expect(safetyLog).toMatchObject({
+      severity: "WARNING",
+      service: "credify-backend",
+      errorCode: "SAFETY_LIMIT_EXCEEDED",
+      httpStatus: 429,
+      meta: {
+        event: "quota.rejected",
+        errorCode: "SAFETY_LIMIT_EXCEEDED",
+        metric: "maxBatchSize",
+        httpStatus: 429,
+        organizationId: "org_0196f8a2b3c47abc8def012345",
+      },
+    });
+    const rateLog = JSON.parse(stdoutLines[2]!) as Record<string, unknown>;
+    expect(rateLog).toMatchObject({
+      severity: "WARNING",
+      service: "credify-backend",
+      errorCode: "RATE_LIMIT_EXCEEDED",
+      httpStatus: 429,
+      meta: {
+        event: "quota.rejected",
+        errorCode: "RATE_LIMIT_EXCEEDED",
+        metric: "apiRateLimitPerMin",
+        httpStatus: 429,
+        organizationId: "org_0196f8a2b3c47abc8def012345",
+        userId: "usr_0196f8a2b3c47abc8def012345",
+      },
+    });
   });
 });
