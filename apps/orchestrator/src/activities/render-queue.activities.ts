@@ -1,6 +1,8 @@
 import { Injectable } from "@nestjs/common";
+import { ApplicationFailure } from "@temporalio/common";
 import {
   CredentialArtifactService,
+  OrganizationSuspendedError,
   StorageProviderManager,
   type QueueProbeReport,
   type RenderCredentialInput,
@@ -26,6 +28,13 @@ export class RenderQueueActivities {
   }
 
   async renderAndBakeCredentialV1(input: RenderCredentialInput): Promise<RenderCredentialOutput> {
-    return this.credentialArtifactService.renderAndBakeAndStore(input);
+    try {
+      return await this.credentialArtifactService.renderAndBakeAndStore(input);
+    } catch (err) {
+      if (err instanceof OrganizationSuspendedError) {
+        throw ApplicationFailure.nonRetryable(err.message, "ORGANIZATION_SUSPENDED");
+      }
+      throw err;
+    }
   }
 }

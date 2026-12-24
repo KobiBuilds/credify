@@ -21,6 +21,22 @@ export default async function PublicLayout({ children }: { children: ReactNode }
     notFound();
   }
 
+  if (hostResult.status === "quarantined") {
+    return (
+      <div className="min-h-screen bg-bg text-fg flex items-center justify-center px-4">
+        <div
+          role="status"
+          className="max-w-lg rounded-2xl border border-border bg-surface p-8 text-center shadow-sm"
+        >
+          <h1 className="text-xl font-semibold text-fg">Unavailable — Under Review</h1>
+          <p className="mt-3 text-sm text-muted">
+            This portal is temporarily unavailable while under trust and safety review.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   if (hostResult.status === "error") {
     return (
       <div className="min-h-screen bg-bg text-fg flex items-center justify-center px-4">

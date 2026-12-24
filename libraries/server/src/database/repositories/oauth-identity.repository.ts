@@ -11,7 +11,7 @@ export interface OAuthIdentityWithUser {
   email: string | null;
   displayName: string | null;
   avatarUrl: string | null;
-  user: PublicUser & { deletedAt: Date | null };
+  user: PublicUser & { deletedAt: Date | null; suspendedAt: Date | null };
 }
 
 @Injectable()
@@ -41,6 +41,7 @@ export class OAuthIdentityRepository {
           select: {
             ...USER_PUBLIC_SELECT,
             deletedAt: true,
+            suspendedAt: true,
           },
         },
       },

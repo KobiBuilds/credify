@@ -44,6 +44,7 @@ import { S3StorageProvider } from "./providers/storage/s3-storage.provider.js";
 import { GcsStorageProvider } from "./providers/storage/gcs-storage.provider.js";
 import { StorageProviderManager } from "./providers/storage/storage-provider.manager.js";
 import { StorageService } from "./providers/storage/storage.service.js";
+import { OrgStorageAccountingService } from "./providers/storage/org-storage-accounting.service.js";
 import { AUTH_MAILER_PORT } from "./providers/mail/auth-mailer.port.js";
 import { ConsoleEmailProvider } from "./providers/mail/console-email.provider.js";
 import { NodemailerSmtpProvider } from "./providers/mail/nodemailer-smtp.provider.js";
@@ -71,7 +72,10 @@ import { RolesService } from "./domains/rbac/roles.service.js";
 import { JwtTokenService } from "./domains/auth/jwt.service.js";
 import { RateLimiterService } from "./domains/auth/rate-limiter.service.js";
 import { BillingService } from "./domains/billing/billing.service.js";
-import { BILLING_EMAIL_PORT } from "./domains/billing/billing.tokens.js";
+import {
+  BILLING_EMAIL_PORT,
+  BILLING_STORAGE_QUOTA_PORT,
+} from "./domains/billing/billing.tokens.js";
 import { OrgInvitesService } from "./domains/organizations/org-invites.service.js";
 import { OrganizationsService } from "./domains/organizations/organizations.service.js";
 import { WorkspacesService } from "./domains/workspaces/workspaces.service.js";
@@ -270,6 +274,11 @@ const SERVICES = [
     provide: BILLING_EMAIL_PORT,
     useExisting: BillingService,
   },
+  {
+    provide: BILLING_STORAGE_QUOTA_PORT,
+    useExisting: BillingService,
+  },
+  OrgStorageAccountingService,
   DomainsResolverAdapter,
   {
     provide: DOMAIN_RESOLVER_PORT,

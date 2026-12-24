@@ -182,15 +182,44 @@ export {
   PlanEntitlementRequiredException,
   type PlanEntitlementRequiredDetails,
 } from "./domains/billing/plan-entitlement-required.exception.js";
-export { BILLING_EMAIL_PORT, type BillingEmailPort } from "./domains/billing/billing.tokens.js";
+export {
+  QUOTA_REJECTION_RECORDED_SYMBOL,
+  SafetyLimitExceededException,
+  isQuotaRejectionRecorded,
+  markQuotaRejectionRecorded,
+  type SafetyLimitErrorCode,
+  type SafetyLimitExceededDetails,
+} from "./domains/billing/safety-limit-exceeded.exception.js";
+export {
+  OrganizationSuspendedError,
+  PortalQuarantinedException,
+  createOrganizationSuspendedException,
+  createUserSuspendedException,
+} from "./domains/billing/suspension.exceptions.js";
+export {
+  BILLING_EMAIL_PORT,
+  BILLING_STORAGE_QUOTA_PORT,
+  type BillingEmailPort,
+  type BillingStorageQuotaPort,
+  type EmailDailyQuotaOutcome,
+} from "./domains/billing/billing.tokens.js";
+export {
+  OrgStorageAccountingService,
+  type OrgStorageUploadInput,
+} from "./providers/storage/org-storage-accounting.service.js";
 export {
   BillingService,
   type AdminOrgBillingSnapshot,
   type BillingSummaryResponse,
   type CredentialsReservationOutcome,
+  type DailySafetyMetric,
+  type DowngradeOverQuotaNotice,
   type FlushBillingMeterEventsResult,
   type GraceBufferAlertPayload,
+  type OrgRateLimitMetric,
+  type OrgRateLimitOutcome,
   type PlanLimitMetric,
+  type ResolvedDimensionPolicy,
   type ResolvedEffectivePlan,
   type SnapshotActiveHostedMeterResult,
   type StripeWebhookResult,

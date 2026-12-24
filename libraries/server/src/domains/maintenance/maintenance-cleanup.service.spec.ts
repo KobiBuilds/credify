@@ -67,7 +67,8 @@ function createMockPrisma() {
       deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
       count: vi.fn().mockResolvedValue(1),
     },
-    // Protected Law #5 tables must NEVER be queried or mutated
+    // Protected Law #5 tables: live (isTest: false) IssuedCredential, StatusList, and OrganizationKey
+    // must NEVER be queried or mutated; F035 §4.4 permits pruning ONLY aged isTest: true sandbox credentials.
     issuedCredential: { deleteMany: vi.fn(), updateMany: vi.fn() },
     statusList: { deleteMany: vi.fn(), updateMany: vi.fn() },
     organizationKey: { deleteMany: vi.fn(), updateMany: vi.fn() },

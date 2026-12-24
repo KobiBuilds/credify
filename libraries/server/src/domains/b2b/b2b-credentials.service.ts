@@ -64,6 +64,7 @@ import {
   W3C_VC_V2_CONTEXT_URL,
 } from "../../providers/credentials/offline-context-loader.js";
 import { EmailService } from "../../providers/mail/email.service.js";
+import { OrgStorageAccountingService } from "../../providers/storage/org-storage-accounting.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 import { toRenderDesignConfig } from "../../rendering/credential-artifact.service.js";
 import {
@@ -75,6 +76,7 @@ import { RequestContextStore } from "../../observability/request-context.store.j
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
 import { normalizeEmail } from "../auth/auth.crypto.js";
 import { BillingService } from "../billing/billing.service.js";
+import { OrganizationSuspendedError } from "../billing/suspension.exceptions.js";
 import { CredentialsService } from "../credentials/credentials.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
@@ -166,7 +168,41 @@ export class B2bCredentialsService {
     private readonly asyncJobsService?: AsyncJobsService,
     @Optional()
     private readonly auditLogService?: AuditLogService,
+    @Optional()
+    private readonly orgStorageAccounting?: OrgStorageAccountingService,
   ) {}
+
+  private async uploadBatchObject(input: {
+    organizationId: string;
+    key: string;
+    body: Buffer;
+    enforceQuota?: boolean;
+  }): Promise<void> {
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.uploadForOrg({
+        organizationId: input.organizationId,
+        category: "batch",
+        enforceQuota: input.enforceQuota,
+        key: input.key,
+        body: input.body,
+        contentType: "application/json",
+      });
+    } else {
+      await this.storageService.upload({
+        key: input.key,
+        body: input.body,
+        contentType: "application/json",
+      });
+    }
+  }
+
+  private async deleteBatchObject(organizationId: string, key: string): Promise<void> {
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.deleteForOrg(organizationId, key).catch(() => undefined);
+    } else {
+      await this.storageService.delete(key).catch(() => undefined);
+    }
+  }
 
   resolveIsTestFlag(requestedIsTest: boolean | undefined, apiKeyMode?: ApiKeyModeValue): boolean {
     if (apiKeyMode === "TEST") {
@@ -810,11 +846,24 @@ export class B2bCredentialsService {
     createdByUserId: string | null,
     dto: BatchIssueCredentialsDto,
     apiKeyMode?: ApiKeyModeValue,
+    surfaceCap = 500,
   ): Promise<EnqueueBatchResponseDto> {
     await this.runtimeFlagsService?.assertFeatureEnabled("batch_ingestion_enabled");
     const isTest = this.resolveIsTestFlag(dto.isTest, apiKeyMode);
-    if (!Array.isArray(dto.items) || dto.items.length < 1 || dto.items.length > 500) {
-      throw new BadRequestException("Batch items must contain between 1 and 500 entries.");
+    if (!Array.isArray(dto.items)) {
+      throw new BadRequestException(
+        `Batch items must contain between 1 and ${surfaceCap} entries.`,
+      );
+    }
+    if (typeof this.billingService.assertBatchSizeLimit === "function") {
+      await this.billingService.assertBatchSizeLimit(organizationId, dto.items.length, surfaceCap);
+    } else if (dto.items.length < 1 || dto.items.length > surfaceCap) {
+      throw new BadRequestException(
+        `Batch items must contain between 1 and ${surfaceCap} entries.`,
+      );
+    }
+    if (typeof this.billingService.assertConcurrentBatchesLimit === "function") {
+      await this.billingService.assertConcurrentBatchesLimit(organizationId);
     }
 
     const [achievement, adHocDesigns] = await Promise.all([
@@ -969,16 +1018,26 @@ export class B2bCredentialsService {
     const batchId = generatePrefixedId("bat");
     RequestContextStore.patch({ batchId });
     const itemsStorageKey = `batches/${organizationId}/${batchId}/items.json`;
+    const itemsBody = Buffer.from(JSON.stringify(normalizedItems), "utf8");
+    if (typeof this.billingService.assertStorageQuota === "function") {
+      await this.billingService.assertStorageQuota(organizationId, itemsBody.byteLength);
+    }
 
     let v1Reservation: Awaited<ReturnType<BillingService["reserveCredentialsQuota"]>> | null = null;
     await this.prisma.$transaction(async (tx) => {
-      if (!isTest && netNewCount > 0) {
-        v1Reservation = await this.billingService.reserveCredentialsQuota(
-          tx,
-          organizationId,
-          netNewCount,
-          `batch:${batchId}`,
-        );
+      if (netNewCount > 0) {
+        if (isTest) {
+          if (typeof this.billingService.reserveTestCredentialsQuota === "function") {
+            await this.billingService.reserveTestCredentialsQuota(tx, organizationId, netNewCount);
+          }
+        } else {
+          v1Reservation = await this.billingService.reserveCredentialsQuota(
+            tx,
+            organizationId,
+            netNewCount,
+            `batch:${batchId}`,
+          );
+        }
       }
 
       await this.batchRepository.create(
@@ -1009,10 +1068,11 @@ export class B2bCredentialsService {
       }
     }
 
-    await this.storageService.upload({
+    await this.uploadBatchObject({
+      organizationId,
       key: itemsStorageKey,
-      body: Buffer.from(JSON.stringify(normalizedItems), "utf8"),
-      contentType: "application/json",
+      body: itemsBody,
+      enforceQuota: false,
     });
 
     let batchJobId: string | null = null;
@@ -1104,13 +1164,28 @@ export class B2bCredentialsService {
     beforeCommitTx?: (tx: Prisma.TransactionClient, batchId: string) => Promise<void>;
     afterBatchCreateTx?: (tx: Prisma.TransactionClient, batchId: string) => Promise<void>;
   }): Promise<{ batchId: string; status: "QUEUED"; totalCount: number; isTest: boolean }> {
-    if (input.items.length < 1 || input.items.length > 5000) {
+    if (typeof this.billingService.assertBatchSizeLimit === "function") {
+      await this.billingService.assertBatchSizeLimit(
+        input.organizationId,
+        input.items.length,
+        5000,
+      );
+    } else if (input.items.length < 1 || input.items.length > 5000) {
       throw new BadRequestException(
         "Prepared batch items must contain between 1 and 5000 entries.",
       );
     }
+    if (typeof this.billingService.assertConcurrentBatchesLimit === "function") {
+      await this.billingService.assertConcurrentBatchesLimit(input.organizationId);
+    }
 
-    if (!input.isTest) {
+    if (input.isTest) {
+      await this.billingService.assertPlanLimit(
+        input.organizationId,
+        "testCredentialsMonthly",
+        input.items.length,
+      );
+    } else {
       await this.billingService.assertPlanLimit(
         input.organizationId,
         "credentials",
@@ -1122,10 +1197,10 @@ export class B2bCredentialsService {
     RequestContextStore.patch({ batchId });
     const itemsStorageKey = `batches/${input.organizationId}/${batchId}/items.json`;
 
-    await this.storageService.upload({
+    await this.uploadBatchObject({
+      organizationId: input.organizationId,
       key: itemsStorageKey,
       body: Buffer.from(JSON.stringify(input.items), "utf8"),
-      contentType: "application/json",
     });
 
     let v2Reservation: Awaited<ReturnType<BillingService["reserveCredentialsQuota"]>> | null = null;
@@ -1135,7 +1210,15 @@ export class B2bCredentialsService {
           await input.beforeCommitTx(tx, batchId);
         }
 
-        if (!input.isTest) {
+        if (input.isTest) {
+          if (typeof this.billingService.reserveTestCredentialsQuota === "function") {
+            await this.billingService.reserveTestCredentialsQuota(
+              tx,
+              input.organizationId,
+              input.items.length,
+            );
+          }
+        } else {
           v2Reservation = await this.billingService.reserveCredentialsQuota(
             tx,
             input.organizationId,
@@ -1166,7 +1249,7 @@ export class B2bCredentialsService {
         }
       });
     } catch (err) {
-      await this.storageService.delete(itemsStorageKey).catch(() => undefined);
+      await this.deleteBatchObject(input.organizationId, itemsStorageKey);
       throw err;
     }
 
@@ -1527,6 +1610,13 @@ export class B2bCredentialsService {
     skipChildWorkflow: boolean;
     deduplicated: boolean;
   }> {
+    if (typeof this.organizationRepository.findSuspensionStateById === "function") {
+      const susp = await this.organizationRepository.findSuspensionStateById(input.organizationId);
+      if (susp?.suspendedAt) {
+        throw new OrganizationSuspendedError(input.organizationId);
+      }
+    }
+
     const { credential, deduplicated } =
       await this.credentialsService.issueDirectCredentialWithMeta(
         input.organizationId,
@@ -1615,10 +1705,11 @@ export class B2bCredentialsService {
     }
 
     try {
-      await this.storageService.upload({
+      await this.uploadBatchObject({
+        organizationId,
         key,
         body: Buffer.from(JSON.stringify(mergedErrors), "utf8"),
-        contentType: "application/json",
+        enforceQuota: false,
       });
       return { key, mergedErrors };
     } catch (err) {
@@ -1793,6 +1884,13 @@ export class B2bCredentialsService {
     workspaceId: string;
     credentialId: string;
   }): Promise<{ sent: boolean; messageId?: string }> {
+    if (typeof this.organizationRepository.findSuspensionStateById === "function") {
+      const susp = await this.organizationRepository.findSuspensionStateById(input.organizationId);
+      if (susp?.suspendedAt) {
+        throw new OrganizationSuspendedError(input.organizationId);
+      }
+    }
+
     const [org, credential] = await Promise.all([
       this.organizationRepository.findPortalProfileById(input.organizationId),
       this.issuedCredentialRepository.findInternalForClaimEmail(
@@ -1934,12 +2032,57 @@ export class B2bCredentialsService {
       : "";
 
     try {
-      const result = await this.emailService.sendForOrganization(input.organizationId, {
-        to: credential.recipientEmail,
-        subject,
-        text: `Hello ${credential.recipientName},\n\n${org.name} has issued you the digital credential "${credential.achievementName}".${introTextLine}\n\nView, verify, and share your credential: ${portalUrl}`,
-        html,
-      });
+      const result = await this.emailService.sendForOrganization(
+        input.organizationId,
+        {
+          to: credential.recipientEmail,
+          subject,
+          text: `Hello ${credential.recipientName},\n\n${org.name} has issued you the digital credential "${credential.achievementName}".${introTextLine}\n\nView, verify, and share your credential: ${portalUrl}`,
+          html,
+        },
+        { quotaMode: "async" },
+      );
+
+      if (result.provider === "rate_limited_skip") {
+        if (this.asyncJobsService) {
+          if (emailJobId) {
+            await this.asyncJobsService
+              .recordStep(
+                emailJobId,
+                "email_skipped",
+                "warning",
+                "Skipped recipient email: daily emailsPerDay safety ceiling reached.",
+              )
+              .catch(() => undefined);
+            await this.asyncJobsService
+              .markFailed(emailJobId, "Daily emailsPerDay safety ceiling reached.", {
+                progressCurrent: 0,
+                failedCount: 1,
+              })
+              .catch(() => undefined);
+          }
+          const renderJob = await this.asyncJobsService
+            .findLatestByResource({
+              organizationId: input.organizationId,
+              workspaceId: input.workspaceId,
+              type: "CREDENTIAL_RENDER",
+              resourceType: "credential",
+              resourceId: credential.id,
+            })
+            .catch(() => null);
+          if (renderJob) {
+            await this.asyncJobsService
+              .recordStep(
+                renderJob.id,
+                "email_skipped",
+                "warning",
+                "Skipped recipient email: daily emailsPerDay safety ceiling reached.",
+              )
+              .catch(() => undefined);
+          }
+        }
+        return { sent: false };
+      }
 
       if (this.asyncJobsService) {
         if (emailJobId) {

@@ -208,6 +208,8 @@ export {
   type P256PublicJwk,
   type SelectiveDisclosureVerificationSummary,
   type SigningKeyAlgorithm,
+  COMMERCIAL_PRIMARY_QUOTA_KEYS,
+  SAFETY_SECONDARY_QUOTA_KEYS,
   type BillingCreditPackDto,
   type BillingInterval,
   type BillingOverageConfig,
@@ -401,6 +403,8 @@ export interface BillingSummaryDto {
   overage: BillingOverageConfig;
   inGraceBuffer: boolean;
   extraCredits: number;
+  storageUsedBytes?: number;
+  overQuotaMetrics?: string[];
   hasBillingCustomer: boolean;
   hasActiveSubscription: boolean;
   billingPeriodStart: string | null;

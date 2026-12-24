@@ -17,15 +17,33 @@ export const ALL_OVERAGE_MODES: readonly OverageMode[] = [
   "stripe_metered",
 ];
 
-/** Base F034 commercial quota keys (extended to all 25 org dimensions in F035). */
+/** All 25 unified organization commercial & safety quota dimensions (F034 + F035). */
 export const PLAN_QUOTA_KEYS = [
   "monthlyIssued",
   "annualIssued",
   "activeHosted",
+  "testCredentialsMonthly",
+  "maxBatchSize",
+  "maxConcurrentBatches",
+  "rerendersPerDay",
+  "dsarExportsPerDay",
   "designs",
+  "achievements",
   "workspaces",
   "members",
   "customDomains",
+  "apiKeys",
+  "webhooks",
+  "lmsRegistrations",
+  "lmsCourseRules",
+  "signingKeys",
+  "stagedRosters",
+  "storageMb",
+  "emailsPerDay",
+  "webhookDeliveriesPerDay",
+  "apiRateLimitPerMin",
+  "mcpRateLimitPerMin",
+  "auditLogRetentionDays",
 ] as const;
 export type PlanQuotaKey = (typeof PLAN_QUOTA_KEYS)[number];
 
@@ -35,6 +53,42 @@ export const ISSUANCE_QUOTA_KEYS: readonly PlanQuotaKey[] = [
   "annualIssued",
   "activeHosted",
 ];
+
+/** Primary commercial quota cards rendered on `/billing` (F035 §4.7). */
+export const COMMERCIAL_PRIMARY_QUOTA_KEYS: readonly PlanQuotaKey[] = [
+  "monthlyIssued",
+  "annualIssued",
+  "activeHosted",
+  "designs",
+  "achievements",
+  "workspaces",
+  "members",
+  "customDomains",
+  "storageMb",
+];
+
+/** Secondary operational/safety limits grouped inside collapsible disclosure on `/billing` (F035 §4.7). */
+export const SAFETY_SECONDARY_QUOTA_KEYS: readonly PlanQuotaKey[] = [
+  "testCredentialsMonthly",
+  "maxBatchSize",
+  "maxConcurrentBatches",
+  "apiKeys",
+  "webhooks",
+  "lmsRegistrations",
+  "lmsCourseRules",
+  "signingKeys",
+  "stagedRosters",
+  "emailsPerDay",
+  "webhookDeliveriesPerDay",
+  "rerendersPerDay",
+  "dsarExportsPerDay",
+  "apiRateLimitPerMin",
+  "mcpRateLimitPerMin",
+  "auditLogRetentionDays",
+];
+
+export type StorageObjectCategory =
+  "design_bg" | "org_logo" | "roster" | "artifact" | "dsar_export" | "batch";
 
 export const CLOUD_ENTITLEMENT_KEYS = [
   "hideCredifyBranding",
@@ -54,10 +108,28 @@ export const UNLIMITED_PLAN_QUOTAS: Readonly<PlanQuotasMap> = Object.freeze({
   monthlyIssued: null,
   annualIssued: null,
   activeHosted: null,
+  testCredentialsMonthly: null,
+  maxBatchSize: null,
+  maxConcurrentBatches: null,
+  rerendersPerDay: null,
+  dsarExportsPerDay: null,
   designs: null,
+  achievements: null,
   workspaces: null,
   members: null,
   customDomains: null,
+  apiKeys: null,
+  webhooks: null,
+  lmsRegistrations: null,
+  lmsCourseRules: null,
+  signingKeys: null,
+  stagedRosters: null,
+  storageMb: null,
+  emailsPerDay: null,
+  webhookDeliveriesPerDay: null,
+  apiRateLimitPerMin: null,
+  mcpRateLimitPerMin: null,
+  auditLogRetentionDays: null,
 });
 
 export const DEFAULT_CLOUD_ENTITLEMENTS: Readonly<CloudEntitlementsMap> = Object.freeze({
@@ -68,6 +140,120 @@ export const DEFAULT_CLOUD_ENTITLEMENTS: Readonly<CloudEntitlementsMap> = Object
   lms: true,
   mcp: true,
 });
+
+export interface SafetyLimitSpec {
+  envVar: string;
+  defaultLimit: number | null;
+}
+
+/** Layer-2 anti-abuse safety ceiling env bindings & generous self-hosted defaults (F035 §4.1). */
+export const SAFETY_QUOTA_SPECS: Readonly<Partial<Record<PlanQuotaKey, SafetyLimitSpec>>> =
+  Object.freeze({
+    testCredentialsMonthly: { envVar: "SAFETY_TEST_CREDENTIALS_MONTHLY", defaultLimit: null },
+    maxBatchSize: { envVar: "SAFETY_MAX_BATCH_SIZE", defaultLimit: 5_000 },
+    maxConcurrentBatches: { envVar: "SAFETY_MAX_CONCURRENT_BATCHES", defaultLimit: 10 },
+    rerendersPerDay: { envVar: "SAFETY_RERENDERS_PER_DAY", defaultLimit: 1_000 },
+    dsarExportsPerDay: { envVar: "SAFETY_DSAR_EXPORTS_PER_DAY", defaultLimit: 20 },
+    apiKeys: { envVar: "SAFETY_MAX_API_KEYS", defaultLimit: 200 },
+    webhooks: { envVar: "SAFETY_MAX_WEBHOOKS", defaultLimit: 100 },
+    lmsCourseRules: { envVar: "SAFETY_MAX_LMS_RULES", defaultLimit: 500 },
+    signingKeys: { envVar: "SAFETY_MAX_SIGNING_KEYS", defaultLimit: 20 },
+    stagedRosters: { envVar: "SAFETY_MAX_STAGED_ROSTERS", defaultLimit: 25 },
+    storageMb: { envVar: "SAFETY_MAX_STORAGE_MB", defaultLimit: null },
+    emailsPerDay: { envVar: "SAFETY_EMAILS_PER_DAY", defaultLimit: 10_000 },
+    webhookDeliveriesPerDay: { envVar: "SAFETY_WEBHOOK_DELIVERIES_PER_DAY", defaultLimit: 50_000 },
+    apiRateLimitPerMin: { envVar: "SAFETY_API_RATE_LIMIT_PER_MIN", defaultLimit: 1_200 },
+    mcpRateLimitPerMin: { envVar: "SAFETY_MCP_RATE_LIMIT_PER_MIN", defaultLimit: 600 },
+  });
+
+function parseEnvNonNegativeInt(
+  env: Record<string, string | undefined>,
+  key: string,
+  fallback: number,
+  min = 1,
+): number {
+  const raw = env[key]?.trim();
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < min) {
+    return fallback;
+  }
+  return parsed;
+}
+
+export function resolveSafetyQuotaCeiling(
+  metric: PlanQuotaKey,
+  env: Record<string, string | undefined> = process.env,
+): number | null {
+  const spec = SAFETY_QUOTA_SPECS[metric];
+  if (!spec) {
+    return null;
+  }
+  const raw = env[spec.envVar]?.trim();
+  if (!raw) {
+    return spec.defaultLimit;
+  }
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    return spec.defaultLimit;
+  }
+  return parsed;
+}
+
+export function resolveMaxFreeOrgsPerUser(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  return parseEnvNonNegativeInt(env, "MAX_FREE_ORGS_PER_USER", 1, 1);
+}
+
+export function resolveMaxUploadDesignBytes(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  return parseEnvNonNegativeInt(env, "MAX_UPLOAD_DESIGN_BYTES", 5 * 1024 * 1024, 1024);
+}
+
+export function resolveMaxUploadLogoBytes(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  return parseEnvNonNegativeInt(env, "MAX_UPLOAD_LOGO_BYTES", 2 * 1024 * 1024, 1024);
+}
+
+export function resolveMaxUploadRosterBytes(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  return parseEnvNonNegativeInt(env, "MAX_UPLOAD_ROSTER_BYTES", 10 * 1024 * 1024, 1024);
+}
+
+export function resolveMaxLearnerExternalCredentials(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  return parseEnvNonNegativeInt(env, "MAX_LEARNER_EXTERNAL_CREDENTIALS", 250, 1);
+}
+
+export function resolveMaxOAuthDcrClientsPerIpDay(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  return parseEnvNonNegativeInt(env, "MAX_OAUTH_DCR_CLIENTS_PER_IP_DAY", 20, 1);
+}
+
+export function resolveTryPlaygroundRendersPerIpMin(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  return parseEnvNonNegativeInt(env, "TRY_PLAYGROUND_RENDERS_PER_IP_MIN", 15, 1);
+}
+
+export function resolveSafetyMcpIpRateLimitPerMin(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  return parseEnvNonNegativeInt(env, "SAFETY_MCP_IP_RATE_LIMIT_PER_MIN", 1_200, 1);
+}
+
+export function resolveTestCredentialRetentionDays(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const defaultDays = env["BILLING_ENABLED"]?.trim() === "true" ? 30 : 0;
+  return parseEnvNonNegativeInt(env, "TEST_CREDENTIAL_RETENTION_DAYS", defaultDays, 0);
+}
 
 export interface BillingOverageConfig {
   mode: OverageMode;

@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   Optional,
   UnauthorizedException,
@@ -65,6 +66,9 @@ export class McpAuthGuard implements CanActivate {
         this.failWithWwwAuthenticate(res, "Unsupported Bearer token format for MCP.");
       }
     } catch (err) {
+      if (err instanceof ForbiddenException) {
+        throw err;
+      }
       if (err instanceof UnauthorizedException) {
         res.setHeader("WWW-Authenticate", this.mcpOAuthService.buildWwwAuthenticateHeader());
         throw err;

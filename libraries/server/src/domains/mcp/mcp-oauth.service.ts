@@ -34,6 +34,7 @@ import type {
 } from "../../dtos/mcp/mcp-oauth.dto.js";
 import { API_KEY_SCOPE_TO_PERMISSION } from "../b2b/api-keys.service.js";
 import { BillingService } from "../billing/billing.service.js";
+import { createUserSuspendedException } from "../billing/suspension.exceptions.js";
 import {
   OrganizationsService,
   type OrganizationContext,
@@ -42,6 +43,18 @@ import type { Permission } from "../rbac/rbac.constants.js";
 import { WorkspacesService, type WorkspaceContext } from "../workspaces/workspaces.service.js";
 import { McpOAuthProtocolException } from "./mcp-oauth.exception.js";
 import { McpSessionService } from "./mcp-session.service.js";
+
+function isSuspensionForbiddenException(err: unknown): boolean {
+  if (!(err instanceof ForbiddenException)) {
+    return false;
+  }
+  const res = err.getResponse();
+  if (typeof res !== "object" || res === null || !("code" in res)) {
+    return false;
+  }
+  const code = (res as { code?: unknown }).code;
+  return code === "ORGANIZATION_SUSPENDED" || code === "USER_SUSPENDED";
+}
 
 const AUTH_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const ACCESS_TOKEN_TTL_SECONDS = 3600; // 1 hour
@@ -578,6 +591,13 @@ export class McpOAuthService {
       throw new BadRequestException("At least one scope must be granted.");
     }
 
+    if (typeof this.userRepository.findAuthStateById === "function") {
+      const authState = await this.userRepository.findAuthStateById(userId);
+      if (authState?.suspendedAt) {
+        throw createUserSuspendedException();
+      }
+    }
+
     const orgCtx = await this.organizationsService.getOrganizationContext(
       dto.organizationId,
       userId,
@@ -813,12 +833,26 @@ export class McpOAuthService {
       );
     }
 
-    const activeUser = await this.userRepository.findPublicById(code.userId);
+    const activeUser =
+      typeof this.userRepository.findAuthStateById === "function"
+        ? await this.userRepository.findAuthStateById(code.userId)
+        : await this.userRepository.findPublicById(code.userId);
     if (!activeUser) {
       throw new McpOAuthProtocolException(
         "invalid_grant",
         "Authorizing user is no longer active.",
         HttpStatus.BAD_REQUEST,
+      );
+    }
+    if (
+      "suspendedAt" in activeUser &&
+      activeUser.suspendedAt !== null &&
+      activeUser.suspendedAt !== undefined
+    ) {
+      throw new McpOAuthProtocolException(
+        "access_denied",
+        "User account has been suspended.",
+        HttpStatus.FORBIDDEN,
       );
     }
 
@@ -839,7 +873,14 @@ export class McpOAuthService {
       grantedScopes = (code.scopes as ApiKeyScope[]).filter((s) =>
         permSet.has(API_KEY_SCOPE_TO_PERMISSION[s]),
       );
-    } catch {
+    } catch (err) {
+      if (isSuspensionForbiddenException(err)) {
+        throw new McpOAuthProtocolException(
+          "access_denied",
+          "Organization has been suspended.",
+          HttpStatus.FORBIDDEN,
+        );
+      }
       throw new McpOAuthProtocolException(
         "invalid_grant",
         "Authorizing user no longer has access to the granted workspace.",
@@ -984,7 +1025,10 @@ export class McpOAuthService {
       );
     }
 
-    const activeUser = await this.userRepository.findPublicById(token.userId);
+    const activeUser =
+      typeof this.userRepository.findAuthStateById === "function"
+        ? await this.userRepository.findAuthStateById(token.userId)
+        : await this.userRepository.findPublicById(token.userId);
     if (!activeUser) {
       await this.mcpOAuthRepository.revokeFamily(token.familyId);
       await this.mcpSessionService.revokePrincipalSessions(`oauth:${token.familyId}`);
@@ -992,6 +1036,19 @@ export class McpOAuthService {
         "invalid_grant",
         "User account is no longer active.",
         HttpStatus.BAD_REQUEST,
+      );
+    }
+    if (
+      "suspendedAt" in activeUser &&
+      activeUser.suspendedAt !== null &&
+      activeUser.suspendedAt !== undefined
+    ) {
+      await this.mcpOAuthRepository.revokeFamily(token.familyId);
+      await this.mcpSessionService.revokePrincipalSessions(`oauth:${token.familyId}`);
+      throw new McpOAuthProtocolException(
+        "access_denied",
+        "User account has been suspended.",
+        HttpStatus.FORBIDDEN,
       );
     }
 
@@ -1033,6 +1090,13 @@ export class McpOAuthService {
       }
       await this.mcpOAuthRepository.revokeFamily(token.familyId);
       await this.mcpSessionService.revokePrincipalSessions(`oauth:${token.familyId}`);
+      if (isSuspensionForbiddenException(err)) {
+        throw new McpOAuthProtocolException(
+          "access_denied",
+          "Organization has been suspended.",
+          HttpStatus.FORBIDDEN,
+        );
+      }
       throw new McpOAuthProtocolException(
         "invalid_grant",
         "User no longer has access to the granted workspace.",
@@ -1163,10 +1227,15 @@ export class McpOAuthService {
 
     const [client, user] = await Promise.all([
       this.mcpOAuthRepository.findActiveClientPublicByClientId(token.clientId),
-      this.userRepository.findPublicById(token.userId),
+      typeof this.userRepository.findAuthStateById === "function"
+        ? this.userRepository.findAuthStateById(token.userId)
+        : this.userRepository.findPublicById(token.userId),
     ]);
     if (!client || !user) {
       throw new UnauthorizedException("MCP OAuth client or authorizing user is no longer active.");
+    }
+    if ("suspendedAt" in user && user.suspendedAt !== null && user.suspendedAt !== undefined) {
+      throw createUserSuspendedException();
     }
 
     let orgContext: OrganizationContext;
@@ -1183,7 +1252,10 @@ export class McpOAuthService {
         orgContext.role.key,
         orgContext.permissions,
       );
-    } catch {
+    } catch (err) {
+      if (isSuspensionForbiddenException(err)) {
+        throw err;
+      }
       throw new UnauthorizedException(
         "Authorizing user no longer has access to the bound workspace.",
       );

@@ -85,6 +85,8 @@ export {
   CredifyError,
   CredifySignatureVerificationError,
   CredifyTimeoutError,
+  PlanLimitExceededError,
+  RateLimitExceededError,
 } from "./errors.js";
 
 export {

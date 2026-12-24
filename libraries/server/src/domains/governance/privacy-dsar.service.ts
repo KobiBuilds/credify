@@ -27,7 +27,9 @@ import type { DsarEraseRequestDto } from "../../dtos/governance/governance.dto.j
 import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
 import type { CredentialStatusEntryInput } from "../../providers/credentials/credential-standard-provider.interface.js";
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
+import { OrgStorageAccountingService } from "../../providers/storage/org-storage-accounting.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
+import { BillingService } from "../billing/billing.service.js";
 import { StatusListService } from "../credentials/status-list.service.js";
 import {
   computeNextMonotonicValidFrom,
@@ -72,6 +74,8 @@ export class PrivacyDsarService {
     @Optional() private readonly portalUrlService?: PortalUrlService,
     @Optional() private readonly asyncJobsService?: AsyncJobsService,
     @Optional() private readonly auditLogService?: AuditLogService,
+    @Optional() private readonly billingService?: BillingService,
+    @Optional() private readonly orgStorageAccounting?: OrgStorageAccountingService,
   ) {}
 
   toDto(row: DataSubjectRequestRecord): DsarRequestDto {
@@ -129,6 +133,15 @@ export class PrivacyDsarService {
     const org = await this.organizationRepository.findActiveById(organizationId);
     if (!org) {
       throw new NotFoundException("Organization not found.");
+    }
+
+    if (this.billingService) {
+      await this.billingService.consumeDailySafetyQuota(
+        organizationId,
+        "dsarExportsPerDay",
+        1,
+        "sync",
+      );
     }
 
     const subjectEmailHash = sha256Hex(normalizedEmail);
@@ -291,11 +304,22 @@ export class PrivacyDsarService {
       buildDsarExportAad(organizationId, requestId),
     );
 
-    await this.storageService.upload({
-      key: exportStorageKey,
-      body: Buffer.from(encryptedEnvelope, "utf8"),
-      contentType: "application/octet-stream",
-    });
+    const exportBody = Buffer.from(encryptedEnvelope, "utf8");
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.uploadForOrg({
+        organizationId,
+        category: "dsar_export",
+        key: exportStorageKey,
+        body: exportBody,
+        contentType: "application/octet-stream",
+      });
+    } else {
+      await this.storageService.upload({
+        key: exportStorageKey,
+        body: exportBody,
+        contentType: "application/octet-stream",
+      });
+    }
 
     const affectedEventsCount = lmsEvents.length + orgInvites.length;
     const record = await this.dsarRepository.create({
@@ -817,7 +841,11 @@ export class PrivacyDsarService {
       let deletedArtifactsCount = 0;
       for (const key of oldArtifactKeys) {
         try {
-          await this.storageService.delete(key);
+          if (this.orgStorageAccounting) {
+            await this.orgStorageAccounting.deleteForOrg(organizationId, key);
+          } else {
+            await this.storageService.delete(key);
+          }
           deletedArtifactsCount += 1;
         } catch (delErr) {
           this.logger.warn(

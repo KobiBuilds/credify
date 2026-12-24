@@ -1,5 +1,9 @@
 import { HttpStatus, Injectable } from "@nestjs/common";
-import { OBV3_OAUTH_SCOPES, type GetOpenBadgeCredentialsResponseDto } from "@credify/helpers";
+import {
+  OBV3_OAUTH_SCOPES,
+  resolveMaxLearnerExternalCredentials,
+  type GetOpenBadgeCredentialsResponseDto,
+} from "@credify/helpers";
 import { Prisma } from "../../database/generated/prisma/client.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { LearnerExternalCredentialRepository } from "../../database/repositories/learner-external-credential.repository.js";
@@ -18,7 +22,6 @@ import { VerifierService } from "../verifier/verifier.service.js";
 import { Obv3ApiException } from "./obv3-api.exception.js";
 import type { AuthenticatedObv3TokenContext } from "./obv3-oauth.service.js";
 
-const MAX_EXTERNAL_CREDENTIALS_PER_LEARNER = 500;
 const VALID_LEARNER_DID_REGEX = /^did:(?:key|web|jwk):[A-Za-z0-9._:%-]+$/;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -639,14 +642,15 @@ export class Obv3HostApiService {
       };
     }
 
-    // 3. Enforce per-learner cap (500 active external rows) before inserting
+    // 3. Enforce per-learner cap (configurable via MAX_LEARNER_EXTERNAL_CREDENTIALS, default 250) before inserting
+    const maxExternalCredentials = resolveMaxLearnerExternalCredentials();
     const activeCount = await this.learnerExternalCredentialRepository.countActiveByLearner(
       tokenContext.learnerProfile.id,
     );
-    if (activeCount >= MAX_EXTERNAL_CREDENTIALS_PER_LEARNER) {
+    if (activeCount >= maxExternalCredentials) {
       throw new Obv3ApiException(
-        HttpStatus.UNPROCESSABLE_ENTITY,
-        `Backpack external credential limit (${MAX_EXTERNAL_CREDENTIALS_PER_LEARNER}) reached.`,
+        HttpStatus.TOO_MANY_REQUESTS,
+        `Backpack external credential limit (${maxExternalCredentials}) reached.`,
         { minorCode: "invaliddata" },
       );
     }

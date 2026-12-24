@@ -6,6 +6,8 @@ export interface RateLimitResult {
   allowed: boolean;
   remaining: number;
   retryAfterSeconds: number;
+  resetAtUnix: number;
+  currentCount?: number;
 }
 
 export interface RedisHealthCheckResult {
@@ -138,6 +140,29 @@ export class RateLimiterService implements OnModuleDestroy {
     return null;
   }
 
+  async getCurrentCount(key: string): Promise<number> {
+    if (this.redis && this.redisReady) {
+      try {
+        const raw = await this.redis.get(`credify:rl:${key}`);
+        if (raw === null) {
+          return 0;
+        }
+        const parsed = this.parseLuaInt(raw);
+        if (parsed !== null && parsed >= 0) {
+          return parsed;
+        }
+      } catch {
+        this.redisReady = false;
+      }
+    }
+    const now = Date.now();
+    const existing = this.memoryBuckets.get(key);
+    if (!existing || existing.resetAtMs <= now) {
+      return 0;
+    }
+    return existing.count;
+  }
+
   async consume(
     key: string,
     limit: number,
@@ -162,10 +187,14 @@ export class RateLimiterService implements OnModuleDestroy {
           const count = this.parseLuaInt(rawResult[0]);
           const ttl = this.parseLuaInt(rawResult[1]);
           if (count !== null && count >= cost && ttl !== null && ttl >= 0) {
+            const retryAfterSeconds = ttl > 0 ? ttl : 1;
+            const resetAtUnix = Math.ceil(Date.now() / 1000) + retryAfterSeconds;
             return {
               allowed: count <= limit,
               remaining: Math.max(0, limit - count),
-              retryAfterSeconds: ttl > 0 ? ttl : 1,
+              retryAfterSeconds,
+              resetAtUnix,
+              currentCount: count,
             };
           }
         }
@@ -216,6 +245,8 @@ export class RateLimiterService implements OnModuleDestroy {
         allowed: cost <= limit,
         remaining: Math.max(0, limit - cost),
         retryAfterSeconds: windowSeconds,
+        resetAtUnix: Math.ceil(resetAtMs / 1000),
+        currentCount: cost,
       };
     }
 
@@ -225,6 +256,8 @@ export class RateLimiterService implements OnModuleDestroy {
       allowed: existing.count <= limit,
       remaining: Math.max(0, limit - existing.count),
       retryAfterSeconds,
+      resetAtUnix: Math.ceil(existing.resetAtMs / 1000),
+      currentCount: existing.count,
     };
   }
 

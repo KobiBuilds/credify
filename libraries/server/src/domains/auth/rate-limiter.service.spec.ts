@@ -49,18 +49,22 @@ describe("RateLimiterService (in-memory fallback & Redis Lua)", () => {
     } as never);
 
     const first = await limiter.consume("api:client-1", 2, 60);
-    expect(first).toEqual({
+    expect(first).toMatchObject({
       allowed: true,
       remaining: 1,
       retryAfterSeconds: 60,
+      currentCount: 1,
     });
+    expect(first.resetAtUnix).toBeGreaterThan(0);
 
     const third = await limiter.consume("api:client-1", 2, 60);
-    expect(third).toEqual({
+    expect(third).toMatchObject({
       allowed: false,
       remaining: 0,
       retryAfterSeconds: 45,
+      currentCount: 3,
     });
+    expect(third.resetAtUnix).toBeGreaterThan(0);
 
     expect(evalMock).toHaveBeenCalledTimes(2);
     const [luaScript, numKeys, keyArg, windowArg] = evalMock.mock.calls[0]!;
@@ -74,10 +78,11 @@ describe("RateLimiterService (in-memory fallback & Redis Lua)", () => {
     // ttl=0 (< 1000ms remaining) reports retryAfterSeconds: 1
     evalMock.mockResolvedValueOnce([1, 0]);
     const subSecond = await limiter.consume("api:client-subsec", 2, 60);
-    expect(subSecond).toEqual({
+    expect(subSecond).toMatchObject({
       allowed: true,
       remaining: 1,
       retryAfterSeconds: 1,
+      currentCount: 1,
     });
 
     // Malformed [null, null] reply MUST fall back to consumeMemory() instead of failing open!
@@ -109,7 +114,13 @@ describe("RateLimiterService (in-memory fallback & Redis Lua)", () => {
     const evalMock = vi.fn().mockResolvedValueOnce([15, 58]);
     limiter.setRedisClientForTesting({ status: "ready", eval: evalMock } as never);
     const redisBatch = await limiter.consume("mcp:rpc:10.0.0.1", 20, 60, 15);
-    expect(redisBatch).toEqual({ allowed: true, remaining: 5, retryAfterSeconds: 58 });
+    expect(redisBatch).toMatchObject({
+      allowed: true,
+      remaining: 5,
+      retryAfterSeconds: 58,
+      currentCount: 15,
+    });
+    expect(redisBatch.resetAtUnix).toBeGreaterThan(0);
     const [luaScript, , , windowArg, costArg] = evalMock.mock.calls[0]!;
     expect(String(luaScript)).toContain("INCRBY");
     expect(windowArg).toBe("60");

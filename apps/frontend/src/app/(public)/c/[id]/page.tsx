@@ -23,6 +23,13 @@ export async function generateMetadata({ params }: CredentialPortalPageProps): P
   const requestHost = resolveTrustedRequestHost(hdrs);
   const result = await fetchPortalCredential(id, requestHost);
 
+  if (result.status === "quarantined") {
+    return {
+      title: "Unavailable — Under Review",
+      robots: { index: false, follow: false },
+    };
+  }
+
   if (result.status !== "ok") {
     return {
       title: "Credential Not Found",
@@ -92,6 +99,21 @@ export default async function CredentialPortalPage({
 
   if (result.status === "not_found") {
     notFound();
+  }
+
+  if (result.status === "quarantined") {
+    return (
+      <div
+        role="status"
+        className="mx-auto max-w-lg rounded-2xl border border-border bg-surface p-8 text-center shadow-sm"
+      >
+        <h1 className="text-xl font-semibold text-fg">Unavailable — Under Review</h1>
+        <p className="mt-3 text-sm text-muted">
+          This credential portal page is temporarily unavailable while under trust and safety
+          review. Cryptographic verification endpoints remain accessible for independent audits.
+        </p>
+      </div>
+    );
   }
 
   if (result.status === "error") {

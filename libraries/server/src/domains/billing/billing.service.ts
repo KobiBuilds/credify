@@ -10,11 +10,13 @@ import {
   AUDIT_ACTIONS,
   DEFAULT_CLOUD_ENTITLEMENTS,
   ISSUANCE_QUOTA_KEYS,
+  PLAN_QUOTA_KEYS,
   UNLIMITED_PLAN_QUOTAS,
   generatePrefixedId,
   isValidPlanKey,
   resolveCloudEntitlementsMap,
   resolvePlanQuotasMap,
+  resolveSafetyQuotaCeiling,
   validateOrganizationPlanOverrides,
   type BillingCreditPackDto,
   type BillingInterval,
@@ -50,19 +52,89 @@ import { TemporalClientService } from "../../temporal/temporal-client.service.js
 import type { CreateBillingCheckoutDto } from "../../dtos/billing/create-billing-checkout.dto.js";
 import type { CreateCreditPackCheckoutDto } from "../../dtos/billing/create-credit-pack-checkout.dto.js";
 import type { CreateBillingPortalDto } from "../../dtos/billing/create-billing-portal.dto.js";
+import { RateLimiterService } from "../auth/rate-limiter.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
+import type {
+  BillingEmailPort,
+  BillingStorageQuotaPort,
+  EmailDailyQuotaOutcome,
+} from "./billing.tokens.js";
 import { PlanEntitlementRequiredException } from "./plan-entitlement-required.exception.js";
 import { PlanLimitExceededException } from "./plan-limit-exceeded.exception.js";
+import {
+  SafetyLimitExceededException,
+  markQuotaRejectionRecorded,
+  type SafetyLimitErrorCode,
+} from "./safety-limit-exceeded.exception.js";
 
 const MONTHLY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const ANNUAL_WINDOW_MS = 365 * 24 * 60 * 60 * 1000;
 const GRACE_ALERT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const MAX_CREDIT_PACK_CREDITS = 1_000_000;
+const BYTES_PER_MIB = 1024 * 1024;
 const ISSUANCE_QUOTA_SET = new Set<string>(ISSUANCE_QUOTA_KEYS);
+
+/** Dimensions whose breaches ALWAYS emit HTTP 429 RATE_LIMIT_EXCEEDED + Retry-After (F035 §4.1 #23-#24). */
+const RATE_LIMIT_QUOTA_SET = new Set<PlanQuotaKey>(["apiRateLimitPerMin", "mcpRateLimitPerMin"]);
+
+/** Pure Layer-2 safety dimensions whose breaches ALWAYS emit HTTP 429 SAFETY_LIMIT_EXCEEDED (F035 §4.1). */
+const SAFETY_ONLY_QUOTA_SET = new Set<PlanQuotaKey>([
+  "maxConcurrentBatches",
+  "rerendersPerDay",
+  "dsarExportsPerDay",
+  "signingKeys",
+  "stagedRosters",
+  "emailsPerDay",
+  "webhookDeliveriesPerDay",
+]);
+
+/** Persistent count/volume dimensions evaluated for over-quota downgrade status (F035 §4.5). */
+const OVER_QUOTA_CHECK_KEYS: readonly PlanQuotaKey[] = [
+  "monthlyIssued",
+  "annualIssued",
+  "activeHosted",
+  "designs",
+  "achievements",
+  "workspaces",
+  "members",
+  "customDomains",
+  "apiKeys",
+  "webhooks",
+  "lmsRegistrations",
+  "lmsCourseRules",
+  "storageMb",
+];
 
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export type PlanLimitMetric = PlanQuotaKey | "credentials";
+export type DailySafetyMetric =
+  "rerendersPerDay" | "dsarExportsPerDay" | "emailsPerDay" | "webhookDeliveriesPerDay";
+export type OrgRateLimitMetric = "apiRateLimitPerMin" | "mcpRateLimitPerMin";
+
+export interface ResolvedDimensionPolicy {
+  limit: number | null;
+  source: "plan" | "safety" | "unlimited";
+  httpCode: "PLAN_LIMIT_EXCEEDED" | SafetyLimitErrorCode;
+}
+
+export interface OrgRateLimitOutcome {
+  allowed: boolean;
+  limit: number | null;
+  remaining: number;
+  retryAfterSeconds: number;
+  resetAtUnix: number;
+  currentCount: number;
+}
+
+export interface DowngradeOverQuotaNotice {
+  organizationId: string;
+  organizationName: string;
+  previousPlanKey: string;
+  newPlanKey: string;
+  overQuotaMetrics: PlanQuotaKey[];
+  excessCustomDomains: boolean;
+}
 
 export interface ResolvedEffectivePlan {
   mode: "self-hosted" | "cloud";
@@ -105,6 +177,8 @@ export interface BillingSummaryResponse {
   overage: BillingOverageConfig;
   inGraceBuffer: boolean;
   extraCredits: number;
+  storageUsedBytes: number;
+  overQuotaMetrics: PlanQuotaKey[];
   hasBillingCustomer: boolean;
   hasActiveSubscription: boolean;
   billingPeriodStart: Date | null;
@@ -149,8 +223,13 @@ export interface AdminOrgBillingSnapshot {
   trialEndsAt: string | null;
   extraCredits: number;
   periodCredentialsIssued: number;
+  periodTestCredentialsIssued: number;
   annualCredentialsIssued: number;
   activeDesignsCount: number;
+  storageUsedBytes: number;
+  storageUsedMb: number;
+  suspendedAt: string | null;
+  quarantinePublicPortal: boolean;
   billingPeriodStart: string | null;
   billingPeriodEnd: string | null;
   annualPeriodStart: string | null;
@@ -187,6 +266,28 @@ function asUnixDate(value: unknown): Date | null {
 
 function asBillingInterval(value: unknown): BillingInterval | null {
   return value === "month" || value === "year" ? value : null;
+}
+
+function getUtcDayBucket(now = new Date()): string {
+  return now.toISOString().slice(0, 10);
+}
+
+function getSecondsUntilUtcMidnight(now = new Date()): number {
+  const nextMidnight = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate() + 1,
+    0,
+    0,
+    0,
+    0,
+  );
+  return Math.max(1, Math.ceil((nextMidnight - now.getTime()) / 1000));
+}
+
+function bytesToRoundedMb(bytes: number): number {
+  if (bytes <= 0) return 0;
+  return Math.round((bytes / BYTES_PER_MIB) * 100) / 100;
 }
 
 function validateRelativeRedirectPath(
@@ -233,7 +334,7 @@ function computeAxisBounds(
 }
 
 @Injectable()
-export class BillingService {
+export class BillingService implements BillingEmailPort, BillingStorageQuotaPort {
   private readonly logger = new Logger(BillingService.name);
 
   constructor(
@@ -249,6 +350,7 @@ export class BillingService {
     @Optional() private readonly auditLogService?: AuditLogService,
     @Optional() private readonly customDomainRepository?: CustomDomainRepository,
     @Optional() private readonly emailService?: EmailService,
+    @Optional() private readonly rateLimiter?: RateLimiterService,
   ) {}
 
   isBillingEnabled(): boolean {
@@ -496,6 +598,133 @@ export class BillingService {
     return org.annualCredentialsIssued;
   }
 
+  getEffectiveTestMonthlyIssued(
+    org: Pick<OrganizationBillingRecord, "periodTestCredentialsIssued" | "testPeriodStart">,
+    now = new Date(),
+  ): number {
+    const start = org.testPeriodStart ?? null;
+    if (start !== null && now.getTime() >= start.getTime() + MONTHLY_WINDOW_MS) {
+      return 0;
+    }
+    return org.periodTestCredentialsIssued ?? 0;
+  }
+
+  getDefaultPlanKey(): string {
+    return this.providerManager.getActiveProvider().getDefaultPlanKey();
+  }
+
+  recordQuotaRejection(
+    code: "PLAN_LIMIT_EXCEEDED" | SafetyLimitErrorCode,
+    metric: string,
+    httpStatus: number,
+    organizationId: string | null,
+    userId?: string,
+  ): void {
+    this.metricsService?.recordQuotaRejection(code, metric);
+    this.logger.warn(
+      JSON.stringify({
+        event: "quota.rejected",
+        errorCode: code,
+        metric,
+        httpStatus,
+        organizationId,
+        ...(userId ? { userId } : {}),
+      }),
+    );
+  }
+
+  private buildPlanLimitException(
+    organizationId: string,
+    details: {
+      metric: PlanQuotaKey | string;
+      planKey: string;
+      currentUsage: number;
+      requestedDelta: number;
+      effectiveLimit: number;
+    },
+  ): PlanLimitExceededException {
+    this.recordQuotaRejection("PLAN_LIMIT_EXCEEDED", details.metric, 402, organizationId);
+    return markQuotaRejectionRecorded(new PlanLimitExceededException(details));
+  }
+
+  private buildSafetyLimitException(
+    organizationId: string,
+    details: {
+      code: SafetyLimitErrorCode;
+      metric: PlanQuotaKey | string;
+      currentUsage: number;
+      effectiveLimit: number;
+      retryAfterSeconds: number;
+      resetAtUnix?: number;
+      message?: string;
+    },
+  ): SafetyLimitExceededException {
+    this.recordQuotaRejection(details.code, details.metric, 429, organizationId);
+    return markQuotaRejectionRecorded(new SafetyLimitExceededException(details));
+  }
+
+  /**
+   * Resolves Layer-1 (Commercial Plan) vs. Layer-2 (Anti-Abuse Safety Ceiling) policy for any
+   * of the 25 unified organization dimensions (F035 §4.1).
+   */
+  resolveDimensionPolicy(
+    effective: ResolvedEffectivePlan,
+    metric: PlanQuotaKey,
+    billingEnabled: boolean,
+  ): ResolvedDimensionPolicy {
+    const planLimit = billingEnabled ? effective.quotas[metric] : null;
+    const safetyLimit = resolveSafetyQuotaCeiling(metric);
+
+    if (RATE_LIMIT_QUOTA_SET.has(metric)) {
+      if (planLimit !== null) {
+        return { limit: planLimit, source: "plan", httpCode: "RATE_LIMIT_EXCEEDED" };
+      }
+      if (safetyLimit !== null) {
+        return { limit: safetyLimit, source: "safety", httpCode: "RATE_LIMIT_EXCEEDED" };
+      }
+      return { limit: null, source: "unlimited", httpCode: "RATE_LIMIT_EXCEEDED" };
+    }
+
+    if (SAFETY_ONLY_QUOTA_SET.has(metric)) {
+      if (planLimit !== null) {
+        return { limit: planLimit, source: "plan", httpCode: "SAFETY_LIMIT_EXCEEDED" };
+      }
+      if (safetyLimit !== null) {
+        return { limit: safetyLimit, source: "safety", httpCode: "SAFETY_LIMIT_EXCEEDED" };
+      }
+      return { limit: null, source: "unlimited", httpCode: "SAFETY_LIMIT_EXCEEDED" };
+    }
+
+    if (planLimit !== null) {
+      return { limit: planLimit, source: "plan", httpCode: "PLAN_LIMIT_EXCEEDED" };
+    }
+
+    if (safetyLimit !== null) {
+      return { limit: safetyLimit, source: "safety", httpCode: "SAFETY_LIMIT_EXCEEDED" };
+    }
+
+    return { limit: null, source: "unlimited", httpCode: "PLAN_LIMIT_EXCEEDED" };
+  }
+
+  resolveEffectiveAuditLogRetentionDays(
+    org: Pick<OrganizationBillingRecord, "id" | "planKey" | "trialEndsAt" | "planOverridesJson">,
+    now = new Date(),
+  ): number | null {
+    const provider = this.providerManager.getActiveProvider();
+    if (provider.isBillingEnabled()) {
+      const effective = this.resolveEffectivePlanFromOrg(org, provider, now);
+      if (effective.quotas.auditLogRetentionDays !== null) {
+        return effective.quotas.auditLogRetentionDays;
+      }
+    }
+    const envRaw = process.env.RETENTION_AUDIT_LOG_DAYS?.trim();
+    if (!envRaw) {
+      return null;
+    }
+    const parsed = Number(envRaw);
+    return Number.isSafeInteger(parsed) && parsed >= 30 && parsed <= 3650 ? parsed : null;
+  }
+
   private isPaidMeteredOverageEligible(
     org: Pick<OrganizationBillingRecord, "planKey" | "stripeCustomerId" | "stripeSubscriptionId">,
     effective: ResolvedEffectivePlan,
@@ -509,6 +738,49 @@ export class BillingService {
     );
   }
 
+  private buildEffectiveDisplayQuotas(
+    effective: ResolvedEffectivePlan,
+    extraCredits: number,
+    billingEnabled: boolean,
+  ): PlanQuotasMap {
+    const result = { ...UNLIMITED_PLAN_QUOTAS };
+    for (const key of PLAN_QUOTA_KEYS) {
+      const base = billingEnabled ? effective.quotas[key] : null;
+      if (base !== null) {
+        result[key] = ISSUANCE_QUOTA_SET.has(key) ? base + extraCredits : base;
+      } else {
+        result[key] = resolveSafetyQuotaCeiling(key);
+      }
+    }
+    return result;
+  }
+
+  private computeOverQuotaMetrics(
+    quotas: PlanQuotasMap,
+    usage: PlanUsageMap,
+    storageUsedBytes: number,
+    billingEnabled: boolean,
+  ): PlanQuotaKey[] {
+    if (!billingEnabled) {
+      return [];
+    }
+    const over: PlanQuotaKey[] = [];
+    for (const key of OVER_QUOTA_CHECK_KEYS) {
+      const limit = quotas[key];
+      if (limit === null) {
+        continue;
+      }
+      if (key === "storageMb") {
+        if (storageUsedBytes > limit * BYTES_PER_MIB) {
+          over.push(key);
+        }
+      } else if (usage[key] > limit) {
+        over.push(key);
+      }
+    }
+    return over;
+  }
+
   async getBillingSummary(organizationId: string): Promise<BillingSummaryResponse> {
     const provider = this.providerManager.getActiveProvider();
     const billingEnabled = provider.isBillingEnabled();
@@ -520,21 +792,13 @@ export class BillingService {
     }
 
     const effective = this.resolveEffectivePlanFromOrg(org, provider, now);
-    const effectiveQuotas: PlanQuotasMap = {
-      ...effective.quotas,
-      monthlyIssued:
-        effective.quotas.monthlyIssued === null
-          ? null
-          : effective.quotas.monthlyIssued + org.extraCredits,
-      annualIssued:
-        effective.quotas.annualIssued === null
-          ? null
-          : effective.quotas.annualIssued + org.extraCredits,
-      activeHosted:
-        effective.quotas.activeHosted === null
-          ? null
-          : effective.quotas.activeHosted + org.extraCredits,
-    };
+    const effectiveQuotas = this.buildEffectiveDisplayQuotas(
+      effective,
+      org.extraCredits,
+      billingEnabled,
+    );
+    const storageUsedBytes = Number(org.storageUsedBytes ?? 0n);
+    const utcDay = getUtcDayBucket(now);
 
     const [
       activeHostedCount,
@@ -542,22 +806,68 @@ export class BillingService {
       activeMembersCount,
       pendingInvitesCount,
       customDomainsCount,
+      achievementsCount,
+      apiKeysCount,
+      webhooksCount,
+      lmsRegistrationsCount,
+      lmsCourseRulesCount,
+      signingKeysCount,
+      stagedRostersCount,
+      concurrentBatchesCount,
+      rerendersToday,
+      dsarExportsToday,
+      emailsToday,
+      webhookDeliveriesToday,
+      apiRateCurrent,
+      mcpRateCurrent,
     ] = await Promise.all([
       this.countActiveHostedCredentials(organizationId, this.prisma, now),
       this.workspaceRepository.countActiveInOrg(organizationId),
       this.orgMemberRepository.countActiveByOrganization(organizationId),
       this.orgInviteRepository.countPendingUnexpiredByOrganization(organizationId),
       this.countActiveCustomDomains(organizationId, this.prisma),
+      this.countActiveAchievements(organizationId, this.prisma),
+      this.countActiveApiKeys(organizationId, this.prisma),
+      this.countActiveWebhooks(organizationId, this.prisma),
+      this.countActiveLmsRegistrations(organizationId, this.prisma),
+      this.countActiveLmsCourseRules(organizationId, this.prisma),
+      this.countActiveSigningKeys(organizationId, this.prisma),
+      this.countStagedRosters(organizationId, this.prisma),
+      this.countConcurrentBatches(organizationId, this.prisma),
+      this.readRateCounter(`org:${organizationId}:rerendersPerDay:${utcDay}`),
+      this.readRateCounter(`org:${organizationId}:dsarExportsPerDay:${utcDay}`),
+      this.readRateCounter(`org:${organizationId}:emailsPerDay:${utcDay}`),
+      this.readRateCounter(`org:${organizationId}:webhookDeliveriesPerDay:${utcDay}`),
+      this.readRateCounter(`org:${organizationId}:apiRateLimitPerMin`),
+      this.readRateCounter(`org:${organizationId}:mcpRateLimitPerMin`),
     ]);
 
     const usage: PlanUsageMap = {
       monthlyIssued: this.getEffectiveMonthlyIssued(org, now),
       annualIssued: this.getEffectiveAnnualIssued(org, now),
       activeHosted: activeHostedCount,
+      testCredentialsMonthly: this.getEffectiveTestMonthlyIssued(org, now),
+      maxBatchSize: 0,
+      maxConcurrentBatches: concurrentBatchesCount,
+      rerendersPerDay: rerendersToday,
+      dsarExportsPerDay: dsarExportsToday,
       designs: org.activeDesignsCount,
+      achievements: achievementsCount,
       workspaces: workspacesCount,
       members: activeMembersCount + pendingInvitesCount,
       customDomains: customDomainsCount,
+      apiKeys: apiKeysCount,
+      webhooks: webhooksCount,
+      lmsRegistrations: lmsRegistrationsCount,
+      lmsCourseRules: lmsCourseRulesCount,
+      signingKeys: signingKeysCount,
+      stagedRosters: stagedRostersCount,
+      storageMb: bytesToRoundedMb(storageUsedBytes),
+      emailsPerDay: emailsToday,
+      webhookDeliveriesPerDay: webhookDeliveriesToday,
+      apiRateLimitPerMin: apiRateCurrent,
+      mcpRateLimitPerMin: mcpRateCurrent,
+      auditLogRetentionDays: effective.quotas.auditLogRetentionDays ?? 0,
     };
 
     let inGraceBuffer = false;
@@ -570,6 +880,13 @@ export class BillingService {
         }
       }
     }
+
+    const overQuotaMetrics = this.computeOverQuotaMetrics(
+      effectiveQuotas,
+      usage,
+      storageUsedBytes,
+      billingEnabled,
+    );
 
     return {
       billingEnabled,
@@ -584,6 +901,8 @@ export class BillingService {
       overage: effective.overage,
       inGraceBuffer,
       extraCredits: org.extraCredits,
+      storageUsedBytes,
+      overQuotaMetrics,
       hasBillingCustomer: Boolean(org.stripeCustomerId),
       hasActiveSubscription: Boolean(org.stripeSubscriptionId),
       billingPeriodStart: org.billingPeriodStart,
@@ -603,13 +922,20 @@ export class BillingService {
     metric: PlanLimitMetric,
     requestedDelta = 1,
   ): Promise<void> {
+    if (!Number.isInteger(requestedDelta) || requestedDelta < 1) {
+      throw new BadRequestException("Requested quota delta must be a positive integer.");
+    }
+
     const provider = this.providerManager.getActiveProvider();
-    if (!provider.isBillingEnabled()) {
+    const billingEnabled = provider.isBillingEnabled();
+
+    // Pure commercial credential issuance is bypassed when self-hosted (Law #3).
+    if (metric === "credentials" && !billingEnabled) {
       return;
     }
 
-    if (!Number.isInteger(requestedDelta) || requestedDelta < 1) {
-      throw new BadRequestException("Requested quota delta must be a positive integer.");
+    if (metric !== "credentials" && !billingEnabled && resolveSafetyQuotaCeiling(metric) === null) {
+      return;
     }
 
     const now = new Date();
@@ -619,7 +945,8 @@ export class BillingService {
     }
 
     const effective = this.resolveEffectivePlanFromOrg(org, provider, now);
-    const overageEligible = this.isPaidMeteredOverageEligible(org, effective, provider);
+    const overageEligible =
+      billingEnabled && this.isPaidMeteredOverageEligible(org, effective, provider);
 
     if (metric === "credentials") {
       if (overageEligible) {
@@ -638,7 +965,7 @@ export class BillingService {
         }
         const currentUsage = await this.loadCurrentUsage(organizationId, org, axis, now);
         if (currentUsage + requestedDelta > hardCeiling) {
-          throw new PlanLimitExceededException({
+          throw this.buildPlanLimitException(organizationId, {
             metric: axis,
             planKey: effective.planKey,
             currentUsage,
@@ -654,26 +981,381 @@ export class BillingService {
       return;
     }
 
-    const { hardCeiling } = computeAxisBounds(
-      effective.quotas[metric],
-      org.extraCredits,
-      effective.overage,
-      metric,
-    );
-    if (hardCeiling === null) {
+    const policy = this.resolveDimensionPolicy(effective, metric, billingEnabled);
+    if (policy.limit === null) {
       return;
     }
 
+    const effectiveCeiling = ISSUANCE_QUOTA_SET.has(metric)
+      ? (computeAxisBounds(policy.limit, org.extraCredits, effective.overage, metric).hardCeiling ??
+        policy.limit)
+      : policy.limit;
+
     const currentUsage = await this.loadCurrentUsage(organizationId, org, metric, now);
-    if (currentUsage + requestedDelta > hardCeiling) {
-      throw new PlanLimitExceededException({
+    if (currentUsage + requestedDelta > effectiveCeiling) {
+      if (policy.httpCode === "PLAN_LIMIT_EXCEEDED") {
+        throw this.buildPlanLimitException(organizationId, {
+          metric,
+          planKey: effective.planKey,
+          currentUsage,
+          requestedDelta,
+          effectiveLimit: effectiveCeiling,
+        });
+      }
+
+      const retryAfterSeconds =
+        metric === "maxConcurrentBatches"
+          ? 30
+          : metric === "testCredentialsMonthly"
+            ? this.computeTestWindowRetryAfterSeconds(org, now)
+            : 3_600;
+      throw this.buildSafetyLimitException(organizationId, {
+        code: policy.httpCode,
         metric,
-        planKey: effective.planKey,
         currentUsage,
-        requestedDelta,
-        effectiveLimit: hardCeiling,
+        effectiveLimit: effectiveCeiling,
+        retryAfterSeconds,
+        resetAtUnix: Math.ceil(now.getTime() / 1000) + retryAfterSeconds,
       });
     }
+  }
+
+  private computeTestWindowRetryAfterSeconds(
+    org: Pick<OrganizationBillingRecord, "testPeriodStart">,
+    now: Date,
+  ): number {
+    if (!org.testPeriodStart) {
+      return 3_600;
+    }
+    const endMs = org.testPeriodStart.getTime() + MONTHLY_WINDOW_MS;
+    return Math.max(1, Math.ceil((endMs - now.getTime()) / 1000));
+  }
+
+  /**
+   * Atomically reserves `testCredentialsMonthly` quota under an `Organization` row lock using
+   * a uniform rolling 30-day `testPeriodStart` window (F035 §4.1 #4 / AC-4).
+   */
+  async reserveTestCredentialsQuota(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    count: number,
+  ): Promise<void> {
+    if (!Number.isInteger(count) || count < 1) {
+      throw new BadRequestException(
+        "Test credential reservation count must be a positive integer.",
+      );
+    }
+
+    const provider = this.providerManager.getActiveProvider();
+    const billingEnabled = provider.isBillingEnabled();
+    const safetyLimit = resolveSafetyQuotaCeiling("testCredentialsMonthly");
+
+    // Still track counter when tx supports organization updates, or skip quickly if self-hosted unlimited without test tracking
+    if (!billingEnabled && safetyLimit === null) {
+      return;
+    }
+
+    const org = await this.lockActiveOrganizationTx(tx, organizationId);
+    const now = new Date();
+    const effective = this.resolveEffectivePlanFromOrg(org, provider, now);
+    const policy = this.resolveDimensionPolicy(effective, "testCredentialsMonthly", billingEnabled);
+
+    const existingStart = org.testPeriodStart ?? null;
+    const isWindowExpired =
+      existingStart !== null && now.getTime() >= existingStart.getTime() + MONTHLY_WINDOW_MS;
+    const needsRoll = existingStart === null || isWindowExpired;
+    const effectiveTestIssued = needsRoll ? 0 : (org.periodTestCredentialsIssued ?? 0);
+    const nextTestStart = needsRoll ? now : existingStart;
+
+    if (policy.limit !== null && effectiveTestIssued + count > policy.limit) {
+      if (policy.httpCode === "PLAN_LIMIT_EXCEEDED") {
+        throw this.buildPlanLimitException(organizationId, {
+          metric: "testCredentialsMonthly",
+          planKey: effective.planKey,
+          currentUsage: effectiveTestIssued,
+          requestedDelta: count,
+          effectiveLimit: policy.limit,
+        });
+      }
+      const retryAfterSeconds = Math.max(
+        1,
+        Math.ceil((nextTestStart.getTime() + MONTHLY_WINDOW_MS - now.getTime()) / 1000),
+      );
+      throw this.buildSafetyLimitException(organizationId, {
+        code: policy.httpCode,
+        metric: "testCredentialsMonthly",
+        currentUsage: effectiveTestIssued,
+        effectiveLimit: policy.limit,
+        retryAfterSeconds,
+        resetAtUnix: Math.ceil(now.getTime() / 1000) + retryAfterSeconds,
+      });
+    }
+
+    await tx.organization.update({
+      where: { id: organizationId },
+      data: {
+        periodTestCredentialsIssued: effectiveTestIssued + count,
+        testPeriodStart: nextTestStart,
+      },
+      select: { id: true },
+    });
+  }
+
+  /**
+   * Enforces `#5 maxBatchSize`: hard transport surface cap returns `400`;
+   * commercial plan limit returns `402 PLAN_LIMIT_EXCEEDED`; Layer-2 safety cap returns `429 SAFETY_LIMIT_EXCEEDED`.
+   */
+  async assertBatchSizeLimit(
+    organizationId: string,
+    itemCount: number,
+    surfaceCap: number,
+  ): Promise<void> {
+    if (!Number.isInteger(itemCount) || itemCount < 1) {
+      throw new BadRequestException("Batch must contain at least 1 item.");
+    }
+    if (itemCount > surfaceCap) {
+      throw new BadRequestException(
+        `Batch items must contain between 1 and ${surfaceCap} entries.`,
+      );
+    }
+
+    const provider = this.providerManager.getActiveProvider();
+    const billingEnabled = provider.isBillingEnabled();
+    const org = await this.organizationRepository.findBillingById(organizationId);
+    if (!org) {
+      throw new NotFoundException("Organization not found.");
+    }
+
+    const effective = this.resolveEffectivePlanFromOrg(org, provider);
+    const policy = this.resolveDimensionPolicy(effective, "maxBatchSize", billingEnabled);
+    if (policy.limit === null || itemCount <= policy.limit) {
+      return;
+    }
+
+    if (policy.httpCode === "PLAN_LIMIT_EXCEEDED") {
+      throw this.buildPlanLimitException(organizationId, {
+        metric: "maxBatchSize",
+        planKey: effective.planKey,
+        currentUsage: itemCount,
+        requestedDelta: itemCount,
+        effectiveLimit: policy.limit,
+      });
+    }
+
+    throw this.buildSafetyLimitException(organizationId, {
+      code: policy.httpCode,
+      metric: "maxBatchSize",
+      currentUsage: itemCount,
+      effectiveLimit: policy.limit,
+      retryAfterSeconds: 60,
+      resetAtUnix: Math.ceil(Date.now() / 1000) + 60,
+    });
+  }
+
+  async assertConcurrentBatchesLimit(
+    organizationId: string,
+    db: DbClient = this.prisma,
+  ): Promise<void> {
+    const provider = this.providerManager.getActiveProvider();
+    const billingEnabled = provider.isBillingEnabled();
+    const org =
+      db === this.prisma
+        ? await this.organizationRepository.findBillingById(organizationId)
+        : await db.organization.findFirst({
+            where: { id: organizationId, deletedAt: null },
+            select: ORGANIZATION_BILLING_SELECT,
+          });
+    if (!org) {
+      throw new NotFoundException("Organization not found.");
+    }
+
+    const effective = this.resolveEffectivePlanFromOrg(org, provider);
+    const policy = this.resolveDimensionPolicy(effective, "maxConcurrentBatches", billingEnabled);
+    if (policy.limit === null) {
+      return;
+    }
+
+    const current = await this.countConcurrentBatches(organizationId, db);
+    if (current + 1 > policy.limit) {
+      throw this.buildSafetyLimitException(organizationId, {
+        code: "SAFETY_LIMIT_EXCEEDED",
+        metric: "maxConcurrentBatches",
+        currentUsage: current,
+        effectiveLimit: policy.limit,
+        retryAfterSeconds: 30,
+        resetAtUnix: Math.ceil(Date.now() / 1000) + 30,
+      });
+    }
+  }
+
+  async assertStorageQuota(organizationId: string, additionalBytes: number): Promise<void> {
+    if (additionalBytes <= 0) {
+      return;
+    }
+    const provider = this.providerManager.getActiveProvider();
+    const billingEnabled = provider.isBillingEnabled();
+    if (!billingEnabled && resolveSafetyQuotaCeiling("storageMb") === null) {
+      return;
+    }
+
+    const org = await this.organizationRepository.findBillingById(organizationId);
+    if (!org) {
+      throw new NotFoundException("Organization not found.");
+    }
+
+    const effective = this.resolveEffectivePlanFromOrg(org, provider);
+    const policy = this.resolveDimensionPolicy(effective, "storageMb", billingEnabled);
+    if (policy.limit === null) {
+      return;
+    }
+
+    const currentBytes = Number(org.storageUsedBytes ?? 0n);
+    const limitBytes = policy.limit * BYTES_PER_MIB;
+    if (currentBytes + additionalBytes <= limitBytes) {
+      return;
+    }
+
+    const currentMb = bytesToRoundedMb(currentBytes);
+    const deltaMb = Math.max(1, Math.ceil(additionalBytes / BYTES_PER_MIB));
+    if (policy.httpCode === "PLAN_LIMIT_EXCEEDED") {
+      throw this.buildPlanLimitException(organizationId, {
+        metric: "storageMb",
+        planKey: effective.planKey,
+        currentUsage: currentMb,
+        requestedDelta: deltaMb,
+        effectiveLimit: policy.limit,
+      });
+    }
+
+    throw this.buildSafetyLimitException(organizationId, {
+      code: policy.httpCode,
+      metric: "storageMb",
+      currentUsage: currentMb,
+      effectiveLimit: policy.limit,
+      retryAfterSeconds: 3_600,
+      resetAtUnix: Math.ceil(Date.now() / 1000) + 3_600,
+    });
+  }
+
+  async consumeDailySafetyQuota(
+    organizationId: string,
+    metric: DailySafetyMetric,
+    count = 1,
+    mode: "sync" | "async" = "sync",
+  ): Promise<EmailDailyQuotaOutcome> {
+    const provider = this.providerManager.getActiveProvider();
+    const billingEnabled = provider.isBillingEnabled();
+    const now = new Date();
+    const retryFallback = getSecondsUntilUtcMidnight(now);
+    const resetFallback = Math.ceil(now.getTime() / 1000) + retryFallback;
+
+    let effectiveLimit: number | null = resolveSafetyQuotaCeiling(metric);
+    if (billingEnabled) {
+      const org = await this.organizationRepository.findBillingById(organizationId);
+      if (org) {
+        const effective = this.resolveEffectivePlanFromOrg(org, provider, now);
+        effectiveLimit = this.resolveDimensionPolicy(effective, metric, billingEnabled).limit;
+      }
+    }
+
+    if (effectiveLimit === null || !this.rateLimiter) {
+      return {
+        allowed: true,
+        currentUsage: 0,
+        effectiveLimit,
+        retryAfterSeconds: retryFallback,
+        resetAtUnix: resetFallback,
+      };
+    }
+
+    const key = `org:${organizationId}:${metric}:${getUtcDayBucket(now)}`;
+    const result = await this.rateLimiter.consume(key, effectiveLimit, retryFallback, count);
+    const currentUsage = result.currentCount ?? effectiveLimit - result.remaining;
+
+    if (!result.allowed) {
+      if (mode === "sync") {
+        throw this.buildSafetyLimitException(organizationId, {
+          code: "SAFETY_LIMIT_EXCEEDED",
+          metric,
+          currentUsage,
+          effectiveLimit,
+          retryAfterSeconds: result.retryAfterSeconds,
+          resetAtUnix: result.resetAtUnix,
+        });
+      }
+      this.recordQuotaRejection("SAFETY_LIMIT_EXCEEDED", metric, 429, organizationId);
+    }
+
+    return {
+      allowed: result.allowed,
+      currentUsage,
+      effectiveLimit,
+      retryAfterSeconds: result.retryAfterSeconds,
+      resetAtUnix: result.resetAtUnix,
+    };
+  }
+
+  async consumeEmailDailyQuota(
+    organizationId: string,
+    count = 1,
+    mode: "sync" | "async" = "sync",
+  ): Promise<EmailDailyQuotaOutcome> {
+    return this.consumeDailySafetyQuota(organizationId, "emailsPerDay", count, mode);
+  }
+
+  async consumeWebhookDeliveryQuota(
+    organizationId: string,
+    count = 1,
+    mode: "sync" | "async" = "sync",
+  ): Promise<EmailDailyQuotaOutcome> {
+    return this.consumeDailySafetyQuota(organizationId, "webhookDeliveriesPerDay", count, mode);
+  }
+
+  async consumeOrgRateLimit(
+    organizationId: string,
+    metric: OrgRateLimitMetric,
+    cost = 1,
+  ): Promise<OrgRateLimitOutcome> {
+    const provider = this.providerManager.getActiveProvider();
+    const billingEnabled = provider.isBillingEnabled();
+    const now = new Date();
+
+    let effectiveLimit: number | null = resolveSafetyQuotaCeiling(metric);
+    if (billingEnabled) {
+      const org = await this.organizationRepository.findBillingById(organizationId);
+      if (org) {
+        const effective = this.resolveEffectivePlanFromOrg(org, provider, now);
+        effectiveLimit = this.resolveDimensionPolicy(effective, metric, billingEnabled).limit;
+      }
+    }
+
+    const fallbackReset = Math.ceil(now.getTime() / 1000) + 60;
+    if (effectiveLimit === null || !this.rateLimiter) {
+      return {
+        allowed: true,
+        limit: effectiveLimit,
+        remaining: effectiveLimit ?? 999_999,
+        retryAfterSeconds: 60,
+        resetAtUnix: fallbackReset,
+        currentCount: 0,
+      };
+    }
+
+    const key = `org:${organizationId}:${metric}`;
+    const result = await this.rateLimiter.consume(key, effectiveLimit, 60, cost);
+    const currentCount = result.currentCount ?? effectiveLimit - result.remaining;
+    if (!result.allowed) {
+      this.recordQuotaRejection("RATE_LIMIT_EXCEEDED", metric, 429, organizationId);
+    }
+
+    return {
+      allowed: result.allowed,
+      limit: effectiveLimit,
+      remaining: result.remaining,
+      retryAfterSeconds: result.retryAfterSeconds,
+      resetAtUnix: result.resetAtUnix,
+      currentCount,
+    };
   }
 
   async reserveCredentialsQuota(
@@ -761,7 +1443,7 @@ export class BillingService {
         monthlyBounds.hardCeiling !== null &&
         effectiveMonthlyIssued + count > monthlyBounds.hardCeiling
       ) {
-        throw new PlanLimitExceededException({
+        throw this.buildPlanLimitException(organizationId, {
           metric: "monthlyIssued",
           planKey: effective.planKey,
           currentUsage: effectiveMonthlyIssued,
@@ -793,7 +1475,7 @@ export class BillingService {
         annualBounds.hardCeiling !== null &&
         effectiveAnnualIssued + count > annualBounds.hardCeiling
       ) {
-        throw new PlanLimitExceededException({
+        throw this.buildPlanLimitException(organizationId, {
           metric: "annualIssued",
           planKey: effective.planKey,
           currentUsage: effectiveAnnualIssued,
@@ -829,7 +1511,7 @@ export class BillingService {
           now,
         );
         if (currentActiveAndReserved + count > activeHostedBounds.hardCeiling) {
-          throw new PlanLimitExceededException({
+          throw this.buildPlanLimitException(organizationId, {
             metric: "activeHosted",
             planKey: effective.planKey,
             currentUsage: currentActiveAndReserved,
@@ -1189,7 +1871,7 @@ export class BillingService {
     }
 
     if (count > effectiveLimit) {
-      throw new PlanLimitExceededException({
+      throw this.buildPlanLimitException(organizationId, {
         metric: "designs",
         planKey: effective.planKey,
         currentUsage: org.activeDesignsCount,
@@ -1214,7 +1896,7 @@ export class BillingService {
         where: { id: organizationId, deletedAt: null },
         select: ORGANIZATION_BILLING_SELECT,
       });
-      throw new PlanLimitExceededException({
+      throw this.buildPlanLimitException(organizationId, {
         metric: "designs",
         planKey: effective.planKey,
         currentUsage: latest?.activeDesignsCount ?? org.activeDesignsCount,
@@ -1263,7 +1945,7 @@ export class BillingService {
     });
 
     if (currentUsage + 1 > effectiveLimit) {
-      throw new PlanLimitExceededException({
+      throw this.buildPlanLimitException(organizationId, {
         metric: "workspaces",
         planKey: effective.planKey,
         currentUsage,
@@ -1306,7 +1988,7 @@ export class BillingService {
 
     const currentUsage = activeMembers + pendingInvites;
     if (currentUsage + 1 > effectiveLimit) {
-      throw new PlanLimitExceededException({
+      throw this.buildPlanLimitException(organizationId, {
         metric: "members",
         planKey: effective.planKey,
         currentUsage,
@@ -1337,7 +2019,7 @@ export class BillingService {
     });
 
     if (currentUsage + 1 > effectiveLimit) {
-      throw new PlanLimitExceededException({
+      throw this.buildPlanLimitException(organizationId, {
         metric: "customDomains",
         planKey: effective.planKey,
         currentUsage,
@@ -1539,16 +2221,23 @@ export class BillingService {
           return this.applyStripeWebhookTx(tx, event.id, event.type, event.dataObject);
         });
 
-        if (outcome === "DUPLICATE") {
+        if (outcome.status === "DUPLICATE") {
           return {
             httpStatus: 200,
             body: { received: true, duplicate: true },
           };
         }
 
+        if (outcome.downgradeNotice) {
+          await this.dispatchDowngradeOverQuotaEmailPostCommit(outcome.downgradeNotice);
+        }
+
         return {
           httpStatus: 200,
-          body: outcome === "IGNORED" ? { received: true, status: "ignored" } : { received: true },
+          body:
+            outcome.status === "IGNORED"
+              ? { received: true, status: "ignored" }
+              : { received: true },
         };
       } catch (err) {
         if (err instanceof UnresolvableOrganizationError) {
@@ -1589,6 +2278,7 @@ export class BillingService {
     }
     const provider = this.providerManager.getActiveProvider();
     const effective = this.resolveEffectivePlanFromOrg(org, provider);
+    const storageUsedBytes = Number(org.storageUsedBytes ?? 0n);
 
     return {
       organizationId: org.id,
@@ -1605,8 +2295,13 @@ export class BillingService {
       trialEndsAt: org.trialEndsAt?.toISOString() ?? null,
       extraCredits: org.extraCredits,
       periodCredentialsIssued: org.periodCredentialsIssued,
+      periodTestCredentialsIssued: org.periodTestCredentialsIssued ?? 0,
       annualCredentialsIssued: org.annualCredentialsIssued,
       activeDesignsCount: org.activeDesignsCount,
+      storageUsedBytes,
+      storageUsedMb: bytesToRoundedMb(storageUsedBytes),
+      suspendedAt: org.suspendedAt?.toISOString() ?? null,
+      quarantinePublicPortal: org.quarantinePublicPortal ?? false,
       billingPeriodStart: org.billingPeriodStart?.toISOString() ?? null,
       billingPeriodEnd: org.billingPeriodEnd?.toISOString() ?? null,
       annualPeriodStart: org.annualPeriodStart?.toISOString() ?? null,
@@ -1850,7 +2545,10 @@ export class BillingService {
     stripeEventId: string,
     eventType: string,
     dataObject: Record<string, unknown>,
-  ): Promise<"PROCESSED" | "IGNORED" | "DUPLICATE"> {
+  ): Promise<{
+    status: "PROCESSED" | "IGNORED" | "DUPLICATE";
+    downgradeNotice: DowngradeOverQuotaNotice | null;
+  }> {
     const claimed = await tx.billingWebhookEvent.updateMany({
       where: {
         stripeEventId,
@@ -1863,11 +2561,12 @@ export class BillingService {
       },
     });
     if (claimed.count === 0) {
-      return "DUPLICATE";
+      return { status: "DUPLICATE", downgradeNotice: null };
     }
 
     let resolvedOrgId: string | null = null;
     let status: "PROCESSED" | "IGNORED" = "PROCESSED";
+    let downgradeNotice: DowngradeOverQuotaNotice | null = null;
 
     switch (eventType) {
       case "checkout.session.completed":
@@ -1904,11 +2603,15 @@ export class BillingService {
       }
       case "customer.subscription.created":
       case "customer.subscription.updated": {
-        resolvedOrgId = await this.handleSubscriptionUpsertTx(tx, dataObject);
+        const res = await this.handleSubscriptionUpsertTx(tx, dataObject);
+        resolvedOrgId = res.organizationId;
+        downgradeNotice = res.downgradeNotice;
         break;
       }
       case "customer.subscription.deleted": {
-        resolvedOrgId = await this.handleSubscriptionDeletedTx(tx, dataObject);
+        const res = await this.handleSubscriptionDeletedTx(tx, dataObject);
+        resolvedOrgId = res.organizationId;
+        downgradeNotice = res.downgradeNotice;
         break;
       }
       case "invoice.paid": {
@@ -1950,7 +2653,7 @@ export class BillingService {
       select: { id: true },
     });
 
-    return status;
+    return { status, downgradeNotice };
   }
 
   private async handleCheckoutCompletedTx(
@@ -2176,7 +2879,7 @@ export class BillingService {
   private async handleSubscriptionUpsertTx(
     tx: Prisma.TransactionClient,
     dataObject: Record<string, unknown>,
-  ): Promise<string> {
+  ): Promise<{ organizationId: string; downgradeNotice: DowngradeOverQuotaNotice | null }> {
     const metadata = asRecord(dataObject.metadata);
     const orgIdFromMeta = asString(metadata?.organizationId);
     const customerId = asString(dataObject.customer);
@@ -2233,7 +2936,17 @@ export class BillingService {
           tx,
         );
       }
-      return org.id;
+
+      const downgradeNotice = await this.evaluateAndAuditOverQuotaDowngradeTx(
+        tx,
+        org,
+        org.planKey,
+        defaultPlanKey,
+        provider,
+        `subscription.${subStatus}`,
+        now,
+      );
+      return { organizationId: org.id, downgradeNotice };
     }
 
     const priceId = this.extractSubscriptionPriceId(dataObject);
@@ -2277,16 +2990,23 @@ export class BillingService {
     }
 
     const trialCleanupPatch: Partial<Prisma.OrganizationUpdateInput> = {};
+    let nextTrialEndsAt = org.trialEndsAt;
+    let nextPlanOverridesJson = org.planOverridesJson;
     if (subStatus === "active" || subStatus === "trialing") {
       const existingOverrides = parseStoredOverrides(org.planOverridesJson);
       if (org.trialEndsAt !== null || existingOverrides?.trialPlanKey) {
         trialCleanupPatch.trialEndsAt = null;
+        nextTrialEndsAt = null;
         if (existingOverrides?.trialPlanKey) {
           const { trialPlanKey: _ignoredTrialPlanKey, ...remainingOverrides } = existingOverrides;
-          trialCleanupPatch.planOverridesJson =
-            Object.keys(remainingOverrides).length > 0
-              ? (remainingOverrides as unknown as Prisma.InputJsonValue)
-              : Prisma.DbNull;
+          if (Object.keys(remainingOverrides).length > 0) {
+            trialCleanupPatch.planOverridesJson =
+              remainingOverrides as unknown as Prisma.InputJsonValue;
+            nextPlanOverridesJson = remainingOverrides as unknown as Prisma.JsonValue;
+          } else {
+            trialCleanupPatch.planOverridesJson = Prisma.DbNull;
+            nextPlanOverridesJson = null;
+          }
         }
       }
     }
@@ -2327,13 +3047,30 @@ export class BillingService {
       );
     }
 
-    return org.id;
+    const postUpdateOrg: OrganizationBillingRecord = {
+      ...org,
+      planKey: resolvedPlanKey,
+      trialEndsAt: nextTrialEndsAt,
+      planOverridesJson: nextPlanOverridesJson,
+    };
+
+    const downgradeNotice = await this.evaluateAndAuditOverQuotaDowngradeTx(
+      tx,
+      postUpdateOrg,
+      org.planKey,
+      resolvedPlanKey,
+      provider,
+      "subscription.updated",
+      now,
+    );
+
+    return { organizationId: org.id, downgradeNotice };
   }
 
   private async handleSubscriptionDeletedTx(
     tx: Prisma.TransactionClient,
     dataObject: Record<string, unknown>,
-  ): Promise<string> {
+  ): Promise<{ organizationId: string; downgradeNotice: DowngradeOverQuotaNotice | null }> {
     const metadata = asRecord(dataObject.metadata);
     const orgIdFromMeta = asString(metadata?.organizationId);
     const customerId = asString(dataObject.customer);
@@ -2385,7 +3122,17 @@ export class BillingService {
       );
     }
 
-    return org.id;
+    const downgradeNotice = await this.evaluateAndAuditOverQuotaDowngradeTx(
+      tx,
+      org,
+      org.planKey,
+      defaultPlanKey,
+      provider,
+      "customer.subscription.deleted",
+      now,
+    );
+
+    return { organizationId: org.id, downgradeNotice };
   }
 
   private async handleInvoicePaidTx(
@@ -2693,12 +3440,293 @@ export class BillingService {
     });
   }
 
+  private async countActiveAchievements(
+    organizationId: string,
+    db: DbClient = this.prisma,
+  ): Promise<number> {
+    if (!db?.achievement || typeof db.achievement.count !== "function") {
+      return 0;
+    }
+    return db.achievement.count({
+      where: { organizationId, deletedAt: null },
+    });
+  }
+
+  private async countActiveApiKeys(
+    organizationId: string,
+    db: DbClient = this.prisma,
+  ): Promise<number> {
+    if (!db?.apiKey || typeof db.apiKey.count !== "function") {
+      return 0;
+    }
+    return db.apiKey.count({
+      where: { organizationId, revokedAt: null },
+    });
+  }
+
+  private async countActiveWebhooks(
+    organizationId: string,
+    db: DbClient = this.prisma,
+  ): Promise<number> {
+    if (!db?.webhookEndpoint || typeof db.webhookEndpoint.count !== "function") {
+      return 0;
+    }
+    return db.webhookEndpoint.count({
+      where: { organizationId, deletedAt: null },
+    });
+  }
+
+  private async countActiveLmsRegistrations(
+    organizationId: string,
+    db: DbClient = this.prisma,
+  ): Promise<number> {
+    if (!db?.lmsRegistration || typeof db.lmsRegistration.count !== "function") {
+      return 0;
+    }
+    return db.lmsRegistration.count({
+      where: { organizationId, deletedAt: null },
+    });
+  }
+
+  private async countActiveLmsCourseRules(
+    organizationId: string,
+    db: DbClient = this.prisma,
+  ): Promise<number> {
+    if (!db?.lmsCourseRule || typeof db.lmsCourseRule.count !== "function") {
+      return 0;
+    }
+    return db.lmsCourseRule.count({
+      where: { organizationId, deletedAt: null },
+    });
+  }
+
+  private async countActiveSigningKeys(
+    organizationId: string,
+    db: DbClient = this.prisma,
+  ): Promise<number> {
+    if (!db?.organizationKey || typeof db.organizationKey.count !== "function") {
+      return 0;
+    }
+    return db.organizationKey.count({
+      where: { organizationId, revokedAt: null },
+    });
+  }
+
+  private async countStagedRosters(
+    organizationId: string,
+    db: DbClient = this.prisma,
+  ): Promise<number> {
+    if (!db?.rosterPreflight || typeof db.rosterPreflight.count !== "function") {
+      return 0;
+    }
+    return db.rosterPreflight.count({
+      where: { organizationId, status: "STAGED" },
+    });
+  }
+
+  private async countConcurrentBatches(
+    organizationId: string,
+    db: DbClient = this.prisma,
+  ): Promise<number> {
+    if (!db?.issuanceBatch || typeof db.issuanceBatch.count !== "function") {
+      return 0;
+    }
+    return db.issuanceBatch.count({
+      where: { organizationId, status: { in: ["QUEUED", "PROCESSING"] } },
+    });
+  }
+
+  private async readRateCounter(key: string): Promise<number> {
+    if (!this.rateLimiter || typeof this.rateLimiter.getCurrentCount !== "function") {
+      return 0;
+    }
+    return this.rateLimiter.getCurrentCount(key);
+  }
+
+  private async evaluateAndAuditOverQuotaDowngradeTx(
+    tx: Prisma.TransactionClient,
+    org: OrganizationBillingRecord,
+    previousPlanKey: string,
+    newPlanKey: string,
+    provider: BillingProvider,
+    source: string,
+    now = new Date(),
+  ): Promise<DowngradeOverQuotaNotice | null> {
+    if (previousPlanKey === newPlanKey) {
+      return null;
+    }
+
+    const updatedOrg: OrganizationBillingRecord = {
+      ...org,
+      planKey: newPlanKey,
+    };
+    const nextEffective = this.resolveEffectivePlanFromOrg(updatedOrg, provider, now);
+    const nextQuotas = this.buildEffectiveDisplayQuotas(nextEffective, org.extraCredits, true);
+    const storageUsedBytes = Number(org.storageUsedBytes ?? 0n);
+
+    const [
+      activeHosted,
+      workspaces,
+      activeMembers,
+      pendingInvites,
+      customDomains,
+      achievements,
+      apiKeys,
+      webhooks,
+      lmsRegistrations,
+      lmsCourseRules,
+    ] = await Promise.all([
+      this.countActiveHostedCredentials(org.id, tx, now),
+      tx.workspace && typeof tx.workspace.count === "function"
+        ? tx.workspace.count({ where: { organizationId: org.id, deletedAt: null } })
+        : this.workspaceRepository.countActiveInOrg(org.id),
+      tx.orgMember && typeof tx.orgMember.count === "function"
+        ? tx.orgMember.count({ where: { organizationId: org.id, user: { deletedAt: null } } })
+        : this.orgMemberRepository.countActiveByOrganization(org.id),
+      tx.orgInvite && typeof tx.orgInvite.count === "function"
+        ? tx.orgInvite.count({
+            where: {
+              organizationId: org.id,
+              acceptedAt: null,
+              revokedAt: null,
+              expiresAt: { gt: now },
+            },
+          })
+        : this.orgInviteRepository.countPendingUnexpiredByOrganization(org.id),
+      this.countActiveCustomDomains(org.id, tx),
+      this.countActiveAchievements(org.id, tx),
+      this.countActiveApiKeys(org.id, tx),
+      this.countActiveWebhooks(org.id, tx),
+      this.countActiveLmsRegistrations(org.id, tx),
+      this.countActiveLmsCourseRules(org.id, tx),
+    ]);
+
+    const snapshotUsage: PlanUsageMap = {
+      monthlyIssued: this.getEffectiveMonthlyIssued(org, now),
+      annualIssued: this.getEffectiveAnnualIssued(org, now),
+      activeHosted,
+      testCredentialsMonthly: this.getEffectiveTestMonthlyIssued(org, now),
+      maxBatchSize: 0,
+      maxConcurrentBatches: 0,
+      rerendersPerDay: 0,
+      dsarExportsPerDay: 0,
+      designs: org.activeDesignsCount,
+      achievements,
+      workspaces,
+      members: activeMembers + pendingInvites,
+      customDomains,
+      apiKeys,
+      webhooks,
+      lmsRegistrations,
+      lmsCourseRules,
+      signingKeys: 0,
+      stagedRosters: 0,
+      storageMb: bytesToRoundedMb(storageUsedBytes),
+      emailsPerDay: 0,
+      webhookDeliveriesPerDay: 0,
+      apiRateLimitPerMin: 0,
+      mcpRateLimitPerMin: 0,
+      auditLogRetentionDays: 0,
+    };
+
+    const overQuotaMetrics = this.computeOverQuotaMetrics(
+      nextQuotas,
+      snapshotUsage,
+      storageUsedBytes,
+      true,
+    );
+    if (overQuotaMetrics.length === 0) {
+      return null;
+    }
+
+    await this.auditLogService?.record(
+      {
+        organizationId: org.id,
+        workspaceId: null,
+        actorType: "WEBHOOK",
+        actorId: "stripe",
+        actorLabel: "webhook:stripe",
+        action: AUDIT_ACTIONS.BILLING_DOWNGRADED_OVER_QUOTA,
+        resourceType: "organization",
+        resourceId: org.id,
+        metadata: {
+          previousPlanKey,
+          newPlanKey,
+          overQuotaMetrics,
+          source,
+        },
+      },
+      tx,
+    );
+
+    return {
+      organizationId: org.id,
+      organizationName: org.name,
+      previousPlanKey,
+      newPlanKey,
+      overQuotaMetrics,
+      excessCustomDomains: overQuotaMetrics.includes("customDomains"),
+    };
+  }
+
+  async dispatchDowngradeOverQuotaEmailPostCommit(notice: DowngradeOverQuotaNotice): Promise<void> {
+    if (!this.emailService) {
+      return;
+    }
+
+    try {
+      const owners = await this.organizationRepository.findActiveOwnerEmails(notice.organizationId);
+      if (owners.length === 0) {
+        return;
+      }
+
+      const billingUrl = `${this.getFrontendBaseUrl()}/billing`;
+      const metricsList = notice.overQuotaMetrics.join(", ");
+      const customDomainNote = notice.excessCustomDomains
+        ? " Existing active custom domains remain online for learners as an informational courtesy, while creating new custom domains requires freeing capacity or upgrading."
+        : "";
+
+      const subject = `[Credify] Plan changed to "${notice.newPlanKey}" — existing resources preserved (${notice.organizationName})`;
+      const text = [
+        `Your organization "${notice.organizationName}" moved from "${notice.previousPlanKey}" to "${notice.newPlanKey}".`,
+        "None of your existing credentials, designs, verification portals, or custom domains have been deleted or interrupted.",
+        `Resources currently above your new plan quota: ${metricsList}.${customDomainNote}`,
+        "New creations in over-quota categories will pause until you upgrade or free space.",
+        `Review your usage and plan options: ${billingUrl}`,
+      ].join("\n\n");
+      const html = `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;">
+        <h2 style="margin-bottom:8px;">Plan updated — existing resources remain online</h2>
+        <p>Your organization <strong>${notice.organizationName.replace(/[<>&"]/g, "")}</strong> moved from <strong>${notice.previousPlanKey}</strong> to <strong>${notice.newPlanKey}</strong>.</p>
+        <p>All previously issued credentials and verification portals remain active and verifiable.</p>
+        <p>Resources currently above your new plan limit: <strong>${metricsList}</strong>.${customDomainNote}</p>
+        <p>Creating new items in over-quota categories will require upgrading or reducing usage.</p>
+        <p><a href="${billingUrl}">Open Billing &amp; Usage</a></p>
+      </div>`;
+
+      await Promise.allSettled(
+        owners.map((owner) =>
+          this.emailService!.send({
+            to: owner.email,
+            subject,
+            text,
+            html,
+          }),
+        ),
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Failed to send over-quota downgrade notification for org ${notice.organizationId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   private async loadCurrentUsage(
     organizationId: string,
     org: OrganizationBillingRecord,
     metric: PlanQuotaKey,
     now = new Date(),
   ): Promise<number> {
+    const utcDay = getUtcDayBucket(now);
     switch (metric) {
       case "monthlyIssued":
         return this.getEffectiveMonthlyIssued(org, now);
@@ -2706,8 +3734,20 @@ export class BillingService {
         return this.getEffectiveAnnualIssued(org, now);
       case "activeHosted":
         return this.loadReservedAndActiveHostedCredentials(organizationId, this.prisma, now);
+      case "testCredentialsMonthly":
+        return this.getEffectiveTestMonthlyIssued(org, now);
+      case "maxBatchSize":
+        return 0;
+      case "maxConcurrentBatches":
+        return this.countConcurrentBatches(organizationId, this.prisma);
+      case "rerendersPerDay":
+        return this.readRateCounter(`org:${organizationId}:rerendersPerDay:${utcDay}`);
+      case "dsarExportsPerDay":
+        return this.readRateCounter(`org:${organizationId}:dsarExportsPerDay:${utcDay}`);
       case "designs":
         return org.activeDesignsCount;
+      case "achievements":
+        return this.countActiveAchievements(organizationId, this.prisma);
       case "workspaces":
         return this.workspaceRepository.countActiveInOrg(organizationId);
       case "members": {
@@ -2719,6 +3759,30 @@ export class BillingService {
       }
       case "customDomains":
         return this.countActiveCustomDomains(organizationId, this.prisma);
+      case "apiKeys":
+        return this.countActiveApiKeys(organizationId, this.prisma);
+      case "webhooks":
+        return this.countActiveWebhooks(organizationId, this.prisma);
+      case "lmsRegistrations":
+        return this.countActiveLmsRegistrations(organizationId, this.prisma);
+      case "lmsCourseRules":
+        return this.countActiveLmsCourseRules(organizationId, this.prisma);
+      case "signingKeys":
+        return this.countActiveSigningKeys(organizationId, this.prisma);
+      case "stagedRosters":
+        return this.countStagedRosters(organizationId, this.prisma);
+      case "storageMb":
+        return bytesToRoundedMb(Number(org.storageUsedBytes ?? 0n));
+      case "emailsPerDay":
+        return this.readRateCounter(`org:${organizationId}:emailsPerDay:${utcDay}`);
+      case "webhookDeliveriesPerDay":
+        return this.readRateCounter(`org:${organizationId}:webhookDeliveriesPerDay:${utcDay}`);
+      case "apiRateLimitPerMin":
+        return this.readRateCounter(`org:${organizationId}:apiRateLimitPerMin`);
+      case "mcpRateLimitPerMin":
+        return this.readRateCounter(`org:${organizationId}:mcpRateLimitPerMin`);
+      case "auditLogRetentionDays":
+        return 0;
     }
   }
 

@@ -39,6 +39,7 @@ import { RequiresPlanLimit } from "../../common/decorators/plan-limit.decorator.
 import { RequireScopes } from "../../common/decorators/scopes.decorator.js";
 import { CombinedAuthGuard } from "../../common/guards/combined-auth.guard.js";
 import { IdempotencyGuard } from "../../common/guards/idempotency.guard.js";
+import { OrgRateLimitGuard } from "../../common/guards/org-rate-limit.guard.js";
 import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
@@ -46,14 +47,6 @@ import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.in
 import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 import { setNextPageLinkHeader } from "../../common/utils/cursor-link-header.util.js";
-
-function isTestIssuanceRequest(req: AuthenticatedRequest): boolean {
-  if (req.apiKeyMode === "TEST") {
-    return true;
-  }
-  const body = req.body as Record<string, unknown> | undefined;
-  return req.authKind === "jwt" && body?.["isTest"] === true;
-}
 
 function hasSingleExternalId(req: AuthenticatedRequest): boolean {
   const body = req.body as Record<string, unknown> | undefined;
@@ -106,7 +99,7 @@ export class V1CredentialsController {
   constructor(private readonly b2bCredentialsService: B2bCredentialsService) {}
 
   @Get()
-  @UseGuards(CombinedAuthGuard, ScopesGuard)
+  @UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard)
   @RequireScopes("credentials:read")
   @ApiOperation({ summary: "List issued credentials in the workspace with cursor pagination" })
   @ApiQuery({ name: "isTest", required: false, enum: ["true", "false"] })
@@ -143,14 +136,13 @@ export class V1CredentialsController {
   }
 
   @Post()
-  @UseGuards(CombinedAuthGuard, ScopesGuard, IdempotencyGuard, PlanGateGuard)
+  @UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard, IdempotencyGuard, PlanGateGuard)
   @UseInterceptors(IdempotencyInterceptor)
   @RequireScopes("credentials:write")
   @RequiresPlanLimit(
     "credentials",
     () => 1,
-    (req) =>
-      req.query?.["dry_run"] === "true" || isTestIssuanceRequest(req) || hasSingleExternalId(req),
+    (req) => req.query?.["dry_run"] === "true" || hasSingleExternalId(req),
   )
   @ApiOperation({
     summary: "Issue a signed OBv3 credential (or preflight with ?dry_run=true)",
@@ -198,7 +190,7 @@ export class V1CredentialsController {
 
   @Post("batch")
   @HttpCode(HttpStatus.ACCEPTED)
-  @UseGuards(CombinedAuthGuard, ScopesGuard, IdempotencyGuard, PlanGateGuard)
+  @UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard, IdempotencyGuard, PlanGateGuard)
   @UseInterceptors(IdempotencyInterceptor)
   @RequireScopes("credentials:write")
   @RequiresPlanLimit(
@@ -207,7 +199,7 @@ export class V1CredentialsController {
       const body = req.body as { items?: unknown } | undefined;
       return Array.isArray(body?.items) && body.items.length >= 1 ? body.items.length : 1;
     },
-    (req) => isTestIssuanceRequest(req) || hasAnyBatchExternalId(req),
+    (req) => hasAnyBatchExternalId(req),
   )
   @ApiOperation({
     summary: "Enqueue an asynchronous batch of 1–500 credentials with upfront atomic quota check",
@@ -247,7 +239,7 @@ export class V1CredentialsController {
   }
 
   @Get(":id")
-  @UseGuards(CombinedAuthGuard, ScopesGuard)
+  @UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard)
   @RequireScopes("credentials:read")
   @ApiOperation({ summary: "Fetch a single issued credential by ID" })
   async getById(
@@ -260,7 +252,7 @@ export class V1CredentialsController {
   }
 
   @Patch(":id")
-  @UseGuards(CombinedAuthGuard, ScopesGuard)
+  @UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard)
   @RequireScopes("credentials:write")
   @ApiOperation({ summary: "Live-patch an active credential and trigger async re-rendering" })
   async patch(
@@ -281,7 +273,7 @@ export class V1CredentialsController {
 
   @Post(":id/re-render")
   @HttpCode(HttpStatus.ACCEPTED)
-  @UseGuards(CombinedAuthGuard, ScopesGuard, IdempotencyGuard)
+  @UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard, IdempotencyGuard)
   @UseInterceptors(IdempotencyInterceptor)
   @RequireScopes("credentials:write")
   @ApiOperation({
@@ -312,7 +304,7 @@ export class V1CredentialsController {
 
   @Post(":id/revoke")
   @HttpCode(HttpStatus.OK)
-  @UseGuards(CombinedAuthGuard, ScopesGuard, IdempotencyGuard)
+  @UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard, IdempotencyGuard)
   @UseInterceptors(IdempotencyInterceptor)
   @RequireScopes("credentials:revoke")
   @ApiOperation({
@@ -342,7 +334,7 @@ export class V1CredentialsController {
 
   @Post(":id/suspend")
   @HttpCode(HttpStatus.OK)
-  @UseGuards(CombinedAuthGuard, ScopesGuard, IdempotencyGuard)
+  @UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard, IdempotencyGuard)
   @UseInterceptors(IdempotencyInterceptor)
   @RequireScopes("credentials:revoke")
   @ApiOperation({
@@ -372,7 +364,7 @@ export class V1CredentialsController {
 
   @Post(":id/reinstate")
   @HttpCode(HttpStatus.OK)
-  @UseGuards(CombinedAuthGuard, ScopesGuard, IdempotencyGuard)
+  @UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard, IdempotencyGuard)
   @UseInterceptors(IdempotencyInterceptor)
   @RequireScopes("credentials:revoke")
   @ApiOperation({

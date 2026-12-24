@@ -36,6 +36,7 @@ import {
 } from "../../providers/credentials/p256-multikey.util.js";
 import type { SigningKeyMaterial } from "../../providers/credentials/credential-standard-provider.interface.js";
 import type { ImportByokKeyDto } from "../../dtos/keys/import-byok-key.dto.js";
+import { BillingService } from "../billing/billing.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "./did.service.js";
 import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "./domain-resolver.port.js";
@@ -118,6 +119,8 @@ export class SigningKeyService {
     private readonly domainResolver?: DomainResolverPort,
     @Optional()
     private readonly auditLogService?: AuditLogService,
+    @Optional()
+    private readonly billingService?: BillingService,
   ) {}
 
   /**
@@ -223,6 +226,9 @@ export class SigningKeyService {
     keyFragment?: string,
     algorithm: SigningKeyAlgorithm = "Ed25519",
   ): Promise<PublicOrganizationKeyDto> {
+    if (this.billingService) {
+      await this.billingService.assertPlanLimit(organizationId, "signingKeys", 1);
+    }
     const activeDidUri = await this.didService.resolveActiveIssuerDid(organizationId);
     const fragment = keyFragment?.trim() || generateDefaultKeyFragment(algorithm);
 
@@ -279,6 +285,9 @@ export class SigningKeyService {
     organizationId: string,
     dto: ImportByokKeyDto,
   ): Promise<PublicOrganizationKeyDto> {
+    if (this.billingService) {
+      await this.billingService.assertPlanLimit(organizationId, "signingKeys", 1);
+    }
     const algorithm: SigningKeyAlgorithm = dto.algorithm ?? "Ed25519";
     const activeDidUri = await this.didService.resolveActiveIssuerDid(organizationId);
     const activateImmediately = dto.activateImmediately !== false;

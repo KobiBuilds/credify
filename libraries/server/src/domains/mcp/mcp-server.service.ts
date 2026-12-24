@@ -1445,6 +1445,7 @@ export class McpServerService {
               principal.userId,
               validatedBatch.value,
               mode,
+              MAX_MCP_DIRECT_BATCH_ITEMS,
             );
             return formatToolSuccess(enqueued);
           });
@@ -1717,15 +1718,17 @@ export class McpServerService {
         explicitCode ??
         (safeStatus === 402
           ? "PLAN_LIMIT_EXCEEDED"
-          : safeStatus === 403
-            ? "FORBIDDEN"
-            : safeStatus === 404
-              ? "NOT_FOUND"
-              : safeStatus === 409
-                ? "CONFLICT"
-                : safeStatus === 400
-                  ? "BAD_REQUEST"
-                  : "TOOL_EXECUTION_ERROR");
+          : safeStatus === 429
+            ? "RATE_LIMIT_EXCEEDED"
+            : safeStatus === 403
+              ? "FORBIDDEN"
+              : safeStatus === 404
+                ? "NOT_FOUND"
+                : safeStatus === 409
+                  ? "CONFLICT"
+                  : safeStatus === 400
+                    ? "BAD_REQUEST"
+                    : "TOOL_EXECUTION_ERROR");
       return formatToolError(code, message, safeStatus);
     }
   }

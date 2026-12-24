@@ -56,12 +56,11 @@ export default async function PublicLearnerPortfolioPage({
   }
 
   if (result.status !== "ok") {
+    const statusLabel = result.status === "quarantined" ? 451 : result.httpStatus;
     return (
       <div className="mx-auto max-w-xl py-16 text-center space-y-2">
         <h1 className="text-xl font-semibold text-fg">Portfolio temporarily unavailable</h1>
-        <p className="text-sm text-muted">
-          Please refresh in a moment (status {result.httpStatus}).
-        </p>
+        <p className="text-sm text-muted">Please refresh in a moment (status {statusLabel}).</p>
       </div>
     );
   }

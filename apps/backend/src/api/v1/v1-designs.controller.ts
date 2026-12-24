@@ -33,6 +33,7 @@ import { RequiresPlanLimit } from "../../common/decorators/plan-limit.decorator.
 import { RequireScopes } from "../../common/decorators/scopes.decorator.js";
 import { CombinedAuthGuard } from "../../common/guards/combined-auth.guard.js";
 import { IdempotencyGuard } from "../../common/guards/idempotency.guard.js";
+import { OrgRateLimitGuard } from "../../common/guards/org-rate-limit.guard.js";
 import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
@@ -48,7 +49,7 @@ import { setNextPageLinkHeader } from "../../common/utils/cursor-link-header.uti
   description: "Pinned Credify B2B API version (default: 2027-01-01).",
 })
 @Controller("v1/designs")
-@UseGuards(CombinedAuthGuard, ScopesGuard)
+@UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard)
 @UseInterceptors(CredifyVersionInterceptor)
 export class V1DesignsController {
   constructor(private readonly designsService: DesignsService) {}
@@ -125,7 +126,7 @@ export class V1DesignsController {
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  @UseGuards(CombinedAuthGuard, ScopesGuard, IdempotencyGuard, PlanGateGuard)
+  @UseGuards(IdempotencyGuard, PlanGateGuard)
   @UseInterceptors(IdempotencyInterceptor)
   @RequireScopes("designs:manage")
   @RequiresPlanLimit("designs", () => 1)

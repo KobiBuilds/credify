@@ -4,7 +4,7 @@ title: Universal Resource Quota & Anti-Abuse Safety Engine (25 Org Quotas, Atomi
 milestone: M8
 wedge: Core / Cloud
 license_zone: AGPL-3.0 + MIT
-status: approved
+status: verified
 depends_on: [F034]
 ---
 

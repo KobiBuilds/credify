@@ -53,6 +53,7 @@ export class MetricsService {
   private readonly emailDeliveriesTotal: Counter<"provider" | "status">;
   private readonly webhookDeliveriesTotal: Counter<"status">;
   private readonly billingMeterDeliveriesTotal: Counter<"status">;
+  private readonly quotaRejectionsTotal: Counter<"code" | "metric">;
 
   constructor(@Optional() @Inject(METRICS_SERVICE_OPTIONS) options?: MetricsServiceOptions) {
     this.registry = new Registry();
@@ -127,6 +128,13 @@ export class MetricsService {
       labelNames: ["status"],
       registers: [this.registry],
     });
+
+    this.quotaRejectionsTotal = new Counter({
+      name: "credify_quota_rejections_total",
+      help: "Total plan quota, safety ceiling, and rate limit rejections by error code and metric",
+      labelNames: ["code", "metric"],
+      registers: [this.registry],
+    });
   }
 
   recordHttpRequest(
@@ -182,6 +190,13 @@ export class MetricsService {
 
   recordBillingMeterDelivery(status: "reported" | "failed"): void {
     this.billingMeterDeliveriesTotal.inc({ status });
+  }
+
+  recordQuotaRejection(code: string, metric: string): void {
+    this.quotaRejectionsTotal.inc({
+      code: code || "UNKNOWN",
+      metric: metric || "unknown",
+    });
   }
 
   getContentType(): string {

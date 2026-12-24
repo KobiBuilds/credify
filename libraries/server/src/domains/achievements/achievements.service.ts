@@ -53,6 +53,8 @@ import {
 import { StorageService } from "../../providers/storage/storage.service.js";
 import { toRenderDesignConfig } from "../../rendering/credential-artifact.service.js";
 import { CredentialRenderService } from "../../rendering/credential-render.service.js";
+import { BillingService } from "../billing/billing.service.js";
+import { PortalQuarantinedException } from "../billing/suspension.exceptions.js";
 import {
   filterAttachedEndorsementsForTarget,
   parseAttachedEndorsementsJson,
@@ -121,6 +123,8 @@ export class AchievementsService {
     private readonly issuedCredentialRepository?: IssuedCredentialRepository,
     @Optional()
     private readonly auditLogService?: AuditLogService,
+    @Optional()
+    private readonly billingService?: BillingService,
   ) {}
 
   buildPublicAchievementUrl(achievementId: string): string {
@@ -335,6 +339,10 @@ export class AchievementsService {
     }
     if (dto.badgeDesignId) {
       await this.assertValidDesignLink(organizationId, workspaceId, dto.badgeDesignId, "BADGE");
+    }
+
+    if (this.billingService) {
+      await this.billingService.assertPlanLimit(organizationId, "achievements", 1);
     }
 
     const created = await this.achievementRepository.create({
@@ -649,6 +657,9 @@ export class AchievementsService {
     const org = await this.organizationRepository.findPortalProfileById(achievement.organizationId);
     if (!org) {
       throw new NotFoundException("Achievement image not found.");
+    }
+    if (org.quarantinePublicPortal) {
+      throw new PortalQuarantinedException();
     }
 
     const pngBuf = await this.renderService.renderStaticBadgeEmblemPng({

@@ -6,7 +6,8 @@ import {
   Injectable,
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
-import { BillingService, type CloudEntitlementKey } from "@credify/server";
+import { resolveSafetyQuotaCeiling } from "@credify/helpers";
+import { BillingService, type CloudEntitlementKey, type PlanLimitMetric } from "@credify/server";
 import {
   PLAN_ENTITLEMENT_KEY,
   PLAN_LIMIT_KEY,
@@ -40,8 +41,28 @@ export class PlanGateGuard implements CanActivate {
       return true;
     }
 
-    if (!this.billingService.isBillingEnabled()) {
-      return true;
+    const billingEnabled = this.billingService.isBillingEnabled();
+
+    let targetMetric: PlanLimitMetric | undefined = metadata?.key;
+    if (targetMetric === "credentials") {
+      const body = req.body as Record<string, unknown> | undefined;
+      const isTestRequest =
+        req.apiKeyMode === "TEST" || (req.apiKeyMode === undefined && body?.["isTest"] === true);
+      if (isTestRequest) {
+        targetMetric = "testCredentialsMonthly";
+      }
+    }
+
+    // Law #3 self-hosted zero-DB fast path: bypass commercial entitlements and commercial-only quotas
+    // when BILLING_ENABLED !== "true" and no Layer-2 safety ceiling applies to this metric.
+    if (!billingEnabled) {
+      const hasSafetyCeiling =
+        targetMetric !== undefined &&
+        targetMetric !== "credentials" &&
+        resolveSafetyQuotaCeiling(targetMetric) !== null;
+      if (!hasSafetyCeiling) {
+        return true;
+      }
     }
 
     const organizationId = req.orgContext?.organization.id;
@@ -49,11 +70,11 @@ export class PlanGateGuard implements CanActivate {
       throw new ForbiddenException("Organization context is missing.");
     }
 
-    if (entitlement) {
+    if (billingEnabled && entitlement) {
       await this.billingService.assertEntitlement(organizationId, entitlement);
     }
 
-    if (!metadata) {
+    if (!metadata || !targetMetric) {
       return true;
     }
 
@@ -67,7 +88,7 @@ export class PlanGateGuard implements CanActivate {
       throw new BadRequestException("Requested plan quota delta must be a positive integer.");
     }
 
-    await this.billingService.assertPlanLimit(organizationId, metadata.key, requestedDelta);
+    await this.billingService.assertPlanLimit(organizationId, targetMetric, requestedDelta);
     return true;
   }
 }

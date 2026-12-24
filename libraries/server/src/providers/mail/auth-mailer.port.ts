@@ -8,6 +8,7 @@ export interface PasswordResetEmailInput {
 }
 
 export interface OrgInviteEmailInput {
+  organizationId?: string;
   to: string;
   organizationName: string;
   invitedByName: string;

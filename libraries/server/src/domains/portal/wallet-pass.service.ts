@@ -19,6 +19,7 @@ import { GoogleWalletProvider } from "../../providers/wallets/google-wallet.prov
 import type { WalletPassRenderInput } from "../../providers/wallets/wallet-provider.interface.js";
 import { AnalyticsService } from "../analytics/analytics.service.js";
 import { BillingService } from "../billing/billing.service.js";
+import { PortalQuarantinedException } from "../billing/suspension.exceptions.js";
 import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 import { PortalUrlService } from "./portal-url.service.js";
 import { PublicPortalService } from "./public-portal.service.js";
@@ -153,6 +154,14 @@ export class WalletPassService {
       effectiveHost,
     );
 
+    const org = await this.organizationRepository.findPortalProfileById(row.organizationId);
+    if (!org) {
+      throw new NotFoundException("Credential not found.");
+    }
+    if (org.quarantinePublicPortal) {
+      throw new PortalQuarantinedException();
+    }
+
     if (this.billingService) {
       const entitlements = await this.billingService.getEffectiveEntitlements(row.organizationId);
       if (!entitlements.walletPasses) {
@@ -202,11 +211,6 @@ export class WalletPassService {
         code: "CREDENTIAL_EXPIRED",
         message: "Expired credentials cannot be added to digital wallets.",
       });
-    }
-
-    const org = await this.organizationRepository.findPortalProfileById(row.organizationId);
-    if (!org) {
-      throw new NotFoundException("Credential not found.");
     }
 
     const verifiedCustomHost = hostContext.isCustomDomain ? hostContext.hostname : null;

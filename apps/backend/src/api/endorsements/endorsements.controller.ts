@@ -48,7 +48,7 @@ export class EndorsementsController {
   @HttpCode(HttpStatus.CREATED)
   @UseGuards(PlanGateGuard)
   @RequireWorkspacePermissions("workspace:credentials:write")
-  @RequiresPlanLimit("credentials", () => 1, (req) => req.body?.isTest === true)
+  @RequiresPlanLimit("credentials", () => 1)
   async issue(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,

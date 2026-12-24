@@ -19,6 +19,7 @@ import {
 } from "../../database/repositories/organization.repository.js";
 import { WalletProviderManager } from "../../providers/wallets/wallet-provider.manager.js";
 import { BillingService } from "../billing/billing.service.js";
+import { PortalQuarantinedException } from "../billing/suspension.exceptions.js";
 import { CredentialsService } from "../credentials/credentials.service.js";
 import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "../keys/domain-resolver.port.js";
 import { DidService } from "../keys/did.service.js";
@@ -174,7 +175,10 @@ export class PublicPortalService {
     };
   }
 
-  async resolveHostContext(effectiveHost: string | null): Promise<PortalHostContextDto> {
+  async resolveHostContext(
+    effectiveHost: string | null,
+    options?: { enforceQuarantine?: boolean },
+  ): Promise<PortalHostContextDto> {
     const env = readPlatformHostEnv();
     const normalized = normalizePortalHost(effectiveHost);
 
@@ -202,6 +206,9 @@ export class PublicPortalService {
     const org = await this.organizationRepository.findPortalProfileById(matched.organizationId);
     if (!org) {
       throw new NotFoundException("Unrecognized custom domain.");
+    }
+    if (options?.enforceQuarantine && org.quarantinePublicPortal) {
+      throw new PortalQuarantinedException();
     }
 
     const issuer = await this.toPublicIssuerProfile(org, matched.hostname);
@@ -241,6 +248,9 @@ export class PublicPortalService {
     const org = await this.organizationRepository.findPortalProfileById(row.organizationId);
     if (!org) {
       throw new NotFoundException("Credential not found.");
+    }
+    if (org.quarantinePublicPortal) {
+      throw new PortalQuarantinedException();
     }
 
     const verifiedCustomHost = hostContext.isCustomDomain ? hostContext.hostname : null;

@@ -797,13 +797,19 @@ export class CredentialsService {
       reservation = null;
       try {
         created = await this.prisma.$transaction(async (tx) => {
-          if (!isTest && !options?.skipQuotaReservation) {
-            reservation = await this.billingService.reserveCredentialsQuota(
-              tx,
-              organizationId,
-              1,
-              `issue:${credentialId}`,
-            );
+          if (!options?.skipQuotaReservation) {
+            if (isTest) {
+              if (typeof this.billingService.reserveTestCredentialsQuota === "function") {
+                await this.billingService.reserveTestCredentialsQuota(tx, organizationId, 1);
+              }
+            } else {
+              reservation = await this.billingService.reserveCredentialsQuota(
+                tx,
+                organizationId,
+                1,
+                `issue:${credentialId}`,
+              );
+            }
           }
 
           const revocationSlot =
@@ -1199,6 +1205,15 @@ export class CredentialsService {
     ]);
     if (!org) {
       throw new NotFoundException("Organization not found.");
+    }
+
+    if (typeof this.billingService.consumeDailySafetyQuota === "function") {
+      await this.billingService.consumeDailySafetyQuota(
+        organizationId,
+        "rerendersPerDay",
+        1,
+        "sync",
+      );
     }
 
     const rawOrgEndorsements = parseAttachedEndorsementsJson(
@@ -1624,6 +1639,15 @@ export class CredentialsService {
         code: "DESIGN_SNAPSHOT_UNAVAILABLE",
         message: "No design snapshot is stored on this credential.",
       });
+    }
+
+    if (typeof this.billingService.consumeDailySafetyQuota === "function") {
+      await this.billingService.consumeDailySafetyQuota(
+        organizationId,
+        "rerendersPerDay",
+        1,
+        "sync",
+      );
     }
 
     let jobId: string;

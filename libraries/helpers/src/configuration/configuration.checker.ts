@@ -1476,6 +1476,36 @@ export class ConfigurationChecker {
         "AUDIT_IP_HASH_SALT must be at least 16 characters when configured.",
       );
     }
+
+    this.checkSafetyQuotas();
+  }
+
+  private checkSafetyQuotas(): void {
+    this.checkPositiveIntRange("MAX_FREE_ORGS_PER_USER", 1, 100);
+    this.checkPositiveIntRange("MAX_UPLOAD_DESIGN_BYTES", 1024, 16 * 1024 * 1024);
+    this.checkPositiveIntRange("MAX_UPLOAD_LOGO_BYTES", 1024, 8 * 1024 * 1024);
+    this.checkPositiveIntRange("MAX_UPLOAD_ROSTER_BYTES", 1024, 32 * 1024 * 1024);
+    this.checkPositiveIntRange("MAX_LEARNER_EXTERNAL_CREDENTIALS", 1, 100_000);
+    this.checkPositiveIntRange("MAX_OAUTH_DCR_CLIENTS_PER_IP_DAY", 1, 10_000);
+    this.checkPositiveIntRange("TRY_PLAYGROUND_RENDERS_PER_IP_MIN", 1, 1_000);
+    this.checkPositiveIntRange("TEST_CREDENTIAL_RETENTION_DAYS", 0, 3650);
+
+    this.checkPositiveIntRange("SAFETY_TEST_CREDENTIALS_MONTHLY", 0, 10_000_000);
+    this.checkPositiveIntRange("SAFETY_MAX_BATCH_SIZE", 1, 50_000);
+    this.checkPositiveIntRange("SAFETY_MAX_CONCURRENT_BATCHES", 1, 1_000);
+    this.checkPositiveIntRange("SAFETY_RERENDERS_PER_DAY", 1, 1_000_000);
+    this.checkPositiveIntRange("SAFETY_DSAR_EXPORTS_PER_DAY", 1, 10_000);
+    this.checkPositiveIntRange("SAFETY_MAX_API_KEYS", 1, 10_000);
+    this.checkPositiveIntRange("SAFETY_MAX_WEBHOOKS", 1, 10_000);
+    this.checkPositiveIntRange("SAFETY_MAX_LMS_RULES", 1, 100_000);
+    this.checkPositiveIntRange("SAFETY_MAX_SIGNING_KEYS", 1, 1_000);
+    this.checkPositiveIntRange("SAFETY_MAX_STAGED_ROSTERS", 1, 10_000);
+    this.checkPositiveIntRange("SAFETY_MAX_STORAGE_MB", 0, 10_000_000);
+    this.checkPositiveIntRange("SAFETY_EMAILS_PER_DAY", 1, 10_000_000);
+    this.checkPositiveIntRange("SAFETY_WEBHOOK_DELIVERIES_PER_DAY", 1, 50_000_000);
+    this.checkPositiveIntRange("SAFETY_API_RATE_LIMIT_PER_MIN", 1, 1_000_000);
+    this.checkPositiveIntRange("SAFETY_MCP_RATE_LIMIT_PER_MIN", 1, 1_000_000);
+    this.checkPositiveIntRange("SAFETY_MCP_IP_RATE_LIMIT_PER_MIN", 1, 1_000_000);
   }
 
   private checkSupportChannel(): void {

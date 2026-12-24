@@ -127,7 +127,7 @@ export class DataSubjectRequestRepository {
     cutoff: Date,
     batchSize: number,
     db: DbClient = this.prisma,
-  ): Promise<Array<{ id: string; exportStorageKey: string | null }>> {
+  ): Promise<Array<{ id: string; organizationId: string; exportStorageKey: string | null }>> {
     return db.dataSubjectRequest.findMany({
       where: {
         type: "EXPORT",
@@ -137,6 +137,7 @@ export class DataSubjectRequestRepository {
       take: batchSize,
       select: {
         id: true,
+        organizationId: true,
         exportStorageKey: true,
       },
     });

@@ -47,10 +47,12 @@ import type { V1ListJobsQueryDto } from "../../dtos/b2b/v1-cursor-query.dtos.js"
 import type { ListJobsQueryDto } from "../../dtos/jobs/list-jobs-query.dto.js";
 import { redactString } from "../../observability/redact.util.js";
 import { RequestContextStore } from "../../observability/request-context.store.js";
+import { OrgStorageAccountingService } from "../../providers/storage/org-storage-accounting.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
 import { WebhooksService } from "../b2b/webhooks.service.js";
 import type { StoredBatchItem } from "../b2b/b2b-credentials.service.js";
+import { BillingService } from "../billing/billing.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { serializeCsvRows } from "../rosters/csv-escape.util.js";
 
@@ -114,6 +116,8 @@ export class AsyncJobsService implements OnModuleDestroy {
     @Optional() private readonly temporalClient?: TemporalClientService,
     @Optional() private readonly webhooksService?: WebhooksService,
     @Optional() private readonly auditLogService?: AuditLogService,
+    @Optional() private readonly billingService?: BillingService,
+    @Optional() private readonly orgStorageAccounting?: OrgStorageAccountingService,
   ) {
     this.localEmitter.setMaxListeners(500);
   }
@@ -910,14 +914,29 @@ export class AsyncJobsService implements OnModuleDestroy {
       throw new ConflictException("Unable to match failed rows in staged batch payload.");
     }
 
+    if (this.billingService) {
+      await this.billingService.assertConcurrentBatchesLimit(ctx.organizationId);
+    }
+
     const newBatchId = generatePrefixedId("bat");
     const newItemsStorageKey = `batches/${ctx.organizationId}/${newBatchId}/items.json`;
+    const retryBody = Buffer.from(JSON.stringify(retryItems), "utf8");
 
-    await this.storageService.upload({
-      key: newItemsStorageKey,
-      body: Buffer.from(JSON.stringify(retryItems), "utf8"),
-      contentType: "application/json",
-    });
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.uploadForOrg({
+        organizationId: ctx.organizationId,
+        category: "batch",
+        key: newItemsStorageKey,
+        body: retryBody,
+        contentType: "application/json",
+      });
+    } else {
+      await this.storageService.upload({
+        key: newItemsStorageKey,
+        body: retryBody,
+        contentType: "application/json",
+      });
+    }
 
     // Quota was already reserved upfront for all net-new rows on initial batch creation (F022 §4.2)!
     await this.batchRepository.create({
@@ -1000,6 +1019,15 @@ export class AsyncJobsService implements OnModuleDestroy {
         code: "CREDENTIAL_ERASED",
         message: "Cannot re-render a credential that has been erased under GDPR.",
       });
+    }
+
+    if (this.billingService) {
+      await this.billingService.consumeDailySafetyQuota(
+        ctx.organizationId,
+        "rerendersPerDay",
+        1,
+        "sync",
+      );
     }
 
     const retryJobId = generatePrefixedId("job");

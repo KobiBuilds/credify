@@ -11,6 +11,8 @@ import {
 import {
   AUDIT_ACTIONS,
   BRAND_HEX_COLOR_REGEX,
+  resolveMaxFreeOrgsPerUser,
+  resolveMaxUploadLogoBytes,
   type OrganizationBrandingDto,
 } from "@credify/helpers";
 import {
@@ -27,16 +29,22 @@ import type { RoleRecord } from "../../database/repositories/role.repository.js"
 import { RolesService } from "../rbac/roles.service.js";
 import type { SystemRoleKey } from "../rbac/rbac.constants.js";
 import { BillingService } from "../billing/billing.service.js";
+import { PlanLimitExceededException } from "../billing/plan-limit-exceeded.exception.js";
+import { markQuotaRejectionRecorded } from "../billing/safety-limit-exceeded.exception.js";
+import {
+  PortalQuarantinedException,
+  createOrganizationSuspendedException,
+} from "../billing/suspension.exceptions.js";
 import type { CreateOrganizationDto } from "../../dtos/organizations/create-org.dto.js";
 import type { UpdateOrgBrandingDto } from "../../dtos/organizations/update-org-branding.dto.js";
 import type { UpdateOrganizationDto } from "../../dtos/organizations/update-org.dto.js";
 import type { UploadOrgLogoDto } from "../../dtos/organizations/upload-org-logo.dto.js";
+import { OrgStorageAccountingService } from "../../providers/storage/org-storage-accounting.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 import { assertSafeSvgPayload } from "../../providers/storage/storage-validation.util.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "../keys/domain-resolver.port.js";
 
-const MAX_ORG_LOGO_BYTES = 2 * 1024 * 1024; // 2 MB
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 export interface OrganizationContext {
@@ -97,7 +105,17 @@ export class OrganizationsService {
     private readonly storageService?: StorageService,
     @Optional()
     private readonly billingService?: BillingService,
+    @Optional()
+    private readonly orgStorageAccounting?: OrgStorageAccountingService,
   ) {}
+
+  private async deleteOrgLogoKey(organizationId: string, key: string): Promise<void> {
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.deleteForOrg(organizationId, key).catch(() => undefined);
+    } else if (this.storageService) {
+      await this.storageService.delete(key).catch(() => undefined);
+    }
+  }
 
   async listUserOrganizations(userId: string): Promise<UserOrganizationSummary[]> {
     return this.organizationRepository.listActiveForUser(userId);
@@ -128,12 +146,43 @@ export class OrganizationsService {
     }
 
     const ownerRole = await this.rolesService.getRequiredRoleByKey("OWNER");
+    const billingEnabled = this.billingService?.isBillingEnabled() === true;
+    const defaultPlanKey = billingEnabled ? this.billingService!.getDefaultPlanKey() : undefined;
+    const maxFreeOrgs = resolveMaxFreeOrgsPerUser();
+
     return this.organizationRepository.createWithDefaultWorkspaceAndOwner({
       name: dto.name.trim(),
       slug: dto.slug,
       logoUrl: dto.logoUrl ?? null,
       ownerUserId: userId,
       ownerRoleId: ownerRole.id,
+      ...(defaultPlanKey ? { planKey: defaultPlanKey } : {}),
+      ...(billingEnabled && defaultPlanKey
+        ? {
+            freeOrgCap: {
+              maxFreeOrgs,
+              defaultPlanKey,
+              onCapExceeded: (currentUsage: number, effectiveLimit: number) => {
+                this.billingService?.recordQuotaRejection(
+                  "PLAN_LIMIT_EXCEEDED",
+                  "freeOrganizationsPerUser",
+                  402,
+                  null,
+                  userId,
+                );
+                return markQuotaRejectionRecorded(
+                  new PlanLimitExceededException({
+                    metric: "freeOrganizationsPerUser",
+                    planKey: defaultPlanKey,
+                    currentUsage,
+                    requestedDelta: 1,
+                    effectiveLimit,
+                  }),
+                );
+              },
+            },
+          }
+        : {}),
     });
   }
 
@@ -145,9 +194,16 @@ export class OrganizationsService {
     if (!context) {
       throw new ForbiddenException("You do not have access to this organization.");
     }
+    if (
+      context.organization.suspendedAt !== null &&
+      context.organization.suspendedAt !== undefined
+    ) {
+      throw createOrganizationSuspendedException();
+    }
 
+    const { suspendedAt: _suspendedAt, ...organization } = context.organization;
     return {
-      organization: context.organization,
+      organization,
       role: context.role,
       permissions: context.role.permissions,
     };
@@ -186,8 +242,8 @@ export class OrganizationsService {
       ...(nextLogoStorageKey !== undefined ? { logoStorageKey: nextLogoStorageKey } : {}),
     });
 
-    if (staleLogoStorageKey && this.storageService) {
-      await this.storageService.delete(staleLogoStorageKey).catch(() => undefined);
+    if (staleLogoStorageKey) {
+      await this.deleteOrgLogoKey(organizationId, staleLogoStorageKey);
     }
 
     await this.auditLogService?.recordBestEffort({
@@ -303,8 +359,8 @@ export class OrganizationsService {
 
     const updated = await this.organizationRepository.updateBranding(organizationId, patch);
 
-    if (staleLogoStorageKey && this.storageService) {
-      await this.storageService.delete(staleLogoStorageKey).catch(() => undefined);
+    if (staleLogoStorageKey) {
+      await this.deleteOrgLogoKey(organizationId, staleLogoStorageKey);
     }
 
     await this.auditLogService?.recordBestEffort({
@@ -325,7 +381,7 @@ export class OrganizationsService {
     organizationId: string,
     dto: UploadOrgLogoDto,
   ): Promise<{ branding: OrganizationBrandingDto }> {
-    if (!this.storageService) {
+    if (!this.storageService && !this.orgStorageAccounting) {
       throw new BadRequestException("Storage service is not configured.");
     }
 
@@ -340,6 +396,7 @@ export class OrganizationsService {
       throw new NotFoundException("Organization not found.");
     }
 
+    const maxLogoBytes = resolveMaxUploadLogoBytes();
     let body: Buffer;
     let contentType: "image/png" | "image/svg+xml";
     let ext: "png" | "svg";
@@ -347,8 +404,10 @@ export class OrganizationsService {
     if (hasPng) {
       const cleanBase64 = dto.pngBase64!.trim().replace(/^data:image\/png;base64,/i, "");
       body = Buffer.from(cleanBase64, "base64");
-      if (body.length === 0 || body.length > MAX_ORG_LOGO_BYTES) {
-        throw new BadRequestException("Uploaded logo PNG must be non-empty and at most 2 MB.");
+      if (body.length === 0 || body.length > maxLogoBytes) {
+        throw new BadRequestException(
+          `Uploaded logo PNG must be non-empty and at most ${maxLogoBytes} bytes.`,
+        );
       }
       if (body.length < 24 || !body.subarray(0, 8).equals(PNG_MAGIC)) {
         throw new BadRequestException("Invalid PNG logo: magic header mismatch.");
@@ -364,8 +423,10 @@ export class OrganizationsService {
       ext = "png";
     } else {
       body = Buffer.from(dto.svg!, "utf8");
-      if (body.length === 0 || body.length > MAX_ORG_LOGO_BYTES) {
-        throw new BadRequestException("Uploaded logo SVG must be non-empty and at most 2 MB.");
+      if (body.length === 0 || body.length > maxLogoBytes) {
+        throw new BadRequestException(
+          `Uploaded logo SVG must be non-empty and at most ${maxLogoBytes} bytes.`,
+        );
       }
       assertSafeSvgPayload("org-logo.svg", "image/svg+xml", body, {
         blockExternalUris: true,
@@ -378,11 +439,22 @@ export class OrganizationsService {
     const key = `public/orgs/${organizationId}/logo-${shortHash}.${ext}`;
     const publicLogoUrl = `/api/public/orgs/${encodeURIComponent(organizationId)}/logo?v=${shortHash}`;
 
-    await this.storageService.upload({
-      key,
-      body,
-      contentType,
-    });
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.uploadForOrg({
+        organizationId,
+        category: "org_logo",
+        replacingKey: existing.logoStorageKey,
+        key,
+        body,
+        contentType,
+      });
+    } else {
+      await this.storageService!.upload({
+        key,
+        body,
+        contentType,
+      });
+    }
 
     let updated: OrganizationBrandingDto;
     try {
@@ -392,13 +464,13 @@ export class OrganizationsService {
       });
     } catch (err) {
       if (existing.logoStorageKey !== key) {
-        await this.storageService.delete(key).catch(() => undefined);
+        await this.deleteOrgLogoKey(organizationId, key);
       }
       throw err;
     }
 
     if (existing.logoStorageKey && existing.logoStorageKey !== key) {
-      await this.storageService.delete(existing.logoStorageKey).catch(() => undefined);
+      await this.deleteOrgLogoKey(organizationId, existing.logoStorageKey);
     }
 
     await this.auditLogService?.recordBestEffort({
@@ -429,6 +501,9 @@ export class OrganizationsService {
     if (verifiedCustomOrgId && org.id !== verifiedCustomOrgId) {
       throw new NotFoundException("Organization logo not found.");
     }
+    if (org.quarantinePublicPortal) {
+      throw new PortalQuarantinedException();
+    }
 
     let obj: { body: Buffer; contentType: string };
     try {
@@ -445,6 +520,31 @@ export class OrganizationsService {
       contentType: isSvg ? "image/svg+xml; charset=utf-8" : "image/png",
       isSvg,
     };
+  }
+
+  /**
+   * Blocks direct `/api/storage/public/*` delivery for org-owned assets (logos, design backgrounds,
+   * public credential OG images) when `quarantinePublicPortal` is enabled (F035 §4.6).
+   */
+  async assertPublicStorageKeyNotQuarantined(rawKey: string): Promise<void> {
+    const normalized = rawKey.replace(/^\/+/, "");
+    const match = /^public\/(?:orgs|designs|credentials)\/([^/]+)\//.exec(normalized);
+    if (!match?.[1]) {
+      return;
+    }
+    let decodedOrgId = match[1];
+    try {
+      decodedOrgId = decodeURIComponent(decodedOrgId);
+    } catch {
+      // Malformed percent-encoding will be rejected downstream by StorageService
+    }
+    if (typeof this.organizationRepository.findSuspensionStateById !== "function") {
+      return;
+    }
+    const susp = await this.organizationRepository.findSuspensionStateById(decodedOrgId);
+    if (susp?.quarantinePublicPortal) {
+      throw new PortalQuarantinedException();
+    }
   }
 
   async softDeleteOrganization(organizationId: string): Promise<{ deleted: true }> {

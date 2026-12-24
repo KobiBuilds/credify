@@ -1,10 +1,14 @@
 import {
   BadRequestException,
   Body,
+  CallHandler,
   Controller,
+  ExecutionContext,
   Get,
   HttpCode,
   HttpStatus,
+  Injectable,
+  NestInterceptor,
   Param,
   ParseIntPipe,
   Patch,
@@ -20,7 +24,7 @@ import { FileInterceptor } from "@nestjs/platform-express";
 import { ApiBearerAuth, ApiConsumes, ApiHeader, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
 import {
-  ROSTER_MAX_FILE_BYTES,
+  resolveMaxUploadRosterBytes,
   type DesignPreviewResponseDto,
   type DispatchRosterResponseDto,
   type RosterNormalizedRowDto,
@@ -45,12 +49,27 @@ import { RequireScopes } from "../../common/decorators/scopes.decorator.js";
 import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
 import { CombinedAuthGuard } from "../../common/guards/combined-auth.guard.js";
 import { IdempotencyGuard } from "../../common/guards/idempotency.guard.js";
+import { OrgRateLimitGuard } from "../../common/guards/org-rate-limit.guard.js";
 import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
 import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.interceptor.js";
 import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 import { setNextPageLinkHeader } from "../../common/utils/cursor-link-header.util.js";
+
+/**
+ * Evaluates MAX_UPLOAD_ROSTER_BYTES at request time rather than static module-load time (F035 §4.2).
+ */
+@Injectable()
+class DynamicRosterFileInterceptor implements NestInterceptor {
+  async intercept(context: ExecutionContext, next: CallHandler) {
+    const Delegate = FileInterceptor("file", {
+      limits: { fileSize: resolveMaxUploadRosterBytes() },
+    });
+    const instance = new Delegate();
+    return instance.intercept(context, next);
+  }
+}
 
 @ApiTags("Rosters")
 @ApiBearerAuth()
@@ -60,7 +79,7 @@ import { setNextPageLinkHeader } from "../../common/utils/cursor-link-header.uti
   description: "Pinned Credify B2B API version (default: 2027-01-01).",
 })
 @Controller("v1/rosters")
-@UseGuards(CombinedAuthGuard, ScopesGuard)
+@UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard)
 @UseInterceptors(CredifyVersionInterceptor)
 export class V1RostersController {
   constructor(private readonly rosterPreflightService: RosterPreflightService) {}
@@ -70,11 +89,7 @@ export class V1RostersController {
   @RequireScopes(["rosters:write", "credentials:write"])
   @UseGuards(AuthRateLimitGuard)
   @AuthRateLimit({ bucket: "rosters:preflight", limit: 20, windowSeconds: 60 })
-  @UseInterceptors(
-    FileInterceptor("file", {
-      limits: { fileSize: ROSTER_MAX_FILE_BYTES },
-    }),
-  )
+  @UseInterceptors(DynamicRosterFileInterceptor)
   @ApiConsumes("multipart/form-data", "application/json")
   @ApiOperation({
     summary:

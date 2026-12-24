@@ -4,6 +4,8 @@ import { Suspense, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
+  ChevronDown,
+  ChevronUp,
   Clock,
   CreditCard,
   ExternalLink,
@@ -35,11 +37,15 @@ import {
   sanitizeExternalUrl,
 } from "../../../lib/navigation";
 
-const METRIC_LABELS: ReadonlyArray<{
+interface QuotaMetricMeta {
   key: PlanQuotaKey;
   label: string;
   helper?: string;
-}> = [
+  unit?: string;
+  isPolicyLimitOnly?: boolean;
+}
+
+const PRIMARY_COMMERCIAL_METRICS: ReadonlyArray<QuotaMetricMeta> = [
   {
     key: "activeHosted",
     label: "Active Hosted Credentials",
@@ -48,10 +54,50 @@ const METRIC_LABELS: ReadonlyArray<{
   { key: "monthlyIssued", label: "Monthly Issuance" },
   { key: "annualIssued", label: "Annual Issuance" },
   { key: "designs", label: "Active Designs" },
+  { key: "achievements", label: "Active Achievements" },
   { key: "workspaces", label: "Active Workspaces" },
   { key: "members", label: "Members & Pending Invites" },
   { key: "customDomains", label: "Custom Domains" },
+  { key: "storageMb", label: "Storage Used", unit: "MB" },
 ];
+
+const SECONDARY_SAFETY_METRICS: ReadonlyArray<QuotaMetricMeta> = [
+  { key: "testCredentialsMonthly", label: "Test Credentials (Rolling 30d)" },
+  { key: "maxBatchSize", label: "Max Batch Size", unit: "rows", isPolicyLimitOnly: true },
+  { key: "maxConcurrentBatches", label: "Concurrent Batches" },
+  { key: "apiKeys", label: "Active API Keys" },
+  { key: "webhooks", label: "Webhook Endpoints" },
+  { key: "lmsRegistrations", label: "LMS Registrations" },
+  { key: "lmsCourseRules", label: "LMS Course Rules" },
+  { key: "signingKeys", label: "Active Signing Keys" },
+  { key: "stagedRosters", label: "Staged Rosters" },
+  { key: "emailsPerDay", label: "Emails Sent Today", unit: "/ day" },
+  { key: "webhookDeliveriesPerDay", label: "Webhook Deliveries Today", unit: "/ day" },
+  { key: "rerendersPerDay", label: "Re-renders Today", unit: "/ day" },
+  { key: "dsarExportsPerDay", label: "DSAR Exports Today", unit: "/ day" },
+  {
+    key: "apiRateLimitPerMin",
+    label: "B2B API Rate Limit",
+    unit: "req/min",
+    isPolicyLimitOnly: true,
+  },
+  { key: "mcpRateLimitPerMin", label: "MCP Rate Limit", unit: "req/min", isPolicyLimitOnly: true },
+  {
+    key: "auditLogRetentionDays",
+    label: "Audit Log Retention",
+    unit: "days",
+    isPolicyLimitOnly: true,
+  },
+];
+
+const METRIC_LABEL_BY_KEY: ReadonlyMap<string, string> = new Map(
+  [...PRIMARY_COMMERCIAL_METRICS, ...SECONDARY_SAFETY_METRICS].map((m) => [m.key, m.label]),
+);
+
+function formatMetricValue(value: number, unit?: string): string {
+  const formatted = value.toLocaleString();
+  return unit ? `${formatted} ${unit}` : formatted;
+}
 
 function formatLimitQuotaPart(value: number | null, suffix: string): string {
   return value === null ? `Unlimited ${suffix}` : `${value.toLocaleString()} ${suffix}`;
@@ -111,6 +157,7 @@ function BillingPageContent() {
   const [busyPlanKey, setBusyPlanKey] = useState<string | null>(null);
   const [busyCreditPackKey, setBusyCreditPackKey] = useState<string | null>(null);
   const [openingPortal, setOpeningPortal] = useState(false);
+  const [showTechnicalLimits, setShowTechnicalLimits] = useState(false);
 
   const availablePlans = useMemo(
     () => [...(summary?.availablePlans ?? [])].sort((a, b) => a.sortOrder - b.sortOrder),
@@ -161,6 +208,20 @@ function BillingPageContent() {
   const displayPlans = availablePlans.filter(
     (plan) => plan.visibility === "contact_sales" || plan.prices.length > 0,
   );
+  const overQuotaMetrics = summary?.overQuotaMetrics ?? [];
+  const overQuotaSet = new Set(overQuotaMetrics);
+
+  const visiblePrimaryMetrics = (() => {
+    if (!summary || !isMeteredBilling) {
+      return PRIMARY_COMMERCIAL_METRICS;
+    }
+    const filtered = PRIMARY_COMMERCIAL_METRICS.filter(({ key }) => {
+      const limit = summary.quotas[key];
+      const used = summary.usage[key] ?? 0;
+      return (limit !== null && limit !== undefined) || used > 0 || overQuotaSet.has(key);
+    });
+    return filtered.length > 0 ? filtered : PRIMARY_COMMERCIAL_METRICS;
+  })();
 
   async function handlePlanCheckout(plan: BillingPlanCatalogItemDto, price: BillingPlanPriceDto) {
     setBusyPlanKey(plan.key);
@@ -315,7 +376,7 @@ function BillingPageContent() {
 
       {isLoading || !summary ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {METRIC_LABELS.map((m) => (
+          {PRIMARY_COMMERCIAL_METRICS.map((m) => (
             <div
               key={m.key}
               className="h-28 animate-pulse rounded-2xl border border-border bg-surface p-5"
@@ -436,26 +497,56 @@ function BillingPageContent() {
             </div>
           )}
 
-          {/* Live Usage Counters */}
+          {overQuotaMetrics.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-xl border border-danger/45 bg-danger/10 px-4 py-3.5 text-sm text-fg flex items-start gap-3"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden="true" />
+              <div>
+                <strong className="font-semibold">Over Quota — Read-Only for New Items:</strong>{" "}
+                Your existing credentials, designs, and public verification links remain online.
+                Creating new items in{" "}
+                <span className="font-medium">
+                  {overQuotaMetrics
+                    .map((metric) => METRIC_LABEL_BY_KEY.get(metric) ?? metric)
+                    .join(", ")}
+                </span>{" "}
+                is paused until usage falls within your current plan limits or you upgrade.
+              </div>
+            </div>
+          )}
+
+          {/* Primary Commercial Quota Counters */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {METRIC_LABELS.map(({ key, label, helper }) => {
+            {visiblePrimaryMetrics.map(({ key, label, helper, unit }) => {
               const used = summary.usage[key] ?? 0;
-              const limit = isMeteredBilling ? (summary.quotas[key] ?? null) : null;
+              const limit = summary.quotas[key] ?? null;
+              const isOver = overQuotaSet.has(key);
               const pct =
                 limit !== null && limit > 0
                   ? Math.min(100, Math.round((used / limit) * 100))
-                  : null;
+                  : limit === 0 && used > 0
+                    ? 100
+                    : null;
 
               return (
                 <div
                   key={key}
-                  className="rounded-2xl border border-border bg-surface p-5 space-y-3"
+                  className={`rounded-2xl border bg-surface p-5 space-y-3 ${
+                    isOver ? "border-danger/50" : "border-border"
+                  }`}
                 >
-                  <p className="text-xs font-medium text-muted">{label}</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-muted">{label}</p>
+                    {isOver ? <Badge variant="danger">Over Quota</Badge> : null}
+                  </div>
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-2xl font-bold text-fg">{used.toLocaleString()}</span>
+                    <span className="text-2xl font-bold text-fg">
+                      {formatMetricValue(used, unit)}
+                    </span>
                     <span className="text-xs text-muted">
-                      {limit === null ? "Unlimited" : `of ${limit.toLocaleString()}`}
+                      {limit === null ? "Unlimited" : `of ${formatMetricValue(limit, unit)}`}
                     </span>
                   </div>
                   {pct !== null && (
@@ -469,7 +560,7 @@ function BillingPageContent() {
                     >
                       <div
                         className={`h-full rounded-full transition-all ${
-                          pct >= 90 ? "bg-danger" : "bg-brand"
+                          pct >= 90 || isOver ? "bg-danger" : "bg-brand"
                         }`}
                         style={{ width: `${pct}%` }}
                       />
@@ -480,6 +571,71 @@ function BillingPageContent() {
               );
             })}
           </div>
+
+          {/* Collapsible Technical & Safety Limits Panel (F035 §4.7 / AC-8) */}
+          <section className="rounded-2xl border border-border bg-surface">
+            <button
+              type="button"
+              aria-expanded={showTechnicalLimits}
+              aria-controls="technical-safety-limits-panel"
+              onClick={() => setShowTechnicalLimits((prev) => !prev)}
+              className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded-2xl"
+            >
+              <div>
+                <h2 className="text-sm font-semibold text-fg">Technical & Safety Limits</h2>
+                <p className="mt-0.5 text-xs text-muted">
+                  Operational throughput, daily velocity caps, test credentials, and retention
+                  ceilings.
+                </p>
+              </div>
+              {showTechnicalLimits ? (
+                <ChevronUp className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+              )}
+            </button>
+
+            {showTechnicalLimits && (
+              <div
+                id="technical-safety-limits-panel"
+                className="border-t border-border px-5 py-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+              >
+                {SECONDARY_SAFETY_METRICS.map(({ key, label, unit, isPolicyLimitOnly }) => {
+                  const used = summary.usage[key] ?? 0;
+                  const limit = summary.quotas[key] ?? null;
+                  const isOver = overQuotaSet.has(key);
+
+                  return (
+                    <div
+                      key={key}
+                      className={`rounded-xl border bg-surface-elevated/40 p-3.5 space-y-1.5 ${
+                        isOver ? "border-danger/50" : "border-border"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-medium text-muted">{label}</p>
+                        {isOver ? <Badge variant="danger">Over</Badge> : null}
+                      </div>
+                      {isPolicyLimitOnly ? (
+                        <p className="text-sm font-semibold text-fg">
+                          {limit === null ? "Unlimited" : formatMetricValue(limit, unit)}
+                        </p>
+                      ) : (
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-sm font-semibold text-fg">
+                            {used.toLocaleString()}
+                          </span>
+                          <span className="text-xs text-muted">
+                            {limit === null ? "Unlimited" : `of ${formatMetricValue(limit, unit)}`}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
 
           {/* Plan Upgrade Cards (Strictly hidden when !isMeteredBilling) */}
           {isMeteredBilling && displayPlans.length > 0 && (

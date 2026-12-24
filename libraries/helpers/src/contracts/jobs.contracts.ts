@@ -116,4 +116,8 @@ export interface MaintenanceCleanupResultDto {
   auditLogsDeleted: number;
   obv3AuthCodesDeleted?: number;
   obv3TokensDeleted?: number;
+  testCredentialsPruned: number;
+  testArtifactsDeleted: number;
+  storageOrgsReconciled: number;
+  orgAuditLogsDeleted: number;
 }

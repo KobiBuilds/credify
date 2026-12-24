@@ -4,6 +4,11 @@ import { type INestApplication, Logger, ValidationPipe } from "@nestjs/common";
 import cookieParser from "cookie-parser";
 import express, { type NextFunction, type Request, type Response } from "express";
 import {
+  resolveMaxUploadDesignBytes,
+  resolveMaxUploadLogoBytes,
+  resolveMaxUploadRosterBytes,
+} from "@credify/helpers";
+import {
   DOMAIN_RESOLVER_PORT,
   MetricsService,
   RequestContextStore,
@@ -25,7 +30,7 @@ export const BACKEND_GLOBAL_PREFIX_EXCLUDES: string[] = [
 const COOKIE_FREE_CORS_ALLOWED_HEADERS =
   "Authorization, Content-Type, Accept, Credify-Version, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID, X-Request-Id";
 export const COOKIE_FREE_CORS_EXPOSED_HEADERS =
-  "Mcp-Session-Id, WWW-Authenticate, X-Total-Count, Link, X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After, X-Request-Id";
+  "Mcp-Session-Id, WWW-Authenticate, X-Total-Count, Link, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After, X-Request-Id";
 
 const CREDENTIALED_CORS_ALLOWED_HEADERS = [
   "Authorization",
@@ -45,6 +50,7 @@ export const CREDENTIALED_CORS_EXPOSED_HEADERS = [
   "X-Credify-External-Deduplicated",
   "X-RateLimit-Limit",
   "X-RateLimit-Remaining",
+  "X-RateLimit-Reset",
   "Retry-After",
   "X-Request-Id",
 ].join(", ");
@@ -368,15 +374,29 @@ export function configureBackendApp(app: INestApplication): void {
   });
 
   // Route-scoped elevated JSON & custom Content-Type limits ahead of the default 100 KB JSON parser,
-  // preserving req.rawBody for HMAC webhook signature verification (F010/F013/F014/F027/F028).
+  // preserving req.rawBody for HMAC webhook signature verification (F010/F013/F014/F027/F028/F035).
+  const designJsonLimitBytes = Math.min(
+    16 * 1024 * 1024,
+    Math.ceil(resolveMaxUploadDesignBytes() * 1.5),
+  );
+  const logoJsonLimitBytes = Math.min(
+    8 * 1024 * 1024,
+    Math.ceil(resolveMaxUploadLogoBytes() * 1.5),
+  );
+  const rosterJsonLimitBytes = Math.min(
+    32 * 1024 * 1024,
+    Math.ceil(resolveMaxUploadRosterBytes() * 1.5),
+  );
   const json10mb = express.json({ limit: "10mb", verify: captureRawBody });
-  const json8mb = express.json({ limit: "8mb", verify: captureRawBody });
-  app.use("/api/v1/rosters/preflight", json10mb);
+  const jsonRoster = express.json({ limit: rosterJsonLimitBytes, verify: captureRawBody });
+  const jsonDesign = express.json({ limit: designJsonLimitBytes, verify: captureRawBody });
+  const jsonLogo = express.json({ limit: logoJsonLimitBytes, verify: captureRawBody });
+  app.use("/api/v1/rosters/preflight", jsonRoster);
   app.use("/api/mcp/messages", json10mb);
   app.use("/api/mcp", json10mb);
-  app.use("/api/v1/designs", json8mb);
-  app.use("/api/designs", json8mb);
-  app.use("/api/orgs/current/branding/logo", json8mb);
+  app.use("/api/v1/designs", jsonDesign);
+  app.use("/api/designs", jsonDesign);
+  app.use("/api/orgs/current/branding/logo", jsonLogo);
   app.use("/api/verify", express.json({ limit: "512kb", verify: captureRawBody }));
   app.use(
     "/ims/ob/v3p0/credentials",

@@ -24,7 +24,9 @@ export class PublicPortalController {
       forwardedPortalHost,
       portalSecret,
     );
-    return this.publicPortalService.resolveHostContext(effectiveHost);
+    return this.publicPortalService.resolveHostContext(effectiveHost, {
+      enforceQuarantine: true,
+    });
   }
 
   @Get("credentials/:id")

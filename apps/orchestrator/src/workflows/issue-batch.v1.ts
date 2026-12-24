@@ -141,6 +141,7 @@ export async function issueBatchWorkflowV1(input: IssueBatchWorkflowInput): Prom
         };
       }
 
+      let orgSuspended = false;
       const chunk = slice.slice(i, i + IN_SLICE_CONCURRENCY);
       const chunkResults = await Promise.all(
         chunk.map(async (item) => {
@@ -174,14 +175,29 @@ export async function issueBatchWorkflowV1(input: IssueBatchWorkflowInput): Prom
               });
             }
 
-            return { ok: true as const };
+            return { ok: true as const, suspended: false as const };
           } catch (err) {
+            const causeType =
+              typeof err === "object" && err !== null && "cause" in err
+                ? (err as { cause?: { type?: unknown } }).cause?.type
+                : undefined;
+            const errType =
+              typeof err === "object" && err !== null && "type" in err
+                ? (err as { type?: unknown }).type
+                : undefined;
+            const errMessage = err instanceof Error ? err.message : String(err);
+            const suspended =
+              causeType === "ORGANIZATION_SUSPENDED" ||
+              errType === "ORGANIZATION_SUSPENDED" ||
+              errMessage.includes("ORGANIZATION_SUSPENDED") ||
+              errMessage.includes("has been suspended");
             return {
               ok: false as const,
+              suspended,
               error: {
                 index: item.index,
                 recipientEmail: item.recipientEmail,
-                reason: err instanceof Error ? err.message : String(err),
+                reason: errMessage,
               },
             };
           }
@@ -194,7 +210,26 @@ export async function issueBatchWorkflowV1(input: IssueBatchWorkflowInput): Prom
         } else {
           failedCount += 1;
           errors.push(res.error);
+          if (res.suspended) {
+            orgSuspended = true;
+          }
         }
+      }
+
+      if (orgSuspended) {
+        const finalized = await mainActivities.finalizeBatchV1({
+          batchId: input.batchId,
+          processedCount,
+          failedCount,
+          errors,
+        });
+        return {
+          batchId: input.batchId,
+          status: finalized.status,
+          totalCount,
+          processedCount,
+          failedCount,
+        };
       }
     }
 

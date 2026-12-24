@@ -1,5 +1,11 @@
 import type { components } from "./generated/v1-openapi.js";
-import { CredifyApiError, CredifyError, CredifyTimeoutError } from "./errors.js";
+import {
+  CredifyApiError,
+  CredifyError,
+  CredifyTimeoutError,
+  PlanLimitExceededError,
+  RateLimitExceededError,
+} from "./errors.js";
 
 export const SDK_VERSION = "0.1.0";
 export const DEFAULT_API_VERSION = "2027-01-01";
@@ -967,9 +973,45 @@ export class CredifyClient {
           return (await res.json()) as T;
         }
 
-        const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get("retry-after"));
+        const rawText = await res.text().catch(() => "");
+        let parsedBody: Record<string, unknown> | null = null;
+        try {
+          parsedBody = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : null;
+        } catch {
+          parsedBody = null;
+        }
+
+        const headerRetryAfter = parseRetryAfterSeconds(res.headers.get("retry-after"));
+        const bodyRetryAfter =
+          typeof parsedBody?.retryAfterSeconds === "number" &&
+          Number.isFinite(parsedBody.retryAfterSeconds)
+            ? parsedBody.retryAfterSeconds
+            : undefined;
+        const retryAfterSeconds = headerRetryAfter ?? bodyRetryAfter;
+
+        const messageField = parsedBody?.message;
+        const message = Array.isArray(messageField)
+          ? messageField.join("; ")
+          : typeof messageField === "string"
+            ? messageField
+            : rawText || `Credify API error (${res.status})`;
+        const code =
+          typeof parsedBody?.code === "string" && parsedBody.code.trim().length > 0
+            ? parsedBody.code.trim()
+            : typeof parsedBody?.error === "string" && parsedBody.error.trim().length > 0
+              ? parsedBody.error.trim()
+              : `HTTP_${res.status}`;
+
+        // Only auto-retry transient HTTP 503 OR short-window per-minute 429 RATE_LIMIT_EXCEEDED (<= 60s).
+        // Daily/concurrency SAFETY_LIMIT_EXCEEDED or long Retry-After windows throw immediately without sleeping (F035 §4.7).
+        const isShortRateLimitRetry =
+          res.status === 429 &&
+          (code === "RATE_LIMIT_EXCEEDED" || code === "HTTP_429") &&
+          (retryAfterSeconds ?? 0) <= 60;
+        const isTransientServiceUnavailable = res.status === 503;
+
         if (
-          (res.status === 429 || res.status === 503) &&
+          (isShortRateLimitRetry || isTransientServiceUnavailable) &&
           retryableMethod &&
           attempt < this.maxRetries
         ) {
@@ -981,25 +1023,39 @@ export class CredifyClient {
           continue;
         }
 
-        const rawText = await res.text().catch(() => "");
-        let parsedBody: Record<string, unknown> | null = null;
-        try {
-          parsedBody = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : null;
-        } catch {
-          parsedBody = null;
+        const metric =
+          typeof parsedBody?.metric === "string" && parsedBody.metric.trim().length > 0
+            ? parsedBody.metric.trim()
+            : undefined;
+
+        if (res.status === 402) {
+          throw new PlanLimitExceededError({
+            status: res.status,
+            code,
+            message,
+            metric,
+            currentUsage:
+              typeof parsedBody?.currentUsage === "number" ? parsedBody.currentUsage : undefined,
+            effectiveLimit:
+              typeof parsedBody?.effectiveLimit === "number"
+                ? parsedBody.effectiveLimit
+                : undefined,
+            upgradeUrl:
+              typeof parsedBody?.upgradeUrl === "string" ? parsedBody.upgradeUrl : undefined,
+            details: parsedBody ?? rawText,
+          });
         }
-        const messageField = parsedBody?.message;
-        const message = Array.isArray(messageField)
-          ? messageField.join("; ")
-          : typeof messageField === "string"
-            ? messageField
-            : rawText || `Credify API error (${res.status})`;
-        const code =
-          typeof parsedBody?.error === "string"
-            ? parsedBody.error
-            : typeof parsedBody?.code === "string"
-              ? parsedBody.code
-              : `HTTP_${res.status}`;
+
+        if (res.status === 429) {
+          throw new RateLimitExceededError({
+            status: res.status,
+            code,
+            message,
+            metric,
+            retryAfterSeconds,
+            details: parsedBody ?? rawText,
+          });
+        }
 
         throw new CredifyApiError({
           status: res.status,

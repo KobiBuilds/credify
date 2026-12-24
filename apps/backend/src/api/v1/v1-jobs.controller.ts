@@ -19,6 +19,7 @@ import { GetOrgId, GetWorkspaceId } from "../../common/decorators/auth.decorator
 import { RequireScopes } from "../../common/decorators/scopes.decorator.js";
 import { CombinedAuthGuard } from "../../common/guards/combined-auth.guard.js";
 import { IdempotencyGuard } from "../../common/guards/idempotency.guard.js";
+import { OrgRateLimitGuard } from "../../common/guards/org-rate-limit.guard.js";
 import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
 import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.interceptor.js";
@@ -34,7 +35,7 @@ import { setNextPageLinkHeader } from "../../common/utils/cursor-link-header.uti
   description: "Pinned Credify B2B API version (default: 2027-01-01).",
 })
 @Controller("v1/jobs")
-@UseGuards(CombinedAuthGuard, ScopesGuard)
+@UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard)
 @UseInterceptors(CredifyVersionInterceptor)
 export class V1JobsController {
   constructor(private readonly asyncJobsService: AsyncJobsService) {}

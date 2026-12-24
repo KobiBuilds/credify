@@ -117,6 +117,72 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     });
   }
 
+  function makeQuotas(
+    overrides: Partial<BillingSummaryDto["quotas"]> = {},
+  ): BillingSummaryDto["quotas"] {
+    return {
+      monthlyIssued: null,
+      annualIssued: null,
+      activeHosted: null,
+      testCredentialsMonthly: null,
+      maxBatchSize: 5_000,
+      maxConcurrentBatches: 10,
+      rerendersPerDay: 1_000,
+      dsarExportsPerDay: 20,
+      designs: null,
+      achievements: null,
+      workspaces: null,
+      members: null,
+      customDomains: null,
+      apiKeys: 200,
+      webhooks: 100,
+      lmsRegistrations: null,
+      lmsCourseRules: 500,
+      signingKeys: 20,
+      stagedRosters: 25,
+      storageMb: null,
+      emailsPerDay: 10_000,
+      webhookDeliveriesPerDay: 50_000,
+      apiRateLimitPerMin: 1_200,
+      mcpRateLimitPerMin: 600,
+      auditLogRetentionDays: null,
+      ...overrides,
+    };
+  }
+
+  function makeUsage(
+    overrides: Partial<BillingSummaryDto["usage"]> = {},
+  ): BillingSummaryDto["usage"] {
+    return {
+      monthlyIssued: 0,
+      annualIssued: 0,
+      activeHosted: 0,
+      testCredentialsMonthly: 0,
+      maxBatchSize: 0,
+      maxConcurrentBatches: 0,
+      rerendersPerDay: 0,
+      dsarExportsPerDay: 0,
+      designs: 0,
+      achievements: 0,
+      workspaces: 0,
+      members: 0,
+      customDomains: 0,
+      apiKeys: 0,
+      webhooks: 0,
+      lmsRegistrations: 0,
+      lmsCourseRules: 0,
+      signingKeys: 1,
+      stagedRosters: 0,
+      storageMb: 0,
+      emailsPerDay: 0,
+      webhookDeliveriesPerDay: 0,
+      apiRateLimitPerMin: 0,
+      mcpRateLimitPerMin: 0,
+      auditLogRetentionDays: 0,
+      ...overrides,
+    };
+  }
+
   it("renders Self-Hosted · Unlimited with live usage and zero paywall CTAs when billingEnabled=false", async () => {
     mockTenant = makeTenant("OWNER");
     const summary: BillingSummaryDto = {
@@ -132,22 +198,16 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
       overage: { mode: "hard_block" },
       inGraceBuffer: false,
       extraCredits: 0,
+      storageUsedBytes: 0,
+      overQuotaMetrics: [],
       hasBillingCustomer: false,
       hasActiveSubscription: false,
       billingPeriodStart: null,
       billingPeriodEnd: null,
       annualPeriodStart: null,
       annualPeriodEnd: null,
-      quotas: {
-        monthlyIssued: null,
-        annualIssued: null,
-        activeHosted: null,
-        designs: null,
-        workspaces: null,
-        members: null,
-        customDomains: null,
-      },
-      usage: {
+      quotas: makeQuotas(),
+      usage: makeUsage({
         monthlyIssued: 12,
         annualIssued: 12,
         activeHosted: 10,
@@ -155,7 +215,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
         workspaces: 3,
         members: 4,
         customDomains: 1,
-      },
+      }),
       entitlements: {
         hideCredifyBranding: true,
         customEmail: true,
@@ -199,30 +259,37 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
       overage: { mode: "grace_buffer", gracePercent: 10 },
       inGraceBuffer: true,
       extraCredits: 50,
+      storageUsedBytes: 2_097_152,
+      overQuotaMetrics: ["designs", "customDomains"],
       hasBillingCustomer: true,
       hasActiveSubscription: true,
       billingPeriodStart: "2026-11-01T00:00:00.000Z",
       billingPeriodEnd: "2026-12-01T00:00:00.000Z",
       annualPeriodStart: "2026-01-01T00:00:00.000Z",
       annualPeriodEnd: "2027-01-01T00:00:00.000Z",
-      quotas: {
+      quotas: makeQuotas({
         monthlyIssued: 250,
         annualIssued: 1000,
         activeHosted: 1000,
         designs: 5,
+        achievements: 10,
         workspaces: 2,
         members: 5,
         customDomains: 1,
-      },
-      usage: {
+        storageMb: 500,
+        apiRateLimitPerMin: 120,
+      }),
+      usage: makeUsage({
         monthlyIssued: 310,
         annualIssued: 310,
         activeHosted: 88,
-        designs: 1,
+        designs: 6,
+        achievements: 2,
         workspaces: 1,
         members: 2,
-        customDomains: 1,
-      },
+        customDomains: 2,
+        storageMb: 2,
+      }),
       entitlements: {
         hideCredifyBranding: false,
         customEmail: false,
@@ -240,7 +307,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
           sortOrder: 0,
           allowPromoCodes: false,
           prices: [],
-          quotas: {
+          quotas: makeQuotas({
             monthlyIssued: 250,
             annualIssued: 1000,
             activeHosted: 1000,
@@ -248,7 +315,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
             workspaces: 2,
             members: 5,
             customDomains: 0,
-          },
+          }),
           entitlements: {
             hideCredifyBranding: false,
             customEmail: false,
@@ -272,7 +339,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
             { key: "monthly", priceLabel: "$49 / mo", interval: "month" },
             { key: "annual", priceLabel: "$490 / yr", interval: "year" },
           ],
-          quotas: {
+          quotas: makeQuotas({
             monthlyIssued: 2500,
             annualIssued: null,
             activeHosted: 25000,
@@ -280,7 +347,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
             workspaces: null,
             members: null,
             customDomains: 3,
-          },
+          }),
           entitlements: {
             hideCredifyBranding: true,
             customEmail: true,
@@ -300,15 +367,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
           contactUrl: "https://credify.example.com/sales",
           allowPromoCodes: false,
           prices: [],
-          quotas: {
-            monthlyIssued: null,
-            annualIssued: null,
-            activeHosted: null,
-            designs: null,
-            workspaces: null,
-            members: null,
-            customDomains: null,
-          },
+          quotas: makeQuotas(),
           entitlements: {
             hideCredifyBranding: true,
             customEmail: true,
@@ -340,6 +399,9 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
 
     expect(container!.textContent).toContain("Legacy Plan");
     expect(container!.textContent).toContain("Grace Buffer Active:");
+    expect(container!.textContent).toContain("Over Quota — Read-Only for New Items:");
+    expect(container!.textContent).toContain("Active Achievements");
+    expect(container!.textContent).toContain("Storage Used");
     expect(container!.textContent).toContain("Trial Active (");
     expect(container!.textContent).toContain("Most Popular");
     expect(container!.textContent).toContain("$49 / mo");
@@ -348,6 +410,21 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     expect(container!.textContent).toContain("Credit Packs");
     expect(container!.textContent).toContain("500 Credit Boost");
     expect(container!.textContent).toContain("Manage Subscription");
+
+    // Verify F035 Technical & Safety Limits collapsible disclosure starts collapsed and expands on click
+    const techDisclosureBtn = Array.from(container!.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Technical & Safety Limits"),
+    );
+    expect(techDisclosureBtn).toBeDefined();
+    expect(techDisclosureBtn?.getAttribute("aria-expanded")).toBe("false");
+    expect(container!.textContent).not.toContain("B2B API Rate Limit");
+    await act(async () => {
+      techDisclosureBtn!.click();
+    });
+    expect(techDisclosureBtn?.getAttribute("aria-expanded")).toBe("true");
+    expect(container!.textContent).toContain("B2B API Rate Limit");
+    expect(container!.textContent).toContain("120 req/min");
+    expect(container!.textContent).toContain("Test Credentials (Rolling 30d)");
 
     // Toggle to Annual interval
     const annualBtn = Array.from(container!.querySelectorAll("button")).find(
@@ -362,7 +439,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
 
   it("shows enabled Subscribe CTA for an organization manually trialing a paid plan without an active Stripe subscription (F034 Mode B)", async () => {
     mockTenant = makeTenant("OWNER");
-    const trialingSummary = {
+    const trialingSummary: BillingSummaryDto = {
       billingEnabled: true,
       meteredOverageEnabled: false,
       mode: "cloud",
@@ -375,13 +452,15 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
       overage: { mode: "grace_buffer", gracePercent: 10 },
       inGraceBuffer: false,
       extraCredits: 0,
+      storageUsedBytes: 0,
+      overQuotaMetrics: [],
       hasBillingCustomer: false,
       hasActiveSubscription: false,
       billingPeriodStart: "2026-11-01T00:00:00.000Z",
       billingPeriodEnd: "2026-12-01T00:00:00.000Z",
       annualPeriodStart: "2026-01-01T00:00:00.000Z",
       annualPeriodEnd: "2027-01-01T00:00:00.000Z",
-      quotas: {
+      quotas: makeQuotas({
         monthlyIssued: 2500,
         annualIssued: null,
         activeHosted: 25000,
@@ -389,8 +468,8 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
         workspaces: null,
         members: null,
         customDomains: 3,
-      },
-      usage: {
+      }),
+      usage: makeUsage({
         monthlyIssued: 10,
         annualIssued: 10,
         activeHosted: 10,
@@ -398,7 +477,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
         workspaces: 1,
         members: 1,
         customDomains: 0,
-      },
+      }),
       entitlements: {
         hideCredifyBranding: true,
         customEmail: true,
@@ -418,7 +497,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
           trialDays: 14,
           allowPromoCodes: true,
           prices: [{ key: "monthly", priceLabel: "$49 / mo", interval: "month" }],
-          quotas: {
+          quotas: makeQuotas({
             monthlyIssued: 2500,
             annualIssued: null,
             activeHosted: 25000,
@@ -426,7 +505,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
             workspaces: null,
             members: null,
             customDomains: 3,
-          },
+          }),
           entitlements: {
             hideCredifyBranding: true,
             customEmail: true,

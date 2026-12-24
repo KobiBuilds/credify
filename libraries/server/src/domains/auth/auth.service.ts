@@ -24,6 +24,7 @@ import { AUTH_MAILER_PORT, type AuthMailerPort } from "../../providers/mail/auth
 import { OrgInvitesService } from "../organizations/org-invites.service.js";
 import { WorkspacesService } from "../workspaces/workspaces.service.js";
 import { BillingService } from "../billing/billing.service.js";
+import { createUserSuspendedException } from "../billing/suspension.exceptions.js";
 import { RolesService } from "../rbac/roles.service.js";
 import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 import { JwtTokenService } from "./jwt.service.js";
@@ -182,6 +183,10 @@ export class AuthService {
       throw new UnauthorizedException("Invalid email or password.");
     }
 
+    if (credentials.suspendedAt !== null && credentials.suspendedAt !== undefined) {
+      throw createUserSuspendedException();
+    }
+
     const publicUser: PublicUser = {
       id: credentials.id,
       email: credentials.email,
@@ -220,11 +225,31 @@ export class AuthService {
       throw new UnauthorizedException("Refresh token has expired.");
     }
 
-    const user = await this.userRepository.findPublicById(stored.userId);
-    if (!user) {
+    const userRecord =
+      typeof this.userRepository.findAuthStateById === "function"
+        ? await this.userRepository.findAuthStateById(stored.userId)
+        : await this.userRepository.findPublicById(stored.userId);
+    if (!userRecord) {
       await this.refreshTokenRepository.revokeFamily(stored.familyId);
       throw new UnauthorizedException("User account is no longer active.");
     }
+    if (
+      "suspendedAt" in userRecord &&
+      userRecord.suspendedAt !== null &&
+      userRecord.suspendedAt !== undefined
+    ) {
+      await this.refreshTokenRepository.revokeFamily(stored.familyId);
+      throw createUserSuspendedException();
+    }
+    const user: PublicUser = {
+      id: userRecord.id,
+      email: userRecord.email,
+      name: userRecord.name,
+      avatarUrl: userRecord.avatarUrl,
+      emailVerifiedAt: userRecord.emailVerifiedAt,
+      createdAt: userRecord.createdAt,
+      updatedAt: userRecord.updatedAt,
+    };
 
     const newRawRefreshToken = generateOpaqueToken(32);
     const newTokenHash = hashOpaqueToken(newRawRefreshToken);
@@ -381,12 +406,41 @@ export class AuthService {
       if (existingIdentity.user.deletedAt !== null) {
         throw new UnauthorizedException("This user account has been deactivated.");
       }
-      const { deletedAt: _deletedAt, ...publicUser } = existingIdentity.user;
+      if (
+        existingIdentity.user.suspendedAt !== null &&
+        existingIdentity.user.suspendedAt !== undefined
+      ) {
+        throw createUserSuspendedException();
+      }
+      const {
+        deletedAt: _deletedAt,
+        suspendedAt: _suspendedAt,
+        ...publicUser
+      } = existingIdentity.user;
       user = publicUser;
     } else {
       // 2. Existing active User by normalized email (soft-deleted users can re-register cleanly)
-      const existingUser = await this.userRepository.findPublicByEmail(normalizedEmail);
-      if (existingUser) {
+      const existingUserRecord =
+        typeof this.userRepository.findAuthStateByEmail === "function"
+          ? await this.userRepository.findAuthStateByEmail(normalizedEmail)
+          : await this.userRepository.findPublicByEmail(normalizedEmail);
+      if (existingUserRecord) {
+        if (
+          "suspendedAt" in existingUserRecord &&
+          existingUserRecord.suspendedAt !== null &&
+          existingUserRecord.suspendedAt !== undefined
+        ) {
+          throw createUserSuspendedException();
+        }
+        const existingUser: PublicUser = {
+          id: existingUserRecord.id,
+          email: existingUserRecord.email,
+          name: existingUserRecord.name,
+          avatarUrl: existingUserRecord.avatarUrl,
+          emailVerifiedAt: existingUserRecord.emailVerifiedAt,
+          createdAt: existingUserRecord.createdAt,
+          updatedAt: existingUserRecord.updatedAt,
+        };
         if (profile.emailVerified !== true) {
           throw new ConflictException(
             "Cannot automatically link an unverified external email to an existing account.",
@@ -481,7 +535,19 @@ export class AuthService {
 
   async forgotPassword(dto: ForgotPasswordDto): Promise<{ accepted: true }> {
     const email = normalizeEmail(dto.email);
-    const user = await this.userRepository.findPublicByEmail(email);
+    const user =
+      typeof this.userRepository.findAuthStateByEmail === "function"
+        ? await this.userRepository.findAuthStateByEmail(email)
+        : await this.userRepository.findPublicByEmail(email);
+
+    if (
+      user &&
+      "suspendedAt" in user &&
+      user.suspendedAt !== null &&
+      user.suspendedAt !== undefined
+    ) {
+      throw createUserSuspendedException();
+    }
 
     if (user) {
       const rawToken = generateOpaqueToken(32);
@@ -520,9 +586,19 @@ export class AuthService {
       throw new BadRequestException("Password reset token is invalid, expired, or already used.");
     }
 
-    const activeUser = await this.userRepository.findPublicById(tokenRecord.userId);
+    const activeUser =
+      typeof this.userRepository.findAuthStateById === "function"
+        ? await this.userRepository.findAuthStateById(tokenRecord.userId)
+        : await this.userRepository.findPublicById(tokenRecord.userId);
     if (!activeUser) {
       throw new BadRequestException("Password reset token is invalid.");
+    }
+    if (
+      "suspendedAt" in activeUser &&
+      activeUser.suspendedAt !== null &&
+      activeUser.suspendedAt !== undefined
+    ) {
+      throw createUserSuspendedException();
     }
 
     const newPasswordHash = await this.authProviderManager

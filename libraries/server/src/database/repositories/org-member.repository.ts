@@ -4,7 +4,10 @@ import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 import { ROLE_PUBLIC_SELECT, type RoleRecord } from "./role.repository.js";
 import { USER_PUBLIC_SELECT, type PublicUser } from "./user.repository.js";
-import { ORGANIZATION_PUBLIC_SELECT, type OrganizationRecord } from "./organization.repository.js";
+import {
+  ORGANIZATION_CONTEXT_SELECT,
+  type OrganizationContextRecord,
+} from "./organization.repository.js";
 
 export interface OrgMemberWithRole {
   id: string;
@@ -20,7 +23,7 @@ export interface OrgMemberWithUserAndRole extends OrgMemberWithRole {
 }
 
 export interface OrgMembershipContextRecord {
-  organization: OrganizationRecord;
+  organization: OrganizationContextRecord;
   role: RoleRecord;
 }
 
@@ -59,7 +62,7 @@ export class OrgMemberRepository {
         organization: { deletedAt: null },
       },
       select: {
-        organization: { select: ORGANIZATION_PUBLIC_SELECT },
+        organization: { select: ORGANIZATION_CONTEXT_SELECT },
         role: { select: ROLE_PUBLIC_SELECT },
       },
     });

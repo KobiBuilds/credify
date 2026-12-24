@@ -18,6 +18,18 @@ export interface AuthRateLimitOptions {
   bucket: string;
   limit: number;
   windowSeconds: number;
+  /** Optional runtime limit resolver (e.g. env-backed safety ceilings). */
+  limitResolver?: () => number;
+  /** Whether RATE_LIMIT_MULTIPLIER scales this limit (default true). */
+  applyMultiplier?: boolean;
+  /** Optional secondary rate-limit buckets evaluated alongside the primary bucket (e.g. shared daily DCR cap). */
+  secondaryRules?: ReadonlyArray<{
+    bucket: string;
+    limit: number;
+    windowSeconds: number;
+    limitResolver?: () => number;
+    applyMultiplier?: boolean;
+  }>;
 }
 
 export const RequireOrgRoles = (...roles: SystemRoleKey[]) => SetMetadata(ORG_ROLES_KEY, roles);

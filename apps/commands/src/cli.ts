@@ -5,19 +5,24 @@ import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { NestFactory } from "@nestjs/core";
 import {
+  AUDIT_ACTIONS,
   ConfigurationChecker,
   RUNTIME_FLAG_KEYS,
   isRuntimeFlagKey,
   resolveAppVersion,
 } from "@credify/helpers";
 import {
+  AuditLogService,
   BillingService,
   MaintenanceCleanupService,
+  McpSessionService,
+  OrganizationRepository,
   QaSeedService,
   RuntimeFlagsService,
   ServerModule,
   TemporalClientModule,
   TemporalClientService,
+  UserRepository,
   assertQaSeedAllowed,
 } from "@credify/server";
 
@@ -599,6 +604,345 @@ export async function runBillingOrgSetTrial(args: string[] = []): Promise<number
   }
 }
 
+export function parseOrgSuspendArgs(args: string[]): {
+  orgId?: string;
+  reason?: string;
+  quarantinePortal: boolean;
+  error?: string;
+} {
+  let quarantinePortal = false;
+  let reason: string | undefined;
+  const positional: string[] = [];
+
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i];
+    if (token === "--") continue;
+    if (token === "--quarantine-portal") {
+      quarantinePortal = true;
+      continue;
+    }
+    if (token === "--reason") {
+      const next = args[i + 1];
+      if (!next || next.startsWith("--")) {
+        return { quarantinePortal, error: "Missing value for --reason." };
+      }
+      reason = next;
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("--reason=")) {
+      const raw = token.slice("--reason=".length);
+      if (!raw.trim()) {
+        return { quarantinePortal, error: "Missing value for --reason." };
+      }
+      reason = raw;
+      continue;
+    }
+    if (token.startsWith("--")) {
+      return {
+        quarantinePortal,
+        error: `Unknown argument "${token}" for org:suspend. Usage: org:suspend <orgId> --reason <text> [--quarantine-portal]`,
+      };
+    }
+    positional.push(token);
+  }
+
+  if (positional.length !== 1 || !positional[0]?.trim()) {
+    return {
+      quarantinePortal,
+      error: "Usage: org:suspend <orgId> --reason <text> [--quarantine-portal]",
+    };
+  }
+  if (!reason || !reason.trim()) {
+    return { quarantinePortal, error: "Missing required --reason <text>." };
+  }
+
+  return { orgId: positional[0].trim(), reason: reason.trim(), quarantinePortal };
+}
+
+export function parseUserSuspendArgs(args: string[]): {
+  userId?: string;
+  reason?: string;
+  error?: string;
+} {
+  let reason: string | undefined;
+  const positional: string[] = [];
+
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i];
+    if (token === "--") continue;
+    if (token === "--reason") {
+      const next = args[i + 1];
+      if (!next || next.startsWith("--")) {
+        return { error: "Missing value for --reason." };
+      }
+      reason = next;
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("--reason=")) {
+      const raw = token.slice("--reason=".length);
+      if (!raw.trim()) {
+        return { error: "Missing value for --reason." };
+      }
+      reason = raw;
+      continue;
+    }
+    if (token.startsWith("--")) {
+      return {
+        error: `Unknown argument "${token}" for user:suspend. Usage: user:suspend <usrId> --reason <text>`,
+      };
+    }
+    positional.push(token);
+  }
+
+  if (positional.length !== 1 || !positional[0]?.trim()) {
+    return { error: "Usage: user:suspend <usrId> --reason <text>" };
+  }
+  if (!reason || !reason.trim()) {
+    return { error: "Missing required --reason <text>." };
+  }
+
+  return { userId: positional[0].trim(), reason: reason.trim() };
+}
+
+export async function runOrgSuspend(args: string[] = []): Promise<number> {
+  const parsed = parseOrgSuspendArgs(args);
+  if (parsed.error || !parsed.orgId || !parsed.reason) {
+    console.error(`[credify-commands v${resolveAppVersion()}] ${parsed.error ?? "Invalid args."}`);
+    return 1;
+  }
+
+  const appCtx = await NestFactory.createApplicationContext(ServerModule, {
+    logger: ["error", "warn"],
+  });
+
+  try {
+    const orgRepo = appCtx.get(OrganizationRepository);
+    const mcpSessionService = appCtx.get(McpSessionService);
+    const auditLogService = appCtx.get(AuditLogService);
+
+    const res = await orgRepo.suspendOrganization(
+      parsed.orgId,
+      parsed.reason,
+      parsed.quarantinePortal,
+    );
+    if (!res.found) {
+      console.error(
+        `[credify-commands v${resolveAppVersion()}] org:suspend failed: Organization "${parsed.orgId}" not found.`,
+      );
+      return 1;
+    }
+
+    for (const familyId of res.revokedMcpFamilyIds) {
+      await mcpSessionService.revokePrincipalSessions(`oauth:${familyId}`).catch(() => undefined);
+    }
+
+    await auditLogService.recordBestEffort({
+      organizationId: parsed.orgId,
+      workspaceId: null,
+      actorType: "SYSTEM",
+      actorLabel: "cli:org:suspend",
+      action: AUDIT_ACTIONS.ORG_SUSPENDED,
+      resourceType: "organization",
+      resourceId: parsed.orgId,
+      metadata: {
+        reason: parsed.reason,
+        quarantinePublicPortal: parsed.quarantinePortal,
+        revokedMcpFamilies: res.revokedMcpFamilyIds.length,
+      },
+    });
+
+    console.log(
+      JSON.stringify(
+        {
+          organizationId: parsed.orgId,
+          suspended: true,
+          reason: parsed.reason,
+          quarantinePublicPortal: parsed.quarantinePortal,
+          revokedMcpFamilies: res.revokedMcpFamilyIds.length,
+        },
+        null,
+        2,
+      ),
+    );
+    return 0;
+  } catch (err) {
+    console.error(
+      `[credify-commands v${resolveAppVersion()}] org:suspend failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  } finally {
+    await appCtx.close();
+  }
+}
+
+export async function runOrgUnsuspend(args: string[] = []): Promise<number> {
+  const positional = args.filter((a) => a !== "--");
+  if (positional.length !== 1 || !positional[0]?.trim()) {
+    console.error("Usage: org:unsuspend <orgId>");
+    return 1;
+  }
+  const orgId = positional[0].trim();
+
+  const appCtx = await NestFactory.createApplicationContext(ServerModule, {
+    logger: ["error", "warn"],
+  });
+
+  try {
+    const orgRepo = appCtx.get(OrganizationRepository);
+    const auditLogService = appCtx.get(AuditLogService);
+
+    const res = await orgRepo.unsuspendOrganization(orgId);
+    if (!res.found) {
+      console.error(
+        `[credify-commands v${resolveAppVersion()}] org:unsuspend failed: Organization "${orgId}" not found.`,
+      );
+      return 1;
+    }
+
+    await auditLogService.recordBestEffort({
+      organizationId: orgId,
+      workspaceId: null,
+      actorType: "SYSTEM",
+      actorLabel: "cli:org:unsuspend",
+      action: AUDIT_ACTIONS.ORG_UNSUSPENDED,
+      resourceType: "organization",
+      resourceId: orgId,
+      metadata: {},
+    });
+
+    console.log(JSON.stringify({ organizationId: orgId, suspended: false }, null, 2));
+    return 0;
+  } catch (err) {
+    console.error(
+      `[credify-commands v${resolveAppVersion()}] org:unsuspend failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  } finally {
+    await appCtx.close();
+  }
+}
+
+export async function runUserSuspend(args: string[] = []): Promise<number> {
+  const parsed = parseUserSuspendArgs(args);
+  if (parsed.error || !parsed.userId || !parsed.reason) {
+    console.error(`[credify-commands v${resolveAppVersion()}] ${parsed.error ?? "Invalid args."}`);
+    return 1;
+  }
+
+  const appCtx = await NestFactory.createApplicationContext(ServerModule, {
+    logger: ["error", "warn"],
+  });
+
+  try {
+    const userRepo = appCtx.get(UserRepository);
+    const mcpSessionService = appCtx.get(McpSessionService);
+    const auditLogService = appCtx.get(AuditLogService);
+
+    const res = await userRepo.suspendUser(parsed.userId, parsed.reason);
+    if (!res.found) {
+      console.error(
+        `[credify-commands v${resolveAppVersion()}] user:suspend failed: User "${parsed.userId}" not found.`,
+      );
+      return 1;
+    }
+
+    for (const familyId of res.revokedMcpFamilyIds) {
+      await mcpSessionService.revokePrincipalSessions(`oauth:${familyId}`).catch(() => undefined);
+    }
+
+    for (const organizationId of res.organizationIds) {
+      await auditLogService.recordBestEffort({
+        organizationId,
+        workspaceId: null,
+        actorType: "SYSTEM",
+        actorLabel: "cli:user:suspend",
+        action: AUDIT_ACTIONS.USER_SUSPENDED,
+        resourceType: "user",
+        resourceId: parsed.userId,
+        metadata: {
+          reason: parsed.reason,
+          revokedRefreshTokens: res.revokedRefreshTokens,
+          revokedMcpTokens: res.revokedMcpTokens,
+        },
+      });
+    }
+
+    console.log(
+      JSON.stringify(
+        {
+          userId: parsed.userId,
+          suspended: true,
+          reason: parsed.reason,
+          revokedRefreshTokens: res.revokedRefreshTokens,
+          revokedMcpTokens: res.revokedMcpTokens,
+          revokedMcpFamilies: res.revokedMcpFamilyIds.length,
+        },
+        null,
+        2,
+      ),
+    );
+    return 0;
+  } catch (err) {
+    console.error(
+      `[credify-commands v${resolveAppVersion()}] user:suspend failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  } finally {
+    await appCtx.close();
+  }
+}
+
+export async function runUserUnsuspend(args: string[] = []): Promise<number> {
+  const positional = args.filter((a) => a !== "--");
+  if (positional.length !== 1 || !positional[0]?.trim()) {
+    console.error("Usage: user:unsuspend <usrId>");
+    return 1;
+  }
+  const userId = positional[0].trim();
+
+  const appCtx = await NestFactory.createApplicationContext(ServerModule, {
+    logger: ["error", "warn"],
+  });
+
+  try {
+    const userRepo = appCtx.get(UserRepository);
+    const auditLogService = appCtx.get(AuditLogService);
+
+    const res = await userRepo.unsuspendUser(userId);
+    if (!res.found) {
+      console.error(
+        `[credify-commands v${resolveAppVersion()}] user:unsuspend failed: User "${userId}" not found.`,
+      );
+      return 1;
+    }
+
+    for (const organizationId of res.organizationIds) {
+      await auditLogService.recordBestEffort({
+        organizationId,
+        workspaceId: null,
+        actorType: "SYSTEM",
+        actorLabel: "cli:user:unsuspend",
+        action: AUDIT_ACTIONS.USER_UNSUSPENDED,
+        resourceType: "user",
+        resourceId: userId,
+        metadata: {},
+      });
+    }
+
+    console.log(JSON.stringify({ userId, suspended: false }, null, 2));
+    return 0;
+  } catch (err) {
+    console.error(
+      `[credify-commands v${resolveAppVersion()}] user:unsuspend failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  } finally {
+    await appCtx.close();
+  }
+}
+
 export async function runCli(argv: string[] = process.argv): Promise<number> {
   const [, , command = "config:check", ...restArgs] = argv;
   const [arg1, arg2] = restArgs;
@@ -620,6 +964,14 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
       return runBillingOrgGrantCredits(restArgs);
     case "billing:org:set-trial":
       return runBillingOrgSetTrial(restArgs);
+    case "org:suspend":
+      return runOrgSuspend(restArgs);
+    case "org:unsuspend":
+      return runOrgUnsuspend(restArgs);
+    case "user:suspend":
+      return runUserSuspend(restArgs);
+    case "user:unsuspend":
+      return runUserUnsuspend(restArgs);
     case "flags:list":
       return runFlagsList();
     case "flags:set":
@@ -630,7 +982,7 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
       return runQaSeed(restArgs);
     default:
       console.error(
-        `Unknown command "${command}". Available commands: config:check, temporal:ping, billing:sync-meters, billing:org:show, billing:org:set-plan, billing:org:set-overrides, billing:org:grant-credits, billing:org:set-trial, flags:list, flags:set, maintenance:cleanup, qa:seed`,
+        `Unknown command "${command}". Available commands: config:check, temporal:ping, billing:sync-meters, billing:org:show, billing:org:set-plan, billing:org:set-overrides, billing:org:grant-credits, billing:org:set-trial, org:suspend, org:unsuspend, user:suspend, user:unsuspend, flags:list, flags:set, maintenance:cleanup, qa:seed`,
       );
       return 1;
   }

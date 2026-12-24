@@ -67,6 +67,7 @@ import { OrgRolesGuard } from "./common/guards/org-roles.guard.js";
 import { WorkspaceContextGuard } from "./common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "./common/guards/workspace-roles.guard.js";
 import { AuthRateLimitGuard } from "./common/guards/auth-rate-limit.guard.js";
+import { OrgRateLimitGuard } from "./common/guards/org-rate-limit.guard.js";
 import { MaintenanceModeGuard } from "./common/guards/maintenance-mode.guard.js";
 import { PlanGateGuard } from "./common/guards/plan-gate.guard.js";
 import { CombinedAuthGuard } from "./common/guards/combined-auth.guard.js";
@@ -166,6 +167,7 @@ const ENV_FILE_PATHS = [
     WorkspaceContextGuard,
     WorkspaceRolesGuard,
     AuthRateLimitGuard,
+    OrgRateLimitGuard,
     PlanGateGuard,
     CombinedAuthGuard,
     ScopesGuard,

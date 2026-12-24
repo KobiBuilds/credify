@@ -228,6 +228,7 @@ describe("F015 historical import, externalId dedup & netNewCount batch quota", (
         expect.objectContaining({
           html: expect.stringContaining("Powered by Credify"),
         }),
+        { quotaMode: "async" },
       );
 
       getEffectiveEntitlements.mockResolvedValueOnce({ hideCredifyBranding: true });

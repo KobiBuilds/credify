@@ -136,7 +136,24 @@ export class EmailService implements AuthMailerPort {
   async sendForOrganization(
     organizationId: string,
     input: SendEmailInput,
-  ): Promise<EmailDeliveryResult> {
+    options?: { quotaMode?: "sync" | "async" },
+  ): Promise<EmailDeliveryResult | { provider: "rate_limited_skip"; messageId: string }> {
+    const quotaMode = options?.quotaMode ?? "sync";
+    const recipientCount = Array.isArray(input.to) ? Math.max(1, input.to.length) : 1;
+    if (this.billingService && typeof this.billingService.consumeEmailDailyQuota === "function") {
+      const quota = await this.billingService.consumeEmailDailyQuota(
+        organizationId,
+        recipientCount,
+        quotaMode,
+      );
+      if (!quota.allowed) {
+        return {
+          provider: "rate_limited_skip",
+          messageId: "skipped:emails_per_day",
+        };
+      }
+    }
+
     if (!this.orgEmailConfigRepository) {
       return this.send(input);
     }
@@ -261,6 +278,14 @@ export class EmailService implements AuthMailerPort {
   }
 
   async sendOrgInviteEmail(input: OrgInviteEmailInput): Promise<void> {
+    if (
+      input.organizationId &&
+      this.billingService &&
+      typeof this.billingService.consumeEmailDailyQuota === "function"
+    ) {
+      await this.billingService.consumeEmailDailyQuota(input.organizationId, 1, "sync");
+    }
+
     const safeOrg = escapeHtml(input.organizationName);
     const safeInviter = escapeHtml(input.invitedByName);
     const safeRole = escapeHtml(input.roleName);

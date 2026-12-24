@@ -341,7 +341,11 @@ export class EndorsementsService {
 
     let reservation: Awaited<ReturnType<BillingService["reserveCredentialsQuota"]>> | null = null;
     const created = await this.prisma.$transaction(async (tx) => {
-      if (!isTest) {
+      if (isTest) {
+        if (typeof this.billingService.reserveTestCredentialsQuota === "function") {
+          await this.billingService.reserveTestCredentialsQuota(tx, organizationId, 1);
+        }
+      } else {
         reservation = await this.billingService.reserveCredentialsQuota(
           tx,
           organizationId,

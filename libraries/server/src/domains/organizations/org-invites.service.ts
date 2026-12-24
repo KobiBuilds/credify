@@ -110,14 +110,23 @@ export class OrgInvitesService {
     const frontendUrl = (process.env.FRONTEND_URL ?? "http://localhost:3000").replace(/\/+$/, "");
     const inviteUrl = `${frontendUrl}/invites/accept?token=${encodeURIComponent(rawToken)}`;
 
-    await this.authMailer.sendOrgInviteEmail({
-      to: normalizedEmail,
-      organizationName: organization.name,
-      invitedByName: inviter?.name ?? "A team administrator",
-      roleName: role.displayName,
-      inviteUrl,
-      expiresAt,
-    });
+    try {
+      await this.authMailer.sendOrgInviteEmail({
+        organizationId,
+        to: normalizedEmail,
+        organizationName: organization.name,
+        invitedByName: inviter?.name ?? "A team administrator",
+        roleName: role.displayName,
+        inviteUrl,
+        expiresAt,
+      });
+    } catch (err) {
+      // Roll back the pending invite row if outbound email failed (e.g., emailsPerDay 429) so the org does not leak a members quota slot (F035 §4.1 #21)
+      if (typeof this.orgInviteRepository.revokeById === "function") {
+        await this.orgInviteRepository.revokeById(organizationId, invite.id).catch(() => undefined);
+      }
+      throw err;
+    }
 
     await this.auditLogService?.recordBestEffort({
       organizationId,

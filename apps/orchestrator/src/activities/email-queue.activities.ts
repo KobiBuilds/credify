@@ -1,7 +1,9 @@
 import { Injectable } from "@nestjs/common";
+import { ApplicationFailure } from "@temporalio/common";
 import {
   B2bCredentialsService,
   EmailProviderManager,
+  OrganizationSuspendedError,
   type QueueProbeReport,
 } from "@credify/server";
 
@@ -28,6 +30,13 @@ export class EmailQueueActivities {
     workspaceId: string;
     credentialId: string;
   }): Promise<{ sent: boolean; messageId?: string }> {
-    return this.b2bCredentialsService.sendCredentialEmail(input);
+    try {
+      return await this.b2bCredentialsService.sendCredentialEmail(input);
+    } catch (err) {
+      if (err instanceof OrganizationSuspendedError) {
+        throw ApplicationFailure.nonRetryable(err.message, "ORGANIZATION_SUSPENDED");
+      }
+      throw err;
+    }
   }
 }

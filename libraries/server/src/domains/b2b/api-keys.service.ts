@@ -24,6 +24,8 @@ import {
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { WorkspaceRepository } from "../../database/repositories/workspace.repository.js";
 import type { CreateApiKeyDto } from "../../dtos/b2b/create-api-key.dto.js";
+import { BillingService } from "../billing/billing.service.js";
+import { createOrganizationSuspendedException } from "../billing/suspension.exceptions.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import type { OrganizationContext } from "../organizations/organizations.service.js";
 import type { Permission } from "../rbac/rbac.constants.js";
@@ -68,6 +70,7 @@ export class ApiKeysService {
     private readonly organizationRepository: OrganizationRepository,
     private readonly workspaceRepository: WorkspaceRepository,
     @Optional() private readonly auditLogService?: AuditLogService,
+    @Optional() private readonly billingService?: BillingService,
   ) {}
 
   toDto(row: ApiKeyPublicRecord): ApiKeyDto {
@@ -128,6 +131,10 @@ export class ApiKeysService {
     const expiresAt = dto.expiresAt ? new Date(dto.expiresAt) : null;
     if (expiresAt && (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now())) {
       throw new BadRequestException("expiresAt must be a valid future ISO-8601 date.");
+    }
+
+    if (this.billingService) {
+      await this.billingService.assertPlanLimit(organizationId, "apiKeys", 1);
     }
 
     const prefixBase = mode === "TEST" ? "cred_test_" : "cred_live_";
@@ -209,14 +216,28 @@ export class ApiKeysService {
       throw new UnauthorizedException("API key is invalid, expired, or revoked.");
     }
 
-    const [org, workspace] = await Promise.all([
-      this.organizationRepository.findActiveById(record.organizationId),
+    const [orgRow, workspace] = await Promise.all([
+      typeof this.organizationRepository.findContextById === "function"
+        ? this.organizationRepository.findContextById(record.organizationId)
+        : this.organizationRepository.findActiveById(record.organizationId),
       this.workspaceRepository.findActiveByIdInOrg(record.organizationId, record.workspaceId),
     ]);
 
-    if (!org || !workspace) {
+    if (!orgRow || !workspace) {
       throw new UnauthorizedException("API key tenant is no longer active.");
     }
+
+    if (
+      "suspendedAt" in orgRow &&
+      orgRow.suspendedAt !== null &&
+      orgRow.suspendedAt !== undefined
+    ) {
+      throw createOrganizationSuspendedException();
+    }
+
+    const { suspendedAt: _suspendedAt, ...org } = orgRow as typeof orgRow & {
+      suspendedAt?: Date | null;
+    };
 
     await this.apiKeyRepository.touchLastUsed(record.id);
 

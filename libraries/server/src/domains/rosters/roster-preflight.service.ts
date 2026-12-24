@@ -56,6 +56,7 @@ import type {
   UpdateRosterMappingDto,
 } from "../../dtos/rosters/roster-preflight.dto.js";
 import { RequestContextStore } from "../../observability/request-context.store.js";
+import { OrgStorageAccountingService } from "../../providers/storage/org-storage-accounting.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 import { toRenderDesignConfig } from "../../rendering/credential-artifact.service.js";
 import {
@@ -65,6 +66,7 @@ import {
   type RenderOrgBranding,
 } from "../../rendering/credential-render.service.js";
 import { B2bCredentialsService, type StoredBatchItem } from "../b2b/b2b-credentials.service.js";
+import { BillingService } from "../billing/billing.service.js";
 import { DidService } from "../keys/did.service.js";
 import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 import { serializeCsvRows } from "./csv-escape.util.js";
@@ -137,7 +139,42 @@ export class RosterPreflightService {
     private readonly b2bCredentialsService: B2bCredentialsService,
     @Optional()
     private readonly runtimeFlagsService?: RuntimeFlagsService,
+    @Optional()
+    private readonly billingService?: BillingService,
+    @Optional()
+    private readonly orgStorageAccounting?: OrgStorageAccountingService,
   ) {}
+
+  private async uploadRosterObject(input: {
+    organizationId: string;
+    key: string;
+    body: Buffer;
+    contentType: string;
+  }): Promise<void> {
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.uploadForOrg({
+        organizationId: input.organizationId,
+        category: "roster",
+        key: input.key,
+        body: input.body,
+        contentType: input.contentType,
+      });
+    } else {
+      await this.storageService.upload({
+        key: input.key,
+        body: input.body,
+        contentType: input.contentType,
+      });
+    }
+  }
+
+  private async deleteRosterObject(organizationId: string, key: string): Promise<void> {
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.deleteForOrg(organizationId, key).catch(() => undefined);
+    } else {
+      await this.storageService.delete(key).catch(() => undefined);
+    }
+  }
 
   private resolveIsTestLockFilter(apiKeyMode?: ApiKeyModeValue): boolean | undefined {
     if (apiKeyMode === "TEST") return true;
@@ -680,7 +717,8 @@ export class RosterPreflightService {
     }
 
     const storageKey = `rosters/${input.organizationId}/${input.preflightId}/overflow-previews.json`;
-    await this.storageService.upload({
+    await this.uploadRosterObject({
+      organizationId: input.organizationId,
       key: storageKey,
       body: Buffer.from(JSON.stringify(previews), "utf8"),
       contentType: "application/json",
@@ -738,9 +776,9 @@ export class RosterPreflightService {
         workspaceId,
       );
       await Promise.all([
-        this.storageService.delete(preflight.rawStorageKey).catch(() => undefined),
+        this.deleteRosterObject(organizationId, preflight.rawStorageKey),
         preflight.overflowPreviewsStorageKey
-          ? this.storageService.delete(preflight.overflowPreviewsStorageKey).catch(() => undefined)
+          ? this.deleteRosterObject(organizationId, preflight.overflowPreviewsStorageKey)
           : Promise.resolve(),
       ]);
       throw new GoneException({
@@ -809,6 +847,9 @@ export class RosterPreflightService {
     apiKeyMode?: ApiKeyModeValue;
   }): Promise<RosterPreflightDto> {
     await this.runtimeFlagsService?.assertFeatureEnabled("batch_ingestion_enabled");
+    if (this.billingService) {
+      await this.billingService.assertPlanLimit(input.organizationId, "stagedRosters", 1);
+    }
     const isTest = this.b2bCredentialsService.resolveIsTestFlag(input.dto.isTest, input.apiKeyMode);
 
     const [org, orgBranding, achievementCtx] = await Promise.all([
@@ -913,7 +954,8 @@ export class RosterPreflightService {
     });
 
     const rawStorageKey = `rosters/${input.organizationId}/${preflightId}/parsed-raw.json`;
-    await this.storageService.upload({
+    await this.uploadRosterObject({
+      organizationId: input.organizationId,
       key: rawStorageKey,
       body: Buffer.from(
         JSON.stringify({

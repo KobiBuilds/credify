@@ -15,6 +15,7 @@ import { AuditLogService, V1ListAuditLogsQueryDto, isOrgAdminRole } from "@credi
 import { GetOrgId } from "../../common/decorators/auth.decorators.js";
 import { RequireScopes } from "../../common/decorators/scopes.decorator.js";
 import { CombinedAuthGuard } from "../../common/guards/combined-auth.guard.js";
+import { OrgRateLimitGuard } from "../../common/guards/org-rate-limit.guard.js";
 import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
@@ -28,7 +29,7 @@ import { setNextPageLinkHeader } from "../../common/utils/cursor-link-header.uti
   description: "Pinned Credify B2B API version (default: 2027-01-01).",
 })
 @Controller("v1/audit-logs")
-@UseGuards(CombinedAuthGuard, ScopesGuard)
+@UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard)
 @UseInterceptors(CredifyVersionInterceptor)
 export class V1AuditLogsController {
   constructor(private readonly auditLogService: AuditLogService) {}

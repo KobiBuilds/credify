@@ -32,6 +32,7 @@ import {
   type EmailIdentityProvider,
 } from "../../providers/mail/email-identity-provider.interface.js";
 import { NodemailerSmtpProvider } from "../../providers/mail/nodemailer-smtp.provider.js";
+import { BILLING_EMAIL_PORT, type BillingEmailPort } from "../billing/billing.tokens.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { normalizeAndValidateCustomDomainHostname } from "./hostname.util.js";
 
@@ -91,6 +92,7 @@ export class OrgEmailService {
     @Inject(EMAIL_IDENTITY_PROVIDER)
     private readonly emailIdentityProvider: EmailIdentityProvider,
     @Optional() private readonly auditLogService?: AuditLogService,
+    @Optional() @Inject(BILLING_EMAIL_PORT) private readonly billingEmailPort?: BillingEmailPort,
   ) {}
 
   private toDto(
@@ -277,6 +279,13 @@ export class OrgEmailService {
     }
 
     const recipient = stripHeaderLineBreaks(dto.testRecipientEmail).toLowerCase();
+    if (
+      this.billingEmailPort &&
+      typeof this.billingEmailPort.consumeEmailDailyQuota === "function"
+    ) {
+      await this.billingEmailPort.consumeEmailDailyQuota(organizationId, 1, "sync");
+    }
+
     try {
       const delivery = await this.nodemailerSmtpProvider.sendWithConfig(
         {

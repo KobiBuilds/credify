@@ -15,12 +15,16 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import type { Response } from "express";
+import { resolveSafetyMcpIpRateLimitPerMin } from "@credify/helpers";
 import {
+  BillingService,
   MAX_MCP_JSONRPC_BATCH_SIZE,
   McpServerService,
   McpSessionService,
   RateLimiterService,
   RuntimeFlagsService,
+  SafetyLimitExceededException,
+  markQuotaRejectionRecorded,
   type AuthenticatedMcpPrincipal,
   type McpSessionMetadata,
 } from "@credify/server";
@@ -31,20 +35,22 @@ import {
 } from "../../common/guards/auth-rate-limit.guard.js";
 import { McpAuthGuard } from "../../common/guards/mcp-auth.guard.js";
 import { McpOriginGuard } from "../../common/guards/mcp-origin.guard.js";
+import { OrgRateLimit, OrgRateLimitGuard } from "../../common/guards/org-rate-limit.guard.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 
 const SSE_KEEPALIVE_INTERVAL_MS = 15_000;
-const MCP_RPC_RATE_LIMIT = 180;
 const MCP_RPC_WINDOW_SECONDS = 60;
 
 @Controller("mcp")
-@UseGuards(McpOriginGuard, McpAuthGuard, AuthRateLimitGuard)
+@UseGuards(McpOriginGuard, AuthRateLimitGuard, McpAuthGuard, OrgRateLimitGuard)
+@OrgRateLimit("mcpRateLimitPerMin")
 export class McpTransportController {
   constructor(
     private readonly mcpServerService: McpServerService,
     private readonly mcpSessionService: McpSessionService,
     private readonly rateLimiter: RateLimiterService,
     @Optional() private readonly runtimeFlagsService?: RuntimeFlagsService,
+    @Optional() private readonly billingService?: BillingService,
   ) {}
 
   private buildBatchTooLargeError() {
@@ -72,10 +78,8 @@ export class McpTransportController {
     }
 
     const extraCost = payload.length - 1;
-    const effectiveLimit = Math.max(
-      1,
-      Math.floor(MCP_RPC_RATE_LIMIT * resolveRateLimitMultiplier()),
-    );
+    const ipCeiling = resolveSafetyMcpIpRateLimitPerMin();
+    const effectiveLimit = Math.max(1, Math.floor(ipCeiling * resolveRateLimitMultiplier()));
     const ip = req.ip || req.socket.remoteAddress || "unknown";
     const result = await this.rateLimiter.consume(
       `mcp:rpc:${ip}`,
@@ -86,17 +90,55 @@ export class McpTransportController {
 
     res.setHeader("X-RateLimit-Limit", String(effectiveLimit));
     res.setHeader("X-RateLimit-Remaining", String(result.remaining));
+    if (typeof result.resetAtUnix === "number") {
+      res.setHeader("X-RateLimit-Reset", String(result.resetAtUnix));
+    }
 
     if (!result.allowed) {
       res.setHeader("Retry-After", String(result.retryAfterSeconds));
       throw new HttpException(
         {
           statusCode: HttpStatus.TOO_MANY_REQUESTS,
+          code: "RATE_LIMIT_EXCEEDED",
+          metric: "mcp:rpc",
           message: "Too many requests. Please try again later.",
+          currentUsage: result.currentCount ?? effectiveLimit,
+          effectiveLimit,
           retryAfterSeconds: result.retryAfterSeconds,
         },
         HttpStatus.TOO_MANY_REQUESTS,
       );
+    }
+
+    const organizationId = req.mcpPrincipal?.orgContext.organization.id;
+    if (
+      organizationId &&
+      this.billingService &&
+      typeof this.billingService.consumeOrgRateLimit === "function"
+    ) {
+      const orgResult = await this.billingService.consumeOrgRateLimit(
+        organizationId,
+        "mcpRateLimitPerMin",
+        extraCost,
+      );
+      if (orgResult.limit !== null) {
+        res.setHeader("X-RateLimit-Limit", String(orgResult.limit));
+        res.setHeader("X-RateLimit-Remaining", String(orgResult.remaining));
+        res.setHeader("X-RateLimit-Reset", String(orgResult.resetAtUnix));
+      }
+      if (!orgResult.allowed) {
+        res.setHeader("Retry-After", String(orgResult.retryAfterSeconds));
+        const err = new SafetyLimitExceededException({
+          code: "RATE_LIMIT_EXCEEDED",
+          metric: "mcpRateLimitPerMin",
+          message: `Organization rate limit exceeded for mcpRateLimitPerMin (${orgResult.limit}/min). Please retry after ${orgResult.retryAfterSeconds}s.`,
+          currentUsage: orgResult.currentCount,
+          effectiveLimit: orgResult.limit ?? 0,
+          retryAfterSeconds: orgResult.retryAfterSeconds,
+          resetAtUnix: orgResult.resetAtUnix,
+        });
+        throw markQuotaRejectionRecorded(err);
+      }
     }
   }
 
@@ -131,7 +173,8 @@ export class McpTransportController {
   @Post()
   @AuthRateLimit({
     bucket: "mcp:rpc",
-    limit: MCP_RPC_RATE_LIMIT,
+    limit: 1_200,
+    limitResolver: () => resolveSafetyMcpIpRateLimitPerMin(),
     windowSeconds: MCP_RPC_WINDOW_SECONDS,
   })
   async handleStreamableHttpPost(
@@ -173,7 +216,12 @@ export class McpTransportController {
   }
 
   @Get()
-  @AuthRateLimit({ bucket: "mcp:sse", limit: 180, windowSeconds: 60 })
+  @AuthRateLimit({
+    bucket: "mcp:sse",
+    limit: 1_200,
+    limitResolver: () => resolveSafetyMcpIpRateLimitPerMin(),
+    windowSeconds: MCP_RPC_WINDOW_SECONDS,
+  })
   async handleStreamableHttpGet(
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
@@ -219,7 +267,8 @@ export class McpTransportController {
   @Delete()
   @AuthRateLimit({
     bucket: "mcp:rpc",
-    limit: MCP_RPC_RATE_LIMIT,
+    limit: 1_200,
+    limitResolver: () => resolveSafetyMcpIpRateLimitPerMin(),
     windowSeconds: MCP_RPC_WINDOW_SECONDS,
   })
   async handleStreamableHttpDelete(
@@ -241,7 +290,12 @@ export class McpTransportController {
   }
 
   @Get("sse")
-  @AuthRateLimit({ bucket: "mcp:sse", limit: 180, windowSeconds: 60 })
+  @AuthRateLimit({
+    bucket: "mcp:sse",
+    limit: 1_200,
+    limitResolver: () => resolveSafetyMcpIpRateLimitPerMin(),
+    windowSeconds: MCP_RPC_WINDOW_SECONDS,
+  })
   async handleLegacySse(@Req() req: AuthenticatedRequest, @Res() res: Response): Promise<void> {
     await this.runtimeFlagsService?.assertFeatureEnabled("mcp_transport_enabled");
     const principal = req.mcpPrincipal!;
@@ -288,7 +342,8 @@ export class McpTransportController {
   @Post("messages")
   @AuthRateLimit({
     bucket: "mcp:rpc",
-    limit: MCP_RPC_RATE_LIMIT,
+    limit: 1_200,
+    limitResolver: () => resolveSafetyMcpIpRateLimitPerMin(),
     windowSeconds: MCP_RPC_WINDOW_SECONDS,
   })
   async handleLegacySseMessage(

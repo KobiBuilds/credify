@@ -26,6 +26,7 @@ import { RequiresPlanLimit } from "../../common/decorators/plan-limit.decorator.
 import { RequireScopes } from "../../common/decorators/scopes.decorator.js";
 import { CombinedAuthGuard } from "../../common/guards/combined-auth.guard.js";
 import { IdempotencyGuard } from "../../common/guards/idempotency.guard.js";
+import { OrgRateLimitGuard } from "../../common/guards/org-rate-limit.guard.js";
 import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
@@ -33,14 +34,6 @@ import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.in
 import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 import { setNextPageLinkHeader } from "../../common/utils/cursor-link-header.util.js";
-
-function isTestEndorsementRequest(req: AuthenticatedRequest): boolean {
-  if (req.apiKeyMode === "TEST") {
-    return true;
-  }
-  const body = req.body as Record<string, unknown> | undefined;
-  return req.authKind === "jwt" && body?.["isTest"] === true;
-}
 
 @ApiTags("Endorsements")
 @ApiBearerAuth()
@@ -55,7 +48,7 @@ export class V1EndorsementsController {
   constructor(private readonly endorsementsService: EndorsementsService) {}
 
   @Get()
-  @UseGuards(CombinedAuthGuard, ScopesGuard)
+  @UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard)
   @RequireScopes("credentials:read")
   @ApiOperation({
     summary: "List issued OB 3.0 EndorsementCredentials in the workspace with cursor pagination",
@@ -90,10 +83,10 @@ export class V1EndorsementsController {
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  @UseGuards(CombinedAuthGuard, ScopesGuard, IdempotencyGuard, PlanGateGuard)
+  @UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard, IdempotencyGuard, PlanGateGuard)
   @UseInterceptors(IdempotencyInterceptor)
   @RequireScopes("credentials:write")
-  @RequiresPlanLimit("credentials", () => 1, (req) => isTestEndorsementRequest(req))
+  @RequiresPlanLimit("credentials", () => 1)
   @ApiHeader({
     name: "Idempotency-Key",
     required: false,
@@ -112,7 +105,7 @@ export class V1EndorsementsController {
   }
 
   @Get(":id")
-  @UseGuards(CombinedAuthGuard, ScopesGuard)
+  @UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard)
   @RequireScopes("credentials:read")
   @ApiOperation({ summary: "Fetch a single issued OB 3.0 EndorsementCredential by ID" })
   async getById(
@@ -126,7 +119,7 @@ export class V1EndorsementsController {
 
   @Post(":id/revoke")
   @HttpCode(HttpStatus.OK)
-  @UseGuards(CombinedAuthGuard, ScopesGuard, IdempotencyGuard)
+  @UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard, IdempotencyGuard)
   @UseInterceptors(IdempotencyInterceptor)
   @RequireScopes("credentials:revoke")
   @ApiHeader({

@@ -1,20 +1,27 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NestFactory } from "@nestjs/core";
+import { AUDIT_ACTIONS } from "@credify/helpers";
 import {
+  AuditLogService,
   BillingService,
   MaintenanceCleanupService,
+  McpSessionService,
+  OrganizationRepository,
   QaSeedService,
   RuntimeFlagsService,
   ServerModule,
   TemporalClientModule,
   TemporalClientService,
+  UserRepository,
 } from "@credify/server";
 import {
   parseBillingOrgGrantCreditsArgs,
   parseBillingOrgSetPlanArgs,
   parseBillingOrgSetTrialArgs,
   parseMaintenanceCleanupArgs,
+  parseOrgSuspendArgs,
   parseQaSeedArgs,
+  parseUserSuspendArgs,
   runCli,
   runQaSeed,
   runTemporalPing,
@@ -326,5 +333,143 @@ describe("apps/commands CLI", () => {
 
     expect(logSpy).toHaveBeenCalledWith(JSON.stringify(snapshot, null, 2));
     expect(close).toHaveBeenCalledTimes(6);
+  });
+
+  it("parses and executes org:suspend, org:unsuspend, user:suspend, and user:unsuspend with audit logs and MCP session revocation (F035 AC-7)", async () => {
+    expect(
+      parseOrgSuspendArgs([
+        "org_abuse_1",
+        "--reason",
+        "Phishing credentials",
+        "--quarantine-portal",
+      ]),
+    ).toEqual({
+      orgId: "org_abuse_1",
+      reason: "Phishing credentials",
+      quarantinePortal: true,
+    });
+    expect(parseOrgSuspendArgs(["org_abuse_1"]).error).toBeDefined();
+    expect(parseOrgSuspendArgs(["org_abuse_1", "--reason=Spam", "--unknown"]).error).toBeDefined();
+
+    expect(parseUserSuspendArgs(["usr_abuse_1", "--reason=Account takeover"])).toEqual({
+      userId: "usr_abuse_1",
+      reason: "Account takeover",
+    });
+    expect(parseUserSuspendArgs(["usr_abuse_1"]).error).toBeDefined();
+
+    const orgRepo = {
+      suspendOrganization: vi.fn().mockResolvedValue({
+        found: true,
+        revokedMcpFamilyIds: ["fam_1", "fam_2"],
+      }),
+      unsuspendOrganization: vi.fn().mockResolvedValue({ found: true }),
+    };
+    const userRepo = {
+      suspendUser: vi.fn().mockResolvedValue({
+        found: true,
+        revokedRefreshTokens: 3,
+        revokedMcpTokens: 2,
+        revokedMcpFamilyIds: ["fam_u1"],
+        organizationIds: ["org_abuse_1"],
+      }),
+      unsuspendUser: vi.fn().mockResolvedValue({
+        found: true,
+        organizationIds: ["org_abuse_1"],
+      }),
+    };
+    const mcpSessionService = {
+      revokePrincipalSessions: vi.fn().mockResolvedValue(undefined),
+    };
+    const auditLogService = {
+      recordBestEffort: vi.fn().mockResolvedValue(undefined),
+    };
+    const close = vi.fn().mockResolvedValue(undefined);
+
+    vi.spyOn(NestFactory, "createApplicationContext").mockResolvedValue({
+      get: (token: unknown) => {
+        if (token === OrganizationRepository) return orgRepo;
+        if (token === UserRepository) return userRepo;
+        if (token === McpSessionService) return mcpSessionService;
+        if (token === AuditLogService) return auditLogService;
+        throw new Error(`Unexpected token: ${String(token)}`);
+      },
+      close,
+    } as never);
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    expect(
+      await runCli([
+        "node",
+        "cli.js",
+        "org:suspend",
+        "org_abuse_1",
+        "--reason",
+        "Phishing campaign",
+        "--quarantine-portal",
+      ]),
+    ).toBe(0);
+    expect(orgRepo.suspendOrganization).toHaveBeenCalledWith(
+      "org_abuse_1",
+      "Phishing campaign",
+      true,
+    );
+    expect(mcpSessionService.revokePrincipalSessions).toHaveBeenCalledWith("oauth:fam_1");
+    expect(mcpSessionService.revokePrincipalSessions).toHaveBeenCalledWith("oauth:fam_2");
+    expect(auditLogService.recordBestEffort).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organizationId: "org_abuse_1",
+        actorType: "SYSTEM",
+        action: AUDIT_ACTIONS.ORG_SUSPENDED,
+      }),
+    );
+
+    expect(await runCli(["node", "cli.js", "org:unsuspend", "org_abuse_1"])).toBe(0);
+    expect(orgRepo.unsuspendOrganization).toHaveBeenCalledWith("org_abuse_1");
+    expect(auditLogService.recordBestEffort).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organizationId: "org_abuse_1",
+        actorType: "SYSTEM",
+        action: AUDIT_ACTIONS.ORG_UNSUSPENDED,
+      }),
+    );
+
+    expect(
+      await runCli([
+        "node",
+        "cli.js",
+        "user:suspend",
+        "usr_abuse_1",
+        "--reason",
+        "Compromised password",
+      ]),
+    ).toBe(0);
+    expect(userRepo.suspendUser).toHaveBeenCalledWith("usr_abuse_1", "Compromised password");
+    expect(mcpSessionService.revokePrincipalSessions).toHaveBeenCalledWith("oauth:fam_u1");
+    expect(auditLogService.recordBestEffort).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organizationId: "org_abuse_1",
+        actorType: "SYSTEM",
+        action: AUDIT_ACTIONS.USER_SUSPENDED,
+        resourceId: "usr_abuse_1",
+      }),
+    );
+
+    expect(await runCli(["node", "cli.js", "user:unsuspend", "usr_abuse_1"])).toBe(0);
+    expect(userRepo.unsuspendUser).toHaveBeenCalledWith("usr_abuse_1");
+    expect(auditLogService.recordBestEffort).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organizationId: "org_abuse_1",
+        actorType: "SYSTEM",
+        action: AUDIT_ACTIONS.USER_UNSUSPENDED,
+        resourceId: "usr_abuse_1",
+      }),
+    );
+
+    expect(await runCli(["node", "cli.js", "org:suspend", "org_abuse_1"])).toBe(1);
+    expect(errorSpy).toHaveBeenCalled();
+    expect(logSpy).toHaveBeenCalledTimes(4);
+    expect(close).toHaveBeenCalledTimes(4);
   });
 });

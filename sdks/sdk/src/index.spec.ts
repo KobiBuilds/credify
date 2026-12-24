@@ -9,6 +9,8 @@ import {
   CredifyApiError,
   CredifyClient,
   CredifySignatureVerificationError,
+  PlanLimitExceededError,
+  RateLimitExceededError,
   SDK_VERSION,
   WEBHOOK_SIGNATURE_HEADER,
   verifyWebhookSignature,
@@ -802,5 +804,141 @@ describe("@credify/sdk", () => {
     expect(reinstated.status).toBe("ACTIVE");
     expect(reinstated.suspendedAt).toBeNull();
     expect(calls[3]?.headers?.["Idempotency-Key"]).toBe("reinst-idem-1");
+  });
+
+  it("throws typed PlanLimitExceededError (402) and RateLimitExceededError (429), prefers body.code over body.error, and never sleeps on SAFETY_LIMIT_EXCEEDED or long Retry-After (F035 AC-8)", async () => {
+    let safetyAttempts = 0;
+    let longRetryAttempts = 0;
+    let shortRateLimitAttempts = 0;
+
+    const mockFetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/designs") && !url.includes("?")) {
+        return jsonResponse(
+          {
+            statusCode: 402,
+            code: "PLAN_LIMIT_EXCEEDED",
+            error: "Payment Required",
+            message: "Plan limit exceeded for designs",
+            metric: "designs",
+            currentUsage: 5,
+            effectiveLimit: 5,
+            upgradeUrl: "/billing",
+          },
+          402,
+        );
+      }
+      if (url.endsWith("/credentials/crd_safety/re-render")) {
+        safetyAttempts += 1;
+        return jsonResponse(
+          {
+            statusCode: 429,
+            code: "SAFETY_LIMIT_EXCEEDED",
+            error: "Too Many Requests",
+            message: "Daily re-render safety ceiling exceeded",
+            metric: "rerendersPerDay",
+            currentUsage: 1000,
+            effectiveLimit: 1000,
+            retryAfterSeconds: 43200,
+          },
+          429,
+          { "Retry-After": "43200" },
+        );
+      }
+      if (url.endsWith("/credentials/crd_long")) {
+        longRetryAttempts += 1;
+        return jsonResponse(
+          {
+            statusCode: 429,
+            code: "RATE_LIMIT_EXCEEDED",
+            error: "Too Many Requests",
+            message: "Rate limit exceeded",
+            metric: "apiRateLimitPerMin",
+            retryAfterSeconds: 120,
+          },
+          429,
+          { "Retry-After": "120" },
+        );
+      }
+      if (url.endsWith("/credentials/crd_short")) {
+        shortRateLimitAttempts += 1;
+        if (shortRateLimitAttempts === 1) {
+          return jsonResponse(
+            {
+              statusCode: 429,
+              code: "RATE_LIMIT_EXCEEDED",
+              error: "Too Many Requests",
+              message: "Try again shortly",
+              metric: "apiRateLimitPerMin",
+              retryAfterSeconds: 0,
+            },
+            429,
+            { "Retry-After": "0" },
+          );
+        }
+        return jsonResponse({ id: "crd_short", status: "ACTIVE" }, 200);
+      }
+      return jsonResponse({ message: "Not found" }, 404);
+    });
+
+    const client = new CredifyClient({
+      apiKey: "cred_live_test",
+      baseUrl: "https://api.example.edu/api/v1",
+      fetch: mockFetch as typeof globalThis.fetch,
+      maxRetries: 2,
+    });
+
+    // 1. 402 -> PlanLimitExceededError with body.code preferred over body.error
+    let err402: unknown;
+    try {
+      await client.designs.create({
+        name: "Over quota",
+        kind: "BADGE",
+        starterKey: "badge_tech_hex",
+      });
+    } catch (err) {
+      err402 = err;
+    }
+    expect(err402).toBeInstanceOf(PlanLimitExceededError);
+    expect(err402).toBeInstanceOf(CredifyApiError);
+    const planErr = err402 as PlanLimitExceededError;
+    expect(planErr.status).toBe(402);
+    expect(planErr.code).toBe("PLAN_LIMIT_EXCEEDED");
+    expect(planErr.metric).toBe("designs");
+    expect(planErr.currentUsage).toBe(5);
+    expect(planErr.effectiveLimit).toBe(5);
+    expect(planErr.upgradeUrl).toBe("/billing");
+
+    // 2. 429 SAFETY_LIMIT_EXCEEDED -> throws immediately (1 attempt, zero sleep)
+    let errSafety: unknown;
+    try {
+      await client.credentials.reRender("crd_safety", { designSource: "snapshot" });
+    } catch (err) {
+      errSafety = err;
+    }
+    expect(safetyAttempts).toBe(1);
+    expect(errSafety).toBeInstanceOf(RateLimitExceededError);
+    const safetyErr = errSafety as RateLimitExceededError;
+    expect(safetyErr.status).toBe(429);
+    expect(safetyErr.code).toBe("SAFETY_LIMIT_EXCEEDED");
+    expect(safetyErr.metric).toBe("rerendersPerDay");
+    expect(safetyErr.retryAfterSeconds).toBe(43200);
+
+    // 3. 429 RATE_LIMIT_EXCEEDED with Retry-After > 60 -> throws immediately (1 attempt, zero sleep)
+    let errLong: unknown;
+    try {
+      await client.credentials.get("crd_long");
+    } catch (err) {
+      errLong = err;
+    }
+    expect(longRetryAttempts).toBe(1);
+    expect(errLong).toBeInstanceOf(RateLimitExceededError);
+    expect((errLong as RateLimitExceededError).code).toBe("RATE_LIMIT_EXCEEDED");
+    expect((errLong as RateLimitExceededError).retryAfterSeconds).toBe(120);
+
+    // 4. 429 RATE_LIMIT_EXCEEDED with Retry-After <= 60 -> retries automatically and succeeds
+    const shortRes = await client.credentials.get("crd_short");
+    expect(shortRes.id).toBe("crd_short");
+    expect(shortRateLimitAttempts).toBe(2);
   });
 });

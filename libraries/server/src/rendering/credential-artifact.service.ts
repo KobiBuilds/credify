@@ -22,10 +22,15 @@ import {
 } from "../database/repositories/design-template.repository.js";
 import { IssuedCredentialRepository } from "../database/repositories/issued-credential.repository.js";
 import { OrganizationRepository } from "../database/repositories/organization.repository.js";
+import {
+  OrganizationSuspendedError,
+  PortalQuarantinedException,
+} from "../domains/billing/suspension.exceptions.js";
 import { DidService } from "../domains/keys/did.service.js";
 import { PortalUrlService } from "../domains/portal/portal-url.service.js";
 import { PublicPortalService } from "../domains/portal/public-portal.service.js";
 import { AsyncJobsService } from "../domains/jobs/async-jobs.service.js";
+import { OrgStorageAccountingService } from "../providers/storage/org-storage-accounting.service.js";
 import { StorageService } from "../providers/storage/storage.service.js";
 import {
   CredentialRenderService,
@@ -93,7 +98,50 @@ export class CredentialArtifactService {
     private readonly publicPortalService?: PublicPortalService,
     @Optional()
     private readonly asyncJobsService?: AsyncJobsService,
+    @Optional()
+    private readonly orgStorageAccounting?: OrgStorageAccountingService,
   ) {}
+
+  private async uploadArtifactObject(input: {
+    organizationId: string;
+    key: string;
+    body: Buffer;
+    contentType: string;
+  }): Promise<unknown> {
+    if (this.orgStorageAccounting) {
+      return this.orgStorageAccounting.uploadForOrg({
+        organizationId: input.organizationId,
+        category: "artifact",
+        enforceQuota: false,
+        key: input.key,
+        body: input.body,
+        contentType: input.contentType,
+      });
+    }
+    return this.storageService.upload({
+      key: input.key,
+      body: input.body,
+      contentType: input.contentType,
+    });
+  }
+
+  private async deleteArtifactObject(organizationId: string, key: string): Promise<void> {
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.deleteForOrg(organizationId, key).catch(() => undefined);
+    } else {
+      await this.storageService.delete(key).catch(() => undefined);
+    }
+  }
+
+  private async assertPortalNotQuarantined(organizationId: string): Promise<void> {
+    if (typeof this.organizationRepository.findSuspensionStateById !== "function") {
+      return;
+    }
+    const state = await this.organizationRepository.findSuspensionStateById(organizationId);
+    if (state?.quarantinePublicPortal) {
+      throw new PortalQuarantinedException();
+    }
+  }
 
   /**
    * Dual-artifact renderer (F030 §4.2, F031 §4.3): renders configured deliverables (Certificate
@@ -103,6 +151,13 @@ export class CredentialArtifactService {
    * Temporal, CONSTITUTION.md Law #7).
    */
   async renderAndBakeAndStore(input: RenderCredentialInput): Promise<RenderCredentialOutput> {
+    if (typeof this.organizationRepository.findSuspensionStateById === "function") {
+      const susp = await this.organizationRepository.findSuspensionStateById(input.organizationId);
+      if (susp?.suspendedAt) {
+        throw new OrganizationSuspendedError(input.organizationId);
+      }
+    }
+
     const [org, credential] = await Promise.all([
       this.organizationRepository.findPortalProfileById(input.organizationId),
       this.issuedCredentialRepository.findInternalForRender(
@@ -308,7 +363,8 @@ export class CredentialArtifactService {
       const ogImageKey = `${revPrefix}/og.png`;
 
       const uploads: Array<Promise<unknown>> = [
-        this.storageService.upload({
+        this.uploadArtifactObject({
+          organizationId: input.organizationId,
           key: ogImageKey,
           body: ogPng,
           contentType: "image/png",
@@ -317,17 +373,20 @@ export class CredentialArtifactService {
 
       if (certRendered && certificatePdfKey && certificatePngKey && certificateSvgKey) {
         uploads.push(
-          this.storageService.upload({
+          this.uploadArtifactObject({
+            organizationId: input.organizationId,
             key: certificatePdfKey,
             body: certRendered.pdf,
             contentType: "application/pdf",
           }),
-          this.storageService.upload({
+          this.uploadArtifactObject({
+            organizationId: input.organizationId,
             key: certificatePngKey,
             body: certRendered.png,
             contentType: "image/png",
           }),
-          this.storageService.upload({
+          this.uploadArtifactObject({
+            organizationId: input.organizationId,
             key: certificateSvgKey,
             body: Buffer.from(certRendered.svg, "utf8"),
             contentType: "image/svg+xml",
@@ -337,12 +396,14 @@ export class CredentialArtifactService {
 
       if (badgeRendered && badgePngKey && badgeSvgKey) {
         uploads.push(
-          this.storageService.upload({
+          this.uploadArtifactObject({
+            organizationId: input.organizationId,
             key: badgePngKey,
             body: badgeRendered.png,
             contentType: "image/png",
           }),
-          this.storageService.upload({
+          this.uploadArtifactObject({
+            organizationId: input.organizationId,
             key: badgeSvgKey,
             body: Buffer.from(badgeRendered.svg, "utf8"),
             contentType: "image/svg+xml",
@@ -360,6 +421,31 @@ export class CredentialArtifactService {
         badgeSvgKey,
         ogImageKey,
       });
+
+      // F035 §4.4 / AC-5: Clean up superseded previous-revision artifact keys strictly after DB commit
+      const nextKeySet = new Set(
+        [
+          certificatePdfKey,
+          certificatePngKey,
+          certificateSvgKey,
+          badgePngKey,
+          badgeSvgKey,
+          ogImageKey,
+        ].filter((k): k is string => Boolean(k)),
+      );
+      const supersededKeys = [
+        credential.certificatePdfKey,
+        credential.certificatePngKey,
+        credential.certificateSvgKey,
+        credential.badgePngKey,
+        credential.badgeSvgKey,
+        credential.ogImageKey,
+      ].filter((k): k is string => typeof k === "string" && k.length > 0 && !nextKeySet.has(k));
+      if (supersededKeys.length > 0) {
+        await Promise.all(
+          supersededKeys.map((oldKey) => this.deleteArtifactObject(input.organizationId, oldKey)),
+        );
+      }
 
       if (trackedJobId && this.asyncJobsService) {
         await this.asyncJobsService
@@ -397,7 +483,7 @@ export class CredentialArtifactService {
   /**
    * Public download handler for GET /api/public/credentials/:id/download?artifact=certificate|badge&format=pdf|png|svg.
    * Accepts either `crd_...` or 12-char Base58 `publicCode`. Enforces custom-domain isolation (404),
-   * revocation containment (409), and badge-PDF rejection (400).
+   * portal quarantine (451), revocation containment (409), and badge-PDF rejection (400).
    */
   async loadPublicDownloadArtifact(
     credentialIdOrCode: string,
@@ -452,6 +538,8 @@ export class CredentialArtifactService {
         effectiveHost,
       );
     }
+
+    await this.assertPortalNotQuarantined(credential.organizationId);
 
     const effectiveStatus = computeEffectiveCredentialStatus({
       status: credential.status as CredentialStatusKey,
@@ -562,6 +650,8 @@ export class CredentialArtifactService {
       );
     }
 
+    await this.assertPortalNotQuarantined(credential.organizationId);
+
     const effectiveStatus = computeEffectiveCredentialStatus({
       status: credential.status as CredentialStatusKey,
       validFrom: credential.validFrom,
@@ -624,6 +714,8 @@ export class CredentialArtifactService {
         effectiveHost,
       );
     }
+
+    await this.assertPortalNotQuarantined(credential.organizationId);
 
     const effectiveStatus = computeEffectiveCredentialStatus({
       status: credential.status as CredentialStatusKey,

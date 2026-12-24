@@ -31,14 +31,19 @@ export const ORGANIZATION_BILLING_SELECT = {
   quotaGraceAlertedAt: true,
   extraCredits: true,
   periodCredentialsIssued: true,
+  periodTestCredentialsIssued: true,
+  testPeriodStart: true,
   annualCredentialsIssued: true,
   annualPeriodStart: true,
   annualPeriodEnd: true,
   activeDesignsCount: true,
+  storageUsedBytes: true,
   billingPeriodStart: true,
   billingPeriodEnd: true,
   stripeCustomerId: true,
   stripeSubscriptionId: true,
+  suspendedAt: true,
+  quarantinePublicPortal: true,
 } as const;
 
 export const ORGANIZATION_BRANDING_SELECT = {
@@ -70,6 +75,12 @@ export const ORGANIZATION_PORTAL_SELECT = {
   portalSupportEmail: true,
   portalFooterText: true,
   linkedinOrganizationId: true,
+  quarantinePublicPortal: true,
+} as const;
+
+export const ORGANIZATION_CONTEXT_SELECT = {
+  ...ORGANIZATION_PUBLIC_SELECT,
+  suspendedAt: true,
 } as const;
 
 export interface OrganizationBrandingRecord {
@@ -92,6 +103,7 @@ export interface OrganizationPortalRecord extends OrganizationBrandingRecord {
   name: string;
   slug: string;
   logoStorageKey: string | null;
+  quarantinePublicPortal?: boolean;
 }
 
 export interface OrganizationRecord {
@@ -102,6 +114,16 @@ export interface OrganizationRecord {
   issuerWebsiteUrl?: string | null;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface OrganizationContextRecord extends OrganizationRecord {
+  suspendedAt: Date | null;
+}
+
+export interface OrganizationSuspensionState {
+  id: string;
+  suspendedAt: Date | null;
+  quarantinePublicPortal: boolean;
 }
 
 export interface OrganizationEndorsementsRecord {
@@ -121,14 +143,19 @@ export interface OrganizationBillingRecord {
   quotaGraceAlertedAt: Date | null;
   extraCredits: number;
   periodCredentialsIssued: number;
+  periodTestCredentialsIssued?: number;
+  testPeriodStart?: Date | null;
   annualCredentialsIssued: number;
   annualPeriodStart: Date | null;
   annualPeriodEnd: Date | null;
   activeDesignsCount: number;
+  storageUsedBytes?: bigint;
   billingPeriodStart: Date | null;
   billingPeriodEnd: Date | null;
   stripeCustomerId: string | null;
   stripeSubscriptionId: string | null;
+  suspendedAt?: Date | null;
+  quarantinePublicPortal?: boolean;
 }
 
 export interface UserOrganizationSummary {
@@ -150,6 +177,24 @@ export class OrganizationRepository {
     return this.prisma.organization.findFirst({
       where: { id, deletedAt: null },
       select: ORGANIZATION_PUBLIC_SELECT,
+    });
+  }
+
+  async findContextById(id: string): Promise<OrganizationContextRecord | null> {
+    return this.prisma.organization.findFirst({
+      where: { id, deletedAt: null },
+      select: ORGANIZATION_CONTEXT_SELECT,
+    });
+  }
+
+  async findSuspensionStateById(id: string): Promise<OrganizationSuspensionState | null> {
+    return this.prisma.organization.findFirst({
+      where: { id, deletedAt: null },
+      select: {
+        id: true,
+        suspendedAt: true,
+        quarantinePublicPortal: true,
+      },
     });
   }
 
@@ -192,12 +237,14 @@ export class OrganizationRepository {
     });
   }
 
-  async findPublicLogoById(
-    id: string,
-  ): Promise<{ id: string; logoStorageKey: string | null } | null> {
+  async findPublicLogoById(id: string): Promise<{
+    id: string;
+    logoStorageKey: string | null;
+    quarantinePublicPortal: boolean;
+  } | null> {
     return this.prisma.organization.findFirst({
       where: { id, deletedAt: null },
-      select: { id: true, logoStorageKey: true },
+      select: { id: true, logoStorageKey: true, quarantinePublicPortal: true },
     });
   }
 
@@ -297,6 +344,63 @@ export class OrganizationRepository {
     }));
   }
 
+  async suspendOrganization(
+    organizationId: string,
+    reason: string,
+    quarantinePublicPortal = false,
+    now: Date = new Date(),
+  ): Promise<{ found: boolean; revokedMcpFamilyIds: string[] }> {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.organization.findFirst({
+        where: { id: organizationId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!existing) {
+        return { found: false, revokedMcpFamilyIds: [] };
+      }
+
+      await tx.organization.update({
+        where: { id: organizationId },
+        data: {
+          suspendedAt: now,
+          suspensionReason: reason,
+          quarantinePublicPortal,
+        },
+        select: { id: true },
+      });
+
+      const activeMcpTokens = await tx.mcpOAuthToken.findMany({
+        where: { organizationId, revokedAt: null },
+        select: { familyId: true },
+      });
+      const revokedMcpFamilyIds = Array.from(new Set(activeMcpTokens.map((t) => t.familyId)));
+
+      return { found: true, revokedMcpFamilyIds };
+    });
+  }
+
+  async unsuspendOrganization(organizationId: string): Promise<{ found: boolean }> {
+    const existing = await this.prisma.organization.findFirst({
+      where: { id: organizationId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!existing) {
+      return { found: false };
+    }
+
+    await this.prisma.organization.update({
+      where: { id: organizationId },
+      data: {
+        suspendedAt: null,
+        suspensionReason: null,
+        quarantinePublicPortal: false,
+      },
+      select: { id: true },
+    });
+
+    return { found: true };
+  }
+
   async createWithDefaultWorkspaceAndOwner(input: {
     id?: string;
     name: string;
@@ -304,17 +408,48 @@ export class OrganizationRepository {
     logoUrl?: string | null;
     ownerUserId: string;
     ownerRoleId: string;
+    planKey?: string;
+    freeOrgCap?: {
+      maxFreeOrgs: number;
+      defaultPlanKey: string;
+      onCapExceeded: (currentFreeOrgs: number, maxFreeOrgs: number) => Error;
+    };
   }): Promise<{
     organization: OrganizationRecord;
     defaultWorkspace: { id: string; name: string; slug: string; isDefault: boolean };
   }> {
     return this.prisma.$transaction(async (tx) => {
+      if (input.freeOrgCap) {
+        // Acquire Prisma transaction row lock on User to serialize concurrent POST /api/orgs (F035 §4.2 / AC-3)
+        await tx.user.update({
+          where: { id: input.ownerUserId },
+          data: { updatedAt: new Date() },
+          select: { id: true },
+        });
+
+        const ownedFreeOrgsCount = await tx.orgMember.count({
+          where: {
+            userId: input.ownerUserId,
+            role: { key: "OWNER" },
+            organization: {
+              deletedAt: null,
+              planKey: input.freeOrgCap.defaultPlanKey,
+            },
+          },
+        });
+
+        if (ownedFreeOrgsCount >= input.freeOrgCap.maxFreeOrgs) {
+          throw input.freeOrgCap.onCapExceeded(ownedFreeOrgsCount, input.freeOrgCap.maxFreeOrgs);
+        }
+      }
+
       const organization = await tx.organization.create({
         data: {
           id: input.id ?? generatePrefixedId("org"),
           name: input.name,
           slug: input.slug,
           logoUrl: input.logoUrl ?? null,
+          ...(input.planKey ? { planKey: input.planKey } : {}),
         },
         select: ORGANIZATION_PUBLIC_SELECT,
       });

@@ -57,6 +57,12 @@ export const AUDIT_ACTIONS = {
   BILLING_PLAN_UPDATED: "billing.plan_updated",
   BILLING_CREDITS_GRANTED: "billing.credits_granted",
   BILLING_TRIAL_UPDATED: "billing.trial_updated",
+  BILLING_DOWNGRADED_OVER_QUOTA: "billing.downgraded_over_quota",
+  WEBHOOK_DELIVERY_RATE_LIMITED: "webhook.delivery_rate_limited",
+  ORG_SUSPENDED: "org.suspended",
+  ORG_UNSUSPENDED: "org.unsuspended",
+  USER_SUSPENDED: "user.suspended",
+  USER_UNSUSPENDED: "user.unsuspended",
   PRIVACY_DSAR_EXPORTED: "privacy.dsar.exported",
   PRIVACY_DSAR_ERASED: "privacy.dsar.erased",
 } as const;

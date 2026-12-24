@@ -1,9 +1,11 @@
 import { Injectable } from "@nestjs/common";
+import { ApplicationFailure } from "@temporalio/common";
 import type { IssuanceBatchErrorItem, MaintenanceCleanupResultDto } from "@credify/helpers";
 import {
   B2bCredentialsService,
   BillingService,
   MaintenanceCleanupService,
+  OrganizationSuspendedError,
   RoleRepository,
   type FlushBillingMeterEventsResult,
   type QueueProbeReport,
@@ -65,7 +67,14 @@ export class MainQueueActivities {
     skipChildWorkflow: boolean;
     deduplicated: boolean;
   }> {
-    return this.b2bCredentialsService.signSingleBatchItem(input);
+    try {
+      return await this.b2bCredentialsService.signSingleBatchItem(input);
+    } catch (err) {
+      if (err instanceof OrganizationSuspendedError) {
+        throw ApplicationFailure.nonRetryable(err.message, "ORGANIZATION_SUSPENDED");
+      }
+      throw err;
+    }
   }
 
   async recordBatchProgressV1(input: {
