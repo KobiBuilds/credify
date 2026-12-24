@@ -1,13 +1,16 @@
 import "reflect-metadata";
-import { ForbiddenException, HttpStatus } from "@nestjs/common";
+import { ForbiddenException, HttpStatus, Logger } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   SafetyLimitExceededException,
+  createCredifyLogger,
   createOrganizationSuspendedException,
   createUserSuspendedException,
 } from "@credify/server";
 import { ObservabilityExceptionFilter } from "../filters/observability-exception.filter.js";
+import { AUTH_RATE_LIMIT_KEY } from "../decorators/auth.decorators.js";
+import { AuthRateLimitGuard } from "./auth-rate-limit.guard.js";
 import { McpAuthGuard } from "./mcp-auth.guard.js";
 import { ORG_RATE_LIMIT_METRIC_KEY, OrgRateLimitGuard } from "./org-rate-limit.guard.js";
 import { PLAN_ENTITLEMENT_KEY, PLAN_LIMIT_KEY } from "../decorators/plan-limit.decorator.js";
@@ -182,8 +185,21 @@ describe("F035 Backend Guards & Exception Filter", () => {
       }),
     };
 
-    filter.catch(err, host as never);
-    filter.catch(err, host as never); // Second catch must NOT double-increment!
+    const stdoutLines: string[] = [];
+    const credifyLogger = createCredifyLogger("credify-backend", {
+      format: "json",
+      level: "warn",
+      stdout: { write: (chunk) => stdoutLines.push(chunk) },
+      stderr: { write: () => {} },
+    });
+
+    Logger.overrideLogger(credifyLogger);
+    try {
+      filter.catch(err, host as never);
+      filter.catch(err, host as never); // Second catch must NOT double-increment!
+    } finally {
+      Logger.overrideLogger(new Logger());
+    }
 
     expect(headers.get("retry-after")).toBe("3600");
     expect(headers.get("x-ratelimit-limit")).toBe("10");
@@ -194,5 +210,88 @@ describe("F035 Backend Guards & Exception Filter", () => {
       "SAFETY_LIMIT_EXCEEDED",
       "rerendersPerDay",
     );
+    expect(stdoutLines).toHaveLength(1);
+    expect(JSON.parse(stdoutLines[0]!)).toMatchObject({
+      severity: "WARNING",
+      service: "credify-backend",
+      errorCode: "SAFETY_LIMIT_EXCEEDED",
+      httpStatus: 429,
+      meta: {
+        event: "quota.rejected",
+        errorCode: "SAFETY_LIMIT_EXCEEDED",
+        metric: "rerendersPerDay",
+        httpStatus: 429,
+        organizationId: orgId,
+      },
+    });
+  });
+
+  it("AuthRateLimitGuard emits top-level JSON RATE_LIMIT_EXCEEDED errorCode through CredifyLoggerService on 429", async () => {
+    const stdoutLines: string[] = [];
+    const credifyLogger = createCredifyLogger("credify-backend", {
+      format: "json",
+      level: "warn",
+      stdout: { write: (chunk) => stdoutLines.push(chunk) },
+      stderr: { write: () => {} },
+    });
+    const headers = new Map<string, string>();
+    const res = {
+      setHeader: vi.fn((k: string, v: string) => headers.set(k.toLowerCase(), v)),
+    };
+    const rateLimiter = {
+      consume: vi.fn().mockResolvedValue({
+        allowed: false,
+        remaining: 0,
+        retryAfterSeconds: 45,
+        resetAtUnix: 1_900_000_045,
+        currentCount: 21,
+      }),
+    };
+    const metricsService = { recordQuotaRejection: vi.fn() };
+    const reflector = {
+      getAllAndOverride: vi.fn((key: string) =>
+        key === AUTH_RATE_LIMIT_KEY
+          ? { bucket: "auth_login", limit: 20, windowSeconds: 60 }
+          : undefined,
+      ),
+    } as unknown as Reflector;
+    const guard = new AuthRateLimitGuard(rateLimiter as never, reflector, metricsService as never);
+    const context = {
+      getHandler: () => () => undefined,
+      getClass: () => class {},
+      switchToHttp: () => ({
+        getRequest: () => ({ ip: "203.0.113.10", headers: {} }),
+        getResponse: () => res,
+      }),
+    };
+
+    Logger.overrideLogger(credifyLogger);
+    try {
+      await expect(guard.canActivate(context as never)).rejects.toMatchObject({
+        status: HttpStatus.TOO_MANY_REQUESTS,
+      });
+    } finally {
+      Logger.overrideLogger(new Logger());
+    }
+
+    expect(headers.get("retry-after")).toBe("45");
+    expect(metricsService.recordQuotaRejection).toHaveBeenCalledWith(
+      "RATE_LIMIT_EXCEEDED",
+      "auth_login",
+    );
+    expect(stdoutLines).toHaveLength(1);
+    expect(JSON.parse(stdoutLines[0]!)).toMatchObject({
+      severity: "WARNING",
+      service: "credify-backend",
+      errorCode: "RATE_LIMIT_EXCEEDED",
+      httpStatus: 429,
+      meta: {
+        event: "quota.rejected",
+        errorCode: "RATE_LIMIT_EXCEEDED",
+        metric: "auth_login",
+        httpStatus: 429,
+        organizationId: null,
+      },
+    });
   });
 });

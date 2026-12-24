@@ -621,16 +621,14 @@ export class BillingService implements BillingEmailPort, BillingStorageQuotaPort
     userId?: string,
   ): void {
     this.metricsService?.recordQuotaRejection(code, metric);
-    this.logger.warn(
-      JSON.stringify({
-        event: "quota.rejected",
-        errorCode: code,
-        metric,
-        httpStatus,
-        organizationId,
-        ...(userId ? { userId } : {}),
-      }),
-    );
+    this.logger.warn("Quota or safety limit rejected request.", {
+      event: "quota.rejected",
+      errorCode: code,
+      metric,
+      httpStatus,
+      organizationId,
+      ...(userId ? { userId } : {}),
+    });
   }
 
   private buildPlanLimitException(

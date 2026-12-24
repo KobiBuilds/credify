@@ -108,15 +108,13 @@ export class ObservabilityExceptionFilter extends BaseExceptionFilter {
           null;
 
         this.metricsService?.recordQuotaRejection(errorCode, metric);
-        this.logger.warn(
-          JSON.stringify({
-            event: "quota.rejected",
-            errorCode,
-            metric,
-            httpStatus: status,
-            organizationId,
-          }),
-        );
+        this.logger.warn("Quota or safety limit rejected request.", {
+          event: "quota.rejected",
+          errorCode,
+          metric,
+          httpStatus: status,
+          organizationId,
+        });
         markQuotaRejectionRecorded(exception);
       }
     }

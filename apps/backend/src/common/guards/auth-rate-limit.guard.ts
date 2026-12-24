@@ -86,15 +86,13 @@ export class AuthRateLimitGuard implements CanActivate {
     if (!result.allowed) {
       res.setHeader("Retry-After", String(result.retryAfterSeconds));
       this.metricsService?.recordQuotaRejection("RATE_LIMIT_EXCEEDED", rule.bucket);
-      this.logger.warn(
-        JSON.stringify({
-          event: "quota.rejected",
-          errorCode: "RATE_LIMIT_EXCEEDED",
-          metric: rule.bucket,
-          httpStatus: HttpStatus.TOO_MANY_REQUESTS,
-          organizationId,
-        }),
-      );
+      this.logger.warn("Rate limit rejected request.", {
+        event: "quota.rejected",
+        errorCode: "RATE_LIMIT_EXCEEDED",
+        metric: rule.bucket,
+        httpStatus: HttpStatus.TOO_MANY_REQUESTS,
+        organizationId,
+      });
       const err = new HttpException(
         {
           statusCode: HttpStatus.TOO_MANY_REQUESTS,
