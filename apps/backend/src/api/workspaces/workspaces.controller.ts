@@ -5,30 +5,37 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Optional,
   Param,
   Patch,
   Post,
+  ServiceUnavailableException,
   UseGuards,
 } from "@nestjs/common";
+import type { QuickIssueSelfResponseDto, WorkspaceActivationStatusDto } from "@credify/helpers";
 import {
   AddWorkspaceMemberDto,
   CreateWorkspaceDto,
   UpdateWorkspaceDto,
+  WorkspaceActivationService,
   WorkspacesService,
   type OrganizationContext,
   type PublicUser,
   type WorkspaceContext,
 } from "@credify/server";
 import {
+  AuthRateLimit,
   CurrentUser,
   CurrentWorkspaceContext,
   GetOrgId,
   GetWorkspaceId,
   OrgContext,
   RequireOrgRoles,
+  RequireWorkspacePermissions,
   RequireWorkspaceRoles,
 } from "../../common/decorators/auth.decorators.js";
 import { RequiresPlanLimit } from "../../common/decorators/plan-limit.decorator.js";
+import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { OrgRolesGuard } from "../../common/guards/org-roles.guard.js";
@@ -40,7 +47,10 @@ import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 @Controller("workspaces")
 @UseGuards(JwtAuthGuard, OrgContextGuard)
 export class WorkspacesController {
-  constructor(private readonly workspacesService: WorkspacesService) {}
+  constructor(
+    private readonly workspacesService: WorkspacesService,
+    @Optional() private readonly workspaceActivationService?: WorkspaceActivationService,
+  ) {}
 
   @Get()
   async listWorkspaces(@CurrentUser() user: PublicUser, @OrgContext() orgCtx: OrganizationContext) {
@@ -60,6 +70,36 @@ export class WorkspacesController {
   @UseGuards(WorkspaceContextGuard)
   getCurrentWorkspace(@CurrentWorkspaceContext() wsCtx: WorkspaceContext) {
     return wsCtx;
+  }
+
+  @Get("current/activation-status")
+  @UseGuards(WorkspaceContextGuard, WorkspaceRolesGuard)
+  @RequireWorkspacePermissions("workspace:read")
+  async getCurrentWorkspaceActivationStatus(
+    @GetOrgId() organizationId: string,
+    @GetWorkspaceId() workspaceId: string,
+  ): Promise<WorkspaceActivationStatusDto> {
+    if (!this.workspaceActivationService) {
+      throw new ServiceUnavailableException("Workspace activation service unavailable.");
+    }
+    return this.workspaceActivationService.getActivationStatus(organizationId, workspaceId);
+  }
+
+  @Post("current/activation/quick-issue-self")
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(WorkspaceContextGuard, WorkspaceRolesGuard, PlanGateGuard, AuthRateLimitGuard)
+  @RequireWorkspacePermissions("workspace:credentials:write")
+  @RequiresPlanLimit("credentials")
+  @AuthRateLimit({ bucket: "workspace:quick-issue-self", limit: 5, windowSeconds: 3600 })
+  async quickIssueSelf(
+    @GetOrgId() organizationId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @CurrentUser() actorUser: PublicUser,
+  ): Promise<QuickIssueSelfResponseDto> {
+    if (!this.workspaceActivationService) {
+      throw new ServiceUnavailableException("Workspace activation service unavailable.");
+    }
+    return this.workspaceActivationService.quickIssueSelf(organizationId, workspaceId, actorUser);
   }
 
   @Patch("current")

@@ -653,6 +653,7 @@ export class OrganizationRepository {
     name: string;
     slug: string;
     logoUrl?: string | null;
+    brandPrimaryColor?: string | null;
     ownerUserId: string;
     ownerRoleId: string;
     planKey?: string;
@@ -696,6 +697,7 @@ export class OrganizationRepository {
           name: input.name,
           slug: input.slug,
           logoUrl: input.logoUrl ?? null,
+          ...(input.brandPrimaryColor ? { brandPrimaryColor: input.brandPrimaryColor } : {}),
           ...(input.planKey ? { planKey: input.planKey } : {}),
         },
         select: ORGANIZATION_PUBLIC_SELECT,

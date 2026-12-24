@@ -8,6 +8,7 @@ import { DOMAIN_HOSTNAME_REGEX } from "../contracts/domains.contracts.js";
 import {
   RUNTIME_FLAG_KEYS,
   SAFE_APP_VERSION_REGEX,
+  validateMarketingUrl,
   validateSupportEmail,
   validateSupportUrl,
 } from "../contracts/runtime.contracts.js";
@@ -1525,6 +1526,15 @@ export class ConfigurationChecker {
     if (!emailCheck.valid && emailCheck.error) {
       this.addIssue("SUPPORT_EMAIL", "error", emailCheck.error);
     }
+
+    const marketingCheck = validateMarketingUrl(this.env["MARKETING_URL"], {
+      allowLoopbackHttp: nodeEnv !== "production",
+    });
+    if (!marketingCheck.valid && marketingCheck.error) {
+      this.addIssue("MARKETING_URL", "error", marketingCheck.error);
+    }
+
+    this.checkEnum("SHOW_RUNTIME_DIAGNOSTICS", VALID_BOOLEAN_STRINGS, false);
   }
 
   private checkTrustAndDeliverability(): void {

@@ -49,6 +49,7 @@ import { OrgDomainVerificationController } from "./api/domains/org-domain-verifi
 import { CaddyAskController } from "./api/domains/caddy-ask.controller.js";
 import { OrgEmailController } from "./api/domains/org-email.controller.js";
 import { PublicPortalController } from "./api/portal/public-portal.controller.js";
+import { PublicPlaygroundController } from "./api/playground/public-playground.controller.js";
 import { PublicAnalyticsController } from "./api/analytics/public-analytics.controller.js";
 import { AnalyticsController } from "./api/analytics/analytics.controller.js";
 import { LearnerBackpackController } from "./api/backpack/learner-backpack.controller.js";
@@ -114,6 +115,7 @@ const ENV_FILE_PATHS = [
     PublicCredentialsController,
     PublicEndorsementsController,
     PublicPortalController,
+    PublicPlaygroundController,
     PublicWalletController,
     ApplePassWebServiceController,
     PublicAnalyticsController,

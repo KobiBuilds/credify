@@ -26,7 +26,18 @@ function RegisterForm() {
   const { data: providersData } = useAuthProviders();
 
   const inviteToken = searchParams.get("inviteToken");
+  const fromTry = searchParams.get("from") === "try";
   const registrationEnabled = providersData?.registrationEnabled ?? !disableRegistration;
+  const loginHref = (() => {
+    const qs = new URLSearchParams();
+    if (inviteToken) qs.set("inviteToken", inviteToken);
+    if (fromTry) {
+      qs.set("from", "try");
+      qs.set("returnTo", "/designs?from=try");
+    }
+    const query = qs.toString();
+    return query ? `/login?${query}` : "/login";
+  })();
 
   const [inviteInfo, setInviteInfo] = useState<InspectOrgInviteResultDto | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
@@ -101,7 +112,11 @@ function RegisterForm() {
         persistActiveTenantSelection(result.organizationId);
       }
       await globalMutate(["/auth/me", apiBaseUrl]);
-      router.replace(result.organizationId ? "/" : "/onboarding");
+      if (result.organizationId) {
+        router.replace(fromTry ? "/designs?from=try" : "/");
+      } else {
+        router.replace(fromTry ? "/onboarding?from=try" : "/onboarding");
+      }
     } catch (err) {
       if (turnstileSiteKey) {
         setCaptchaResetSignal((prev) => prev + 1);
@@ -139,9 +154,13 @@ function RegisterForm() {
         <p className="text-sm text-muted">
           Public registration is disabled on this Credify instance (
           <code>DISABLE_REGISTRATION=true</code>). Ask an organization administrator for an
-          invitation link, or sign in with an existing account.
+          invitation link, or sign in with an existing account
+          {fromTry ? " to save your playground design." : "."}
         </p>
-        <Link href="/login" className="inline-block text-sm font-medium text-brand hover:underline">
+        <Link
+          href={loginHref}
+          className="inline-block text-sm font-medium text-brand hover:underline"
+        >
           Go to sign in
         </Link>
       </div>
@@ -155,7 +174,9 @@ function RegisterForm() {
         <p className="text-sm text-muted">
           {inviteInfo
             ? `Join ${inviteInfo.organizationName} on Credify.`
-            : "Start issuing verifiable Open Badges 3.0 credentials."}
+            : fromTry
+              ? "Your playground design is saved — create your free account to customize and issue it."
+              : "Start issuing verifiable Open Badges 3.0 credentials."}
         </p>
       </div>
 
@@ -235,10 +256,7 @@ function RegisterForm() {
 
       <div className="border-t border-border pt-4 text-center text-sm text-muted">
         Already have an account?{" "}
-        <Link
-          href={inviteToken ? `/login?inviteToken=${encodeURIComponent(inviteToken)}` : "/login"}
-          className="font-medium text-brand hover:underline"
-        >
+        <Link href={loginHref} className="font-medium text-brand hover:underline">
           Sign in
         </Link>
       </div>

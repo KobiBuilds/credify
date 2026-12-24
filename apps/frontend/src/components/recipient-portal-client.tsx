@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  ArrowRight,
   Award,
   Bookmark,
   CheckCircle2,
@@ -22,7 +23,7 @@ import {
   ShieldCheck,
   XCircle,
 } from "lucide-react";
-import { trimTrailingSlashes } from "@credify/helpers";
+import { buildAttributionUrl, trimTrailingSlashes, validateMarketingUrl } from "@credify/helpers";
 import {
   Badge,
   Button,
@@ -86,7 +87,7 @@ export function RecipientPortalClient({
   onVerify,
   extraActions,
 }: RecipientPortalClientProps) {
-  const { apiBaseUrl, frontendUrl, mainUrl } = useVariables();
+  const { apiBaseUrl, frontendUrl, mainUrl, marketingUrl } = useVariables();
   const { toast } = useToast();
   const [proofDrawerOpen, setProofDrawerOpen] = useState(false);
   const [embedDialogOpen, setEmbedDialogOpen] = useState(false);
@@ -1141,6 +1142,106 @@ export function RecipientPortalClient({
           </div>
         </aside>
       </div>
+
+      {/* Platform-only PLG Acquisition CTA Card (F037 §4.4) */}
+      {(() => {
+        const effectiveHideBranding = Boolean(issuer.hideCredifyBranding);
+        const rawMarketingBase =
+          marketingUrl?.trim() || `${trimTrailingSlashes(frontendUrl || mainUrl)}/register`;
+        const marketingValidation = validateMarketingUrl(rawMarketingBase, { allowLoopbackHttp });
+        const safeMarketingBase =
+          marketingValidation.valid && marketingValidation.normalized
+            ? marketingValidation.normalized
+            : null;
+        const ctaHref = safeMarketingBase
+          ? buildAttributionUrl(safeMarketingBase, {
+              source: "portal",
+              medium: "referral",
+              campaign: "cta_card",
+            })
+          : null;
+        const poweredByHref = safeMarketingBase
+          ? buildAttributionUrl(safeMarketingBase, {
+              source: "portal",
+              medium: "referral",
+              campaign: "powered_by",
+            })
+          : null;
+
+        const showPlatformCtaCard =
+          !portal.isCustomDomain && !effectiveHideBranding && !embed && Boolean(ctaHref);
+        const showPoweredByFooter = !effectiveHideBranding && !embed && Boolean(poweredByHref);
+        const showIssuerFooter =
+          !embed && Boolean(issuer.portalFooterText || issuer.portalSupportEmail);
+
+        return (
+          <>
+            {showPlatformCtaCard && ctaHref ? (
+              <section
+                aria-label="Issue verifiable credentials with Credify"
+                data-testid="portal-plg-cta-card"
+                className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-surface px-6 py-4 shadow-xs"
+              >
+                <div className="space-y-0.5">
+                  <p className="text-sm font-semibold text-fg">
+                    Issue verifiable credentials for your organization
+                  </p>
+                  <p className="text-xs text-muted">
+                    Launch Open Badges 3.0 certificates and digital badges with cryptographic
+                    verification in minutes.
+                  </p>
+                </div>
+                <a
+                  href={ctaHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="portal-plg-cta-link"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-brand/40 bg-brand/10 px-4 py-2 text-xs font-semibold text-brand transition-colors hover:bg-brand/15"
+                >
+                  <span>Issue verifiable credentials for your organization</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              </section>
+            ) : null}
+
+            {showIssuerFooter || showPoweredByFooter ? (
+              <footer
+                data-testid="portal-credential-footer"
+                className="border-t border-border pt-5 text-xs text-muted"
+              >
+                <div className="flex flex-col items-center justify-between gap-2 sm:flex-row">
+                  <div className="flex flex-wrap items-center gap-3">
+                    {issuer.portalFooterText ? (
+                      <span data-testid="portal-issuer-footer-text">{issuer.portalFooterText}</span>
+                    ) : null}
+                    {issuer.portalSupportEmail ? (
+                      <a
+                        href={`mailto:${issuer.portalSupportEmail}`}
+                        data-testid="portal-issuer-support-email"
+                        className="underline hover:text-fg transition-colors"
+                      >
+                        Support: {issuer.portalSupportEmail}
+                      </a>
+                    ) : null}
+                  </div>
+                  {showPoweredByFooter && poweredByHref ? (
+                    <a
+                      href={poweredByHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="portal-powered-by-link"
+                      className="inline-flex items-center gap-1 font-medium text-muted underline-offset-4 hover:text-fg hover:underline transition-colors"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
+                      <span>Verified &amp; Powered by Credify</span>
+                    </a>
+                  ) : null}
+                </div>
+              </footer>
+            ) : null}
+          </>
+        );
+      })()}
 
       {/* Cryptographic Proof Drawer */}
       <Dialog

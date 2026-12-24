@@ -156,6 +156,8 @@ import { HealthProbeService } from "./domains/health/health-probe.service.js";
 import { RuntimeFlagsService } from "./domains/runtime/runtime-flags.service.js";
 import { AuditLogService } from "./domains/governance/audit-log.service.js";
 import { PrivacyDsarService } from "./domains/governance/privacy-dsar.service.js";
+import { PlaygroundService } from "./domains/playground/playground.service.js";
+import { WorkspaceActivationService } from "./domains/workspaces/workspace-activation.service.js";
 import { ASYNC_JOBS_SERVICE } from "./domains/jobs/async-jobs.tokens.js";
 
 const REPOSITORIES = [
@@ -352,6 +354,8 @@ const SERVICES = [
   LmsConnectorService,
   AuditLogService,
   PrivacyDsarService,
+  PlaygroundService,
+  WorkspaceActivationService,
 ];
 
 @Global()

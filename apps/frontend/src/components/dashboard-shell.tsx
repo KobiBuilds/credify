@@ -8,6 +8,7 @@ import {
   Activity,
   Award,
   BarChart3,
+  Blocks,
   CreditCard,
   FileCheck2,
   FileSpreadsheet,
@@ -51,10 +52,11 @@ interface NavItem {
   label: string;
   icon: typeof LayoutDashboard;
   adminOnly?: boolean;
+  exactMatch?: boolean;
 }
 
 const NAV_ITEMS: readonly NavItem[] = [
-  { href: "/", label: "Overview", icon: LayoutDashboard },
+  { href: "/", label: "Overview", icon: LayoutDashboard, exactMatch: true },
   { href: "/credentials", label: "Credentials", icon: Award },
   { href: "/designs", label: "Designs", icon: Palette },
   { href: "/issued", label: "Issued", icon: FileCheck2 },
@@ -62,6 +64,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: "/batch", label: "Batch Studio", icon: FileSpreadsheet },
   { href: "/jobs", label: "Jobs", icon: Activity },
   { href: "/domains", label: "Domains", icon: Globe },
+  { href: "/integrations", label: "Integrations", icon: Blocks, exactMatch: true },
   { href: "/integrations/lms", label: "LMS (LTI 1.3)", icon: GraduationCap },
   { href: "/webhooks", label: "Webhooks", icon: Webhook },
   { href: "/api-keys", label: "API Keys", icon: KeyRound },
@@ -294,12 +297,15 @@ export function DashboardShell({ children }: { children: ReactNode }) {
       <nav aria-label="Main navigation" className="flex-1 space-y-1 overflow-y-auto">
         {visibleNavItems.map((item) => {
           const Icon = item.icon;
-          const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+          const active = item.exactMatch
+            ? pathname === item.href
+            : pathname === item.href || pathname.startsWith(`${item.href}/`);
           return (
             <Link
               key={item.href}
               href={item.href}
               onClick={onNavigate}
+              aria-current={active ? "page" : undefined}
               className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                 active
                   ? "bg-brand/10 text-brand"

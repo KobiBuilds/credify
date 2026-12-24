@@ -119,8 +119,11 @@ export function isCookieFreePublicCorsPath(rawPath: string): boolean {
   return false;
 }
 
-function isSafeCustomDomainPublicCorsPath(rawPath: string): boolean {
+export function isSafeCustomDomainPublicCorsPath(rawPath: string): boolean {
   const path = normalizeRequestPath(rawPath);
+  if (path === "/api/public/playground" || path.startsWith("/api/public/playground/")) {
+    return false;
+  }
   return (
     path === "/api/health" || path.startsWith("/api/health/") || path.startsWith("/api/public/")
   );

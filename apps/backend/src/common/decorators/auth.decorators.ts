@@ -18,6 +18,8 @@ export interface AuthRateLimitOptions {
   bucket: string;
   limit: number;
   windowSeconds: number;
+  /** Optional environment variable name providing a positive-integer override for limit (F037 §4.2). */
+  limitEnvVar?: string;
   /** Optional runtime limit resolver (e.g. env-backed safety ceilings). */
   limitResolver?: () => number;
   /** Whether RATE_LIMIT_MULTIPLIER scales this limit (default true). */
@@ -27,6 +29,7 @@ export interface AuthRateLimitOptions {
     bucket: string;
     limit: number;
     windowSeconds: number;
+    limitEnvVar?: string;
     limitResolver?: () => number;
     applyMultiplier?: boolean;
   }>;

@@ -167,7 +167,8 @@ export function TenantProvider({ children }: { children: ReactNode }) {
     }
 
     if (me && me.organizations.length === 0) {
-      router.replace("/onboarding");
+      const fromTry = searchParams?.get("from") === "try";
+      router.replace(fromTry ? "/onboarding?from=try" : "/onboarding");
     }
   }, [error, isLoading, me, pathname, router, searchParams]);
 

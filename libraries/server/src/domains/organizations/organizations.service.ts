@@ -158,10 +158,16 @@ export class OrganizationsService {
     const defaultPlanKey = billingEnabled ? this.billingService!.getDefaultPlanKey() : undefined;
     const maxFreeOrgs = resolveMaxFreeOrgsPerUser();
 
+    const brandPrimaryColor = dto.brandPrimaryColor?.trim();
+    if (brandPrimaryColor && !BRAND_HEX_COLOR_REGEX.test(brandPrimaryColor)) {
+      throw new BadRequestException("brandPrimaryColor must be a valid #RRGGBB hex color.");
+    }
+
     return this.organizationRepository.createWithDefaultWorkspaceAndOwner({
       name: dto.name.trim(),
       slug: dto.slug,
       logoUrl: dto.logoUrl ?? null,
+      ...(brandPrimaryColor ? { brandPrimaryColor } : {}),
       ownerUserId: userId,
       ownerRoleId: ownerRole.id,
       ...(defaultPlanKey ? { planKey: defaultPlanKey } : {}),

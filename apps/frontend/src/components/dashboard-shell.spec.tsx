@@ -4,8 +4,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VariableContextComponent } from "@credify/react-shared";
 
+let mockedPathname = "/jobs";
+
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/jobs",
+  usePathname: () => mockedPathname,
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
 }));
 
@@ -201,5 +203,38 @@ describe("DashboardShell support link & verification banner (F029 AC-6, F036 AC-
       "http://localhost:4000/api/auth/resend-verification",
       expect.objectContaining({ method: "POST" }),
     );
+  });
+
+  it("highlights /integrations via exact match without double-highlighting on /integrations/lms (F037 AC-4)", async () => {
+    mockedEmailVerifiedAt = "2026-12-01T00:00:00.000Z";
+    mockedPathname = "/integrations/lms";
+
+    const lmsEl = await renderShell();
+    const integrationsLinkOnLms = lmsEl.querySelector('a[href="/integrations"]');
+    const lmsLinkOnLms = lmsEl.querySelector('a[href="/integrations/lms"]');
+    expect(integrationsLinkOnLms).not.toBeNull();
+    expect(lmsLinkOnLms).not.toBeNull();
+    expect(integrationsLinkOnLms?.getAttribute("aria-current")).toBeNull();
+    expect(lmsLinkOnLms?.getAttribute("aria-current")).toBe("page");
+
+    if (root) {
+      await act(async () => {
+        root?.unmount();
+      });
+      root = null;
+    }
+    container?.remove();
+    container = null;
+
+    mockedPathname = "/integrations";
+    const hubEl = await renderShell();
+    expect(hubEl.querySelector('a[href="/integrations"]')?.getAttribute("aria-current")).toBe(
+      "page",
+    );
+    expect(
+      hubEl.querySelector('a[href="/integrations/lms"]')?.getAttribute("aria-current"),
+    ).toBeNull();
+
+    mockedPathname = "/jobs";
   });
 });

@@ -1,4 +1,10 @@
-import { CREDIFY_API_VERSION, apiFetch, refreshAuthSession } from "./api-client.js";
+import {
+  ApiError,
+  CREDIFY_API_VERSION,
+  apiFetch,
+  extractResponseRequestId,
+  refreshAuthSession,
+} from "./api-client.js";
 import { loadVars } from "../context/variable-context.js";
 import type {
   AcceptOrgInviteResultDto,
@@ -10,6 +16,8 @@ import type {
   InspectOrgInviteResultDto,
   OrgMemberDto,
   OrganizationDto,
+  PlaygroundPreviewRequestDto,
+  QuickIssueSelfResponseDto,
   SystemRoleKey,
   WorkspaceDto,
   WorkspaceMemberDto,
@@ -124,7 +132,7 @@ export function acceptInvite(
 }
 
 export function createOrganization(
-  input: { name: string; slug: string; logoUrl?: string },
+  input: { name: string; slug: string; logoUrl?: string; brandPrimaryColor?: string },
   baseUrl?: string,
 ): Promise<CreateOrgResponseDto> {
   return apiFetch<CreateOrgResponseDto>("/orgs", {
@@ -1711,4 +1719,60 @@ export function detachOrgEndorsement(
       baseUrl,
     },
   );
+}
+
+export function quickIssueSelfCredential(
+  orgId: string,
+  workspaceId: string,
+  baseUrl?: string,
+): Promise<QuickIssueSelfResponseDto> {
+  return apiFetch<QuickIssueSelfResponseDto>("/workspaces/current/activation/quick-issue-self", {
+    method: "POST",
+    orgId,
+    workspaceId,
+    baseUrl,
+  });
+}
+
+export async function renderPlaygroundPreview(
+  payload: PlaygroundPreviewRequestDto,
+  apiBaseUrl?: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const resolvedBase = stripTrailingSlashes(apiBaseUrl ?? loadVars().apiBaseUrl);
+  const res = await fetch(`${resolvedBase}/public/playground/preview`, {
+    method: "POST",
+    signal,
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "image/png, application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    let message = `Preview request failed (${res.status}).`;
+    let code: string | undefined;
+    let details: Record<string, unknown> | undefined;
+    try {
+      const parsed = (await res.json()) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        details = parsed as Record<string, unknown>;
+        if (typeof details.code === "string") {
+          code = details.code;
+        }
+        if (typeof details.message === "string") {
+          message = details.message;
+        } else if (Array.isArray(details.message)) {
+          message = details.message.map((m) => String(m)).join("; ");
+        }
+      }
+    } catch {
+      // Non-JSON error body
+    }
+    const requestId = extractResponseRequestId(res, details);
+    throw new ApiError(res.status, message, code, details, requestId);
+  }
+
+  return res.blob();
 }

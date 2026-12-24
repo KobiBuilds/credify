@@ -1114,4 +1114,63 @@ describe("ConfigurationChecker", () => {
     expect(keys).toContain("SES_SNS_TOPIC_ARN");
     expect(keys).toContain("NEW_ORG_EMAIL_RAMP_DAY7");
   });
+
+  it("validates F037 MARKETING_URL and SHOW_RUNTIME_DIAGNOSTICS", () => {
+    const validProd = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      NODE_ENV: "production",
+      MARKETING_URL: "https://credify.example.org/signup?ref=footer",
+      SHOW_RUNTIME_DIAGNOSTICS: "false",
+    });
+    expect(
+      validProd
+        .check()
+        .filter((i) => i.key === "MARKETING_URL" || i.key === "SHOW_RUNTIME_DIAGNOSTICS"),
+    ).toEqual([]);
+
+    const validDevLoopback = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      NODE_ENV: "development",
+      MARKETING_URL: "http://localhost:3000/register",
+      SHOW_RUNTIME_DIAGNOSTICS: "true",
+    });
+    expect(validDevLoopback.check()).toEqual([]);
+
+    // Non-loopback http:// rejected even in dev
+    const nonLoopbackHttp = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      NODE_ENV: "development",
+      MARKETING_URL: "http://example.org/register",
+    });
+    nonLoopbackHttp.check();
+    expect(nonLoopbackHttp.hasErrors()).toBe(true);
+    expect(nonLoopbackHttp.getIssues().map((i) => i.key)).toContain("MARKETING_URL");
+
+    // Loopback http:// rejected in production
+    const prodLoopback = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      NODE_ENV: "production",
+      MARKETING_URL: "http://localhost:3000/register",
+    });
+    prodLoopback.check();
+    expect(prodLoopback.getIssues().map((i) => i.key)).toContain("MARKETING_URL");
+
+    // Embedded creds, javascript:, control chars, and invalid SHOW_RUNTIME_DIAGNOSTICS rejected
+    const badCreds = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      MARKETING_URL: "https://user:pass@credify.example.org",
+      SHOW_RUNTIME_DIAGNOSTICS: "yes",
+    });
+    badCreds.check();
+    const badKeys = badCreds.getIssues().map((i) => i.key);
+    expect(badKeys).toContain("MARKETING_URL");
+    expect(badKeys).toContain("SHOW_RUNTIME_DIAGNOSTICS");
+
+    const badJs = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      MARKETING_URL: "javascript:alert(1)",
+    });
+    badJs.check();
+    expect(badJs.getIssues().map((i) => i.key)).toContain("MARKETING_URL");
+  });
 });

@@ -3,7 +3,12 @@
 import useSWR, { type SWRResponse } from "swr";
 import { useVariables } from "../context/variable-context.js";
 import { apiFetch, type ApiError } from "../api/api-client.js";
-import type { VisibleWorkspaceDto, WorkspaceContextDto, WorkspaceMemberDto } from "../api/types.js";
+import type {
+  VisibleWorkspaceDto,
+  WorkspaceActivationStatusDto,
+  WorkspaceContextDto,
+  WorkspaceMemberDto,
+} from "../api/types.js";
 
 export function useWorkspaces(
   orgId: string | null | undefined,
@@ -47,6 +52,28 @@ export function useWorkspaceMembers(
     orgId && workspaceId ? ["/workspaces/current/members", orgId, workspaceId, apiBaseUrl] : null,
     ([path, activeOrgId, activeWorkspaceId, baseUrl]: [string, string, string, string]) =>
       apiFetch<WorkspaceMemberDto[]>(path, {
+        orgId: activeOrgId,
+        workspaceId: activeWorkspaceId,
+        baseUrl,
+      }),
+    {
+      shouldRetryOnError: false,
+    },
+  );
+}
+
+export function useWorkspaceActivationStatus(
+  orgId: string | null | undefined,
+  workspaceId: string | null | undefined,
+  enabled = true,
+): SWRResponse<WorkspaceActivationStatusDto, ApiError> {
+  const { apiBaseUrl } = useVariables();
+  return useSWR<WorkspaceActivationStatusDto, ApiError>(
+    enabled && orgId && workspaceId
+      ? ["workspace-activation-status", orgId, workspaceId, apiBaseUrl]
+      : null,
+    ([, activeOrgId, activeWorkspaceId, baseUrl]: [string, string, string, string]) =>
+      apiFetch<WorkspaceActivationStatusDto>("/workspaces/current/activation-status", {
         orgId: activeOrgId,
         workspaceId: activeWorkspaceId,
         baseUrl,

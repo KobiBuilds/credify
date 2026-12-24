@@ -689,4 +689,112 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
     const selfDeclared = unverifiedEl.querySelector('[data-testid="issuer-self-declared-badge"]');
     expect(selfDeclared?.textContent).toContain("Self-Declared Issuer");
   });
+
+  it("enforces exact F037 §4.4 Portal Attribution Visibility Matrix across platform, custom domain, hideCredifyBranding, and embed", async () => {
+    const unmountCurrent = async () => {
+      if (root) {
+        await act(async () => {
+          root?.unmount();
+        });
+        root = null;
+      }
+      container?.remove();
+      container = null;
+    };
+
+    const base = makePortalFixture();
+
+    // Case 1: Platform host, !hideCredifyBranding, !embed -> BOTH clickable UTM footer & CTA card shown
+    const platformEl = await mountPortal(
+      <RecipientPortalClient
+        portal={makePortalFixture({
+          isCustomDomain: false,
+          issuer: {
+            ...base.issuer,
+            hideCredifyBranding: false,
+            portalFooterText: "© Acme Academy",
+            portalSupportEmail: "help@acme.edu",
+          },
+        })}
+      />,
+    );
+    const poweredBy = platformEl.querySelector(
+      '[data-testid="portal-powered-by-link"]',
+    ) as HTMLAnchorElement | null;
+    const ctaLink = platformEl.querySelector(
+      '[data-testid="portal-plg-cta-link"]',
+    ) as HTMLAnchorElement | null;
+    expect(poweredBy?.textContent).toContain("Verified & Powered by Credify");
+    expect(poweredBy?.getAttribute("href")).toContain("utm_source=portal");
+    expect(poweredBy?.getAttribute("href")).toContain("utm_medium=referral");
+    expect(poweredBy?.getAttribute("href")).toContain("utm_campaign=powered_by");
+    expect(ctaLink?.getAttribute("href")).toContain("utm_campaign=cta_card");
+    expect(platformEl.querySelector('[data-testid="portal-issuer-footer-text"]')?.textContent).toBe(
+      "© Acme Academy",
+    );
+    expect(platformEl.querySelector('[data-testid="portal-issuer-support-email"]')).not.toBeNull();
+    await unmountCurrent();
+
+    // Case 2: Custom domain, !hideCredifyBranding, !embed -> clickable footer shown, CTA card HIDDEN
+    const customEl = await mountPortal(
+      <RecipientPortalClient
+        portal={makePortalFixture({
+          isCustomDomain: true,
+          issuer: {
+            ...base.issuer,
+            hideCredifyBranding: false,
+            portalFooterText: "© Acme Academy",
+            portalSupportEmail: "help@acme.edu",
+          },
+        })}
+      />,
+    );
+    expect(customEl.querySelector('[data-testid="portal-powered-by-link"]')).not.toBeNull();
+    expect(customEl.querySelector('[data-testid="portal-plg-cta-card"]')).toBeNull();
+    expect(customEl.querySelector('[data-testid="portal-issuer-footer-text"]')).not.toBeNull();
+    await unmountCurrent();
+
+    // Case 3: effectiveHideCredifyBranding === true -> BOTH Credify footer & CTA card HIDDEN, issuer footer PRESERVED
+    const whiteLabelEl = await mountPortal(
+      <RecipientPortalClient
+        portal={makePortalFixture({
+          isCustomDomain: false,
+          issuer: {
+            ...base.issuer,
+            hideCredifyBranding: true,
+            portalFooterText: "© Acme Academy",
+            portalSupportEmail: "help@acme.edu",
+          },
+        })}
+      />,
+    );
+    expect(whiteLabelEl.querySelector('[data-testid="portal-powered-by-link"]')).toBeNull();
+    expect(whiteLabelEl.querySelector('[data-testid="portal-plg-cta-card"]')).toBeNull();
+    expect(
+      whiteLabelEl.querySelector('[data-testid="portal-issuer-footer-text"]')?.textContent,
+    ).toBe("© Acme Academy");
+    expect(
+      whiteLabelEl.querySelector('[data-testid="portal-issuer-support-email"]'),
+    ).not.toBeNull();
+    await unmountCurrent();
+
+    // Case 4: embed === true -> BOTH Credify footer & CTA card & issuer footer HIDDEN
+    const embedEl = await mountPortal(
+      <RecipientPortalClient
+        portal={makePortalFixture({
+          isCustomDomain: false,
+          issuer: {
+            ...base.issuer,
+            hideCredifyBranding: false,
+            portalFooterText: "© Acme Academy",
+            portalSupportEmail: "help@acme.edu",
+          },
+        })}
+        embed={true}
+      />,
+    );
+    expect(embedEl.querySelector('[data-testid="portal-powered-by-link"]')).toBeNull();
+    expect(embedEl.querySelector('[data-testid="portal-plg-cta-card"]')).toBeNull();
+    expect(embedEl.querySelector('[data-testid="portal-credential-footer"]')).toBeNull();
+  });
 });

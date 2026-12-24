@@ -31,6 +31,21 @@ export function resolveRateLimitMultiplier(): number {
   return parsed;
 }
 
+function resolveEnvRateLimit(envVar: string | undefined, fallback: number): number {
+  if (!envVar) {
+    return fallback;
+  }
+  const raw = process.env[envVar]?.trim();
+  if (!raw) {
+    return fallback;
+  }
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    return fallback;
+  }
+  return parsed;
+}
+
 @Injectable()
 export class AuthRateLimitGuard implements CanActivate {
   private readonly logger = new Logger(AuthRateLimitGuard.name);
@@ -46,6 +61,7 @@ export class AuthRateLimitGuard implements CanActivate {
       bucket: string;
       limit: number;
       windowSeconds: number;
+      limitEnvVar?: string;
       limitResolver?: () => number;
       applyMultiplier?: boolean;
     },
@@ -53,7 +69,9 @@ export class AuthRateLimitGuard implements CanActivate {
     res: Response,
     organizationId: string | null,
   ): Promise<void> {
-    const baseLimit = rule.limitResolver ? rule.limitResolver() : rule.limit;
+    const baseLimit = rule.limitResolver
+      ? rule.limitResolver()
+      : resolveEnvRateLimit(rule.limitEnvVar, rule.limit);
     const multiplier = rule.applyMultiplier === false ? 1 : resolveRateLimitMultiplier();
     const effectiveLimit = Math.max(1, Math.floor(baseLimit * multiplier));
     const key = `${rule.bucket}:${ip}`;

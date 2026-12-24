@@ -231,17 +231,23 @@ export {
   RUNTIME_FLAG_KEYS,
   SAFE_APP_VERSION_REGEX,
   SAFE_MAILTO_EMAIL_REGEX,
+  buildAttributionUrl,
   isRuntimeFlagKey,
   resolveAppVersion,
   resolveSupportLink,
+  validateMarketingUrl,
   validateSupportEmail,
   validateSupportUrl,
   type DependencyHealthCheck,
   type HealthComponentStatus,
+  type PlaygroundPreviewRequestDto,
+  type PublicPlaygroundStarterItemDto,
+  type QuickIssueSelfResponseDto,
   type ReadinessResponse,
   type ResolvedSupportLink,
   type RuntimeFlagKey,
   type RuntimeFlagsSnapshot,
+  type WorkspaceActivationStatusDto,
 } from "./contracts/runtime.contracts.js";
 
 export {

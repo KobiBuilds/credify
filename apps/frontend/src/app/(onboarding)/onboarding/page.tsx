@@ -1,11 +1,12 @@
 "use client";
 
-import { type FormEvent, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { type FormEvent, Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useSWRConfig } from "swr";
-import { Award, Building2 } from "lucide-react";
+import { Award, Building2, Palette } from "lucide-react";
 import {
   ApiError,
+  BRAND_HEX_COLOR_REGEX,
   Button,
   Input,
   SLUG_REGEX,
@@ -17,29 +18,54 @@ import {
 import { ThemeToggle } from "../../../components/theme-toggle";
 import { persistActiveTenantSelection } from "../../../context/tenant-context";
 import { slugifyName } from "../../../lib/navigation";
+import { markTryDraftOrgApplied, readTryDraft } from "../../../lib/try-draft";
 
-export default function OnboardingPage() {
+function OnboardingContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { mutate: globalMutate } = useSWRConfig();
   const { apiBaseUrl } = useVariables();
   const { data: me, error, isLoading, mutate: mutateMe } = useAuthMe(true);
 
+  const fromTry = searchParams.get("from") === "try";
+
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [slugEdited, setSlugEdited] = useState(false);
+  const [brandPrimaryColor, setBrandPrimaryColor] = useState<string>("");
+  const [draftAppliedToForm, setDraftAppliedToForm] = useState(false);
+  const [hasPendingTryDraft, setHasPendingTryDraft] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  // Hydrate org name & brand color from credify.tryDraft.v1 whenever !draft.orgApplied (F037 §4.4)
+  useEffect(() => {
+    if (draftAppliedToForm) return;
+    const draft = readTryDraft();
+    if (draft && !draft.orgApplied) {
+      setHasPendingTryDraft(true);
+      if (draft.issuerName.trim()) {
+        setName(draft.issuerName.trim());
+        setSlug(slugifyName(draft.issuerName.trim()));
+      }
+      if (BRAND_HEX_COLOR_REGEX.test(draft.accentColorHex)) {
+        setBrandPrimaryColor(draft.accentColorHex.toUpperCase());
+      }
+    }
+    setDraftAppliedToForm(true);
+  }, [draftAppliedToForm]);
 
   useEffect(() => {
     if (isLoading) return;
     if (error && error.statusCode === 401) {
-      router.replace("/login?returnTo=%2Fonboarding");
+      const target = fromTry ? "/onboarding?from=try" : "/onboarding";
+      router.replace(`/login?returnTo=${encodeURIComponent(target)}`);
       return;
     }
-    if (me && me.organizations.length > 0) {
-      router.replace("/");
+    if (!submitting && me && me.organizations.length > 0) {
+      router.replace(fromTry || hasPendingTryDraft ? "/designs?from=try" : "/");
     }
-  }, [error, isLoading, me, router]);
+  }, [error, fromTry, hasPendingTryDraft, isLoading, me, router, submitting]);
 
   function handleNameChange(value: string) {
     setName(value);
@@ -60,15 +86,28 @@ export default function OnboardingPage() {
       return;
     }
 
+    const trimmedColor = brandPrimaryColor.trim();
+    if (trimmedColor && !BRAND_HEX_COLOR_REGEX.test(trimmedColor)) {
+      setErrorMessage("Brand primary color must be a valid #RRGGBB hex value.");
+      return;
+    }
+
     setSubmitting(true);
     try {
       const created = await createOrganization(
-        { name: name.trim(), slug: normalizedSlug },
+        {
+          name: name.trim(),
+          slug: normalizedSlug,
+          ...(trimmedColor ? { brandPrimaryColor: trimmedColor } : {}),
+        },
         apiBaseUrl,
       );
       persistActiveTenantSelection(created.organization.id, created.defaultWorkspace.id);
+      if (hasPendingTryDraft || fromTry) {
+        markTryDraftOrgApplied();
+      }
       await mutateMe();
-      router.replace("/");
+      router.replace(hasPendingTryDraft || fromTry ? "/designs?from=try" : "/");
     } catch (err) {
       setErrorMessage(
         err instanceof ApiError ? err.message : "Unable to create organization right now.",
@@ -117,8 +156,10 @@ export default function OnboardingPage() {
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-fg">Create your organization</h1>
             <p className="text-sm text-muted">
-              Welcome, <strong>{me.user.name}</strong>. Set up your issuing organization and default
-              workspace to get started.
+              Welcome, <strong>{me.user.name}</strong>.{" "}
+              {hasPendingTryDraft
+                ? "We pre-filled your organization name and brand accent color from the Starter Playground."
+                : "Set up your issuing organization and default workspace to get started."}
             </p>
           </div>
 
@@ -156,6 +197,36 @@ export default function OnboardingPage() {
               hint="3-63 lowercase letters, numbers, or hyphens. Used for did:web and issuer URLs."
             />
 
+            {brandPrimaryColor ? (
+              <div
+                data-testid="onboarding-brand-color-row"
+                className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface-elevated/60 p-3.5"
+              >
+                <Palette className="h-4 w-4 text-brand shrink-0" aria-hidden="true" />
+                <div className="flex-1 min-w-[160px]">
+                  <p className="text-xs font-medium text-fg">Playground Brand Color</p>
+                  <p className="text-xs text-muted">
+                    Saved automatically to your Organization Brand Kit.
+                  </p>
+                </div>
+                <input
+                  type="color"
+                  aria-label="Organization brand primary color"
+                  value={
+                    BRAND_HEX_COLOR_REGEX.test(brandPrimaryColor) ? brandPrimaryColor : "#4F46E5"
+                  }
+                  onChange={(e) => setBrandPrimaryColor(e.target.value.toUpperCase())}
+                  className="h-9 w-12 cursor-pointer rounded-lg border border-border bg-surface p-1"
+                />
+                <span
+                  className="font-mono text-xs text-fg"
+                  data-testid="onboarding-brand-color-hex"
+                >
+                  {brandPrimaryColor}
+                </span>
+              </div>
+            ) : null}
+
             <Button type="submit" loading={submitting} className="w-full">
               Create organization
             </Button>
@@ -163,5 +234,19 @@ export default function OnboardingPage() {
         </div>
       </main>
     </div>
+  );
+}
+
+export default function OnboardingPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-bg text-muted">
+          <p className="text-sm">Loading onboarding...</p>
+        </div>
+      }
+    >
+      <OnboardingContent />
+    </Suspense>
   );
 }

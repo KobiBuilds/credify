@@ -28,7 +28,7 @@ import { isLoopbackOriginUrl, sanitizeExternalUrl } from "../../../lib/navigatio
 const MAX_LOGO_FILE_BYTES = 2 * 1024 * 1024;
 
 export default function SettingsPage() {
-  const { apiBaseUrl, mainUrl } = useVariables();
+  const { apiBaseUrl, mainUrl, showRuntimeDiagnostics } = useVariables();
   const { toast } = useToast();
   const { activeOrg, activeWorkspace, refreshSession } = useTenant();
 
@@ -476,8 +476,8 @@ export default function SettingsPage() {
         canRevoke={canIssueEndorsements}
       />
 
-      {/* Runtime Diagnostics */}
-      <RuntimeStatusCard />
+      {/* Runtime Diagnostics (F037 §4.4 — gated behind showRuntimeDiagnostics) */}
+      {showRuntimeDiagnostics === true ? <RuntimeStatusCard /> : null}
 
       {/* Danger Zone (OWNER-only) */}
       {isOrgOwner && (

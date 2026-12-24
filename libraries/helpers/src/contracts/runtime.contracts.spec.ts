@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_APP_VERSION,
+  buildAttributionUrl,
   resolveAppVersion,
   resolveSupportLink,
+  validateMarketingUrl,
   validateSupportEmail,
   validateSupportUrl,
 } from "./runtime.contracts.js";
@@ -147,5 +149,70 @@ describe("support channel validators and resolver (F029 AC-1)", () => {
     ).toBeNull();
 
     expect(resolveSupportLink({})).toBeNull();
+  });
+});
+
+describe("marketing URL validation and UTM attribution builder (F037 §4.1)", () => {
+  it("validates MARKETING_URL enforcing https:// and optional loopback http:// only", () => {
+    expect(validateMarketingUrl(undefined)).toEqual({ valid: true });
+    expect(validateMarketingUrl("")).toEqual({ valid: true });
+    expect(
+      validateMarketingUrl("  https://credify.example.org/register  ", {
+        allowLoopbackHttp: false,
+      }),
+    ).toEqual({
+      valid: true,
+      normalized: "https://credify.example.org/register",
+    });
+    expect(
+      validateMarketingUrl("http://localhost:3000/register", { allowLoopbackHttp: true }),
+    ).toEqual({
+      valid: true,
+      normalized: "http://localhost:3000/register",
+    });
+    expect(
+      validateMarketingUrl("http://127.0.0.1:3000/register", { allowLoopbackHttp: true }).valid,
+    ).toBe(true);
+    expect(
+      validateMarketingUrl("http://localhost:3000/register", { allowLoopbackHttp: false }).valid,
+    ).toBe(false);
+    expect(
+      validateMarketingUrl("http://credify.example.org/register", { allowLoopbackHttp: true })
+        .valid,
+    ).toBe(false);
+    expect(validateMarketingUrl("javascript:alert(1)", { allowLoopbackHttp: true }).valid).toBe(
+      false,
+    );
+    expect(
+      validateMarketingUrl("https://user:pass@credify.example.org", { allowLoopbackHttp: true })
+        .valid,
+    ).toBe(false);
+    expect(
+      validateMarketingUrl("https://credify.example.org\n", { allowLoopbackHttp: true }).valid,
+    ).toBe(false);
+  });
+
+  it("composes UTM attribution URLs via URLSearchParams without double '?' bugs", () => {
+    const clean = buildAttributionUrl("https://credify.example.org/register", {
+      source: "portal",
+      medium: "referral",
+      campaign: "powered_by",
+    });
+    expect(clean).toBe(
+      "https://credify.example.org/register?utm_source=portal&utm_medium=referral&utm_campaign=powered_by",
+    );
+
+    const withExistingQuery = buildAttributionUrl(
+      "https://credify.example.org/register?ref=partner&utm_campaign=old#signup",
+      {
+        source: "portal",
+        medium: "referral",
+        campaign: "cta_card",
+      },
+    );
+    expect(withExistingQuery).toBe(
+      "https://credify.example.org/register?ref=partner&utm_campaign=cta_card&utm_source=portal&utm_medium=referral#signup",
+    );
+    expect(withExistingQuery.split("?").length).toBe(2);
   });
 });

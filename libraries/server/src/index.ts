@@ -1175,3 +1175,13 @@ export {
 } from "./domains/mail/mail-webhooks.service.js";
 export { VerifyEmailDto } from "./dtos/auth/verify-email.dto.js";
 export { InitOrgDomainVerificationDto } from "./dtos/domains/org-domain-verification.dto.js";
+
+// F037 — PLG Activation Dashboard & Ephemeral /try Playground
+export { PlaygroundPreviewDto } from "./dtos/playground/playground-preview.dto.js";
+export {
+  MAX_CONCURRENT_PLAYGROUND_RENDERS,
+  PLAYGROUND_PREVIEW_MAX_WIDTH_PX,
+  PLAYGROUND_WATERMARK_TEXT,
+  PlaygroundService,
+} from "./domains/playground/playground.service.js";
+export { WorkspaceActivationService } from "./domains/workspaces/workspace-activation.service.js";

@@ -1,3 +1,4 @@
+import type { DesignStarterCatalogItemDto, DesignStarterKey } from "./designs.contracts.js";
 import { hasAsciiControlChars } from "../utils/safe-return-to.util.js";
 
 export type HealthComponentStatus = "ok" | "degraded" | "error" | "skipped";
@@ -58,6 +59,7 @@ export const SAFE_MAILTO_EMAIL_REGEX =
   /^[^\s@?#,;<>'"\\/]+@[^\s@?#,;<>'"\\/]+\.[^\s@?#,;<>'"\\/]+$/;
 const SUPPORT_URL_MAX_LENGTH = 2048;
 const SUPPORT_EMAIL_MAX_LENGTH = 320;
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
 export interface ResolvedSupportLink {
   href: string;
@@ -116,6 +118,73 @@ export function validateSupportUrl(
   }
 
   return { valid: true, normalized };
+}
+
+export function validateMarketingUrl(
+  raw: string | null | undefined,
+  options?: { allowLoopbackHttp?: boolean },
+): { valid: boolean; normalized?: string; error?: string } {
+  if (raw === null || raw === undefined) {
+    return { valid: true };
+  }
+  if (hasAsciiControlChars(raw)) {
+    return {
+      valid: false,
+      error: "MARKETING_URL must not contain ASCII control characters.",
+    };
+  }
+
+  const normalized = raw.trim();
+  if (normalized.length === 0) {
+    return { valid: true };
+  }
+  if (normalized.length > SUPPORT_URL_MAX_LENGTH) {
+    return {
+      valid: false,
+      error: `MARKETING_URL must be at most ${SUPPORT_URL_MAX_LENGTH} characters.`,
+    };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(normalized);
+  } catch {
+    return { valid: false, error: "MARKETING_URL is not a valid URL." };
+  }
+
+  if (parsed.username !== "" || parsed.password !== "") {
+    return {
+      valid: false,
+      error: "MARKETING_URL must not contain embedded credentials.",
+    };
+  }
+
+  const allowLoopbackHttp = options?.allowLoopbackHttp ?? false;
+  const isLoopback = LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+  const schemeAllowed =
+    parsed.protocol === "https:" ||
+    (allowLoopbackHttp && parsed.protocol === "http:" && isLoopback);
+  if (!schemeAllowed) {
+    return {
+      valid: false,
+      error: allowLoopbackHttp
+        ? "MARKETING_URL must use https:// (or http:// on localhost/127.0.0.1 in development)."
+        : "MARKETING_URL must use https://.",
+    };
+  }
+
+  return { valid: true, normalized };
+}
+
+export function buildAttributionUrl(
+  baseUrl: string,
+  utm: { source: string; medium: string; campaign: string },
+): string {
+  const url = new URL(baseUrl);
+  url.searchParams.set("utm_source", utm.source);
+  url.searchParams.set("utm_medium", utm.medium);
+  url.searchParams.set("utm_campaign", utm.campaign);
+  return url.toString();
 }
 
 export function validateSupportEmail(raw: string | null | undefined): {
@@ -177,4 +246,34 @@ export function resolveSupportLink(input: {
   }
 
   return null;
+}
+
+export interface WorkspaceActivationStatusDto {
+  hasBranding: boolean;
+  hasDesign: boolean;
+  hasAchievement: boolean;
+  hasIssuedCredential: boolean;
+  hasViewedPortal: boolean;
+  firstCredentialPublicCode: string | null;
+  completedSteps: number;
+  totalSteps: 4;
+}
+
+export interface QuickIssueSelfResponseDto {
+  credentialId: string;
+  publicCode: string;
+  portalUrl: string;
+}
+
+export interface PublicPlaygroundStarterItemDto extends DesignStarterCatalogItemDto {
+  thumbnailUrl: string;
+}
+
+export interface PlaygroundPreviewRequestDto {
+  starterKey: DesignStarterKey;
+  accentColorHex?: string;
+  issuerName: string;
+  achievementName: string;
+  achievementDescription?: string;
+  recipientName: string;
 }

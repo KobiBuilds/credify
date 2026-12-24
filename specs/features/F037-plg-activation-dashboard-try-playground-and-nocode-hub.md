@@ -4,7 +4,7 @@ title: PLG Acquisition Funnel — Clickable Portal Attribution, 60-Second Activa
 milestone: M8
 wedge: W2 / Cloud
 license_zone: AGPL-3.0
-status: approved
+status: verified
 depends_on: [F031, F033, F034, F035, F036]
 ---
 

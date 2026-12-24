@@ -935,6 +935,15 @@ export class StarterAssetService {
   private readonly startersDir = resolveStartersDirectory();
   private readonly rawCache = new Map<DesignStarterKey, Buffer>();
   private readonly tintedCache = new Map<string, Buffer>();
+  private readonly playgroundTintedCache = new Map<string, Buffer>();
+  private static readonly MAX_PLAYGROUND_TINT_CACHE_ENTRIES = 32;
+
+  getTintCacheSizes(): { tenant: number; playground: number } {
+    return {
+      tenant: this.tintedCache.size,
+      playground: this.playgroundTintedCache.size,
+    };
+  }
 
   listCatalog(): DesignStarterCatalogItemDto[] {
     return STARTER_DEFINITIONS.map(({ fileName: _fileName, tintRule: _tintRule, ...item }) =>
@@ -992,7 +1001,8 @@ export class StarterAssetService {
 
   /**
    * Loads a starter PNG and applies deterministic selective hue-targeted HSL tinting
-   * when an effective target hex color is resolved. Cached up to 64 entries.
+   * when an effective target hex color is resolved. Cached up to 64 entries for tenants
+   * and isolated up to 32 entries for unauthenticated playground previews (F037 §4.2).
    */
   getStarterPngBuffer(
     key: DesignStarterKey,
@@ -1000,6 +1010,7 @@ export class StarterAssetService {
       tintMode?: DesignTintModeValue | null;
       accentColorHex?: string | null;
       orgBrandPrimaryColor?: string | null;
+      usePlaygroundCache?: boolean;
     },
   ): Buffer {
     const def = STARTER_MAP.get(key);
@@ -1012,8 +1023,13 @@ export class StarterAssetService {
       return this.loadRawStarterPng(key);
     }
 
+    const targetCache = options?.usePlaygroundCache ? this.playgroundTintedCache : this.tintedCache;
+    const maxEntries = options?.usePlaygroundCache
+      ? StarterAssetService.MAX_PLAYGROUND_TINT_CACHE_ENTRIES
+      : MAX_TINT_CACHE_ENTRIES;
+
     const cacheKey = `${key}:${effectiveHex}`;
-    const cached = this.tintedCache.get(cacheKey);
+    const cached = targetCache.get(cacheKey);
     if (cached) {
       return cached;
     }
@@ -1021,13 +1037,13 @@ export class StarterAssetService {
     const rawBuf = this.loadRawStarterPng(key);
     const tinted = this.applySelectiveTint(rawBuf, effectiveHex, def.tintRule);
 
-    if (this.tintedCache.size >= MAX_TINT_CACHE_ENTRIES) {
-      const oldestKey = this.tintedCache.keys().next().value;
+    if (targetCache.size >= maxEntries) {
+      const oldestKey = targetCache.keys().next().value;
       if (oldestKey !== undefined) {
-        this.tintedCache.delete(oldestKey);
+        targetCache.delete(oldestKey);
       }
     }
-    this.tintedCache.set(cacheKey, tinted);
+    targetCache.set(cacheKey, tinted);
     return tinted;
   }
 

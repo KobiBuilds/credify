@@ -15,11 +15,14 @@ import {
   JwtTokenService,
   OrganizationsService,
   PlanLimitExceededException,
+  RateLimiterService,
   SYSTEM_ROLES,
   UserRepository,
+  WorkspaceActivationService,
   WorkspacesService,
 } from "@credify/server";
 import { WorkspacesController } from "./workspaces.controller.js";
+import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { OrgRolesGuard } from "../../common/guards/org-roles.guard.js";
@@ -61,6 +64,13 @@ describe("WorkspacesController (Workspace Headers, Isolation & RBAC)", () => {
   let billingServiceMock: {
     isBillingEnabled: ReturnType<typeof vi.fn>;
     assertPlanLimit: ReturnType<typeof vi.fn>;
+  };
+  let activationServiceMock: {
+    getActivationStatus: ReturnType<typeof vi.fn>;
+    quickIssueSelf: ReturnType<typeof vi.fn>;
+  };
+  let rateLimiterMock: {
+    consume: ReturnType<typeof vi.fn>;
   };
 
   const makeOrgCtx = (roleKey: keyof typeof SYSTEM_ROLES) => ({
@@ -104,10 +114,36 @@ describe("WorkspacesController (Workspace Headers, Isolation & RBAC)", () => {
       isBillingEnabled: vi.fn().mockReturnValue(false),
       assertPlanLimit: vi.fn().mockResolvedValue(undefined),
     };
+    activationServiceMock = {
+      getActivationStatus: vi.fn().mockResolvedValue({
+        hasBranding: true,
+        hasDesign: false,
+        hasAchievement: false,
+        hasIssuedCredential: false,
+        hasViewedPortal: false,
+        firstCredentialPublicCode: null,
+        completedSteps: 1,
+        totalSteps: 4,
+      }),
+      quickIssueSelf: vi.fn().mockResolvedValue({
+        credentialId: "crd_0196f8a2b3c47abc8def012349",
+        publicCode: "abc1234567",
+        portalUrl: "http://localhost:3000/c/abc1234567",
+      }),
+    };
+    rateLimiterMock = {
+      consume: vi.fn().mockResolvedValue({
+        allowed: true,
+        limit: 5,
+        remaining: 4,
+        resetAtEpochSeconds: Math.floor(Date.now() / 1000) + 3600,
+      }),
+    };
 
     const moduleRef = await Test.createTestingModule({
       controllers: [WorkspacesController],
       providers: [
+        AuthRateLimitGuard,
         JwtAuthGuard,
         OrgContextGuard,
         OrgRolesGuard,
@@ -116,7 +152,9 @@ describe("WorkspacesController (Workspace Headers, Isolation & RBAC)", () => {
         WorkspaceRolesGuard,
         { provide: OrganizationsService, useValue: orgsServiceMock },
         { provide: WorkspacesService, useValue: workspacesServiceMock },
+        { provide: WorkspaceActivationService, useValue: activationServiceMock },
         { provide: BillingService, useValue: billingServiceMock },
+        { provide: RateLimiterService, useValue: rateLimiterMock },
         { provide: JwtTokenService, useValue: jwtService },
         { provide: UserRepository, useValue: userRepoMock },
       ],
@@ -241,5 +279,59 @@ describe("WorkspacesController (Workspace Headers, Isolation & RBAC)", () => {
       .set("x-credify-org", orgId)
       .send({ name: "Third", slug: "third" })
       .expect(402);
+  });
+
+  it("enforces workspace:read vs workspace:credentials:write on F037 activation endpoints (AC-2)", async () => {
+    const wsPayload = {
+      id: wsId,
+      organizationId: orgId,
+      name: "Default",
+      slug: "default",
+      isDefault: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    // VIEWER can read activation status (200)
+    orgsServiceMock.getOrganizationContext.mockResolvedValueOnce(makeOrgCtx("VIEWER"));
+    workspacesServiceMock.resolveWorkspaceContext.mockResolvedValueOnce({
+      workspace: wsPayload,
+      effectiveRoleKey: "VIEWER",
+      permissions: [...SYSTEM_ROLES.VIEWER.permissions],
+    });
+    await request(app.getHttpServer())
+      .get("/api/workspaces/current/activation-status")
+      .set("Authorization", `Bearer ${authToken}`)
+      .set("x-credify-org", orgId)
+      .set("x-credify-workspace", wsId)
+      .expect(200);
+
+    // VIEWER cannot invoke quick-issue-self (403)
+    orgsServiceMock.getOrganizationContext.mockResolvedValueOnce(makeOrgCtx("VIEWER"));
+    workspacesServiceMock.resolveWorkspaceContext.mockResolvedValueOnce({
+      workspace: wsPayload,
+      effectiveRoleKey: "VIEWER",
+      permissions: [...SYSTEM_ROLES.VIEWER.permissions],
+    });
+    await request(app.getHttpServer())
+      .post("/api/workspaces/current/activation/quick-issue-self")
+      .set("Authorization", `Bearer ${authToken}`)
+      .set("x-credify-org", orgId)
+      .set("x-credify-workspace", wsId)
+      .expect(403);
+
+    // MEMBER can invoke quick-issue-self (201)
+    orgsServiceMock.getOrganizationContext.mockResolvedValueOnce(makeOrgCtx("MEMBER"));
+    workspacesServiceMock.resolveWorkspaceContext.mockResolvedValueOnce({
+      workspace: wsPayload,
+      effectiveRoleKey: "MEMBER",
+      permissions: [...SYSTEM_ROLES.MEMBER.permissions],
+    });
+    await request(app.getHttpServer())
+      .post("/api/workspaces/current/activation/quick-issue-self")
+      .set("Authorization", `Bearer ${authToken}`)
+      .set("x-credify-org", orgId)
+      .set("x-credify-workspace", wsId)
+      .expect(201);
   });
 });

@@ -22,10 +22,20 @@ function LoginForm() {
   const { data: me, mutate: mutateMe } = useAuthMe(true);
 
   const inviteToken = searchParams.get("inviteToken");
+  const fromTry = searchParams.get("from") === "try";
   const returnToParam = searchParams.get("returnTo");
+  const defaultTarget = fromTry ? "/designs?from=try" : "/";
   const postLoginTarget = inviteToken
     ? `/invites/accept?token=${encodeURIComponent(inviteToken)}`
-    : sanitizeClientReturnTo(returnToParam, "/");
+    : sanitizeClientReturnTo(returnToParam, defaultTarget);
+
+  const registerHref = (() => {
+    const qs = new URLSearchParams();
+    if (inviteToken) qs.set("inviteToken", inviteToken);
+    if (fromTry) qs.set("from", "try");
+    const q = qs.toString();
+    return q ? `/register?${q}` : "/register";
+  })();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -68,9 +78,22 @@ function LoginForm() {
         <p className="text-sm text-muted">
           {inviteToken
             ? "Sign in with your existing account to accept your organization invitation."
-            : "Manage digital credentials, workspaces, and team roles."}
+            : fromTry
+              ? "Sign in to save your playground design straight into your workspace."
+              : "Manage digital credentials, workspaces, and team roles."}
         </p>
       </div>
+
+      {fromTry && !registrationEnabled && !inviteToken ? (
+        <div
+          role="status"
+          data-testid="login-try-invite-only-notice"
+          className="rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs text-fg"
+        >
+          Public self-registration is disabled on this instance. Sign in with an existing account to
+          continue saving your playground design.
+        </div>
+      ) : null}
 
       {errorMessage && (
         <div
@@ -133,7 +156,7 @@ function LoginForm() {
             {oauthProviders.map((provider) => {
               const href = buildOAuthStartUrl(apiBaseUrl, provider.id, {
                 inviteToken,
-                returnTo: inviteToken ? "/" : sanitizeClientReturnTo(returnToParam, "/"),
+                returnTo: inviteToken ? "/" : sanitizeClientReturnTo(returnToParam, defaultTarget),
               });
               return (
                 <a
@@ -153,14 +176,7 @@ function LoginForm() {
         {registrationEnabled || inviteToken ? (
           <>
             Need an account?{" "}
-            <Link
-              href={
-                inviteToken
-                  ? `/register?inviteToken=${encodeURIComponent(inviteToken)}`
-                  : "/register"
-              }
-              className="font-medium text-brand hover:underline"
-            >
+            <Link href={registerHref} className="font-medium text-brand hover:underline">
               Create an account
             </Link>
           </>
