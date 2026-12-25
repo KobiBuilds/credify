@@ -2,41 +2,41 @@
 @source "../../../../libraries/react-shared/src/**/*.{ts,tsx}";
 
 :root {
-  --credify-bg: #f8fafc;
-  --credify-surface: #ffffff;
-  --credify-surface-elevated: #f1f5f9;
-  --credify-border: #e2e8f0;
-  --credify-fg: #0f172a;
-  --credify-muted: #475569;
-  --credify-brand: #4f46e5;
-  --credify-brand-hover: #4338ca;
+  --credify-bg: #efede8;
+  --credify-surface: #f8f6f2;
+  --credify-surface-elevated: #e7e3dc;
+  --credify-border: #d6d1c7;
+  --credify-fg: #1f2328;
+  --credify-muted: #57534e;
+  --credify-brand: #4338ca;
+  --credify-brand-hover: #3730a3;
   --credify-brand-fg: #ffffff;
-  --credify-danger: #b91c1c;
+  --credify-danger: #991b1b;
   --credify-success: #065f46;
   --credify-warning: #92400e;
 }
 
 [data-theme="dark"] {
-  --credify-bg: #070911;
-  --credify-surface: #0f1320;
-  --credify-surface-elevated: #171d2f;
-  --credify-border: #253048;
-  --credify-fg: #f8fafc;
-  --credify-muted: #94a3b8;
+  --credify-bg: #1c1d21;
+  --credify-surface: #24262b;
+  --credify-surface-elevated: #2e3138;
+  --credify-border: #3e424c;
+  --credify-fg: #e8e6e1;
+  --credify-muted: #a8a59e;
   --credify-brand: #4f46e5;
   --credify-brand-hover: #4338ca;
   --credify-brand-fg: #ffffff;
-  --credify-danger: #dc2626;
-  --credify-success: #34d399;
+  --credify-danger: #c92a2a;
+  --credify-success: #4ade80;
   --credify-warning: #fbbf24;
 }
 
 [data-theme="dark"] .text-brand {
-  color: #818cf8;
+  color: #a5b4fc;
 }
 
 [data-theme="dark"] .text-danger {
-  color: #fb7185;
+  color: #fca5a5;
 }
 
 @theme inline {
