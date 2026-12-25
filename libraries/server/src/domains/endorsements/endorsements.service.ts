@@ -339,6 +339,45 @@ export class EndorsementsService {
     const trimmedComment = rawDto.endorsementComment?.trim() || null;
     const trimmedExternalId = rawDto.externalId?.trim() || null;
 
+    const INTERACTIVE_TX_OPTIONS = { maxWait: 10_000, timeout: 15_000 } as const;
+
+    // Resolve signing key material and execute cryptographic signing outside DB transactions
+    // so Cloud KMS RPCs and RDFC canonicalization never hold PostgreSQL locks or pool slots.
+    const signingKey = await this.signingKeyService.getActiveSigningMaterial(organizationId);
+
+    const slot = await this.statusListService.allocateSlot(
+      organizationId,
+      "REVOCATION",
+      undefined,
+      signingKey,
+    );
+
+    const envelope = await provider.signEndorsement!({
+      endorsementId,
+      endorsementUri,
+      refreshServiceUrl: endorsementUri,
+      name: trimmedName,
+      ...(trimmedDescription ? { description: trimmedDescription } : {}),
+      endorsedTargetId: trimmedTargetId,
+      ...(trimmedComment ? { endorsementComment: trimmedComment } : {}),
+      awardedAt: issuedAt,
+      issuedAt,
+      ...(expiresAt ? { expiresAt } : {}),
+      statusListEntry: {
+        id: `${slot.statusListUrl}#${slot.statusListIndex}`,
+        statusListCredential: slot.statusListUrl,
+        statusListIndex: String(slot.statusListIndex),
+        statusPurpose: "revocation",
+      },
+      issuer: {
+        did: signingKey.issuerDid,
+        name: org.name,
+        ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
+        ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
+      },
+      signingKey,
+    });
+
     let reservation: Awaited<ReturnType<BillingService["reserveCredentialsQuota"]>> | null = null;
     const created = await this.prisma.$transaction(async (tx) => {
       if (isTest) {
@@ -353,35 +392,6 @@ export class EndorsementsService {
           `endorsement:${endorsementId}`,
         );
       }
-
-      const slot = await this.statusListService.allocateIndex(tx, organizationId);
-      const signingKey = await this.signingKeyService.getActiveSigningMaterial(organizationId, tx);
-
-      const envelope = await provider.signEndorsement!({
-        endorsementId,
-        endorsementUri,
-        refreshServiceUrl: endorsementUri,
-        name: trimmedName,
-        ...(trimmedDescription ? { description: trimmedDescription } : {}),
-        endorsedTargetId: trimmedTargetId,
-        ...(trimmedComment ? { endorsementComment: trimmedComment } : {}),
-        awardedAt: issuedAt,
-        issuedAt,
-        ...(expiresAt ? { expiresAt } : {}),
-        statusListEntry: {
-          id: `${slot.statusListUrl}#${slot.statusListIndex}`,
-          statusListCredential: slot.statusListUrl,
-          statusListIndex: String(slot.statusListIndex),
-          statusPurpose: "revocation",
-        },
-        issuer: {
-          did: signingKey.issuerDid,
-          name: org.name,
-          ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
-          ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
-        },
-        signingKey,
-      });
 
       return this.issuedEndorsementRepository.create(
         {
@@ -406,7 +416,7 @@ export class EndorsementsService {
         },
         tx,
       );
-    });
+    }, INTERACTIVE_TX_OPTIONS);
 
     if (reservation) {
       if (typeof this.billingService.flushPostCommitReservationEffects === "function") {

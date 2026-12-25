@@ -72,6 +72,7 @@ export default function (data) {
 
   const deadline = Date.now() + POLL_TIMEOUT_SECONDS * 1000;
   let terminalStatus = null;
+  let loggedPollError = false;
 
   while (Date.now() < deadline) {
     const jobsRes = http.get(`${API_BASE_URL}/v1/jobs?type=BATCH_ISSUANCE&limit=20`, {
@@ -84,6 +85,22 @@ export default function (data) {
     check(jobsRes, {
       "jobs poll returns 200": (r) => r.status === 200,
     });
+
+    if (jobsRes.status !== 200 && !loggedPollError) {
+      loggedPollError = true;
+      let detail = "";
+      try {
+        const errBody = jobsRes.json();
+        if (errBody && typeof errBody.message === "string") {
+          detail = ` (${errBody.message})`;
+        }
+      } catch {
+        // Non-JSON error body; keep empty detail
+      }
+      console.error(
+        `[batch-issuance.k6] GET /v1/jobs returned HTTP ${jobsRes.status}${detail} — ensure CREDIFY_TEST_API_KEY includes both credentials:write and jobs:read scopes.`,
+      );
+    }
 
     if (jobsRes.status === 200) {
       const payload = jobsRes.json();
