@@ -1,7 +1,10 @@
 "use client";
 
-import { type MouseEvent, type ReactNode, useEffect, useId, useRef } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from "react";
 import { X } from "lucide-react";
+import { registerActiveModalDialog, unregisterActiveModalDialog } from "./top-layer-registry.js";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export interface DialogProps {
   open: boolean;
@@ -23,10 +26,17 @@ export function Dialog({
   maxWidthClass = "max-w-lg",
 }: DialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const openRef = useRef(open);
+  const onCloseRef = useRef(onClose);
   const titleId = useId();
   const descriptionId = useId();
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
+    openRef.current = open;
+    onCloseRef.current = onClose;
+  });
+
+  useIsomorphicLayoutEffect(() => {
     const el = dialogRef.current;
     if (!el) {
       return;
@@ -40,14 +50,31 @@ export function Dialog({
           el.setAttribute("open", "");
         }
       }
-    } else if (el.open) {
-      if (typeof el.close === "function") {
-        el.close();
-      } else {
-        el.removeAttribute("open");
+      registerActiveModalDialog(el);
+    } else {
+      if (el.open) {
+        if (typeof el.close === "function") {
+          el.close();
+        } else {
+          el.removeAttribute("open");
+        }
       }
+      unregisterActiveModalDialog(el);
     }
   }, [open]);
+
+  useIsomorphicLayoutEffect(() => {
+    const el = dialogRef.current;
+    return () => {
+      if (el) {
+        openRef.current = false;
+        if (el.open && typeof el.close === "function") {
+          el.close();
+        }
+        unregisterActiveModalDialog(el);
+      }
+    };
+  }, []);
 
   const handleBackdropClick = (event: MouseEvent<HTMLDialogElement>) => {
     if (event.target === dialogRef.current) {
@@ -63,6 +90,12 @@ export function Dialog({
       onCancel={(event) => {
         event.preventDefault();
         onClose();
+      }}
+      onClose={() => {
+        unregisterActiveModalDialog(dialogRef.current);
+        if (openRef.current) {
+          onCloseRef.current();
+        }
       }}
       onClick={handleBackdropClick}
       className={`m-auto w-[calc(100%-2rem)] ${maxWidthClass} rounded-2xl border border-border bg-surface p-0 text-fg shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-xs`}

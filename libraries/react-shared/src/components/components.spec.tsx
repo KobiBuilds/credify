@@ -265,4 +265,154 @@ describe("@credify/react-shared owned UI primitives", () => {
       vi.useRealTimers();
     }
   });
+
+  it("promotes ToastProvider in the Top Layer via popover='manual', portals into the topmost open Dialog, and returns cleanly on close", async () => {
+    const showPopoverCalls: HTMLElement[] = [];
+    const hidePopoverCalls: HTMLElement[] = [];
+    const openPopovers = new WeakSet<Element>();
+
+    const origShowPopover = HTMLElement.prototype.showPopover;
+    const origHidePopover = HTMLElement.prototype.hidePopover;
+    const origMatches = Element.prototype.matches;
+
+    HTMLElement.prototype.showPopover = function showPopoverMock() {
+      openPopovers.add(this);
+      showPopoverCalls.push(this);
+    };
+    HTMLElement.prototype.hidePopover = function hidePopoverMock() {
+      openPopovers.delete(this);
+      hidePopoverCalls.push(this);
+    };
+    Element.prototype.matches = function matchesMock(selector: string) {
+      if (selector === ":popover-open") {
+        return openPopovers.has(this);
+      }
+      return origMatches.call(this, selector);
+    };
+
+    try {
+      let fireToast!: (title: string) => void;
+      const onCloseA = vi.fn();
+      const onCloseB = vi.fn();
+
+      function Harness({ openA, openB }: { openA: boolean; openB: boolean }) {
+        const { toast } = useToast();
+        fireToast = (title: string) => {
+          toast({ title, variant: "error", durationMs: 0 });
+        };
+        return (
+          <>
+            <Dialog open={openA} onClose={onCloseA} title="Dialog A">
+              <p>Body A</p>
+            </Dialog>
+            <Dialog open={openB} onClose={onCloseB} title="Dialog B">
+              <p>Body B</p>
+            </Dialog>
+          </>
+        );
+      }
+
+      await act(async () => {
+        root!.render(
+          <ToastProvider>
+            <Harness openA={true} openB={false} />
+          </ToastProvider>,
+        );
+      });
+
+      const dialogs = container!.querySelectorAll("dialog");
+      const dialogA = dialogs[0]!;
+      const dialogB = dialogs[1]!;
+
+      // Firing a toast while Dialog A is open portals the manual popover into Dialog A and promotes it.
+      await act(async () => {
+        fireToast("Failed to create API key");
+      });
+
+      const viewportInA = dialogA.querySelector('[role="status"][popover="manual"]');
+      expect(viewportInA).not.toBeNull();
+      expect(viewportInA?.textContent).toContain("Failed to create API key");
+      expect(openPopovers.has(viewportInA!)).toBe(true);
+      expect(showPopoverCalls.length).toBeGreaterThanOrEqual(1);
+
+      // Opening nested Dialog B moves the toast viewport into Dialog B and re-promotes it.
+      const prevShowCount = showPopoverCalls.length;
+      await act(async () => {
+        root!.render(
+          <ToastProvider>
+            <Harness openA={true} openB={true} />
+          </ToastProvider>,
+        );
+      });
+
+      expect(dialogA.querySelector('[role="status"][popover="manual"]')).toBeNull();
+      const viewportInB = dialogB.querySelector('[role="status"][popover="manual"]');
+      expect(viewportInB).not.toBeNull();
+      expect(viewportInB?.textContent).toContain("Failed to create API key");
+      expect(showPopoverCalls.length).toBeGreaterThan(prevShowCount);
+
+      // Clicking Dismiss inside Dialog B dismisses the toast and hides the popover without closing Dialog B.
+      const dismissBtn = viewportInB!.querySelector(
+        'button[aria-label="Dismiss notification"]',
+      ) as HTMLButtonElement;
+      await act(async () => {
+        dismissBtn.click();
+      });
+      expect(onCloseB).not.toHaveBeenCalled();
+      expect(onCloseA).not.toHaveBeenCalled();
+      expect(openPopovers.has(viewportInB!)).toBe(false);
+      expect(hidePopoverCalls.length).toBeGreaterThanOrEqual(1);
+
+      // Fire another toast, close both dialogs, and verify the toast stays visible outside dialogs.
+      await act(async () => {
+        fireToast("Still visible after close");
+      });
+      await act(async () => {
+        root!.render(
+          <ToastProvider>
+            <Harness openA={false} openB={false} />
+          </ToastProvider>,
+        );
+      });
+
+      expect(dialogA.querySelector('[role="status"][popover="manual"]')).toBeNull();
+      expect(dialogB.querySelector('[role="status"][popover="manual"]')).toBeNull();
+      const rootViewport = container!.querySelector('[role="status"][popover="manual"]');
+      expect(rootViewport).not.toBeNull();
+      expect(rootViewport?.textContent).toContain("Still visible after close");
+      expect(openPopovers.has(rootViewport!)).toBe(true);
+    } finally {
+      HTMLElement.prototype.showPopover = origShowPopover;
+      HTMLElement.prototype.hidePopover = origHidePopover;
+      Element.prototype.matches = origMatches;
+    }
+  });
+
+  it("syncs Dialog native close event to onClose only when open and avoids double-firing on controlled close", async () => {
+    const onClose = vi.fn();
+    await act(async () => {
+      root!.render(
+        <Dialog open={true} onClose={onClose} title="Sync Test">
+          <p>Body</p>
+        </Dialog>,
+      );
+    });
+
+    const dialog = container!.querySelector("dialog")!;
+    // Native close fired while open={true} should notify React state.
+    await act(async () => {
+      dialog.dispatchEvent(new Event("close"));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Controlled transition open={true} -> open={false} must not re-fire onClose.
+    await act(async () => {
+      root!.render(
+        <Dialog open={false} onClose={onClose} title="Sync Test">
+          <p>Body</p>
+        </Dialog>,
+      );
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
