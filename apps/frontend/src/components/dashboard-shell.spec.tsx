@@ -259,4 +259,66 @@ describe("DashboardShell support link & verification banner (F029 AC-6, F036 AC-
     expect(el.querySelectorAll('[aria-label="Theme preference"]')).toHaveLength(1);
     expect(el.querySelectorAll('button[aria-label="Sign out"]')).toHaveLength(1);
   });
+
+  it("collapses Advanced Settings items below Jobs by default on primary routes, toggles cleanly, and auto-expands on advanced routes", async () => {
+    mockedPathname = "/jobs";
+    const el = await renderShell();
+    const toggle = el.querySelector(
+      'button[data-testid="sidebar-advanced-toggle"]',
+    ) as HTMLButtonElement | null;
+
+    expect(toggle).not.toBeNull();
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    // Primary routes up through Jobs remain visible
+    expect(el.querySelector('a[href="/"]')).not.toBeNull();
+    expect(el.querySelector('a[href="/jobs"]')).not.toBeNull();
+    // Rarely-used advanced routes below Jobs are collapsed by default
+    expect(el.querySelector('a[href="/domains"]')).toBeNull();
+    expect(el.querySelector('a[href="/webhooks"]')).toBeNull();
+    expect(el.querySelector('a[href="/api-keys"]')).toBeNull();
+    expect(el.querySelector('a[href="/audit-logs"]')).toBeNull();
+    expect(el.querySelector('a[href="/settings"]')).toBeNull();
+
+    // Expanding reveals all advanced routes
+    await act(async () => {
+      toggle!.click();
+    });
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(el.querySelector('a[href="/domains"]')).not.toBeNull();
+    expect(el.querySelector('a[href="/integrations"]')).not.toBeNull();
+    expect(el.querySelector('a[href="/integrations/lms"]')).not.toBeNull();
+    expect(el.querySelector('a[href="/webhooks"]')).not.toBeNull();
+    expect(el.querySelector('a[href="/api-keys"]')).not.toBeNull();
+    expect(el.querySelector('a[href="/team"]')).not.toBeNull();
+    expect(el.querySelector('a[href="/audit-logs"]')).not.toBeNull();
+    expect(el.querySelector('a[href="/billing"]')).not.toBeNull();
+    expect(el.querySelector('a[href="/settings"]')).not.toBeNull();
+
+    // Clicking again collapses cleanly
+    await act(async () => {
+      toggle!.click();
+    });
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(el.querySelector('a[href="/domains"]')).toBeNull();
+
+    // Landing directly on an advanced route auto-expands Advanced Settings
+    if (root) {
+      await act(async () => {
+        root?.unmount();
+      });
+      root = null;
+    }
+    container?.remove();
+    container = null;
+
+    mockedPathname = "/audit-logs";
+    const advEl = await renderShell();
+    const advToggle = advEl.querySelector(
+      'button[data-testid="sidebar-advanced-toggle"]',
+    ) as HTMLButtonElement | null;
+    expect(advToggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(advEl.querySelector('a[href="/audit-logs"]')?.getAttribute("aria-current")).toBe("page");
+
+    mockedPathname = "/jobs";
+  });
 });

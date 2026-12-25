@@ -36,6 +36,7 @@ test.describe("Milestone 1 (F005–F008) Full-Stack Browser E2E", () => {
       await expect(page).toHaveURL(/\/$/);
 
       // 2. F005: /settings — inspect did:web URI and rotate Ed25519 signing key
+      await page.getByTestId("sidebar-advanced-toggle").click();
       await page.getByRole("link", { name: "Settings", exact: true }).click();
       await expect(page).toHaveURL(/\/settings$/);
       await expect(page.getByText(/did:web:/i).first()).toBeVisible();
