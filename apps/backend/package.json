@@ -40,7 +40,7 @@
     "@types/express": "^5.0.6",
     "@types/multer": "^2.3.0",
     "@types/node": "^24.0.0",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/supertest": "^7.2.1",
     "react": "^19.3.1",
     "supertest": "^7.3.2",
