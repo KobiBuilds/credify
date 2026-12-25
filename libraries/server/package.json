@@ -33,7 +33,7 @@
     "@credify/helpers": "workspace:*",
     "@google-cloud/kms": "^6.5.0",
     "@google-cloud/storage": "^9.0.0",
-    "@nestjs/common": "^12.6.3",
+    "@nestjs/common": "^12.7.6",
     "@opentelemetry/api": "~1.9.1",
     "@opentelemetry/exporter-trace-otlp-http": "0.223.2",
     "@opentelemetry/resources": "2.12.1",
