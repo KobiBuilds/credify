@@ -20,8 +20,8 @@
   "dependencies": {
     "@credify/helpers": "workspace:*",
     "@credify/server": "workspace:*",
-    "@nestjs/common": "^12.6.3",
-    "@nestjs/core": "^12.6.3",
+    "@nestjs/common": "^12.7.6",
+    "@nestjs/core": "^12.7.6",
     "dotenv": "^18.0.10",
     "prisma": "^7.10.1",
     "reflect-metadata": "^0.2.2",
