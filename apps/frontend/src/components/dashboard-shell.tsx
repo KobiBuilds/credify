@@ -294,7 +294,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
       </div>
 
       {/* Navigation */}
-      <nav aria-label="Main navigation" className="flex-1 space-y-1 overflow-y-auto">
+      <nav aria-label="Main navigation" className="min-h-0 flex-1 space-y-1 overflow-y-auto">
         {visibleNavItems.map((item) => {
           const Icon = item.icon;
           const active = item.exactMatch
@@ -319,12 +319,9 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         })}
       </nav>
 
-      {/* Footer */}
-      <div className="space-y-3 border-t border-border pt-4">
-        <div className="flex justify-center">
-          <ThemeToggle />
-        </div>
-        {supportLink && (
+      {/* Support Footer (when configured) */}
+      {supportLink && (
+        <div className="border-t border-border pt-4">
           <a
             href={supportLink.href}
             {...(supportLink.kind === "url"
@@ -336,51 +333,58 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             <LifeBuoy className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{supportLink.label}</span>
           </a>
-        )}
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface-elevated/60 p-3">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-medium text-fg">{user.name}</p>
-            <p className="truncate text-xs text-muted">{user.email}</p>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            loading={signingOut}
-            onClick={handleSignOut}
-            aria-label="Sign out"
-            title="Sign out"
-          >
-            <LogOut className="h-4 w-4" aria-hidden="true" />
-            <span className="sr-only">Sign out</span>
-          </Button>
         </div>
-      </div>
+      )}
     </div>
   );
 
   return (
     <div className="flex min-h-screen bg-bg text-fg">
-      {/* Persistent Desktop Sidebar */}
-      <aside className="hidden w-72 shrink-0 border-r border-border bg-surface p-4 lg:flex lg:flex-col">
+      {/* Persistent Viewport-Sticky Desktop Sidebar */}
+      <aside className="sticky top-0 hidden h-screen w-72 shrink-0 border-r border-border bg-surface p-4 lg:flex lg:flex-col">
         {sidebarContent()}
       </aside>
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Mobile Header */}
-        <header className="flex items-center justify-between border-b border-border bg-surface px-4 py-3 lg:hidden">
-          <div className="flex items-center gap-2">
+        {/* Sticky Top Bar (Theme Switch + Account & Sign Out always accessible on long pages) */}
+        <header
+          data-testid="dashboard-top-bar"
+          className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-xs sm:px-8"
+        >
+          <div className="flex min-w-0 items-center gap-2">
             <Button
               variant="ghost"
               size="sm"
               aria-label="Open navigation menu"
               onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden"
             >
               <Menu className="h-5 w-5" aria-hidden="true" />
             </Button>
-            <span className="font-semibold text-fg">{activeOrg.name}</span>
+            <span className="truncate font-semibold text-fg lg:hidden">{activeOrg.name}</span>
           </div>
-          <ThemeToggle />
+
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <ThemeToggle />
+            <div className="flex items-center gap-2.5 rounded-xl border border-border bg-surface-elevated/60 p-1 sm:pl-3 sm:pr-1.5">
+              <div className="hidden min-w-0 max-w-48 text-right sm:block">
+                <p className="truncate text-xs font-medium leading-tight text-fg">{user.name}</p>
+                <p className="truncate text-[11px] leading-tight text-muted">{user.email}</p>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                loading={signingOut}
+                onClick={handleSignOut}
+                aria-label="Sign out"
+                title="Sign out"
+              >
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                <span className="sr-only md:not-sr-only">Sign out</span>
+              </Button>
+            </div>
+          </div>
         </header>
 
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-8">

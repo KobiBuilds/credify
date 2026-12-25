@@ -237,4 +237,26 @@ describe("DashboardShell support link & verification banner (F029 AC-6, F036 AC-
 
     mockedPathname = "/jobs";
   });
+
+  it("renders ThemeToggle and Sign out in the sticky top header bar instead of the sidebar bottom", async () => {
+    const el = await renderShell();
+    const topBar = el.querySelector('header[data-testid="dashboard-top-bar"]');
+    const sidebar = el.querySelector("aside");
+
+    expect(topBar).not.toBeNull();
+    expect(topBar?.className).toContain("sticky");
+    expect(topBar?.className).toContain("top-0");
+
+    expect(sidebar).not.toBeNull();
+    expect(sidebar?.className).toContain("sticky");
+    expect(sidebar?.className).toContain("h-screen");
+
+    // Theme switch and Sign out must live once in the top bar and never at the bottom of the sidebar
+    expect(topBar?.querySelector('[aria-label="Theme preference"]')).not.toBeNull();
+    expect(topBar?.querySelector('button[aria-label="Sign out"]')).not.toBeNull();
+    expect(sidebar?.querySelector('[aria-label="Theme preference"]')).toBeNull();
+    expect(sidebar?.querySelector('button[aria-label="Sign out"]')).toBeNull();
+    expect(el.querySelectorAll('[aria-label="Theme preference"]')).toHaveLength(1);
+    expect(el.querySelectorAll('button[aria-label="Sign out"]')).toHaveLength(1);
+  });
 });

@@ -164,6 +164,40 @@ test.describe("F004 Frontend App Shell Browser E2E", () => {
     await page.getByRole("button", { name: "Create organization" }).click();
     await expect(page).toHaveURL(/\/$/);
 
+    // Verify ThemeToggle and Sign out stay pinned at the top of the viewport on tall pages
+    const pinnedTopBarCheck = await page.evaluate(() => {
+      const spacer = document.createElement("div");
+      spacer.style.height = "2600px";
+      document.querySelector("main")?.appendChild(spacer);
+      window.scrollTo(0, 1800);
+      const topBar = document.querySelector('header[data-testid="dashboard-top-bar"]');
+      const themeBtn = document.querySelector('button[aria-label="Use Dark theme"]');
+      const signOutBtn = document.querySelector('button[aria-label="Sign out"]');
+      const result = {
+        scrolledY: window.scrollY,
+        topBarTop: topBar ? Math.round(topBar.getBoundingClientRect().top) : -1,
+        themeInHeaderTop: Boolean(
+          themeBtn &&
+          topBar?.contains(themeBtn) &&
+          themeBtn.getBoundingClientRect().top >= 0 &&
+          themeBtn.getBoundingClientRect().bottom <= 80,
+        ),
+        signOutInHeaderTop: Boolean(
+          signOutBtn &&
+          topBar?.contains(signOutBtn) &&
+          signOutBtn.getBoundingClientRect().top >= 0 &&
+          signOutBtn.getBoundingClientRect().bottom <= 80,
+        ),
+      };
+      spacer.remove();
+      window.scrollTo(0, 0);
+      return result;
+    });
+    expect(pinnedTopBarCheck.scrolledY).toBeGreaterThanOrEqual(1500);
+    expect(pinnedTopBarCheck.topBarTop).toBe(0);
+    expect(pinnedTopBarCheck.themeInHeaderTop).toBe(true);
+    expect(pinnedTopBarCheck.signOutInHeaderTop).toBe(true);
+
     // Reproduce error toast fired while "Create Scoped API Key" modal <dialog> is open
     await page.getByRole("link", { name: "API Keys", exact: true }).click();
     await expect(page).toHaveURL(/\/api-keys$/);
