@@ -52,7 +52,10 @@ import { RequestContextStore } from "../../observability/request-context.store.j
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
 import type { CredentialStatusEntryInput } from "../../providers/credentials/credential-standard-provider.interface.js";
-import { SelectiveDisclosurePointerError } from "../../providers/credentials/data-integrity-ecdsa-sd.util.js";
+import {
+  SelectiveDisclosurePointerError,
+  validateJsonPointerSyntax,
+} from "../../providers/credentials/data-integrity-ecdsa-sd.util.js";
 import {
   OBV3_CONTEXT_3_0_3_URL,
   OBV3_EXTENSIONS_CONTEXT_URL,
@@ -789,6 +792,25 @@ export class CredentialsService {
     );
 
     const INTERACTIVE_TX_OPTIONS = { maxWait: 10_000, timeout: 15_000 } as const;
+
+    // Validate selective-disclosure JSON Pointer syntax and run lock-free quota pre-flight BEFORE
+    // Cloud KMS RPC & status list slot allocation so deterministic rejections (400/402/429) never
+    // burn KMS calls, CPU, or bitstring slots.
+    if (resolvedMandatoryPointers) {
+      try {
+        for (const pointer of resolvedMandatoryPointers) {
+          validateJsonPointerSyntax(pointer);
+        }
+      } catch (err) {
+        if (err instanceof SelectiveDisclosurePointerError) {
+          throw new BadRequestException(err.message);
+        }
+        throw err;
+      }
+    }
+    if (!options?.skipQuotaReservation) {
+      await this.billingService.preflightCredentialsQuota?.(organizationId, 1, isTest);
+    }
 
     // Resolve and decrypt active signing key material OUTSIDE any database transaction so
     // Cloud KMS / HSM network RPCs never hold PostgreSQL row locks or pool connections.
@@ -1742,50 +1764,85 @@ export class CredentialsService {
       throw new BadRequestException("Revocation reason must not be empty.");
     }
 
-    const revoked = await this.prisma.$transaction(async (tx) => {
-      const existing = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
-        organizationId,
-        workspaceId,
-        credentialId,
-        tx,
-        isTestFilter,
-      );
-      if (!existing) {
-        throw new NotFoundException("Credential not found.");
-      }
+    const existingPrecheck = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      credentialId,
+      undefined,
+      isTestFilter,
+    );
+    if (!existingPrecheck) {
+      throw new NotFoundException("Credential not found.");
+    }
+    if (
+      existingPrecheck.statusMode === "SUSPENSION_ONLY" ||
+      existingPrecheck.statusListId === null ||
+      existingPrecheck.statusListIndex === null
+    ) {
+      throw new BadRequestException({
+        code: "CREDENTIAL_REVOCATION_UNSUPPORTED",
+        message:
+          "This credential was issued in SUSPENSION_ONLY mode and does not support permanent revocation.",
+      });
+    }
+    if (existingPrecheck.status === "REVOKED") {
+      throw new ConflictException("Credential is already revoked.");
+    }
 
-      if (
-        existing.statusMode === "SUSPENSION_ONLY" ||
-        existing.statusListId === null ||
-        existing.statusListIndex === null
-      ) {
-        throw new BadRequestException({
-          code: "CREDENTIAL_REVOCATION_UNSUPPORTED",
-          message:
-            "This credential was issued in SUSPENSION_ONLY mode and does not support permanent revocation.",
-        });
-      }
+    const statusListSigningKey = await this.signingKeyService.getActiveSigningMaterial(
+      organizationId,
+      undefined,
+      "Ed25519",
+    );
 
-      if (existing.status === "REVOKED") {
-        throw new ConflictException("Credential is already revoked.");
-      }
+    const revoked = await this.prisma.$transaction(
+      async (tx) => {
+        const existing = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+          organizationId,
+          workspaceId,
+          credentialId,
+          tx,
+          isTestFilter,
+        );
+        if (!existing) {
+          throw new NotFoundException("Credential not found.");
+        }
 
-      const updated = await this.issuedCredentialRepository.markRevoked(
-        existing.id,
-        new Date(),
-        trimmedReason,
-        tx,
-      );
+        if (
+          existing.statusMode === "SUSPENSION_ONLY" ||
+          existing.statusListId === null ||
+          existing.statusListIndex === null
+        ) {
+          throw new BadRequestException({
+            code: "CREDENTIAL_REVOCATION_UNSUPPORTED",
+            message:
+              "This credential was issued in SUSPENSION_ONLY mode and does not support permanent revocation.",
+          });
+        }
 
-      await this.statusListService.setBit(
-        tx,
-        existing.statusListId,
-        existing.statusListIndex,
-        true,
-        organizationId,
-      );
-      return updated;
-    });
+        if (existing.status === "REVOKED") {
+          throw new ConflictException("Credential is already revoked.");
+        }
+
+        const updated = await this.issuedCredentialRepository.markRevoked(
+          existing.id,
+          new Date(),
+          trimmedReason,
+          tx,
+        );
+
+        await this.statusListService.setBit(
+          tx,
+          existing.statusListId,
+          existing.statusListIndex,
+          true,
+          organizationId,
+          statusListSigningKey,
+        );
+        return updated;
+      },
+      { maxWait: 10_000, timeout: 15_000 },
+    );
 
     if (this.credentialAssetLifecycle) {
       await this.credentialAssetLifecycle.onCredentialRevoked({
@@ -1826,71 +1883,128 @@ export class CredentialsService {
     RequestContextStore.patch({ credentialId });
     const trimmedReason = reason?.trim() ? reason.trim() : null;
 
-    const result = await this.prisma.$transaction(async (tx) => {
-      const existing = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
-        organizationId,
-        workspaceId,
-        credentialId,
-        tx,
-        isTestFilter,
-      );
-      if (!existing) {
-        throw new NotFoundException("Credential not found.");
-      }
+    const existingPrecheck = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      credentialId,
+      undefined,
+      isTestFilter,
+    );
+    if (!existingPrecheck) {
+      throw new NotFoundException("Credential not found.");
+    }
+    if (
+      existingPrecheck.statusMode === "REVOCATION_ONLY" ||
+      existingPrecheck.suspensionStatusListId === null ||
+      existingPrecheck.suspensionStatusListIndex === null
+    ) {
+      throw new BadRequestException({
+        code: "CREDENTIAL_SUSPENSION_UNSUPPORTED",
+        message:
+          "This credential was issued in REVOCATION_ONLY mode and does not support suspension.",
+      });
+    }
+    if (existingPrecheck.status === "REVOKED") {
+      throw new ConflictException({
+        code: "CREDENTIAL_ALREADY_REVOKED",
+        message: "Cannot suspend a credential that has already been permanently revoked.",
+      });
+    }
+    if (existingPrecheck.status === "SUSPENDED") {
+      const portalOrigin = await this.resolvePortalOrigin(organizationId);
+      return this.toIssuerDto(existingPrecheck, portalOrigin);
+    }
 
-      if (
-        existing.statusMode === "REVOCATION_ONLY" ||
-        existing.suspensionStatusListId === null ||
-        existing.suspensionStatusListIndex === null
-      ) {
-        throw new BadRequestException({
-          code: "CREDENTIAL_SUSPENSION_UNSUPPORTED",
-          message:
-            "This credential was issued in REVOCATION_ONLY mode and does not support suspension.",
-        });
-      }
+    const precheckNow = new Date();
+    if (
+      existingPrecheck.status === "PENDING" ||
+      existingPrecheck.status === "PROCESSING" ||
+      existingPrecheck.status === "FAILED" ||
+      existingPrecheck.status === "EXPIRED" ||
+      (existingPrecheck.expiresAt !== null &&
+        existingPrecheck.expiresAt.getTime() <= precheckNow.getTime())
+    ) {
+      throw new ConflictException({
+        code: "CREDENTIAL_NOT_SUSPENDABLE",
+        message: "Credential cannot be suspended in its current state.",
+      });
+    }
 
-      if (existing.status === "REVOKED") {
-        throw new ConflictException({
-          code: "CREDENTIAL_ALREADY_REVOKED",
-          message: "Cannot suspend a credential that has already been permanently revoked.",
-        });
-      }
+    const statusListSigningKey = await this.signingKeyService.getActiveSigningMaterial(
+      organizationId,
+      undefined,
+      "Ed25519",
+    );
 
-      if (existing.status === "SUSPENDED") {
-        return { row: existing, alreadySuspended: true };
-      }
+    const result = await this.prisma.$transaction(
+      async (tx) => {
+        const existing = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+          organizationId,
+          workspaceId,
+          credentialId,
+          tx,
+          isTestFilter,
+        );
+        if (!existing) {
+          throw new NotFoundException("Credential not found.");
+        }
 
-      const now = new Date();
-      if (
-        existing.status === "PENDING" ||
-        existing.status === "PROCESSING" ||
-        existing.status === "FAILED" ||
-        existing.status === "EXPIRED" ||
-        (existing.expiresAt !== null && existing.expiresAt.getTime() <= now.getTime())
-      ) {
-        throw new ConflictException({
-          code: "CREDENTIAL_NOT_SUSPENDABLE",
-          message: "Credential cannot be suspended in its current state.",
-        });
-      }
+        if (
+          existing.statusMode === "REVOCATION_ONLY" ||
+          existing.suspensionStatusListId === null ||
+          existing.suspensionStatusListIndex === null
+        ) {
+          throw new BadRequestException({
+            code: "CREDENTIAL_SUSPENSION_UNSUPPORTED",
+            message:
+              "This credential was issued in REVOCATION_ONLY mode and does not support suspension.",
+          });
+        }
 
-      const updated = await this.issuedCredentialRepository.markSuspended(
-        existing.id,
-        now,
-        trimmedReason,
-        tx,
-      );
+        if (existing.status === "REVOKED") {
+          throw new ConflictException({
+            code: "CREDENTIAL_ALREADY_REVOKED",
+            message: "Cannot suspend a credential that has already been permanently revoked.",
+          });
+        }
 
-      await this.statusListService.setBit(
-        tx,
-        existing.suspensionStatusListId,
-        existing.suspensionStatusListIndex,
-        true,
-        organizationId,
-      );
-      return { row: updated, alreadySuspended: false };
-    });
+        if (existing.status === "SUSPENDED") {
+          return { row: existing, alreadySuspended: true };
+        }
+
+        const now = new Date();
+        if (
+          existing.status === "PENDING" ||
+          existing.status === "PROCESSING" ||
+          existing.status === "FAILED" ||
+          existing.status === "EXPIRED" ||
+          (existing.expiresAt !== null && existing.expiresAt.getTime() <= now.getTime())
+        ) {
+          throw new ConflictException({
+            code: "CREDENTIAL_NOT_SUSPENDABLE",
+            message: "Credential cannot be suspended in its current state.",
+          });
+        }
+
+        const updated = await this.issuedCredentialRepository.markSuspended(
+          existing.id,
+          now,
+          trimmedReason,
+          tx,
+        );
+
+        await this.statusListService.setBit(
+          tx,
+          existing.suspensionStatusListId,
+          existing.suspensionStatusListIndex,
+          true,
+          organizationId,
+          statusListSigningKey,
+        );
+        return { row: updated, alreadySuspended: false };
+      },
+      { maxWait: 10_000, timeout: 15_000 },
+    );
 
     if (!result.alreadySuspended) {
       await this.credentialAssetLifecycle?.onCredentialSuspended?.({
@@ -1929,54 +2043,99 @@ export class CredentialsService {
   ): Promise<IssuedCredentialDto> {
     RequestContextStore.patch({ credentialId });
 
-    const reinstated = await this.prisma.$transaction(async (tx) => {
-      const existing = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
-        organizationId,
-        workspaceId,
-        credentialId,
-        tx,
-        isTestFilter,
-      );
-      if (!existing) {
-        throw new NotFoundException("Credential not found.");
-      }
+    const existingPrecheck = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      credentialId,
+      undefined,
+      isTestFilter,
+    );
+    if (!existingPrecheck) {
+      throw new NotFoundException("Credential not found.");
+    }
+    if (existingPrecheck.status === "REVOKED") {
+      throw new ConflictException({
+        code: "CREDENTIAL_ALREADY_REVOKED",
+        message: "Cannot reinstate a credential that has been permanently revoked.",
+      });
+    }
+    if (existingPrecheck.status !== "SUSPENDED") {
+      throw new ConflictException({
+        code: "CREDENTIAL_NOT_SUSPENDED",
+        message: "Credential is not currently suspended.",
+      });
+    }
+    if (
+      existingPrecheck.suspensionStatusListId === null ||
+      existingPrecheck.suspensionStatusListIndex === null
+    ) {
+      throw new BadRequestException({
+        code: "CREDENTIAL_SUSPENSION_UNSUPPORTED",
+        message: "Credential does not have an associated suspension status list.",
+      });
+    }
 
-      if (existing.status === "REVOKED") {
-        throw new ConflictException({
-          code: "CREDENTIAL_ALREADY_REVOKED",
-          message: "Cannot reinstate a credential that has been permanently revoked.",
-        });
-      }
+    const statusListSigningKey = await this.signingKeyService.getActiveSigningMaterial(
+      organizationId,
+      undefined,
+      "Ed25519",
+    );
 
-      if (existing.status !== "SUSPENDED") {
-        throw new ConflictException({
-          code: "CREDENTIAL_NOT_SUSPENDED",
-          message: "Credential is not currently suspended.",
-        });
-      }
+    const reinstated = await this.prisma.$transaction(
+      async (tx) => {
+        const existing = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+          organizationId,
+          workspaceId,
+          credentialId,
+          tx,
+          isTestFilter,
+        );
+        if (!existing) {
+          throw new NotFoundException("Credential not found.");
+        }
 
-      if (existing.suspensionStatusListId === null || existing.suspensionStatusListIndex === null) {
-        throw new BadRequestException({
-          code: "CREDENTIAL_SUSPENSION_UNSUPPORTED",
-          message: "Credential does not have an associated suspension status list.",
-        });
-      }
+        if (existing.status === "REVOKED") {
+          throw new ConflictException({
+            code: "CREDENTIAL_ALREADY_REVOKED",
+            message: "Cannot reinstate a credential that has been permanently revoked.",
+          });
+        }
 
-      const updated = await this.issuedCredentialRepository.markReinstated(
-        existing.id,
-        new Date(),
-        tx,
-      );
+        if (existing.status !== "SUSPENDED") {
+          throw new ConflictException({
+            code: "CREDENTIAL_NOT_SUSPENDED",
+            message: "Credential is not currently suspended.",
+          });
+        }
 
-      await this.statusListService.setBit(
-        tx,
-        existing.suspensionStatusListId,
-        existing.suspensionStatusListIndex,
-        false,
-        organizationId,
-      );
-      return updated;
-    });
+        if (
+          existing.suspensionStatusListId === null ||
+          existing.suspensionStatusListIndex === null
+        ) {
+          throw new BadRequestException({
+            code: "CREDENTIAL_SUSPENSION_UNSUPPORTED",
+            message: "Credential does not have an associated suspension status list.",
+          });
+        }
+
+        const updated = await this.issuedCredentialRepository.markReinstated(
+          existing.id,
+          new Date(),
+          tx,
+        );
+
+        await this.statusListService.setBit(
+          tx,
+          existing.suspensionStatusListId,
+          existing.suspensionStatusListIndex,
+          false,
+          organizationId,
+          statusListSigningKey,
+        );
+        return updated;
+      },
+      { maxWait: 10_000, timeout: 15_000 },
+    );
 
     await this.credentialAssetLifecycle?.onCredentialReinstated?.({
       organizationId,

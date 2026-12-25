@@ -1356,6 +1356,188 @@ export class BillingService implements BillingEmailPort, BillingStorageQuotaPort
     };
   }
 
+  /**
+   * Lock-free read-only pre-flight quota check invoked BEFORE Cloud KMS key decryption and
+   * status-list slot allocation so already-over-quota callers fail fast (402 / 429) without
+   * burning KMS RPCs, signing CPU, or bitstring slots. Step 3's row-locked reservation remains
+   * the authoritative atomic concurrency gate.
+   */
+  async preflightCredentialsQuota(
+    organizationId: string,
+    count: number,
+    isTest = false,
+  ): Promise<void> {
+    if (!Number.isInteger(count) || count < 1) {
+      throw new BadRequestException("Credential reservation count must be a positive integer.");
+    }
+
+    const provider = this.providerManager.getActiveProvider();
+    const billingEnabled = provider.isBillingEnabled();
+
+    if (isTest) {
+      const safetyLimit = resolveSafetyQuotaCeiling("testCredentialsMonthly");
+      if (!billingEnabled && safetyLimit === null) {
+        return;
+      }
+      const org = await this.prisma.organization.findFirst({
+        where: { id: organizationId, deletedAt: null },
+        select: ORGANIZATION_BILLING_SELECT,
+      });
+      if (!org) {
+        throw new NotFoundException("Organization not found.");
+      }
+      const now = new Date();
+      const effective = this.resolveEffectivePlanFromOrg(org, provider, now);
+      const policy = this.resolveDimensionPolicy(
+        effective,
+        "testCredentialsMonthly",
+        billingEnabled,
+      );
+      const existingStart = org.testPeriodStart ?? null;
+      const isWindowExpired =
+        existingStart !== null && now.getTime() >= existingStart.getTime() + MONTHLY_WINDOW_MS;
+      const needsRoll = existingStart === null || isWindowExpired;
+      const effectiveTestIssued = needsRoll ? 0 : (org.periodTestCredentialsIssued ?? 0);
+      const nextTestStart = needsRoll ? now : existingStart;
+
+      if (policy.limit !== null && effectiveTestIssued + count > policy.limit) {
+        if (policy.httpCode === "PLAN_LIMIT_EXCEEDED") {
+          throw this.buildPlanLimitException(organizationId, {
+            metric: "testCredentialsMonthly",
+            planKey: effective.planKey,
+            currentUsage: effectiveTestIssued,
+            requestedDelta: count,
+            effectiveLimit: policy.limit,
+          });
+        }
+        const retryAfterSeconds = Math.max(
+          1,
+          Math.ceil((nextTestStart.getTime() + MONTHLY_WINDOW_MS - now.getTime()) / 1000),
+        );
+        throw this.buildSafetyLimitException(organizationId, {
+          code: policy.httpCode,
+          metric: "testCredentialsMonthly",
+          currentUsage: effectiveTestIssued,
+          effectiveLimit: policy.limit,
+          retryAfterSeconds,
+          resetAtUnix: Math.ceil(now.getTime() / 1000) + retryAfterSeconds,
+        });
+      }
+      return;
+    }
+
+    if (!billingEnabled) {
+      return;
+    }
+
+    const org = await this.prisma.organization.findFirst({
+      where: { id: organizationId, deletedAt: null },
+      select: ORGANIZATION_BILLING_SELECT,
+    });
+    if (!org) {
+      throw new NotFoundException("Organization not found.");
+    }
+
+    const now = new Date();
+    const effective = this.resolveEffectivePlanFromOrg(org, provider, now);
+    if (this.isPaidMeteredOverageEligible(org, effective, provider)) {
+      return;
+    }
+
+    let nextExtraCredits = org.extraCredits;
+
+    const isMonthlyWindowExpired =
+      org.billingPeriodEnd !== null && now.getTime() >= org.billingPeriodEnd.getTime();
+    const needsMonthlyRoll =
+      org.billingPeriodStart === null || org.billingPeriodEnd === null || isMonthlyWindowExpired;
+    if (isMonthlyWindowExpired && effective.quotas.monthlyIssued !== null) {
+      const monthlyOverage = Math.max(
+        0,
+        org.periodCredentialsIssued - effective.quotas.monthlyIssued,
+      );
+      nextExtraCredits = Math.max(0, nextExtraCredits - monthlyOverage);
+    }
+    const effectiveMonthlyIssued = needsMonthlyRoll ? 0 : org.periodCredentialsIssued;
+
+    const isAnnualWindowExpired =
+      org.annualPeriodEnd !== null && now.getTime() >= org.annualPeriodEnd.getTime();
+    const needsAnnualRoll =
+      org.annualPeriodStart === null || org.annualPeriodEnd === null || isAnnualWindowExpired;
+    if (
+      isAnnualWindowExpired &&
+      effective.quotas.monthlyIssued === null &&
+      effective.quotas.annualIssued !== null
+    ) {
+      const annualOverage = Math.max(
+        0,
+        org.annualCredentialsIssued - effective.quotas.annualIssued,
+      );
+      nextExtraCredits = Math.max(0, nextExtraCredits - annualOverage);
+    }
+    const effectiveAnnualIssued = needsAnnualRoll ? 0 : org.annualCredentialsIssued;
+
+    const monthlyBounds = computeAxisBounds(
+      effective.quotas.monthlyIssued,
+      nextExtraCredits,
+      effective.overage,
+      "monthlyIssued",
+    );
+    if (
+      monthlyBounds.hardCeiling !== null &&
+      effectiveMonthlyIssued + count > monthlyBounds.hardCeiling
+    ) {
+      throw this.buildPlanLimitException(organizationId, {
+        metric: "monthlyIssued",
+        planKey: effective.planKey,
+        currentUsage: effectiveMonthlyIssued,
+        requestedDelta: count,
+        effectiveLimit: monthlyBounds.hardCeiling,
+      });
+    }
+
+    const annualBounds = computeAxisBounds(
+      effective.quotas.annualIssued,
+      nextExtraCredits,
+      effective.overage,
+      "annualIssued",
+    );
+    if (
+      annualBounds.hardCeiling !== null &&
+      effectiveAnnualIssued + count > annualBounds.hardCeiling
+    ) {
+      throw this.buildPlanLimitException(organizationId, {
+        metric: "annualIssued",
+        planKey: effective.planKey,
+        currentUsage: effectiveAnnualIssued,
+        requestedDelta: count,
+        effectiveLimit: annualBounds.hardCeiling,
+      });
+    }
+
+    const activeHostedBounds = computeAxisBounds(
+      effective.quotas.activeHosted,
+      nextExtraCredits,
+      effective.overage,
+      "activeHosted",
+    );
+    if (activeHostedBounds.hardCeiling !== null) {
+      const currentActiveAndReserved = await this.loadReservedAndActiveHostedCredentials(
+        organizationId,
+        this.prisma,
+        now,
+      );
+      if (currentActiveAndReserved + count > activeHostedBounds.hardCeiling) {
+        throw this.buildPlanLimitException(organizationId, {
+          metric: "activeHosted",
+          planKey: effective.planKey,
+          currentUsage: currentActiveAndReserved,
+          requestedDelta: count,
+          effectiveLimit: activeHostedBounds.hardCeiling,
+        });
+      }
+    }
+  }
+
   async reserveCredentialsQuota(
     tx: Prisma.TransactionClient,
     organizationId: string,

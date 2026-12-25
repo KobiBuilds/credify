@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { generatePrefixedId } from "@credify/helpers";
+import { Prisma } from "../../src/database/generated/prisma/client.js";
 import {
   AwsKmsProvider,
   CredentialStandardManager,
@@ -260,5 +261,144 @@ describe("Concurrent batch signing & storage accounting (live PG 18.7 — P2028 
       select: { storageUsedBytes: true },
     });
     expect(orgRow?.storageUsedBytes).toBe(BigInt(12 * artifactSize));
+  });
+
+  it("preserves concurrent setBit revocations during getSignedStatusListCredential re-sign and avoids deadlocks across org-locked quota, pre-revoked setBit, rollover, and storage accounting", async () => {
+    const { organization, workspace } = await seedOrgAndWorkspace("revocation-race-org");
+    const signingMaterial = await signingKeyService.getActiveSigningMaterial(organization.id);
+    const { getBitstringBit } = await import("../../src/domains/credentials/bitstring.util.js");
+
+    // 1. Seed a shard with stale signingKeyId so getSignedStatusListCredential must re-sign via KMS
+    const slot0 = await statusListService.allocateSlot(
+      organization.id,
+      "REVOCATION",
+      8,
+      signingMaterial,
+    );
+    await prisma.statusList.update({
+      where: { id: slot0.statusListId },
+      data: { signingKeyId: null, signedListCredentialJson: Prisma.DbNull },
+      select: { id: true },
+    });
+
+    // Race delayed KMS getSignedStatusListCredential against an immediate setBit(0, true) revocation
+    delayedProvider.decryptDelayMs = 200;
+    const [signedDoc] = await Promise.all([
+      statusListService.getSignedStatusListCredential(organization.id, slot0.statusListId),
+      (async () => {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        await prisma.$transaction(
+          (tx) =>
+            statusListService.setBit(
+              tx,
+              slot0.statusListId,
+              slot0.statusListIndex,
+              true,
+              organization.id,
+              signingMaterial,
+            ),
+          { maxWait: 10_000, timeout: 15_000 },
+        );
+      })(),
+    ]);
+
+    const subject = signedDoc.credentialSubject as { encodedList: string };
+    expect(getBitstringBit(subject.encodedList, slot0.statusListIndex)).toBe(true);
+
+    const persistedShard = await prisma.statusList.findUnique({
+      where: { id: slot0.statusListId },
+      select: { encodedList: true, signedListCredentialJson: true },
+    });
+    expect(getBitstringBit(persistedShard!.encodedList, slot0.statusListIndex)).toBe(true);
+    const cachedSubject = (
+      persistedShard!.signedListCredentialJson as { credentialSubject: { encodedList: string } }
+    ).credentialSubject;
+    expect(getBitstringBit(cachedSubject.encodedList, slot0.statusListIndex)).toBe(true);
+
+    // 2. Race real org-locked quota updates + pre-revoked setBit + shard rollover + storage uploads
+    delayedProvider.decryptDelayMs = 50;
+    const orgLockedBillingStub = {
+      preflightCredentialsQuota: async () => undefined,
+      reserveCredentialsQuota: async (
+        tx: {
+          organization: {
+            update: (args: {
+              where: { id: string };
+              data: { periodCredentialsIssued: { increment: number } };
+              select: { id: true };
+            }) => Promise<{ id: string }>;
+          };
+        },
+        orgId: string,
+        count: number,
+      ) => {
+        await tx.organization.update({
+          where: { id: orgId },
+          data: { periodCredentialsIssued: { increment: count } },
+          select: { id: true },
+        });
+        return { meterQueued: false, graceAlert: null };
+      },
+    };
+    const quotaCredentialsService = new CredentialsService(
+      prisma,
+      orgRepo,
+      issuedCredRepo,
+      statusListService,
+      signingKeyService,
+      didService,
+      new CredentialStandardManager(new OpenBadgesV3Provider()),
+      orgLockedBillingStub as never,
+    );
+
+    const artifactSize = 512;
+    const [issuedPreRevoked, rolloverSlots] = await Promise.all([
+      Promise.all(
+        Array.from({ length: 6 }, (_, idx) =>
+          quotaCredentialsService.issueDirectCredentialWithMeta(
+            organization.id,
+            workspace.id,
+            {
+              recipientName: `Revoked ${idx}`,
+              recipientEmail: `revoked-${idx}@example.org`,
+              achievementName: "DAG Lock Safety",
+              achievementDescription: "Pre-revoked issuance under concurrent rollover + storage.",
+            },
+            {
+              issuedAt: new Date(Date.now() - 60_000).toISOString(),
+              revokedAt: new Date().toISOString(),
+              revocationReason: "Pre-revoked concurrency check",
+            },
+          ),
+        ),
+      ),
+      Promise.all(
+        Array.from({ length: 16 }, () =>
+          statusListService.allocateSlot(organization.id, "REVOCATION", 8, signingMaterial),
+        ),
+      ),
+      Promise.all(
+        Array.from({ length: 8 }, (_, idx) =>
+          storageAccounting.uploadForOrg({
+            organizationId: organization.id,
+            key: `private/artifacts/${organization.id}/dag-${idx}.png`,
+            body: Buffer.alloc(artifactSize),
+            contentType: "image/png",
+            category: "artifact",
+            enforceQuota: false,
+          }),
+        ),
+      ),
+    ]);
+
+    expect(issuedPreRevoked).toHaveLength(6);
+    expect(rolloverSlots).toHaveLength(16);
+
+    const updatedOrg = await prisma.organization.findUnique({
+      where: { id: organization.id },
+      select: { periodCredentialsIssued: true, storageUsedBytes: true },
+    });
+    expect(updatedOrg?.periodCredentialsIssued).toBe(6);
+    expect(updatedOrg?.storageUsedBytes).toBe(BigInt(8 * artifactSize));
   });
 });

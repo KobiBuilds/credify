@@ -400,16 +400,36 @@ export class StatusListService implements KeyLifecyclePort {
 
     return this.prisma.$transaction(
       async (tx) => {
+        // Law #5 revocation integrity: acquire row lock and re-read fresh encodedList inside tx so
+        // a concurrent setBit (revoke/suspend/reinstate) during the KMS RPC is never overwritten.
+        const locked = await tx.statusList.update({
+          where: { id: shard.id },
+          data: { updatedAt: new Date() },
+          select: {
+            id: true,
+            purpose: true,
+            encodedList: true,
+            signingKeyId: true,
+            signedListCredentialJson: true,
+          },
+        });
+        if (
+          locked.signedListCredentialJson &&
+          locked.signingKeyId === preloadedSigningMaterial.keyId
+        ) {
+          return locked.signedListCredentialJson as Record<string, unknown>;
+        }
+
         const { signedDocument, signingKeyId } = await this.signStatusListDocumentTx(
           tx,
           org.id,
-          shard.id,
-          shard.encodedList,
-          shard.purpose,
+          locked.id,
+          locked.encodedList,
+          locked.purpose,
           preloadedSigningMaterial,
         );
         await this.statusListRepository.update(
-          shard.id,
+          locked.id,
           {
             signingKeyId,
             signedListCredentialJson: signedDocument as Prisma.InputJsonValue,
@@ -431,7 +451,9 @@ export class StatusListService implements KeyLifecyclePort {
     preloadedSigningMaterial?: SigningKeyMaterial,
   ): Promise<{ signedDocument: Record<string, unknown>; signingKeyId: string }> {
     const signingMaterial =
-      preloadedSigningMaterial && preloadedSigningMaterial.algorithm !== "P-256"
+      preloadedSigningMaterial &&
+      (preloadedSigningMaterial.algorithm === "Ed25519" ||
+        preloadedSigningMaterial.algorithm === undefined)
         ? preloadedSigningMaterial
         : await this.signingKeyService.getActiveSigningMaterial(organizationId, tx);
     const listUrl = this.buildStatusListUrl(organizationId, statusListId);

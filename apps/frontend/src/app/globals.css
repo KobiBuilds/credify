@@ -31,11 +31,15 @@
   --credify-warning: #fbbf24;
 }
 
-[data-theme="dark"] .text-brand {
+[data-theme="dark"] .text-brand,
+[data-theme="dark"] .hover\:text-brand:hover,
+[data-theme="dark"] .group:hover .group-hover\:text-brand {
   color: #a5b4fc;
 }
 
-[data-theme="dark"] .text-danger {
+[data-theme="dark"] .text-danger,
+[data-theme="dark"] .hover\:text-danger:hover,
+[data-theme="dark"] .group:hover .group-hover\:text-danger {
   color: #fca5a5;
 }
 

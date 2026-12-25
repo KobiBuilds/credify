@@ -383,4 +383,134 @@ describe("StatusListService fast-path allocation & CredentialsService decoupled 
     expect(upsert).toHaveBeenCalledTimes(1);
     expect(orgUpdate).toHaveBeenCalledTimes(1);
   });
+
+  it("re-reads fresh encodedList under row lock in getSignedStatusListCredential so concurrent setBit revocations are never overwritten by stale pre-KMS reads", async () => {
+    const signingMaterial = createTestEd25519Material();
+    const staleEncodedList = createEmptyEncodedBitstring(16);
+    const { setBitstringBit, getBitstringBit } = await import("./bitstring.util.js");
+    const revokedEncodedList = setBitstringBit(staleEncodedList, 3, true);
+    const listId = "stl_0196f8a2b3c47abc8def000099";
+
+    const persistedUpdates: Array<Record<string, unknown>> = [];
+    const statusListRepository = {
+      findByIdInOrg: vi.fn(async () => ({
+        id: listId,
+        organizationId: orgId,
+        signingKeyId: "key_old_rotated",
+        shardNumber: 1,
+        purpose: "REVOCATION" as const,
+        bitLength: 16,
+        nextAvailableIndex: 4,
+        encodedList: staleEncodedList,
+        signedListCredentialJson: null,
+        isFull: false,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })),
+      update: vi.fn(async (_id: string, data: Record<string, unknown>) => {
+        persistedUpdates.push(data);
+        return data;
+      }),
+    };
+
+    const tx = {
+      statusList: {
+        update: vi.fn(async () => ({
+          id: listId,
+          purpose: "REVOCATION" as const,
+          // Simulates a concurrent setBit committing while KMS decrypt was in flight
+          encodedList: revokedEncodedList,
+          signingKeyId: "key_old_rotated",
+          signedListCredentialJson: null,
+        })),
+      },
+    };
+    const prisma = {
+      $transaction: vi.fn(async (fn: (client: unknown) => Promise<unknown>, opts?: unknown) => {
+        expect(opts).toEqual({ maxWait: 10_000, timeout: 15_000 });
+        return fn(tx);
+      }),
+    };
+
+    const service = new StatusListService(
+      prisma as never,
+      { findActiveById: vi.fn(async () => ({ id: orgId })) } as never,
+      statusListRepository as never,
+      { getConfiguredBaseOrigin: () => "https://issuer.example.org" } as never,
+      {
+        ensureOrganizationHasActiveKey: vi.fn(async () => ({ id: signingMaterial.keyId })),
+        getActiveSigningMaterial: vi.fn(async () => signingMaterial),
+      } as never,
+    );
+
+    const signedDoc = await service.getSignedStatusListCredential(orgId, listId);
+    const subject = signedDoc.credentialSubject as { encodedList: string };
+    expect(subject.encodedList).toBe(revokedEncodedList);
+    expect(getBitstringBit(subject.encodedList, 3)).toBe(true);
+    expect(tx.statusList.update).toHaveBeenCalledTimes(1);
+    expect(persistedUpdates).toHaveLength(1);
+  });
+
+  it("rejects invalid mandatory JSON pointers and over-quota pre-flight before KMS decrypt or status list slot allocation", async () => {
+    const signingKeyService = {
+      getActiveSigningMaterial: vi.fn(),
+    };
+    const statusListService = {
+      allocateSlot: vi.fn(),
+      setBit: vi.fn(),
+    };
+    const billingService = {
+      preflightCredentialsQuota: vi.fn(async () => {
+        throw new BadRequestException("Over quota preflight");
+      }),
+      reserveCredentialsQuota: vi.fn(),
+    };
+
+    const credentialsService = new CredentialsService(
+      { $transaction: vi.fn() } as never,
+      {
+        findActiveById: vi.fn(async () => ({
+          id: orgId,
+          name: "Acme",
+          slug: "acme",
+          issuerWebsiteUrl: null,
+          logoUrl: null,
+          attachedEndorsementsJson: null,
+        })),
+      } as never,
+      { create: vi.fn() } as never,
+      statusListService as never,
+      signingKeyService as never,
+      { getConfiguredBaseOrigin: () => "https://issuer.example.org" } as never,
+      { getProvider: () => ({ sign: vi.fn() }) } as never,
+      billingService as never,
+    );
+
+    // 1. Malformed mandatory pointer rejected before quota preflight, KMS, or slot allocation
+    await expect(
+      credentialsService.issueDirectCredentialWithMeta(orgId, wsId, {
+        recipientName: "Ada Lovelace",
+        recipientEmail: "ada@example.org",
+        achievementName: "Privacy",
+        achievementDescription: "Completed privacy track.",
+        cryptosuite: "ecdsa-sd-2023",
+        mandatoryPointers: ["missing-leading-slash"],
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(signingKeyService.getActiveSigningMaterial).not.toHaveBeenCalled();
+    expect(statusListService.allocateSlot).not.toHaveBeenCalled();
+
+    // 2. Over-quota preflight rejected before KMS or slot allocation
+    await expect(
+      credentialsService.issueDirectCredentialWithMeta(orgId, wsId, {
+        recipientName: "Ada Lovelace",
+        recipientEmail: "ada@example.org",
+        achievementName: "Privacy",
+        achievementDescription: "Completed privacy track.",
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(billingService.preflightCredentialsQuota).toHaveBeenCalledTimes(1);
+    expect(signingKeyService.getActiveSigningMaterial).not.toHaveBeenCalled();
+    expect(statusListService.allocateSlot).not.toHaveBeenCalled();
+  });
 });
