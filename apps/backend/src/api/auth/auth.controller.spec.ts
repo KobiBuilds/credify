@@ -5,8 +5,10 @@ import { Test } from "@nestjs/testing";
 import { INestApplication, UnauthorizedException, ValidationPipe } from "@nestjs/common";
 import cookieParser from "cookie-parser";
 import request from "supertest";
+import { generatePrefixedId } from "@credify/helpers";
 import { AuthService, JwtTokenService, RateLimiterService, UserRepository } from "@credify/server";
 import { AuthController } from "./auth.controller.js";
+import { PublicAvatarsController } from "./public-avatars.controller.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
 
@@ -14,7 +16,7 @@ describe("AuthController (HTTP + Guards + Cookies)", () => {
   const jwtSecret = randomBytes(32).toString("hex");
   const now = new Date();
   const publicUser = {
-    id: "11111111-1111-4111-8111-111111111111",
+    id: generatePrefixedId("usr"),
     email: "alice@example.com",
     name: "Alice",
     avatarUrl: null,
@@ -33,6 +35,14 @@ describe("AuthController (HTTP + Guards + Cookies)", () => {
     refresh: ReturnType<typeof vi.fn>;
     logout: ReturnType<typeof vi.fn>;
     getMe: ReturnType<typeof vi.fn>;
+    updateProfile: ReturnType<typeof vi.fn>;
+    uploadAvatar: ReturnType<typeof vi.fn>;
+    removeAvatar: ReturnType<typeof vi.fn>;
+    getPublicAvatar: ReturnType<typeof vi.fn>;
+    changePassword: ReturnType<typeof vi.fn>;
+    getAccountSecurity: ReturnType<typeof vi.fn>;
+    revokeSession: ReturnType<typeof vi.fn>;
+    revokeOtherSessions: ReturnType<typeof vi.fn>;
     startOAuth: ReturnType<typeof vi.fn>;
     completeOAuthCallback: ReturnType<typeof vi.fn>;
     forgotPassword: ReturnType<typeof vi.fn>;
@@ -57,6 +67,14 @@ describe("AuthController (HTTP + Guards + Cookies)", () => {
       refresh: vi.fn(),
       logout: vi.fn(),
       getMe: vi.fn(),
+      updateProfile: vi.fn(),
+      uploadAvatar: vi.fn(),
+      removeAvatar: vi.fn(),
+      getPublicAvatar: vi.fn(),
+      changePassword: vi.fn(),
+      getAccountSecurity: vi.fn(),
+      revokeSession: vi.fn(),
+      revokeOtherSessions: vi.fn(),
       startOAuth: vi.fn(),
       completeOAuthCallback: vi.fn(),
       forgotPassword: vi.fn(),
@@ -67,7 +85,7 @@ describe("AuthController (HTTP + Guards + Cookies)", () => {
     };
 
     const moduleRef = await Test.createTestingModule({
-      controllers: [AuthController],
+      controllers: [AuthController, PublicAvatarsController],
       providers: [
         JwtAuthGuard,
         AuthRateLimitGuard,
@@ -115,7 +133,6 @@ describe("AuthController (HTTP + Guards + Cookies)", () => {
   });
 
   it("POST /api/auth/register enforces DTO validation and sets httpOnly access/refresh cookies", async () => {
-    // Reject short password and non-whitelisted fields
     await request(app.getHttpServer())
       .post("/api/auth/register")
       .send({ email: "alice@example.com", password: "short", name: "Alice", role: "OWNER" })
@@ -164,13 +181,11 @@ describe("AuthController (HTTP + Guards + Cookies)", () => {
 
     await request(app.getHttpServer()).get("/api/auth/me").expect(401);
 
-    // Cookie auth works
     await request(app.getHttpServer())
       .get("/api/auth/me")
       .set("Cookie", [`access_token=${validToken}`])
       .expect(200);
 
-    // Bearer takes precedence over invalid cookie
     await request(app.getHttpServer())
       .get("/api/auth/me")
       .set("Authorization", `Bearer ${validToken}`)
@@ -246,5 +261,137 @@ describe("AuthController (HTTP + Guards + Cookies)", () => {
       .expect(429);
 
     expect(Number(throttled.headers["retry-after"])).toBeGreaterThan(0);
+  });
+
+  it("delegates F038 profile, avatar, password, security, and session routes with refresh_token cookie and ParseEntityIdPipe", async () => {
+    const validToken = await jwtService.signAccessToken({
+      id: publicUser.id,
+      email: publicUser.email,
+    });
+    userRepoMock.findPublicById.mockResolvedValue(publicUser);
+
+    authServiceMock.updateProfile.mockResolvedValueOnce({
+      user: { ...publicUser, name: "Alice Updated", hasPassword: true },
+    });
+    await request(app.getHttpServer())
+      .patch("/api/auth/me")
+      .set("Authorization", `Bearer ${validToken}`)
+      .send({ name: "Alice Updated" })
+      .expect(200);
+    expect(authServiceMock.updateProfile).toHaveBeenCalledWith(publicUser.id, {
+      name: "Alice Updated",
+    });
+
+    await request(app.getHttpServer())
+      .post("/api/auth/me/avatar")
+      .set("Authorization", `Bearer ${validToken}`)
+      .send({ mimeType: "image/svg+xml", imageBase64: "PHN2Zz48L3N2Zz4=" })
+      .expect(400);
+
+    authServiceMock.uploadAvatar.mockResolvedValueOnce({
+      user: {
+        ...publicUser,
+        avatarUrl: `http://localhost:4000/api/public/avatars/${publicUser.id}/11111111-1111-4111-8111-111111111111.png`,
+        hasPassword: true,
+      },
+    });
+    await request(app.getHttpServer())
+      .post("/api/auth/me/avatar")
+      .set("Authorization", `Bearer ${validToken}`)
+      .send({ mimeType: "image/png", imageBase64: "iVBORw0KGgo=" })
+      .expect(200);
+
+    authServiceMock.removeAvatar.mockResolvedValueOnce({
+      user: { ...publicUser, avatarUrl: null, hasPassword: true },
+    });
+    await request(app.getHttpServer())
+      .delete("/api/auth/me/avatar")
+      .set("Authorization", `Bearer ${validToken}`)
+      .expect(200);
+    expect(authServiceMock.removeAvatar).toHaveBeenCalledWith(publicUser.id);
+
+    authServiceMock.changePassword.mockResolvedValueOnce({
+      updated: true,
+      action: "changed",
+      revokedOtherSessions: 1,
+    });
+    await request(app.getHttpServer())
+      .post("/api/auth/change-password")
+      .set("Authorization", `Bearer ${validToken}`)
+      .set("Cookie", ["refresh_token=raw-session-cookie"])
+      .send({ currentPassword: "OldPassword123!", newPassword: "NewPassword123!" })
+      .expect(200);
+    expect(authServiceMock.changePassword).toHaveBeenCalledWith(
+      publicUser.id,
+      { currentPassword: "OldPassword123!", newPassword: "NewPassword123!" },
+      "raw-session-cookie",
+    );
+
+    authServiceMock.getAccountSecurity.mockResolvedValueOnce({
+      hasPassword: true,
+      emailVerifiedAt: null,
+      oauthIdentities: [],
+      sessions: [],
+    });
+    await request(app.getHttpServer())
+      .get("/api/auth/security")
+      .set("Authorization", `Bearer ${validToken}`)
+      .set("Cookie", ["refresh_token=raw-session-cookie"])
+      .expect(200);
+    expect(authServiceMock.getAccountSecurity).toHaveBeenCalledWith(
+      publicUser.id,
+      "raw-session-cookie",
+    );
+
+    await request(app.getHttpServer())
+      .delete("/api/auth/sessions/not-a-valid-session")
+      .set("Authorization", `Bearer ${validToken}`)
+      .expect(400);
+
+    const validSessionId = generatePrefixedId("rft");
+    authServiceMock.revokeSession.mockResolvedValueOnce({ revoked: true });
+    await request(app.getHttpServer())
+      .delete(`/api/auth/sessions/${validSessionId}`)
+      .set("Authorization", `Bearer ${validToken}`)
+      .set("Cookie", ["refresh_token=raw-session-cookie"])
+      .expect(200);
+    expect(authServiceMock.revokeSession).toHaveBeenCalledWith(
+      publicUser.id,
+      validSessionId,
+      "raw-session-cookie",
+    );
+
+    authServiceMock.revokeOtherSessions.mockResolvedValueOnce({ revokedCount: 2 });
+    await request(app.getHttpServer())
+      .delete("/api/auth/sessions")
+      .set("Authorization", `Bearer ${validToken}`)
+      .set("Cookie", ["refresh_token=raw-session-cookie"])
+      .expect(200);
+    expect(authServiceMock.revokeOtherSessions).toHaveBeenCalledWith(
+      publicUser.id,
+      "raw-session-cookie",
+    );
+  });
+
+  it("GET /api/public/avatars/:userId/:fileName validates usr prefix and sets strict security headers (F038 AC-5)", async () => {
+    await request(app.getHttpServer())
+      .get("/api/public/avatars/bad_id/11111111-1111-4111-8111-111111111111.png")
+      .expect(400);
+
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    authServiceMock.getPublicAvatar.mockResolvedValueOnce({
+      body: pngBytes,
+      contentType: "image/png",
+    });
+
+    const res = await request(app.getHttpServer())
+      .get(`/api/public/avatars/${publicUser.id}/11111111-1111-4111-8111-111111111111.png`)
+      .expect(200);
+
+    expect(res.headers["content-type"]).toContain("image/png");
+    expect(res.headers["x-content-type-options"]).toBe("nosniff");
+    expect(res.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+    expect(res.headers["content-security-policy"]).toContain("sandbox");
+    expect(res.headers["cross-origin-resource-policy"]).toBe("cross-origin");
   });
 });

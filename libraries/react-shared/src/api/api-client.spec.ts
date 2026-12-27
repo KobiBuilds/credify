@@ -214,4 +214,47 @@ describe("apiFetch", () => {
       requestId: "req-gov-exp-999",
     });
   });
+
+  it("skips /auth/refresh on 401 INVALID_CURRENT_PASSWORD while still refreshing generic 401 on /auth/change-password (F038 AC-7)", async () => {
+    const wrongPasswordFetch = vi.fn().mockResolvedValue(
+      jsonResponse(401, {
+        code: "INVALID_CURRENT_PASSWORD",
+        message: "Current password is incorrect.",
+      }),
+    );
+    globalThis.fetch = wrongPasswordFetch;
+
+    await expect(
+      apiFetch("/auth/change-password", {
+        method: "POST",
+        body: { currentPassword: "wrong", newPassword: "NewPassword123!" },
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 401,
+      code: "INVALID_CURRENT_PASSWORD",
+    });
+    expect(wrongPasswordFetch).toHaveBeenCalledTimes(1);
+
+    let changeAttempts = 0;
+    const expiredJwtFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/auth/refresh")) {
+        return jsonResponse(200, { accessToken: "fresh-token" });
+      }
+      changeAttempts += 1;
+      if (changeAttempts === 1) {
+        return jsonResponse(401, { message: "Unauthorized" });
+      }
+      return jsonResponse(200, { updated: true, action: "changed", revokedOtherSessions: 0 });
+    });
+    globalThis.fetch = expiredJwtFetch;
+
+    const result = await apiFetch<{ updated: boolean }>("/auth/change-password", {
+      method: "POST",
+      body: { currentPassword: "OldPassword123!", newPassword: "NewPassword123!" },
+    });
+    expect(result.updated).toBe(true);
+    expect(changeAttempts).toBe(2);
+    expect(expiredJwtFetch).toHaveBeenCalledTimes(3);
+  });
 });

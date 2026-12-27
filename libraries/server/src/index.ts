@@ -102,6 +102,7 @@ export {
   AUTH_MAILER_PORT,
   type AuthMailerPort,
   type OrgInviteEmailInput,
+  type PasswordChangedEmailInput,
   type PasswordResetEmailInput,
 } from "./providers/mail/auth-mailer.port.js";
 export { ConsoleAuthMailer } from "./providers/mail/console-auth.mailer.js";
@@ -248,6 +249,7 @@ export {
   REFRESH_TOKEN_TTL_MS,
   type AuthMeResponse,
   type AuthSessionResult,
+  type PublicUserWithPasswordState,
   type SessionClientMeta,
 } from "./domains/auth/auth.service.js";
 export {
@@ -273,6 +275,9 @@ export { RefreshTokenDto } from "./dtos/auth/refresh.dto.js";
 export { ForgotPasswordDto } from "./dtos/auth/forgot-password.dto.js";
 export { ResetPasswordDto } from "./dtos/auth/reset-password.dto.js";
 export { OAuthStartQueryDto } from "./dtos/auth/oauth-start-query.dto.js";
+export { UpdateProfileDto } from "./dtos/auth/update-profile.dto.js";
+export { UploadAvatarDto } from "./dtos/auth/upload-avatar.dto.js";
+export { ChangePasswordDto } from "./dtos/auth/change-password.dto.js";
 export { CreateOrganizationDto, SLUG_REGEX } from "./dtos/organizations/create-org.dto.js";
 export { UpdateOrganizationDto } from "./dtos/organizations/update-org.dto.js";
 export { UpdateOrgMemberRoleDto } from "./dtos/organizations/update-org-member.dto.js";

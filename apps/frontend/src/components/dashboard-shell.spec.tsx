@@ -238,7 +238,7 @@ describe("DashboardShell support link & verification banner (F029 AC-6, F036 AC-
     mockedPathname = "/jobs";
   });
 
-  it("renders ThemeToggle and Sign out in the sticky top header bar instead of the sidebar bottom", async () => {
+  it("renders AccountMenu pill in the sticky top header bar instead of ThemeToggle/Sign out at the sidebar bottom", async () => {
     const el = await renderShell();
     const topBar = el.querySelector('header[data-testid="dashboard-top-bar"]');
     const sidebar = el.querySelector("aside");
@@ -251,11 +251,30 @@ describe("DashboardShell support link & verification banner (F029 AC-6, F036 AC-
     expect(sidebar?.className).toContain("sticky");
     expect(sidebar?.className).toContain("h-screen");
 
-    // Theme switch and Sign out must live once in the top bar and never at the bottom of the sidebar
-    expect(topBar?.querySelector('[aria-label="Theme preference"]')).not.toBeNull();
-    expect(topBar?.querySelector('button[aria-label="Sign out"]')).not.toBeNull();
+    // Sidebar must never contain ThemeToggle or Sign out
     expect(sidebar?.querySelector('[aria-label="Theme preference"]')).toBeNull();
     expect(sidebar?.querySelector('button[aria-label="Sign out"]')).toBeNull();
+
+    // Top bar holds the compact AccountMenu pill trigger; popover stays closed initially
+    const trigger = topBar?.querySelector(
+      'button[data-testid="account-menu-trigger"]',
+    ) as HTMLButtonElement | null;
+    expect(trigger).not.toBeNull();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
+    expect(el.querySelector('[data-testid="account-menu-panel"]')).toBeNull();
+
+    // Opening the AccountMenu reveals identity header, /account links, ThemeToggle, and Sign out inside the top bar
+    await act(async () => {
+      trigger!.click();
+    });
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+    const panel = topBar?.querySelector('[data-testid="account-menu-panel"]');
+    expect(panel).not.toBeNull();
+    expect(panel?.querySelector('a[href="/account"]')).not.toBeNull();
+    expect(panel?.querySelector('a[href="/account?tab=security"]')).not.toBeNull();
+    expect(panel?.querySelector('a[href="/account?tab=sessions"]')).not.toBeNull();
+    expect(panel?.querySelector('[aria-label="Theme preference"]')).not.toBeNull();
+    expect(panel?.querySelector('button[aria-label="Sign out"]')).not.toBeNull();
     expect(el.querySelectorAll('[aria-label="Theme preference"]')).toHaveLength(1);
     expect(el.querySelectorAll('button[aria-label="Sign out"]')).toHaveLength(1);
   });

@@ -395,3 +395,20 @@ export {
   type DecodedKeysetCursor,
   type DecodedRowIndexCursor,
 } from "./utils/cursor.util.js";
+
+export {
+  ALLOWED_AVATAR_MIME_TYPES,
+  AVATAR_FILENAME_REGEX,
+  MAX_AVATAR_UPLOAD_BYTES,
+  summarizeUserAgent,
+  type AccountSecurityResponseDto,
+  type ActiveSessionDto,
+  type AllowedAvatarMimeType,
+  type ChangePasswordRequestDto,
+  type ChangePasswordResponseDto,
+  type ConnectedOAuthIdentityDto,
+  type RevokeOtherSessionsResponseDto,
+  type RevokeSessionResponseDto,
+  type UpdateProfileRequestDto,
+  type UploadAvatarRequestDto,
+} from "./contracts/account.contracts.js";

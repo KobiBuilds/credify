@@ -231,6 +231,18 @@ export {
   type PlanQuotasMap,
   type PlanUsageMap,
   type PlanVisibility,
+  ALLOWED_AVATAR_MIME_TYPES,
+  MAX_AVATAR_UPLOAD_BYTES,
+  type AccountSecurityResponseDto,
+  type ActiveSessionDto,
+  type AllowedAvatarMimeType,
+  type ChangePasswordRequestDto,
+  type ChangePasswordResponseDto,
+  type ConnectedOAuthIdentityDto,
+  type RevokeOtherSessionsResponseDto,
+  type RevokeSessionResponseDto,
+  type UpdateProfileRequestDto,
+  type UploadAvatarRequestDto,
 } from "@credify/helpers";
 
 export type SystemRoleKey = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
@@ -252,6 +264,7 @@ export interface PublicUserDto {
   name: string;
   avatarUrl: string | null;
   emailVerifiedAt: string | null;
+  hasPassword?: boolean;
   createdAt: string;
   updatedAt: string;
 }

@@ -5,10 +5,21 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  NotFoundException,
   Optional,
   ServiceUnavailableException,
   UnauthorizedException,
 } from "@nestjs/common";
+import {
+  AVATAR_FILENAME_REGEX,
+  MAX_AVATAR_UPLOAD_BYTES,
+  summarizeUserAgent,
+  type AccountSecurityResponseDto,
+  type AllowedAvatarMimeType,
+  type ChangePasswordResponseDto,
+  type RevokeOtherSessionsResponseDto,
+  type RevokeSessionResponseDto,
+} from "@credify/helpers";
 import { PrismaService } from "../../database/prisma.service.js";
 import { UserRepository, type PublicUser } from "../../database/repositories/user.repository.js";
 import { OAuthIdentityRepository } from "../../database/repositories/oauth-identity.repository.js";
@@ -27,6 +38,7 @@ import {
   type CaptchaVerifierPort,
 } from "../../providers/auth/captcha-verifier.port.js";
 import { AUTH_MAILER_PORT, type AuthMailerPort } from "../../providers/mail/auth-mailer.port.js";
+import { StorageService } from "../../providers/storage/storage.service.js";
 import { OrgInvitesService } from "../organizations/org-invites.service.js";
 import { WorkspacesService } from "../workspaces/workspaces.service.js";
 import { BillingService } from "../billing/billing.service.js";
@@ -49,6 +61,9 @@ import type { ForgotPasswordDto } from "../../dtos/auth/forgot-password.dto.js";
 import type { ResetPasswordDto } from "../../dtos/auth/reset-password.dto.js";
 import type { VerifyEmailDto } from "../../dtos/auth/verify-email.dto.js";
 import type { OAuthStartQueryDto } from "../../dtos/auth/oauth-start-query.dto.js";
+import type { UpdateProfileDto } from "../../dtos/auth/update-profile.dto.js";
+import type { UploadAvatarDto } from "../../dtos/auth/upload-avatar.dto.js";
+import type { ChangePasswordDto } from "../../dtos/auth/change-password.dto.js";
 
 export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
@@ -67,8 +82,12 @@ export interface AuthSessionResult {
   organizationId?: string;
 }
 
+export interface PublicUserWithPasswordState extends PublicUser {
+  hasPassword: boolean;
+}
+
 export interface AuthMeResponse {
-  user: PublicUser;
+  user: PublicUserWithPasswordState;
   organizations: Array<{
     id: string;
     name: string;
@@ -110,6 +129,7 @@ export class AuthService {
     @Optional()
     @Inject(CAPTCHA_VERIFIER_PORT)
     private readonly captchaVerifier?: CaptchaVerifierPort,
+    @Optional() private readonly storageService?: StorageService,
   ) {}
 
   async getProvidersInfo(): Promise<{
@@ -319,7 +339,13 @@ export class AuthService {
       throw new UnauthorizedException("Authenticated user not found.");
     }
 
-    const orgSummaries = await this.organizationRepository.listActiveForUser(userId);
+    const [hasPassword, orgSummaries] = await Promise.all([
+      typeof this.userRepository.hasPasswordById === "function"
+        ? this.userRepository.hasPasswordById(userId)
+        : Promise.resolve(true),
+      this.organizationRepository.listActiveForUser(userId),
+    ]);
+
     const organizations = await Promise.all(
       orgSummaries.map(async ({ organization, role }) => {
         const workspaces = await this.workspacesService.listWorkspaces(
@@ -344,7 +370,7 @@ export class AuthService {
       }),
     );
 
-    return { user, organizations };
+    return { user: { ...user, hasPassword }, organizations };
   }
 
   async startOAuth(
@@ -822,8 +848,453 @@ export class AuthService {
     });
   }
 
+  async updateProfile(
+    userId: string,
+    dto: UpdateProfileDto,
+  ): Promise<{ user: PublicUserWithPasswordState }> {
+    await this.assertActiveNonSuspendedUser(userId);
+    const trimmedName = dto.name.trim();
+    if (trimmedName.length < 1 || trimmedName.length > 120) {
+      throw new BadRequestException("Name must be between 1 and 120 non-whitespace characters.");
+    }
+
+    const updated = await this.userRepository.updateProfile(userId, { name: trimmedName });
+    const hasPassword = await this.userRepository.hasPasswordById(userId);
+    return { user: { ...updated, hasPassword } };
+  }
+
+  async uploadAvatar(
+    userId: string,
+    dto: UploadAvatarDto,
+  ): Promise<{ user: PublicUserWithPasswordState }> {
+    if (!this.storageService) {
+      throw new BadRequestException("Storage service is not configured.");
+    }
+
+    const existing = await this.assertActiveNonSuspendedUser(userId);
+    const { body, ext, contentType } = this.decodeValidatedAvatarPayload(dto);
+    const fileName = `${randomUUID()}.${ext}`;
+    const storageKey = `public/avatars/${userId}/${fileName}`;
+
+    await this.storageService.upload({
+      key: storageKey,
+      body,
+      contentType,
+      cacheControl: "public, max-age=31536000, immutable",
+    });
+
+    const apiBase = (process.env.API_BASE_URL ?? "http://localhost:4000/api").replace(/\/+$/, "");
+    const avatarUrl = `${apiBase}/public/avatars/${encodeURIComponent(userId)}/${encodeURIComponent(fileName)}`;
+
+    let updated: PublicUser;
+    try {
+      updated = await this.userRepository.updateProfile(userId, { avatarUrl });
+    } catch (err) {
+      await this.deleteManagedAvatarBestEffort(storageKey);
+      throw err;
+    }
+
+    const priorKey = this.extractManagedAvatarStorageKey(userId, existing.avatarUrl);
+    if (priorKey && priorKey !== storageKey) {
+      await this.deleteManagedAvatarBestEffort(priorKey);
+    }
+
+    const hasPassword = await this.userRepository.hasPasswordById(userId);
+    return { user: { ...updated, hasPassword } };
+  }
+
+  async removeAvatar(userId: string): Promise<{ user: PublicUserWithPasswordState }> {
+    const existing = await this.assertActiveNonSuspendedUser(userId);
+    const updated = await this.userRepository.updateProfile(userId, { avatarUrl: null });
+
+    const priorKey = this.extractManagedAvatarStorageKey(userId, existing.avatarUrl);
+    if (priorKey) {
+      await this.deleteManagedAvatarBestEffort(priorKey);
+    }
+
+    const hasPassword = await this.userRepository.hasPasswordById(userId);
+    return { user: { ...updated, hasPassword } };
+  }
+
+  async getPublicAvatar(
+    userId: string,
+    fileName: string,
+  ): Promise<{ body: Buffer; contentType: AllowedAvatarMimeType }> {
+    if (!AVATAR_FILENAME_REGEX.test(fileName) || !this.storageService) {
+      throw new NotFoundException("Avatar not found.");
+    }
+
+    const normalizedFileName = fileName.toLowerCase();
+    const storageKey = `public/avatars/${userId}/${normalizedFileName}`;
+    let objectData: { body: Buffer };
+    try {
+      objectData = await this.storageService.get(storageKey);
+    } catch {
+      throw new NotFoundException("Avatar not found.");
+    }
+
+    const contentType: AllowedAvatarMimeType = normalizedFileName.endsWith(".png")
+      ? "image/png"
+      : normalizedFileName.endsWith(".webp")
+        ? "image/webp"
+        : "image/jpeg";
+
+    return { body: objectData.body, contentType };
+  }
+
+  async changePassword(
+    userId: string,
+    dto: ChangePasswordDto,
+    currentRawRefreshToken?: string,
+  ): Promise<ChangePasswordResponseDto> {
+    const credentials = await this.userRepository.findAuthCredentialsById(userId);
+    if (!credentials || credentials.deletedAt !== null) {
+      throw new UnauthorizedException("Authenticated user not found.");
+    }
+    if (credentials.suspendedAt !== null && credentials.suspendedAt !== undefined) {
+      throw createUserSuspendedException();
+    }
+
+    const localProvider = this.authProviderManager.getLocalProvider();
+    const action: "changed" | "set" = credentials.passwordHash !== null ? "changed" : "set";
+
+    if (action === "changed") {
+      if (!dto.currentPassword || dto.currentPassword.length === 0) {
+        throw new BadRequestException({
+          code: "CURRENT_PASSWORD_REQUIRED",
+          message: "Current password is required to change your password.",
+        });
+      }
+      const valid = await localProvider.verifyPassword(
+        dto.currentPassword,
+        credentials.passwordHash!,
+      );
+      if (!valid) {
+        throw new UnauthorizedException({
+          code: "INVALID_CURRENT_PASSWORD",
+          message: "Current password is incorrect.",
+        });
+      }
+      if (dto.newPassword === dto.currentPassword) {
+        throw new BadRequestException({
+          code: "PASSWORD_UNCHANGED",
+          message: "New password must be different from your current password.",
+        });
+      }
+    }
+
+    // Hash password outside any database transaction (CPU-bound scrypt).
+    const newPasswordHash = await localProvider.hashPassword(dto.newPassword);
+    const now = new Date();
+    const currentFamilyId = await this.resolveCurrentSessionFamilyId(
+      userId,
+      currentRawRefreshToken,
+      now,
+    );
+
+    const revokedOtherSessions = await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: userId },
+        data: { passwordHash: newPasswordHash },
+        select: { id: true },
+      });
+
+      const revoked = await tx.refreshToken.updateMany({
+        where: {
+          userId,
+          revokedAt: null,
+          expiresAt: { gt: now },
+          ...(currentFamilyId ? { familyId: { not: currentFamilyId } } : {}),
+        },
+        data: { revokedAt: now },
+      });
+
+      await tx.passwordResetToken.updateMany({
+        where: { userId, usedAt: null },
+        data: { usedAt: now },
+      });
+
+      return revoked.count;
+    });
+
+    const frontendUrl = (process.env.FRONTEND_URL ?? "http://localhost:3000").replace(/\/+$/, "");
+    const forgotPasswordUrl = `${frontendUrl}/forgot-password`;
+    try {
+      if (typeof this.authMailer.sendPasswordChangedEmail === "function") {
+        await this.authMailer.sendPasswordChangedEmail({
+          to: credentials.email,
+          recipientName: credentials.name,
+          action,
+          forgotPasswordUrl,
+          occurredAt: now,
+        });
+      }
+    } catch {
+      // Best-effort transactional alert: never roll back or fail a completed password update.
+    }
+
+    return {
+      updated: true,
+      action,
+      revokedOtherSessions,
+    };
+  }
+
+  async getAccountSecurity(
+    userId: string,
+    currentRawRefreshToken?: string,
+  ): Promise<AccountSecurityResponseDto> {
+    const user = await this.assertActiveNonSuspendedUser(userId);
+    const now = new Date();
+    const [hasPassword, currentFamilyId, oauthRows, activeTokens] = await Promise.all([
+      this.userRepository.hasPasswordById(userId),
+      this.resolveCurrentSessionFamilyId(userId, currentRawRefreshToken, now),
+      this.oauthIdentityRepository.listPublicByUserId(userId),
+      this.refreshTokenRepository.listActiveByUserId(userId, now, 100),
+    ]);
+
+    const sessions = activeTokens
+      .map((token) => ({
+        id: token.id,
+        isCurrent: currentFamilyId !== null && token.familyId === currentFamilyId,
+        userAgent: token.userAgent,
+        deviceSummary: summarizeUserAgent(token.userAgent),
+        ipAddress: token.ipAddress,
+        createdAt: token.createdAt.toISOString(),
+        expiresAt: token.expiresAt.toISOString(),
+      }))
+      .sort((a, b) => {
+        if (a.isCurrent !== b.isCurrent) {
+          return a.isCurrent ? -1 : 1;
+        }
+        return b.createdAt.localeCompare(a.createdAt);
+      });
+
+    return {
+      hasPassword,
+      emailVerifiedAt: user.emailVerifiedAt ? user.emailVerifiedAt.toISOString() : null,
+      oauthIdentities: oauthRows.map((row) => ({
+        id: row.id,
+        provider: row.provider,
+        email: row.email,
+        displayName: row.displayName,
+        avatarUrl: row.avatarUrl,
+        createdAt: row.createdAt.toISOString(),
+      })),
+      sessions,
+    };
+  }
+
+  async revokeSession(
+    userId: string,
+    sessionId: string,
+    currentRawRefreshToken?: string,
+  ): Promise<RevokeSessionResponseDto> {
+    await this.assertActiveNonSuspendedUser(userId);
+    const now = new Date();
+    const [currentFamilyId, target] = await Promise.all([
+      this.resolveCurrentSessionFamilyId(userId, currentRawRefreshToken, now),
+      this.refreshTokenRepository.findActiveByIdForUser(userId, sessionId, now),
+    ]);
+
+    if (!target) {
+      throw new NotFoundException("Session not found.");
+    }
+    if (currentFamilyId !== null && target.familyId === currentFamilyId) {
+      throw new BadRequestException({
+        code: "CANNOT_REVOKE_CURRENT_SESSION",
+        message: "Use Sign out to end your current session.",
+      });
+    }
+
+    await this.refreshTokenRepository.revokeFamilyForUser(userId, target.familyId, now);
+    return { revoked: true };
+  }
+
+  async revokeOtherSessions(
+    userId: string,
+    currentRawRefreshToken?: string,
+  ): Promise<RevokeOtherSessionsResponseDto> {
+    await this.assertActiveNonSuspendedUser(userId);
+    const now = new Date();
+    const currentFamilyId = await this.resolveCurrentSessionFamilyId(
+      userId,
+      currentRawRefreshToken,
+      now,
+    );
+    if (!currentFamilyId) {
+      throw new BadRequestException({
+        code: "CURRENT_SESSION_REQUIRED",
+        message: "An active browser session cookie is required to sign out other devices.",
+      });
+    }
+
+    const revokedCount = await this.refreshTokenRepository.revokeAllExceptFamilyForUser(
+      userId,
+      currentFamilyId,
+      now,
+    );
+    return { revokedCount };
+  }
+
   async softDeleteUser(userId: string): Promise<boolean> {
     return this.userRepository.softDeleteUser(userId, new Date());
+  }
+
+  private async assertActiveNonSuspendedUser(userId: string): Promise<PublicUser> {
+    const userRecord =
+      typeof this.userRepository.findAuthStateById === "function"
+        ? await this.userRepository.findAuthStateById(userId)
+        : await this.userRepository.findPublicById(userId);
+    if (!userRecord) {
+      throw new UnauthorizedException("Authenticated user not found.");
+    }
+    if (
+      "suspendedAt" in userRecord &&
+      userRecord.suspendedAt !== null &&
+      userRecord.suspendedAt !== undefined
+    ) {
+      throw createUserSuspendedException();
+    }
+    return {
+      id: userRecord.id,
+      email: userRecord.email,
+      name: userRecord.name,
+      avatarUrl: userRecord.avatarUrl,
+      emailVerifiedAt: userRecord.emailVerifiedAt,
+      createdAt: userRecord.createdAt,
+      updatedAt: userRecord.updatedAt,
+    };
+  }
+
+  private async resolveCurrentSessionFamilyId(
+    userId: string,
+    rawRefreshToken: string | undefined,
+    now: Date,
+  ): Promise<string | null> {
+    if (!rawRefreshToken || rawRefreshToken.trim().length === 0) {
+      return null;
+    }
+    const tokenHash = hashOpaqueToken(rawRefreshToken);
+    const stored = await this.refreshTokenRepository.findByTokenHash(tokenHash);
+    if (
+      !stored ||
+      stored.userId !== userId ||
+      stored.revokedAt !== null ||
+      stored.replacedByTokenId !== null ||
+      stored.expiresAt.getTime() <= now.getTime()
+    ) {
+      return null;
+    }
+    return stored.familyId;
+  }
+
+  private decodeValidatedAvatarPayload(dto: UploadAvatarDto): {
+    body: Buffer;
+    ext: "png" | "jpg" | "webp";
+    contentType: AllowedAvatarMimeType;
+  } {
+    const stripped = dto.imageBase64
+      .trim()
+      .replace(/^data:image\/(png|jpeg|webp);base64,/i, "")
+      .replace(/\s+/g, "");
+
+    if (!stripped || stripped.length % 4 === 1 || !/^[A-Za-z0-9+/]+={0,2}$/.test(stripped)) {
+      throw new BadRequestException({
+        code: "INVALID_AVATAR_FORMAT",
+        message: "Avatar payload must be a valid base64-encoded PNG, JPEG, or WebP image.",
+      });
+    }
+
+    const body = Buffer.from(stripped, "base64");
+    if (body.length === 0) {
+      throw new BadRequestException({
+        code: "INVALID_AVATAR_FORMAT",
+        message: "Avatar image must not be empty.",
+      });
+    }
+    if (body.length > MAX_AVATAR_UPLOAD_BYTES) {
+      throw new BadRequestException({
+        code: "AVATAR_TOO_LARGE",
+        message: "Avatar image must be 2 MB or smaller.",
+      });
+    }
+
+    if (dto.mimeType === "image/png") {
+      const isPng =
+        body.length >= 8 &&
+        body[0] === 0x89 &&
+        body[1] === 0x50 &&
+        body[2] === 0x4e &&
+        body[3] === 0x47 &&
+        body[4] === 0x0d &&
+        body[5] === 0x0a &&
+        body[6] === 0x1a &&
+        body[7] === 0x0a;
+      if (!isPng) {
+        throw new BadRequestException({
+          code: "INVALID_AVATAR_FORMAT",
+          message: "Uploaded bytes do not match a valid PNG image.",
+        });
+      }
+      return { body, ext: "png", contentType: "image/png" };
+    }
+
+    if (dto.mimeType === "image/jpeg") {
+      const isJpeg = body.length >= 3 && body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff;
+      if (!isJpeg) {
+        throw new BadRequestException({
+          code: "INVALID_AVATAR_FORMAT",
+          message: "Uploaded bytes do not match a valid JPEG image.",
+        });
+      }
+      return { body, ext: "jpg", contentType: "image/jpeg" };
+    }
+
+    const isWebp =
+      body.length >= 12 &&
+      body.subarray(0, 4).toString("ascii") === "RIFF" &&
+      body.subarray(8, 12).toString("ascii") === "WEBP";
+    if (!isWebp) {
+      throw new BadRequestException({
+        code: "INVALID_AVATAR_FORMAT",
+        message: "Uploaded bytes do not match a valid WebP image.",
+      });
+    }
+    return { body, ext: "webp", contentType: "image/webp" };
+  }
+
+  private extractManagedAvatarStorageKey(userId: string, avatarUrl: string | null): string | null {
+    if (!avatarUrl) {
+      return null;
+    }
+    let pathname = avatarUrl;
+    try {
+      pathname = new URL(avatarUrl).pathname;
+    } catch {
+      // Allow relative paths
+    }
+    const prefix = `/public/avatars/${userId}/`;
+    const idx = pathname.indexOf(prefix);
+    if (idx === -1) {
+      return null;
+    }
+    const fileName = pathname.slice(idx + prefix.length);
+    if (!AVATAR_FILENAME_REGEX.test(fileName)) {
+      return null;
+    }
+    return `public/avatars/${userId}/${fileName}`;
+  }
+
+  private async deleteManagedAvatarBestEffort(storageKey: string): Promise<void> {
+    if (!this.storageService) {
+      return;
+    }
+    try {
+      await this.storageService.delete(storageKey);
+    } catch {
+      // Best-effort cleanup of replaced/rolled-back avatar objects
+    }
   }
 
   private async issueNewSession(

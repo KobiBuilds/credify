@@ -332,10 +332,16 @@ export {
   verifyOrgDomain,
   verifyOrgDomainVerification,
   verifyOrgSesDkim,
+  changeMyPassword,
+  removeMyAvatar,
+  revokeMySession,
+  revokeOtherSessions,
+  updateMyProfile,
+  uploadMyAvatar,
 } from "./api/mutations.js";
 
 // Strict 1-Endpoint-Per-Hook SWR Wrappers
-export { useAuthMe, useAuthProviders } from "./hooks/auth.hooks.js";
+export { useAccountSecurity, useAuthMe, useAuthProviders } from "./hooks/auth.hooks.js";
 export {
   useCurrentOrganization,
   useOrgBilling,
@@ -495,3 +501,32 @@ export { Badge, type BadgeProps, type BadgeVariant } from "./components/badge.js
 export { DataTable, type DataTableColumn, type DataTableProps } from "./components/data-table.js";
 export { EmptyState, type EmptyStateProps } from "./components/empty-state.js";
 export { TurnstileWidget, type TurnstileWidgetProps } from "./components/turnstile-widget.js";
+export {
+  UserAvatar,
+  sanitizeAvatarUrl,
+  type UserAvatarProps,
+  type UserAvatarSize,
+} from "./components/user-avatar.js";
+export {
+  DropdownMenu,
+  DropdownMenuGroup,
+  useDropdownMenu,
+  type DropdownMenuContextValue,
+  type DropdownMenuGroupProps,
+  type DropdownMenuProps,
+  type DropdownMenuTriggerRenderProps,
+} from "./components/dropdown-menu.js";
+export {
+  ALLOWED_AVATAR_MIME_TYPES,
+  MAX_AVATAR_UPLOAD_BYTES,
+  type AccountSecurityResponseDto,
+  type ActiveSessionDto,
+  type AllowedAvatarMimeType,
+  type ChangePasswordRequestDto,
+  type ChangePasswordResponseDto,
+  type ConnectedOAuthIdentityDto,
+  type RevokeOtherSessionsResponseDto,
+  type RevokeSessionResponseDto,
+  type UpdateProfileRequestDto,
+  type UploadAvatarRequestDto,
+} from "./api/types.js";

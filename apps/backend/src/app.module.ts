@@ -8,6 +8,7 @@ import { ApiRootController } from "./api-root.controller.js";
 import { HealthController } from "./health.controller.js";
 import { SystemFlagsController } from "./api/system/system-flags.controller.js";
 import { AuthController } from "./api/auth/auth.controller.js";
+import { PublicAvatarsController } from "./api/auth/public-avatars.controller.js";
 import { OrganizationsController } from "./api/organizations/organizations.controller.js";
 import { PublicOrganizationsController } from "./api/organizations/public-organizations.controller.js";
 import { WorkspacesController } from "./api/workspaces/workspaces.controller.js";
@@ -98,6 +99,7 @@ const ENV_FILE_PATHS = [
     HealthController,
     SystemFlagsController,
     AuthController,
+    PublicAvatarsController,
     OrganizationsController,
     PublicOrganizationsController,
     WorkspacesController,

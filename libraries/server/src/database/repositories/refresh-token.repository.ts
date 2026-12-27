@@ -114,10 +114,74 @@ export class RefreshTokenRepository {
     return result.count;
   }
 
-  async revokeAllForUser(userId: string): Promise<number> {
+  async revokeAllForUser(userId: string, now: Date = new Date()): Promise<number> {
     const result = await this.prisma.refreshToken.updateMany({
-      where: { userId, revokedAt: null },
-      data: { revokedAt: new Date() },
+      where: { userId, revokedAt: null, expiresAt: { gt: now } },
+      data: { revokedAt: now },
+    });
+    return result.count;
+  }
+
+  async listActiveByUserId(
+    userId: string,
+    now: Date = new Date(),
+    limit = 100,
+  ): Promise<RefreshTokenRecord[]> {
+    return this.prisma.refreshToken.findMany({
+      where: {
+        userId,
+        revokedAt: null,
+        replacedByTokenId: null,
+        expiresAt: { gt: now },
+      },
+      orderBy: { createdAt: "desc" },
+      take: limit,
+      select: REFRESH_TOKEN_SAFE_SELECT,
+    });
+  }
+
+  async findActiveByIdForUser(
+    userId: string,
+    tokenId: string,
+    now: Date = new Date(),
+  ): Promise<RefreshTokenRecord | null> {
+    return this.prisma.refreshToken.findFirst({
+      where: {
+        id: tokenId,
+        userId,
+        revokedAt: null,
+        replacedByTokenId: null,
+        expiresAt: { gt: now },
+      },
+      select: REFRESH_TOKEN_SAFE_SELECT,
+    });
+  }
+
+  async revokeFamilyForUser(
+    userId: string,
+    familyId: string,
+    now: Date = new Date(),
+  ): Promise<number> {
+    const result = await this.prisma.refreshToken.updateMany({
+      where: { userId, familyId, revokedAt: null, expiresAt: { gt: now } },
+      data: { revokedAt: now },
+    });
+    return result.count;
+  }
+
+  async revokeAllExceptFamilyForUser(
+    userId: string,
+    keepFamilyId: string,
+    now: Date = new Date(),
+  ): Promise<number> {
+    const result = await this.prisma.refreshToken.updateMany({
+      where: {
+        userId,
+        revokedAt: null,
+        expiresAt: { gt: now },
+        familyId: { not: keepFamilyId },
+      },
+      data: { revokedAt: now },
     });
     return result.count;
   }

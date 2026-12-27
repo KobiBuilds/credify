@@ -92,6 +92,30 @@ export class UserRepository {
     });
   }
 
+  /**
+   * Internal-only credential lookup by ID for AuthService password rotation.
+   * Return value must NEVER be exposed outside AuthService.
+   */
+  async findAuthCredentialsById(userId: string): Promise<AuthUserCredentials | null> {
+    return this.prisma.user.findFirst({
+      where: { id: userId, deletedAt: null },
+      select: {
+        ...USER_PUBLIC_SELECT,
+        passwordHash: true,
+        suspendedAt: true,
+        deletedAt: true,
+      },
+    });
+  }
+
+  async hasPasswordById(userId: string): Promise<boolean> {
+    const row = await this.prisma.user.findFirst({
+      where: { id: userId, deletedAt: null },
+      select: { passwordHash: true },
+    });
+    return Boolean(row?.passwordHash);
+  }
+
   async countActiveUsers(): Promise<number> {
     return this.prisma.user.count({
       where: { deletedAt: null },
@@ -114,6 +138,20 @@ export class UserRepository {
         passwordHash: input.passwordHash,
         avatarUrl: input.avatarUrl ?? null,
         emailVerifiedAt: input.emailVerifiedAt ?? null,
+      },
+      select: USER_PUBLIC_SELECT,
+    });
+  }
+
+  async updateProfile(
+    userId: string,
+    data: { name?: string; avatarUrl?: string | null },
+  ): Promise<PublicUser> {
+    return this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...(data.name !== undefined ? { name: data.name } : {}),
+        ...(data.avatarUrl !== undefined ? { avatarUrl: data.avatarUrl } : {}),
       },
       select: USER_PUBLIC_SELECT,
     });

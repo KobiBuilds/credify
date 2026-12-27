@@ -198,13 +198,25 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     !normalizedPath.startsWith("/learner/") &&
     !normalizedPath.startsWith("/lti/")
   ) {
-    const refreshed = await performSingleFlightRefresh(resolvedBaseUrl);
-    if (refreshed) {
-      return apiFetch<T>(path, {
-        ...options,
-        baseUrl: resolvedBaseUrl,
-        skipAuthRefresh: true,
-      });
+    let skipRefreshForCode = false;
+    try {
+      const cloned = (await response.clone().json()) as { code?: unknown } | null;
+      if (cloned && cloned.code === "INVALID_CURRENT_PASSWORD") {
+        skipRefreshForCode = true;
+      }
+    } catch {
+      // Non-JSON or empty 401 body proceeds with normal single-flight refresh.
+    }
+
+    if (!skipRefreshForCode) {
+      const refreshed = await performSingleFlightRefresh(resolvedBaseUrl);
+      if (refreshed) {
+        return apiFetch<T>(path, {
+          ...options,
+          baseUrl: resolvedBaseUrl,
+          skipAuthRefresh: true,
+        });
+      }
     }
   }
 

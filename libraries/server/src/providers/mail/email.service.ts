@@ -13,6 +13,7 @@ import type {
   AuthMailerPort,
   EmailVerificationEmailInput,
   OrgInviteEmailInput,
+  PasswordChangedEmailInput,
   PasswordResetEmailInput,
 } from "./auth-mailer.port.js";
 import { AwsSesV2DkimProvider } from "./aws-sesv2-dkim.provider.js";
@@ -394,6 +395,37 @@ export class EmailService implements AuthMailerPort {
         input.resetUrl,
         "",
         "If you did not request this change, you can safely ignore this email.",
+      ].join("\n"),
+    });
+  }
+
+  async sendPasswordChangedEmail(input: PasswordChangedEmailInput): Promise<void> {
+    const safeName = escapeHtml(input.recipientName);
+    const safeUrl = escapeHtml(input.forgotPasswordUrl);
+    const occurredIso = input.occurredAt.toISOString();
+    const subject =
+      input.action === "set"
+        ? "A password was added to your Credify account"
+        : "Your Credify password was changed";
+    const summaryText =
+      input.action === "set"
+        ? `A password was added to your Credify account on ${occurredIso}.`
+        : `Your Credify password was changed on ${occurredIso}, and other active web sessions were signed out.`;
+
+    await this.send({
+      to: input.to,
+      subject,
+      html: [
+        `<p>Hello ${safeName},</p>`,
+        `<p>${escapeHtml(summaryText)}</p>`,
+        `<p>If you did not make this change, reset your password immediately at <a href="${safeUrl}">${safeUrl}</a>.</p>`,
+      ].join("\n"),
+      text: [
+        `Hello ${input.recipientName},`,
+        "",
+        summaryText,
+        "",
+        `If you did not make this change, reset your password immediately: ${input.forgotPasswordUrl}`,
       ].join("\n"),
     });
   }

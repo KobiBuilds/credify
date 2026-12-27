@@ -4,6 +4,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  NotFoundException,
   UnauthorizedException,
 } from "@nestjs/common";
 import { AuthService } from "./auth.service.js";
@@ -12,7 +13,7 @@ import { LocalScryptProvider } from "../../providers/auth/local-scrypt.provider.
 import { AuthProviderManager } from "../../providers/auth/auth-provider.manager.js";
 import type { AuthProvider } from "../../providers/auth/auth-provider.interface.js";
 import type { AuthMailerPort } from "../../providers/mail/auth-mailer.port.js";
-import { encryptOAuthTx } from "./auth.crypto.js";
+import { encryptOAuthTx, hashOpaqueToken } from "./auth.crypto.js";
 import { SYSTEM_ROLES } from "../rbac/rbac.constants.js";
 
 describe("AuthService", () => {
@@ -24,8 +25,8 @@ describe("AuthService", () => {
     id: "user-1",
     email: "alice@example.com",
     name: "Alice",
-    avatarUrl: null,
-    emailVerifiedAt: null,
+    avatarUrl: null as string | null,
+    emailVerifiedAt: null as Date | null,
     createdAt: now,
     updatedAt: now,
   };
@@ -34,6 +35,9 @@ describe("AuthService", () => {
     findPublicById: ReturnType<typeof vi.fn>;
     findPublicByEmail: ReturnType<typeof vi.fn>;
     findAuthCredentialsByEmail: ReturnType<typeof vi.fn>;
+    findAuthCredentialsById: ReturnType<typeof vi.fn>;
+    hasPasswordById: ReturnType<typeof vi.fn>;
+    updateProfile: ReturnType<typeof vi.fn>;
     countActiveUsers: ReturnType<typeof vi.fn>;
     createUser: ReturnType<typeof vi.fn>;
     markEmailVerified: ReturnType<typeof vi.fn>;
@@ -42,6 +46,7 @@ describe("AuthService", () => {
   let oauthIdentityRepo: {
     findByProviderAccount: ReturnType<typeof vi.fn>;
     create: ReturnType<typeof vi.fn>;
+    listPublicByUserId: ReturnType<typeof vi.fn>;
   };
   let refreshTokenRepo: {
     create: ReturnType<typeof vi.fn>;
@@ -49,6 +54,10 @@ describe("AuthService", () => {
     rotateToken: ReturnType<typeof vi.fn>;
     revokeFamily: ReturnType<typeof vi.fn>;
     revokeAllForUser: ReturnType<typeof vi.fn>;
+    listActiveByUserId: ReturnType<typeof vi.fn>;
+    findActiveByIdForUser: ReturnType<typeof vi.fn>;
+    revokeFamilyForUser: ReturnType<typeof vi.fn>;
+    revokeAllExceptFamilyForUser: ReturnType<typeof vi.fn>;
   };
   let passwordResetRepo: {
     create: ReturnType<typeof vi.fn>;
@@ -83,6 +92,11 @@ describe("AuthService", () => {
   let billingService: {
     assertMemberQuotaTx: ReturnType<typeof vi.fn>;
   };
+  let storageServiceMock: {
+    upload: ReturnType<typeof vi.fn>;
+    get: ReturnType<typeof vi.fn>;
+    delete: ReturnType<typeof vi.fn>;
+  };
   let prismaMock: {
     $transaction: ReturnType<typeof vi.fn>;
   };
@@ -107,6 +121,9 @@ describe("AuthService", () => {
       findPublicById: vi.fn(),
       findPublicByEmail: vi.fn(),
       findAuthCredentialsByEmail: vi.fn(),
+      findAuthCredentialsById: vi.fn(),
+      hasPasswordById: vi.fn().mockResolvedValue(true),
+      updateProfile: vi.fn(),
       countActiveUsers: vi.fn(),
       createUser: vi.fn(),
       markEmailVerified: vi.fn(),
@@ -115,6 +132,7 @@ describe("AuthService", () => {
     oauthIdentityRepo = {
       findByProviderAccount: vi.fn(),
       create: vi.fn(),
+      listPublicByUserId: vi.fn().mockResolvedValue([]),
     };
     refreshTokenRepo = {
       create: vi.fn(),
@@ -122,6 +140,10 @@ describe("AuthService", () => {
       rotateToken: vi.fn(),
       revokeFamily: vi.fn(),
       revokeAllForUser: vi.fn(),
+      listActiveByUserId: vi.fn().mockResolvedValue([]),
+      findActiveByIdForUser: vi.fn(),
+      revokeFamilyForUser: vi.fn().mockResolvedValue(1),
+      revokeAllExceptFamilyForUser: vi.fn().mockResolvedValue(0),
     };
     passwordResetRepo = {
       create: vi.fn(),
@@ -162,8 +184,14 @@ describe("AuthService", () => {
     };
     mailer = {
       sendPasswordResetEmail: vi.fn().mockResolvedValue(undefined),
+      sendPasswordChangedEmail: vi.fn().mockResolvedValue(undefined),
       sendOrgInviteEmail: vi.fn().mockResolvedValue(undefined),
       sendEmailVerificationEmail: vi.fn().mockResolvedValue(undefined),
+    };
+    storageServiceMock = {
+      upload: vi.fn().mockResolvedValue({ key: "public/avatars/usr/file.png", url: "", size: 16 }),
+      get: vi.fn(),
+      delete: vi.fn().mockResolvedValue(undefined),
     };
     prismaMock = {
       $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})),
@@ -227,6 +255,10 @@ describe("AuthService", () => {
       rolesService as never,
       billingService as never,
       mailer,
+      undefined,
+      undefined,
+      undefined,
+      storageServiceMock as never,
     );
   });
 
@@ -701,5 +733,374 @@ describe("AuthService", () => {
       ),
     ).rejects.toBe(ssoError);
     expect(orgMemberRepo.create).not.toHaveBeenCalled();
+  });
+
+  describe("F038 Personal Account, Avatar, Password & Session Management", () => {
+    const validPng = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    ]);
+    const validJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const validWebp = Buffer.from([
+      0x52, 0x49, 0x46, 0x46, 0x12, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+    ]);
+
+    it("includes hasPassword in getMe and trims display name on updateProfile (AC-3, AC-4)", async () => {
+      userRepo.findPublicById.mockResolvedValueOnce(baseUser);
+      userRepo.hasPasswordById.mockResolvedValueOnce(false);
+
+      const me = await service.getMe(baseUser.id);
+      expect(me.user.hasPassword).toBe(false);
+
+      userRepo.findPublicById.mockResolvedValueOnce(baseUser);
+      userRepo.updateProfile.mockResolvedValueOnce({ ...baseUser, name: "Alice Lovelace" });
+      userRepo.hasPasswordById.mockResolvedValueOnce(true);
+
+      const updated = await service.updateProfile(baseUser.id, { name: "  Alice Lovelace  " });
+      expect(userRepo.updateProfile).toHaveBeenCalledWith(baseUser.id, { name: "Alice Lovelace" });
+      expect(updated.user.name).toBe("Alice Lovelace");
+      expect(updated.user.hasPassword).toBe(true);
+
+      userRepo.findPublicById.mockResolvedValueOnce(baseUser);
+      await expect(service.updateProfile(baseUser.id, { name: "   " })).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it("validates PNG/JPEG/WebP magic bytes, rejects spoofed/oversized payloads, rolls back orphan upload on DB error, and cleans up prior avatar (AC-5)", async () => {
+      const priorAvatarUrl = `http://localhost:4000/api/public/avatars/${baseUser.id}/11111111-1111-4111-8111-111111111111.png`;
+      userRepo.findPublicById.mockResolvedValue({ ...baseUser, avatarUrl: priorAvatarUrl });
+
+      userRepo.updateProfile.mockImplementationOnce(
+        async (_id: string, data: { avatarUrl?: string | null }) => ({
+          ...baseUser,
+          avatarUrl: data.avatarUrl ?? null,
+        }),
+      );
+      const pngRes = await service.uploadAvatar(baseUser.id, {
+        mimeType: "image/png",
+        imageBase64: `data:image/png;base64,${validPng.toString("base64")}`,
+      });
+      expect(pngRes.user.avatarUrl).toMatch(
+        new RegExp(`^http://localhost:4000/api/public/avatars/${baseUser.id}/[0-9a-f-]{36}\\.png$`),
+      );
+      expect(storageServiceMock.upload).toHaveBeenCalledWith(
+        expect.objectContaining({
+          contentType: "image/png",
+          cacheControl: "public, max-age=31536000, immutable",
+        }),
+      );
+      expect(storageServiceMock.delete).toHaveBeenCalledWith(
+        `public/avatars/${baseUser.id}/11111111-1111-4111-8111-111111111111.png`,
+      );
+
+      userRepo.updateProfile.mockImplementationOnce(
+        async (_id: string, data: { avatarUrl?: string | null }) => ({
+          ...baseUser,
+          avatarUrl: data.avatarUrl ?? null,
+        }),
+      );
+      const jpgRes = await service.uploadAvatar(baseUser.id, {
+        mimeType: "image/jpeg",
+        imageBase64: validJpeg.toString("base64"),
+      });
+      expect(jpgRes.user.avatarUrl).toMatch(/\.jpg$/);
+
+      userRepo.updateProfile.mockImplementationOnce(
+        async (_id: string, data: { avatarUrl?: string | null }) => ({
+          ...baseUser,
+          avatarUrl: data.avatarUrl ?? null,
+        }),
+      );
+      const webpRes = await service.uploadAvatar(baseUser.id, {
+        mimeType: "image/webp",
+        imageBase64: validWebp.toString("base64"),
+      });
+      expect(webpRes.user.avatarUrl).toMatch(/\.webp$/);
+
+      await expect(
+        service.uploadAvatar(baseUser.id, {
+          mimeType: "image/png",
+          imageBase64: Buffer.from("<svg><script>alert(1)</script></svg>").toString("base64"),
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      const oversized = Buffer.concat([validPng, Buffer.alloc(2 * 1024 * 1024)]);
+      await expect(
+        service.uploadAvatar(baseUser.id, {
+          mimeType: "image/png",
+          imageBase64: oversized.toString("base64"),
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      storageServiceMock.delete.mockClear();
+      userRepo.updateProfile.mockRejectedValueOnce(new Error("DB timeout"));
+      await expect(
+        service.uploadAvatar(baseUser.id, {
+          mimeType: "image/png",
+          imageBase64: validPng.toString("base64"),
+        }),
+      ).rejects.toThrow("DB timeout");
+      expect(storageServiceMock.delete).toHaveBeenCalledTimes(1);
+
+      storageServiceMock.delete.mockClear();
+      userRepo.updateProfile.mockResolvedValueOnce({ ...baseUser, avatarUrl: null });
+      const removed = await service.removeAvatar(baseUser.id);
+      expect(removed.user.avatarUrl).toBeNull();
+      expect(storageServiceMock.delete).toHaveBeenCalledWith(
+        `public/avatars/${baseUser.id}/11111111-1111-4111-8111-111111111111.png`,
+      );
+    });
+
+    it("serves managed avatars via StorageService and rejects path traversal filenames (AC-5)", async () => {
+      await expect(service.getPublicAvatar(baseUser.id, "../secret.png")).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(service.getPublicAvatar(baseUser.id, "not-a-uuid.svg")).rejects.toThrow(
+        NotFoundException,
+      );
+
+      storageServiceMock.get.mockResolvedValueOnce({ body: validPng });
+      const fileName = "22222222-2222-4222-8222-222222222222.png";
+      const avatar = await service.getPublicAvatar(baseUser.id, fileName.toUpperCase());
+      expect(avatar).toEqual({ body: validPng, contentType: "image/png" });
+      expect(storageServiceMock.get).toHaveBeenCalledWith(
+        `public/avatars/${baseUser.id}/${fileName}`,
+      );
+
+      storageServiceMock.get.mockRejectedValueOnce(new Error("NoSuchKey"));
+      await expect(service.getPublicAvatar(baseUser.id, fileName)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it("updates password atomically, revokes other active sessions + unused reset tokens, sends best-effort alert email, and handles OAuth-only initial set (AC-6, AC-7)", async () => {
+      const existingHash = await localProvider.hashPassword("OldPassword123!");
+      const currentRawRefresh = "current-browser-refresh-token";
+      refreshTokenRepo.findByTokenHash.mockImplementation(async (hash: string) =>
+        hash === hashOpaqueToken(currentRawRefresh)
+          ? {
+              id: "rft-current",
+              userId: baseUser.id,
+              familyId: "fam-current",
+              expiresAt: new Date(Date.now() + 3600_000),
+              revokedAt: null,
+              replacedByTokenId: null,
+            }
+          : null,
+      );
+
+      userRepo.findAuthCredentialsById.mockResolvedValueOnce({
+        id: baseUser.id,
+        email: baseUser.email,
+        name: baseUser.name,
+        passwordHash: existingHash,
+        deletedAt: null,
+        suspendedAt: null,
+      });
+      await expect(
+        service.changePassword(baseUser.id, { newPassword: "NewPassword123!" }, currentRawRefresh),
+      ).rejects.toThrow(BadRequestException);
+
+      userRepo.findAuthCredentialsById.mockResolvedValueOnce({
+        id: baseUser.id,
+        email: baseUser.email,
+        name: baseUser.name,
+        passwordHash: existingHash,
+        deletedAt: null,
+        suspendedAt: null,
+      });
+      try {
+        await service.changePassword(
+          baseUser.id,
+          { currentPassword: "WrongPassword!", newPassword: "NewPassword123!" },
+          currentRawRefresh,
+        );
+        expect.fail("Expected UnauthorizedException");
+      } catch (err) {
+        expect(err).toBeInstanceOf(UnauthorizedException);
+        expect((err as UnauthorizedException).getResponse()).toMatchObject({
+          code: "INVALID_CURRENT_PASSWORD",
+        });
+      }
+
+      userRepo.findAuthCredentialsById.mockResolvedValueOnce({
+        id: baseUser.id,
+        email: baseUser.email,
+        name: baseUser.name,
+        passwordHash: existingHash,
+        deletedAt: null,
+        suspendedAt: null,
+      });
+      await expect(
+        service.changePassword(
+          baseUser.id,
+          { currentPassword: "OldPassword123!", newPassword: "OldPassword123!" },
+          currentRawRefresh,
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      const txMock = {
+        user: { update: vi.fn().mockResolvedValue({ id: baseUser.id }) },
+        refreshToken: { updateMany: vi.fn().mockResolvedValue({ count: 2 }) },
+        passwordResetToken: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+      };
+      prismaMock.$transaction.mockImplementationOnce(
+        async (fn: (tx: typeof txMock) => Promise<unknown>) => fn(txMock),
+      );
+      userRepo.findAuthCredentialsById.mockResolvedValueOnce({
+        id: baseUser.id,
+        email: baseUser.email,
+        name: baseUser.name,
+        passwordHash: existingHash,
+        deletedAt: null,
+        suspendedAt: null,
+      });
+      vi.mocked(mailer.sendPasswordChangedEmail!).mockRejectedValueOnce(new Error("SMTP down"));
+
+      const changed = await service.changePassword(
+        baseUser.id,
+        { currentPassword: "OldPassword123!", newPassword: "NewPassword123!" },
+        currentRawRefresh,
+      );
+      expect(changed).toEqual({
+        updated: true,
+        action: "changed",
+        revokedOtherSessions: 2,
+      });
+      expect(txMock.user.update).toHaveBeenCalledTimes(1);
+      expect(txMock.refreshToken.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            userId: baseUser.id,
+            revokedAt: null,
+            familyId: { not: "fam-current" },
+          }),
+        }),
+      );
+      expect(txMock.passwordResetToken.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { userId: baseUser.id, usedAt: null },
+        }),
+      );
+      expect(mailer.sendPasswordChangedEmail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: baseUser.email,
+          action: "changed",
+          forgotPasswordUrl: "http://localhost:3000/forgot-password",
+        }),
+      );
+
+      prismaMock.$transaction.mockImplementationOnce(
+        async (fn: (tx: typeof txMock) => Promise<unknown>) => fn(txMock),
+      );
+      userRepo.findAuthCredentialsById.mockResolvedValueOnce({
+        id: baseUser.id,
+        email: baseUser.email,
+        name: baseUser.name,
+        passwordHash: null,
+        deletedAt: null,
+        suspendedAt: null,
+      });
+      const initialSet = await service.changePassword(
+        baseUser.id,
+        { newPassword: "InitialPassword123!" },
+        currentRawRefresh,
+      );
+      expect(initialSet.action).toBe("set");
+    });
+
+    it("lists active sessions sorted with isCurrent first without leaking tokenHash/familyId, and enforces session revocation boundaries (AC-8)", async () => {
+      const currentRawRefresh = "active-cookie-token";
+      const earlier = new Date("2026-12-26T10:00:00.000Z");
+      const later = new Date("2026-12-27T10:00:00.000Z");
+      const expires = new Date(Date.now() + 7 * 24 * 3600_000);
+
+      userRepo.findPublicById.mockResolvedValue(baseUser);
+      userRepo.hasPasswordById.mockResolvedValue(true);
+      refreshTokenRepo.findByTokenHash.mockImplementation(async (hash: string) =>
+        hash === hashOpaqueToken(currentRawRefresh)
+          ? {
+              id: "rft-1",
+              userId: baseUser.id,
+              familyId: "fam-1",
+              expiresAt: expires,
+              revokedAt: null,
+              replacedByTokenId: null,
+            }
+          : null,
+      );
+      oauthIdentityRepo.listPublicByUserId.mockResolvedValueOnce([
+        {
+          id: "oai-1",
+          provider: "google",
+          email: "alice@example.com",
+          displayName: "Alice",
+          avatarUrl: null,
+          createdAt: earlier,
+        },
+      ]);
+      refreshTokenRepo.listActiveByUserId.mockResolvedValueOnce([
+        {
+          id: "rft-2",
+          familyId: "fam-2",
+          userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Firefox/126.0",
+          ipAddress: "203.0.113.42",
+          createdAt: later,
+          expiresAt: expires,
+        },
+        {
+          id: "rft-1",
+          familyId: "fam-1",
+          userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/125.0.0.0",
+          ipAddress: "198.51.100.7",
+          createdAt: earlier,
+          expiresAt: expires,
+        },
+      ]);
+
+      const security = await service.getAccountSecurity(baseUser.id, currentRawRefresh);
+      expect(security.sessions).toHaveLength(2);
+      expect(security.sessions[0]?.id).toBe("rft-1");
+      expect(security.sessions[0]?.isCurrent).toBe(true);
+      expect(security.sessions[0]?.deviceSummary).toBe("Chrome on macOS");
+      expect(security.sessions[0]?.ipAddress).toBe("198.51.100.7");
+      expect(security.sessions[1]?.isCurrent).toBe(false);
+      expect(security.sessions[1]?.deviceSummary).toBe("Firefox on Windows");
+      expect(security.sessions[0]).not.toHaveProperty("familyId");
+      expect(security.sessions[0]).not.toHaveProperty("tokenHash");
+
+      refreshTokenRepo.findActiveByIdForUser.mockResolvedValueOnce(null);
+      await expect(service.revokeSession(baseUser.id, "rft-99", currentRawRefresh)).rejects.toThrow(
+        NotFoundException,
+      );
+
+      refreshTokenRepo.findActiveByIdForUser.mockResolvedValueOnce({
+        id: "rft-1",
+        familyId: "fam-1",
+      });
+      await expect(service.revokeSession(baseUser.id, "rft-1", currentRawRefresh)).rejects.toThrow(
+        BadRequestException,
+      );
+
+      refreshTokenRepo.findActiveByIdForUser.mockResolvedValueOnce({
+        id: "rft-2",
+        familyId: "fam-2",
+      });
+      const revokedOne = await service.revokeSession(baseUser.id, "rft-2", currentRawRefresh);
+      expect(revokedOne).toEqual({ revoked: true });
+      expect(refreshTokenRepo.revokeFamilyForUser).toHaveBeenCalledWith(
+        baseUser.id,
+        "fam-2",
+        expect.any(Date),
+      );
+
+      await expect(service.revokeOtherSessions(baseUser.id, undefined)).rejects.toThrow(
+        BadRequestException,
+      );
+
+      refreshTokenRepo.revokeAllExceptFamilyForUser.mockResolvedValueOnce(3);
+      const revokedOthers = await service.revokeOtherSessions(baseUser.id, currentRawRefresh);
+      expect(revokedOthers).toEqual({ revokedCount: 3 });
+    });
   });
 });
