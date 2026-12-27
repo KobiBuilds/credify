@@ -4,7 +4,7 @@ title: Day-1 UX Polish — Resend Claim Email, Issued Detail Drawer, Design Stud
 milestone: M10
 wedge: W2 / Cloud
 license_zone: AGPL-3.0 + MIT
-status: approved
+status: in-progress
 depends_on: [F007, F009, F010, F011, F030, F034, F037, F038, F039, F040]
 ---
 
@@ -69,7 +69,7 @@ None. Reuses existing `DesignTemplate`, `IssuedCredential`, `Organization`, `Asy
 - **SVG Placeholder Stripping (`libraries/server/src/rendering/svg-template-importer.ts`):**
   - Strip BOTH self-closing `<rect .../>` and paired `<rect ...>...</rect>` matched placeholders (`id="qr"`, `id="logo"`, `id="field:..."`) from `cleanedSvg`.
 - **Bundled SIL OFL-1.1 Fonts & Template Bindings:**
-  - Bundle `NotoSerif-Regular.ttf`, `NotoSerif-Bold.ttf`, `DancingScript-Regular.ttf`, and `DancingScript-Bold.ttf` under `libraries/server/src/assets/fonts/` (with SIL OFL-1.1 attribution in `OFL.txt`, verified copied by `copy-assets.mjs` into `dist/assets/fonts`), and register `"NotoSerif"` and `"DancingScript"` in `DesignFontFamily` (`designs.contracts.ts`) and `FontRegistryService`.
+  - Bundle `NotoSerif-Regular.ttf`, `NotoSerif-Bold.ttf`, `DancingScript-Regular.otf`, and `DancingScript-Bold.otf` under `libraries/server/src/assets/fonts/` (with SIL OFL-1.1 attribution in `OFL.txt`, verified copied by `copy-assets.mjs` into `dist/assets/fonts`), and register `"NotoSerif"` and `"DancingScript"` in `DesignFontFamily` (`designs.contracts.ts`) and `FontRegistryService`.
   - Add optional `expiresAt?: string | null`, `validFrom?: string | null`, and `publicCode?: string | null` to `CredentialRenderData` (`credential-render.service.ts`), populate them across all 5 callers (`CredentialArtifactService`, `DesignsService.previewDesign`, `RosterPreflightService`, `B2bCredentialsService.dryRunCredential`, `PlaygroundService`), and resolve `{{expires_at}}`, `{{valid_from}}`, and `{{public_code}}` in `resolveTemplateBinding` (`YYYY-MM-DD` UTC for dates, `""` when null).
   - In `designs/[id]/page.tsx`: expose quick-insert chips for `{{expires_at}}`, `{{valid_from}}`, `{{public_code}}`, expose `fontWeight` (`400` / `700`) and `<input type="color">` paired with hex input, add an Image/Signature file upload button (rendering uploaded assets live via `<img src="...">` on the interactive canvas when the `storageKey` maps to `/api/public/designs/assets/...`), and call `previewDesign` with `draft` without auto-saving.
 

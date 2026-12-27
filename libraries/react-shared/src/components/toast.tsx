@@ -37,12 +37,18 @@ function isPopoverOpen(el: HTMLDivElement): boolean {
 
 export type ToastVariant = "success" | "error" | "info";
 
+export interface ToastAction {
+  label: string;
+  href: string;
+}
+
 export interface ToastInput {
   title: string;
   description?: string;
   variant?: ToastVariant;
   durationMs?: number;
   referenceId?: string;
+  action?: ToastAction;
 }
 
 export interface ToastItem {
@@ -51,6 +57,19 @@ export interface ToastItem {
   description?: string;
   variant: ToastVariant;
   referenceId?: string;
+  action?: ToastAction;
+}
+
+function sanitizeToastAction(action?: ToastAction): ToastAction | undefined {
+  if (!action) return undefined;
+  const label = action.label.trim();
+  const href = action.href.trim();
+  if (!label || !href) return undefined;
+  // Strictly allow same-origin relative paths only (reject protocol-relative `//`, schemes, control chars).
+  if (!href.startsWith("/") || href.startsWith("//") || /[\r\n\0\\]/.test(href)) {
+    return undefined;
+  }
+  return { label, href };
 }
 
 export interface ToastContextValue {
@@ -118,7 +137,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       const id = `toast-${counterRef.current}`;
       const variant: ToastVariant = input.variant ?? "info";
       const normalizedRef = input.referenceId?.trim() || undefined;
-      const durationMs = input.durationMs ?? (variant === "error" && normalizedRef ? 8_000 : 4_500);
+      const sanitizedAction = sanitizeToastAction(input.action);
+      const durationMs =
+        input.durationMs ??
+        (sanitizedAction || (variant === "error" && normalizedRef) ? 8_000 : 4_500);
 
       setToasts((prev) => [
         ...prev,
@@ -128,6 +150,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           description: input.description,
           variant,
           ...(normalizedRef ? { referenceId: normalizedRef } : {}),
+          ...(sanitizedAction ? { action: sanitizedAction } : {}),
         },
       ]);
 
@@ -314,6 +337,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-fg">{item.title}</p>
               {item.description && <p className="mt-0.5 text-xs text-muted">{item.description}</p>}
+              {item.action && (
+                <div className="mt-2">
+                  <a
+                    href={item.action.href}
+                    onClick={() => dismissToast(item.id)}
+                    className="inline-flex items-center rounded-md border border-brand/30 bg-brand/10 px-2.5 py-1 text-xs font-semibold text-brand hover:bg-brand/20 transition-colors"
+                  >
+                    {item.action.label}
+                  </a>
+                </div>
+              )}
               {item.referenceId && (
                 <div className="mt-1.5">
                   <ErrorReferenceBadge referenceId={item.referenceId} />

@@ -23,6 +23,7 @@ import type {
   EnqueueBatchResponseDto,
   IssuedCredentialDto,
   ReRenderCredentialResponseDto,
+  ResendCredentialEmailResponseDto,
 } from "@credify/helpers";
 import {
   B2bCredentialsService,
@@ -316,6 +317,37 @@ export class V1CredentialsController {
       dto,
       req.apiKeyMode,
       req.user?.id ?? null,
+    );
+  }
+
+  @Post(":id/resend-email")
+  @HttpCode(HttpStatus.ACCEPTED)
+  @UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard, IdempotencyGuard)
+  @UseInterceptors(IdempotencyInterceptor)
+  @RequireScopes("credentials:write")
+  @ApiOperation({
+    summary: "Re-enqueue a recipient claim email for an active, non-expired live credential",
+  })
+  @ApiHeader({
+    name: "Idempotency-Key",
+    required: false,
+    description: "24-hour idempotency key (1–128 URL-safe chars).",
+  })
+  async resendEmail(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", new ParseEntityIdPipe("crd")) id: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ResendCredentialEmailResponseDto> {
+    return this.b2bCredentialsService.resendCredentialEmail(
+      orgId,
+      workspaceId,
+      id,
+      req.apiKeyMode,
+      {
+        actorUser: req.user ?? null,
+        authKind: req.authKind === "api-key" ? "api_key" : "jwt",
+      },
     );
   }
 

@@ -15,6 +15,7 @@ import type {
   IssuedCredentialDto,
   PaginatedCredentialsDto,
   ReRenderCredentialResponseDto,
+  ResendCredentialEmailResponseDto,
 } from "@credify/helpers";
 import {
   B2bCredentialsService,
@@ -34,6 +35,7 @@ import {
 import { RequiresPlanLimit } from "../../common/decorators/plan-limit.decorator.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
+import { OrgRateLimitGuard } from "../../common/guards/org-rate-limit.guard.js";
 import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
@@ -108,6 +110,22 @@ export class CredentialsController {
   ): Promise<ReRenderCredentialResponseDto> {
     return this.credentialsService.reRenderCredential(orgId, workspaceId, id, dto, {
       actorUserId: req.user?.id ?? null,
+    });
+  }
+
+  @Post(":id/resend-email")
+  @HttpCode(HttpStatus.ACCEPTED)
+  @UseGuards(OrgRateLimitGuard)
+  @RequireWorkspacePermissions("workspace:credentials:write")
+  async resendEmail(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", new ParseEntityIdPipe("crd")) id: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ResendCredentialEmailResponseDto> {
+    return this.b2bCredentialsService.resendCredentialEmail(orgId, workspaceId, id, undefined, {
+      actorUser: req.user ?? null,
+      authKind: "jwt",
     });
   }
 

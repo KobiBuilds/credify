@@ -128,17 +128,29 @@ export class WorkspaceActivationService {
 
     let achievementId: string | undefined = existingAchievement?.id;
     let fallbackCertificateDesignId: string | undefined;
+    let fallbackBadgeDesignId: string | undefined;
 
     if (!achievementId) {
-      // 2. Reuse existing active Certificate design or idempotently create 1 tinted Starter Certificate
+      // 2. Reuse existing active Certificate design, or fall back to an existing Badge design
+      // (e.g. imported from /try) before creating a tinted Starter Certificate (F041 §4.3).
       const existingCertDesign = await this.prisma.designTemplate.findFirst({
         where: { organizationId, workspaceId, deletedAt: null, kind: "CERTIFICATE" },
         select: { id: true },
         orderBy: { createdAt: "asc" },
       });
       let certDesignId: string | undefined = existingCertDesign?.id;
+      let badgeDesignId: string | undefined;
 
       if (!certDesignId) {
+        const existingBadgeDesign = await this.prisma.designTemplate.findFirst({
+          where: { organizationId, workspaceId, deletedAt: null, kind: "BADGE" },
+          select: { id: true },
+          orderBy: { createdAt: "asc" },
+        });
+        badgeDesignId = existingBadgeDesign?.id;
+      }
+
+      if (!certDesignId && !badgeDesignId) {
         const starter = this.starterAssetService.getStarterDefinition("cert_classic_academic");
         if (starter) {
           try {
@@ -169,6 +181,7 @@ export class WorkspaceActivationService {
       }
 
       fallbackCertificateDesignId = certDesignId;
+      fallbackBadgeDesignId = badgeDesignId;
 
       // 3. Create 1 starter Achievement (falling back cleanly to headless ad-hoc issuance if plan/safety quota is full)
       try {
@@ -179,6 +192,7 @@ export class WorkspaceActivationService {
             name: QUICK_START_ACHIEVEMENT_NAME,
             description: QUICK_START_ACHIEVEMENT_DESCRIPTION,
             ...(certDesignId ? { certificateDesignId: certDesignId } : {}),
+            ...(badgeDesignId ? { badgeDesignId } : {}),
           },
         );
         achievementId = createdAchievement.id;
@@ -205,6 +219,7 @@ export class WorkspaceActivationService {
               ...(fallbackCertificateDesignId
                 ? { certificateDesignId: fallbackCertificateDesignId }
                 : {}),
+              ...(fallbackBadgeDesignId ? { badgeDesignId: fallbackBadgeDesignId } : {}),
             }),
         recipientName: actorUser.name,
         recipientEmail: actorUser.email,

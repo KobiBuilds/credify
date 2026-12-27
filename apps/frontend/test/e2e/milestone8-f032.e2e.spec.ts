@@ -48,10 +48,10 @@ test.describe("Milestone 8 — F032 Scheduled validFrom & Opt-In Suspension Brow
     await issueDialog.getByLabel("Valid From (Scheduled Start, UTC)").fill("2030-06-15T14:30");
     await issueDialog.getByTestId("submit-issued-ledger-button").click();
     await expect(issueDialog).toBeHidden();
-    await expect(page.getByText("NOT YET VALID").first()).toBeVisible();
 
     // Open future credential's public portal link and assert NOT_YET_VALID banner & containment
     const futureRow = page.locator("tr", { hasText: "Future Earner" });
+    await expect(futureRow.getByText("NOT YET VALID")).toBeVisible();
     const futurePortalHref = await futureRow
       .getByRole("link", { name: "Portal" })
       .getAttribute("href");

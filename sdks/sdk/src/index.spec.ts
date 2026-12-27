@@ -1066,4 +1066,54 @@ describe("@credify/sdk", () => {
     });
     expect(verifiedOld.signature).toBe(sigOld);
   });
+
+  it("exposes F041 credentials.resendEmail (with Idempotency-Key) and designs.uploadAsset", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const mockFetch = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = String(input);
+      calls.push({ url, init });
+      if (url.endsWith("/api/v1/credentials/crd_1/resend-email") && init.method === "POST") {
+        return jsonResponse({ credentialId: "crd_1", jobId: "job_1", status: "QUEUED" }, 202);
+      }
+      if (url.endsWith("/api/v1/designs/assets") && init.method === "POST") {
+        return jsonResponse(
+          {
+            storageKey: "public/designs/org_1/assets/123e4567-e89b-12d3-a456-426614174000.png",
+            contentType: "image/png",
+            sizeBytes: 68,
+            url: "/api/public/designs/assets/org_1/123e4567-e89b-12d3-a456-426614174000.png",
+          },
+          201,
+        );
+      }
+      return jsonResponse({ message: "Not found" }, 404);
+    });
+
+    const client = new CredifyClient({
+      apiKey: "cred_live_test",
+      baseUrl: "https://api.example.edu/api/v1",
+      fetch: mockFetch as typeof globalThis.fetch,
+    });
+
+    const resend = await client.credentials.resendEmail("crd_1", {
+      idempotencyKey: "idem-resend-1",
+    });
+    expect(resend).toEqual({ credentialId: "crd_1", jobId: "job_1", status: "QUEUED" });
+    expect((calls[0]!.init.headers as Record<string, string>)["Idempotency-Key"]).toBe(
+      "idem-resend-1",
+    );
+
+    const uploaded = await client.designs.uploadAsset({
+      fileName: "dean-signature.png",
+      mimeType: "image/png",
+      dataBase64: "iVBORw0KGgo=",
+    });
+    expect(uploaded.contentType).toBe("image/png");
+    expect(uploaded.storageKey).toContain("public/designs/org_1/assets/");
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({
+      fileName: "dean-signature.png",
+      mimeType: "image/png",
+      dataBase64: "iVBORw0KGgo=",
+    });
+  });
 });

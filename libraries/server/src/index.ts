@@ -561,7 +561,12 @@ export { DesignsService } from "./domains/designs/designs.service.js";
 export { AchievementsService } from "./domains/achievements/achievements.service.js";
 export { CreateDesignDto } from "./dtos/designs/create-design.dto.js";
 export { UpdateDesignDto } from "./dtos/designs/update-design.dto.js";
-export { PreviewDesignDto } from "./dtos/designs/preview-design.dto.js";
+export { PreviewDesignDraftDto, PreviewDesignDto } from "./dtos/designs/preview-design.dto.js";
+export {
+  ALLOWED_DESIGN_ASSET_MIMES,
+  UploadDesignAssetDto,
+  type DesignAssetMimeType,
+} from "./dtos/designs/upload-design-asset.dto.js";
 export { CreateAchievementDto } from "./dtos/achievements/create-achievement.dto.js";
 export { UpdateAchievementDto } from "./dtos/achievements/update-achievement.dto.js";
 

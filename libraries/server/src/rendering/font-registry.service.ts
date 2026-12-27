@@ -18,6 +18,10 @@ const FONT_SPECS: ReadonlyArray<{
 }> = [
   { name: "NotoSans", fileName: "NotoSans-Regular.ttf", weight: 400 },
   { name: "NotoSans", fileName: "NotoSans-Bold.ttf", weight: 700 },
+  { name: "NotoSerif", fileName: "NotoSerif-Regular.ttf", weight: 400 },
+  { name: "NotoSerif", fileName: "NotoSerif-Bold.ttf", weight: 700 },
+  { name: "DancingScript", fileName: "DancingScript-Regular.otf", weight: 400 },
+  { name: "DancingScript", fileName: "DancingScript-Bold.otf", weight: 700 },
   { name: "NotoSansGeorgian", fileName: "NotoSansGeorgian-Regular.ttf", weight: 400 },
   { name: "NotoSansGeorgian", fileName: "NotoSansGeorgian-Bold.ttf", weight: 700 },
   { name: "NotoSansArabic", fileName: "NotoSansArabic-Regular.ttf", weight: 400 },

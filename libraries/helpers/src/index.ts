@@ -19,6 +19,8 @@ export {
   sanitizeRelativeReturnTo,
 } from "./utils/safe-return-to.util.js";
 
+export { getContrastingTextColor } from "./utils/color-contrast.util.js";
+
 export {
   ENTITY_ID_PREFIXES,
   PUBLIC_CODE_REGEX,
@@ -58,12 +60,14 @@ export {
   type PublicOrganizationKeyDto,
   type ReRenderCredentialResponseDto,
   type ReRenderDesignSource,
+  type ResendCredentialEmailResponseDto,
   type SigningKeyAlgorithm,
   type VerificationResultDto,
   type VerificationStatusKey,
 } from "./contracts/credentials.contracts.js";
 
 export {
+  ALL_DESIGN_FONT_FAMILIES,
   ALL_DESIGN_KINDS,
   ALL_DESIGN_PRESETS,
   ALL_DESIGN_STARTER_KEYS,
@@ -84,7 +88,9 @@ export {
   type DesignTemplateDto,
   type DesignTextElement,
   type DesignTintModeValue,
+  type PreviewDesignDraftInput,
   type RenderWarningDto,
+  type UploadDesignAssetResponseDto,
 } from "./contracts/designs.contracts.js";
 
 export { type AchievementDto } from "./contracts/achievements.contracts.js";

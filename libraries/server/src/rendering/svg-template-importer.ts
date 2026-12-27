@@ -108,7 +108,7 @@ export class SvgTemplateImporter {
     const seenBindings = new Set<string>();
 
     // 2. Extract placeholder <text> nodes containing {{merge_tag}} and strip them from background
-    const cleanedSvg = svgText.replace(
+    let cleanedSvg = svgText.replace(
       /<text\b([^>]*)>([\s\S]*?)<\/text>/gi,
       (fullMatch, rawAttrs: string, innerHtml: string) => {
         const plainText = stripTags(innerHtml);
@@ -169,80 +169,97 @@ export class SvgTemplateImporter {
       },
     );
 
-    // 3. Scan for <rect id="field:<name>">, <rect id="qr">, or <rect id="logo"> bounding boxes
-    const rectRegex = /<rect\b([^>]*)\/?>/gi;
-    let rectMatch: RegExpExecArray | null;
-    while ((rectMatch = rectRegex.exec(cleanedSvg)) !== null) {
-      const attrs = rectMatch[1] ?? "";
-      const idAttr = parseStringAttr(attrs, "id");
-      if (!idAttr) continue;
+    // 3. Extract and strip <rect id="field:<name>">, <rect id="qr">, or <rect id="logo">
+    // placeholders (both self-closing <rect .../> and paired <rect ...>...</rect>; F041 §4.2).
+    cleanedSvg = cleanedSvg.replace(
+      /<rect\b([^>]*?)(?:\/>|>[\s\S]*?<\/rect>)/gi,
+      (fullMatch, rawAttrs: string) => {
+        const attrs = rawAttrs ?? "";
+        const idAttr = parseStringAttr(attrs, "id");
+        if (!idAttr) {
+          return fullMatch;
+        }
 
-      if (idAttr === "qr" || idAttr === "field:qr") {
-        const x = Math.max(0, Math.round(parseNumericAttr(attrs, "x") ?? normalizedWidth - 220));
-        const y = Math.max(0, Math.round(parseNumericAttr(attrs, "y") ?? normalizedHeight - 220));
-        const size = Math.max(
-          80,
-          Math.min(512, Math.round(parseNumericAttr(attrs, "width") ?? 160)),
-        );
-        const qrEl: DesignQrElement = {
-          id: `qr-${randomUUID().slice(0, 8)}`,
-          type: "qr",
-          x,
-          y,
-          size,
-          foregroundColor: "#111827",
-          backgroundColor: "#ffffff",
-        };
-        extractedElements.push(qrEl);
-      } else if (idAttr === "logo" || idAttr === "field:issuer_logo") {
-        const x = Math.max(0, Math.round(parseNumericAttr(attrs, "x") ?? 100));
-        const y = Math.max(0, Math.round(parseNumericAttr(attrs, "y") ?? 100));
-        const width = Math.max(
-          32,
-          Math.min(1024, Math.round(parseNumericAttr(attrs, "width") ?? 160)),
-        );
-        const height = Math.max(
-          32,
-          Math.min(1024, Math.round(parseNumericAttr(attrs, "height") ?? 100)),
-        );
-        const logoEl: DesignLogoElement = {
-          id: `logo-${randomUUID().slice(0, 8)}`,
-          type: "logo",
-          x,
-          y,
-          width,
-          height,
-          objectFit: "contain",
-        };
-        extractedElements.push(logoEl);
-      } else if (idAttr.startsWith("field:")) {
-        const fieldName = idAttr.slice("field:".length).trim();
-        const binding = `{{${fieldName}}}`;
-        if (!fieldName || seenBindings.has(binding)) continue;
-        const x = Math.max(0, Math.round(parseNumericAttr(attrs, "x") ?? 100));
-        const y = Math.max(0, Math.round(parseNumericAttr(attrs, "y") ?? 100));
-        const width = Math.max(120, Math.round(parseNumericAttr(attrs, "width") ?? 600));
-        const height = Math.max(40, Math.round(parseNumericAttr(attrs, "height") ?? 80));
-        extractedElements.push({
-          id: `txt-${randomUUID().slice(0, 8)}`,
-          type: "text",
-          binding,
-          x,
-          y,
-          width,
-          height,
-          fontFamily: "NotoSans",
-          minFontSize: 16,
-          maxFontSize: Math.max(20, Math.min(72, Math.round(height * 0.65))),
-          fontWeight: 700,
-          color: "#111827",
-          align: "center",
-          direction: "auto",
-          maxLines: 2,
-        });
-        seenBindings.add(binding);
-      }
-    }
+        if (idAttr === "qr" || idAttr === "field:qr") {
+          const x = Math.max(0, Math.round(parseNumericAttr(attrs, "x") ?? normalizedWidth - 220));
+          const y = Math.max(0, Math.round(parseNumericAttr(attrs, "y") ?? normalizedHeight - 220));
+          const size = Math.max(
+            80,
+            Math.min(512, Math.round(parseNumericAttr(attrs, "width") ?? 160)),
+          );
+          const qrEl: DesignQrElement = {
+            id: `qr-${randomUUID().slice(0, 8)}`,
+            type: "qr",
+            x,
+            y,
+            size,
+            foregroundColor: "#111827",
+            backgroundColor: "#ffffff",
+          };
+          extractedElements.push(qrEl);
+          return "";
+        }
+
+        if (idAttr === "logo" || idAttr === "field:issuer_logo") {
+          const x = Math.max(0, Math.round(parseNumericAttr(attrs, "x") ?? 100));
+          const y = Math.max(0, Math.round(parseNumericAttr(attrs, "y") ?? 100));
+          const width = Math.max(
+            32,
+            Math.min(1024, Math.round(parseNumericAttr(attrs, "width") ?? 160)),
+          );
+          const height = Math.max(
+            32,
+            Math.min(1024, Math.round(parseNumericAttr(attrs, "height") ?? 100)),
+          );
+          const logoEl: DesignLogoElement = {
+            id: `logo-${randomUUID().slice(0, 8)}`,
+            type: "logo",
+            x,
+            y,
+            width,
+            height,
+            objectFit: "contain",
+          };
+          extractedElements.push(logoEl);
+          return "";
+        }
+
+        if (idAttr.startsWith("field:")) {
+          const fieldName = idAttr.slice("field:".length).trim();
+          const binding = `{{${fieldName}}}`;
+          if (!fieldName) {
+            return fullMatch;
+          }
+          if (!seenBindings.has(binding)) {
+            const x = Math.max(0, Math.round(parseNumericAttr(attrs, "x") ?? 100));
+            const y = Math.max(0, Math.round(parseNumericAttr(attrs, "y") ?? 100));
+            const width = Math.max(120, Math.round(parseNumericAttr(attrs, "width") ?? 600));
+            const height = Math.max(40, Math.round(parseNumericAttr(attrs, "height") ?? 80));
+            extractedElements.push({
+              id: `txt-${randomUUID().slice(0, 8)}`,
+              type: "text",
+              binding,
+              x,
+              y,
+              width,
+              height,
+              fontFamily: "NotoSans",
+              minFontSize: 16,
+              maxFontSize: Math.max(20, Math.min(72, Math.round(height * 0.65))),
+              fontWeight: 700,
+              color: "#111827",
+              align: "center",
+              direction: "auto",
+              maxLines: 2,
+            });
+            seenBindings.add(binding);
+          }
+          return "";
+        }
+
+        return fullMatch;
+      },
+    );
 
     // Re-validate cleaned SVG to ensure zero unsafe artifacts introduced
     assertSafeSvgPayload("cleaned-design.svg", "image/svg+xml", Buffer.from(cleanedSvg, "utf8"));

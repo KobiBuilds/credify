@@ -12,6 +12,7 @@ import {
   AUDIT_ACTIONS,
   BRAND_HEX_COLOR_REGEX,
   generatePrefixedId,
+  getContrastingTextColor,
   type AchievementMetadataDto,
   type AchievementSubjectMetadataDto,
   type ApiKeyModeValue,
@@ -27,6 +28,7 @@ import {
   type IssuedCredentialDto,
   type ReRenderCredentialResponseDto,
   type RenderWarningDto,
+  type ResendCredentialEmailResponseDto,
 } from "@credify/helpers";
 import {
   DEFAULT_V1_CURSOR_LIMIT,
@@ -44,6 +46,7 @@ import {
   DesignTemplateRepository,
   type DesignTemplateRecord,
 } from "../../database/repositories/design-template.repository.js";
+import { EmailSuppressionRepository } from "../../database/repositories/email-suppression.repository.js";
 import { IssuanceBatchRepository } from "../../database/repositories/issuance-batch.repository.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { OrgMemberRepository } from "../../database/repositories/org-member.repository.js";
@@ -125,6 +128,28 @@ function interpolateEmailSubject(
   return rendered.length > 0 ? rendered.slice(0, 240) : fallback.replace(/[\r\n]+/g, " ");
 }
 
+function interpolateEmailIntroText(
+  template: string | null | undefined,
+  vars: {
+    achievementName: string;
+    issuerName: string;
+    recipientName: string;
+    publicCode: string;
+  },
+): string | null {
+  if (!template || !template.trim()) {
+    return null;
+  }
+  const rendered = template
+    .trim()
+    .replace(/\{\{\s*recipient_name\s*\}\}/g, vars.recipientName)
+    .replace(/\{\{\s*achievement_name\s*\}\}/g, vars.achievementName)
+    .replace(/\{\{\s*issuer_name\s*\}\}/g, vars.issuerName)
+    .replace(/\{\{\s*public_code\s*\}\}/g, vars.publicCode)
+    .trim();
+  return rendered.length > 0 ? rendered : null;
+}
+
 export interface StoredBatchItem {
   index: number;
   recipientName: string;
@@ -184,6 +209,8 @@ export class B2bCredentialsService {
     private readonly emailVelocityRampService?: EmailVelocityRampService,
     @Optional()
     private readonly orgMemberRepository?: OrgMemberRepository,
+    @Optional()
+    private readonly emailSuppressionRepository?: EmailSuppressionRepository,
   ) {}
 
   private async uploadBatchObject(input: {
@@ -552,11 +579,14 @@ export class B2bCredentialsService {
 
     const renderData = {
       credentialId: previewId,
+      publicCode: previewId,
       recipientName: dto.recipientName.trim(),
       achievementName: resolved.achievementName,
       achievementDescription: resolved.achievementDescription,
       issuerName: org.name,
       issuedAt,
+      validFrom: effectiveValidFrom,
+      expiresAt: effectiveExpiresAt,
       verificationUrl: dryRunPortalUrl,
       customFields: dto.customFields ?? null,
     };
@@ -2067,6 +2097,144 @@ export class B2bCredentialsService {
     return { status: "CANCELLED" };
   }
 
+  async resendCredentialEmail(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+    apiKeyMode?: ApiKeyModeValue,
+    actorOptions?: {
+      actorUser?: EmailVerificationActorUser | null;
+      authKind?: "jwt" | "api_key";
+    },
+  ): Promise<ResendCredentialEmailResponseDto> {
+    if (typeof this.organizationRepository.findSuspensionStateById === "function") {
+      const susp = await this.organizationRepository.findSuspensionStateById(organizationId);
+      if (susp?.suspendedAt) {
+        throw new OrganizationSuspendedError(organizationId);
+      }
+    }
+
+    const credential = await this.issuedCredentialRepository.findInternalForClaimEmail(
+      organizationId,
+      workspaceId,
+      credentialId,
+    );
+    if (!credential) {
+      throw new NotFoundException("Credential not found.");
+    }
+    if (apiKeyMode === "TEST" && !credential.isTest) {
+      throw new NotFoundException("Credential not found.");
+    }
+    if (apiKeyMode === "LIVE" && credential.isTest) {
+      throw new NotFoundException("Credential not found.");
+    }
+
+    const nowMs = Date.now();
+    if (
+      credential.isTest ||
+      credential.erasedAt !== null ||
+      credential.status !== "ACTIVE" ||
+      credential.validFrom.getTime() > nowMs ||
+      (credential.expiresAt !== null && credential.expiresAt.getTime() <= nowMs)
+    ) {
+      throw new ConflictException({
+        code: "CREDENTIAL_NOT_ELIGIBLE_FOR_EMAIL",
+        message:
+          "Only active, non-expired, non-erased live credentials that are currently valid can resend claim emails.",
+      });
+    }
+
+    if (actorOptions?.authKind !== "api_key") {
+      await this.emailVerificationGate?.assertCanSendLiveSingleCredentialEmail(
+        actorOptions?.actorUser,
+        credential.recipientEmail,
+      );
+    }
+
+    const activeSuppression = this.emailSuppressionRepository
+      ? await this.emailSuppressionRepository.isSuppressed(credential.recipientEmail)
+      : null;
+    if (activeSuppression) {
+      throw new ConflictException({
+        code: "EMAIL_SUPPRESSED",
+        message: `Recipient email is suppressed (${activeSuppression.reason}) and cannot receive claim emails.`,
+      });
+    }
+
+    await this.emailVelocityRampService?.assertWithinVelocityRamp(
+      organizationId,
+      [credential.recipientEmail],
+      {
+        mode: "sync",
+        excludeEmail: actorOptions?.actorUser?.email ?? null,
+      },
+    );
+
+    const jobId = generatePrefixedId("job");
+    if (this.asyncJobsService) {
+      await this.asyncJobsService.createJob({
+        id: jobId,
+        organizationId,
+        workspaceId,
+        type: "RECIPIENT_EMAIL",
+        status: "QUEUED",
+        isTest: false,
+        resourceType: "credential",
+        resourceId: credential.id,
+        title: `Resend Recipient Email — ${credential.achievementName}`,
+        progressCurrent: 0,
+        progressTotal: 1,
+        createdByUserId: actorOptions?.actorUser?.id ?? null,
+        metadataJson: {
+          resend: true,
+        },
+        initialStep: {
+          step: "queued",
+          status: "info",
+          message: "Queued recipient claim email resend.",
+        },
+      });
+    }
+
+    try {
+      const { workflowId } = await this.temporalClient.startSendCredentialEmailWorkflow(
+        {
+          organizationId,
+          workspaceId,
+          credentialId: credential.id,
+          forceResend: true,
+          existingJobId: this.asyncJobsService ? jobId : null,
+        },
+        { workflowIdSuffix: `resend-${jobId}` },
+      );
+      if (this.asyncJobsService) {
+        await this.asyncJobsService.setWorkflowId(jobId, workflowId).catch(() => undefined);
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Credential ${credential.id} email resend job ${jobId} queued, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId,
+      action: AUDIT_ACTIONS.CREDENTIAL_EMAIL_RESENT,
+      resourceType: "credential",
+      resourceId: credential.id,
+      metadata: {
+        jobId,
+        publicCode: credential.publicCode,
+      },
+    });
+
+    return {
+      credentialId: credential.id,
+      jobId,
+      status: "QUEUED",
+    };
+  }
+
   async sendCredentialEmail(input: {
     organizationId: string;
     workspaceId: string;
@@ -2240,6 +2408,7 @@ export class B2bCredentialsService {
         org.brandPrimaryColor && BRAND_HEX_COLOR_REGEX.test(org.brandPrimaryColor.trim())
           ? org.brandPrimaryColor.trim()
           : "#4f46e5";
+      const ctaTextColor = getContrastingTextColor(ctaColor);
 
       const safeLogoUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin) ?? null;
 
@@ -2257,8 +2426,15 @@ export class B2bCredentialsService {
         ? `<div style="margin:20px 0;text-align:center;"><a href="${escapeHtml(portalUrl)}" style="text-decoration:none;"><img src="${escapeHtml(`${apiBase}/public/credentials/${encodeURIComponent(credential.id)}/preview?artifact=${previewArtifact}`)}" alt="${escapeHtml(credential.achievementName)}" style="max-width:${previewArtifact === "badge" ? "180px" : "480px"};height:auto;border-radius:8px;border:0;" /></a></div>`
         : "";
 
-      const customIntroBlock = achievement?.emailIntroText?.trim()
-        ? `<p style="margin:12px 0;color:#334155;">${escapeHtml(achievement.emailIntroText.trim())}</p>`
+      const interpolatedIntroText = interpolateEmailIntroText(achievement?.emailIntroText, {
+        recipientName: credential.recipientName,
+        achievementName: credential.achievementName,
+        issuerName: org.name,
+        publicCode: credential.publicCode,
+      });
+
+      const customIntroBlock = interpolatedIntroText
+        ? `<p style="margin:12px 0;color:#334155;">${escapeHtml(interpolatedIntroText)}</p>`
         : "";
 
       const entitlements =
@@ -2296,15 +2472,13 @@ export class B2bCredentialsService {
         `<p><strong>${escapeHtml(org.name)}</strong> has issued you the digital credential <strong>${escapeHtml(credential.achievementName)}</strong>.</p>`,
         customIntroBlock,
         previewImgBlock,
-        `<p style="margin:24px 0;"><a href="${escapeHtml(portalUrl)}" style="display:inline-block;background:${ctaColor};color:#ffffff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:600;">View &amp; Share Your Credential</a></p>`,
+        `<p style="margin:24px 0;"><a href="${escapeHtml(portalUrl)}" style="display:inline-block;background:${ctaColor};color:${ctaTextColor};padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:600;">View &amp; Share Your Credential</a></p>`,
         `<p style="font-size:13px;color:#475569;">Direct link: <a href="${escapeHtml(portalUrl)}">${escapeHtml(portalUrl)}</a></p>`,
         footerHtml,
         `</div>`,
       ].join("");
 
-      const introTextLine = achievement?.emailIntroText?.trim()
-        ? `\n\n${achievement.emailIntroText.trim()}`
-        : "";
+      const introTextLine = interpolatedIntroText ? `\n\n${interpolatedIntroText}` : "";
 
       const result = await this.emailService.sendForOrganization(
         input.organizationId,

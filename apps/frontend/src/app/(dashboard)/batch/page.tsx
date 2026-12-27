@@ -450,6 +450,10 @@ function BatchStudioPageContent() {
         description: err instanceof Error ? err.message : "Could not dispatch roster.",
         variant: "error",
         referenceId: err instanceof ApiError ? err.requestId : undefined,
+        action:
+          err instanceof ApiError && err.statusCode === 402
+            ? { label: "View Billing", href: "/billing" }
+            : undefined,
       });
     } finally {
       setDispatching(false);
@@ -672,9 +676,36 @@ function BatchStudioPageContent() {
       {/* Step 1: Upload & Credential */}
       {activeStep === 1 ? (
         <section className="rounded-xl border border-border bg-surface p-5 space-y-4">
-          <div className="flex items-center gap-2">
-            <Upload className="h-5 w-5 text-brand" aria-hidden="true" />
-            <h2 className="text-lg font-semibold text-fg">Step 1 — Upload CSV or XLSX Roster</h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Upload className="h-5 w-5 text-brand" aria-hidden="true" />
+              <h2 className="text-lg font-semibold text-fg">Step 1 — Upload CSV or XLSX Roster</h2>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="download-sample-csv-button"
+              onClick={() => {
+                const sampleCsv = [
+                  "recipientName,recipientEmail,achievementName,achievementDescription,expiresAt",
+                  "Ada Lovelace,ada@example.edu,Distributed Systems Certificate,Completed the Distributed Systems Engineering curriculum.,2029-12-31",
+                  "Grace Hopper,grace@example.edu,Distributed Systems Certificate,Completed the Distributed Systems Engineering curriculum.,2029-12-31",
+                ].join("\n");
+                const blob = new Blob([`${sampleCsv}\n`], { type: "text/csv;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = "credify-sample-roster.csv";
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+              }}
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              Download Sample CSV
+            </Button>
           </div>
 
           <form onSubmit={handleAnalyzeRoster} className="space-y-4">

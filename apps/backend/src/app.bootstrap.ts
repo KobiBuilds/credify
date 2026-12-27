@@ -114,6 +114,7 @@ export function isCookieFreePublicCorsPath(rawPath: string): boolean {
   if (/^\/api\/public\/achievements\/[^/]+$/.test(path)) return true;
   if (/^\/api\/public\/achievements\/[^/]+\/image$/.test(path)) return true;
   if (/^\/api\/public\/designs\/[^/]+\/emblem\.png$/.test(path)) return true;
+  if (path.startsWith("/api/public/designs/assets/")) return true;
   if (/^\/api\/public\/orgs\/[^/]+\/logo$/.test(path)) return true;
   if (/^\/api\/public\/endorsements\/[^/]+$/.test(path)) return true;
   return false;

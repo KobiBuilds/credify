@@ -307,3 +307,9 @@ export interface VerificationResultDto {
   selectiveDisclosure?: SelectiveDisclosureVerificationSummary | null;
   checks: Array<{ name: string; passed: boolean; detail: string }>;
 }
+
+export interface ResendCredentialEmailResponseDto {
+  credentialId: string;
+  jobId: string;
+  status: "QUEUED";
+}

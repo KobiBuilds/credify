@@ -51,14 +51,18 @@ export type PatchCredentialInput = Schemas["PatchCredentialDto"];
 export type SuspendCredentialInput = Schemas["SuspendCredentialDto"];
 export type ReRenderCredentialInput = Schemas["ReRenderCredentialDto"];
 export type ReRenderCredentialResponse = Schemas["ReRenderCredentialResponseDto"];
+export type ResendCredentialEmailResponse = Schemas["ResendCredentialEmailResponseDto"];
 export type DesignTemplate = Schemas["DesignTemplateDto"];
 export type PaginatedDesigns = Schemas["ListDesignsResponseDto"];
 export type DesignSummary = Schemas["DesignSummaryDto"];
 export type DesignStarterCatalogItem = Schemas["DesignStarterCatalogItemDto"];
 export type CreateDesignInput = Schemas["CreateDesignDto"];
 export type UpdateDesignInput = Schemas["UpdateDesignDto"];
+export type PreviewDesignDraft = Schemas["PreviewDesignDraftDto"];
 export type PreviewDesignInput = Schemas["PreviewDesignDto"];
 export type DesignPreviewResponse = Schemas["DesignPreviewResponseDto"];
+export type UploadDesignAssetInput = Schemas["UploadDesignAssetDto"];
+export type UploadDesignAssetResponse = Schemas["UploadDesignAssetResponseDto"];
 export type Achievement = Schemas["AchievementDto"];
 export type PaginatedAchievements = Schemas["ListAchievementsResponseDto"];
 export type CreateAchievementInput = Schemas["CreateAchievementDto"];
@@ -303,6 +307,10 @@ export class CredifyClient {
       input?: ReRenderCredentialInput,
       options?: { idempotencyKey?: string },
     ) => Promise<ReRenderCredentialResponse>;
+    resendEmail: (
+      id: string,
+      options?: { idempotencyKey?: string },
+    ) => Promise<ResendCredentialEmailResponse>;
     revoke: (
       id: string,
       input: { reason: string; idempotencyKey?: string },
@@ -371,6 +379,7 @@ export class CredifyClient {
     update: (id: string, patch: UpdateDesignInput) => Promise<DesignTemplate>;
     delete: (id: string) => Promise<DeletedResponse>;
     preview: (id: string, input?: PreviewDesignInput) => Promise<DesignPreviewResponse>;
+    uploadAsset: (input: UploadDesignAssetInput) => Promise<UploadDesignAssetResponse>;
   };
 
   public readonly achievements: {
@@ -544,6 +553,13 @@ export class CredifyClient {
           method: "POST",
           path: `/credentials/${encodeURIComponent(id)}/re-render`,
           body: input,
+          idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
+        }),
+      resendEmail: (id, opts) =>
+        this.request<ResendCredentialEmailResponse>({
+          method: "POST",
+          path: `/credentials/${encodeURIComponent(id)}/resend-email`,
+          body: {},
           idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
         }),
       revoke: (id, input) =>
@@ -746,6 +762,12 @@ export class CredifyClient {
           method: "POST",
           path: `/designs/${encodeURIComponent(id)}/preview`,
           body: input ?? {},
+        }),
+      uploadAsset: (input) =>
+        this.request<UploadDesignAssetResponse>({
+          method: "POST",
+          path: "/designs/assets",
+          body: input,
         }),
     };
 

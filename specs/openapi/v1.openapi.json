@@ -1113,6 +1113,60 @@
         ]
       }
     },
+    "/api/v1/credentials/{id}/resend-email": {
+      "post": {
+        "operationId": "V1CredentialsController_resendEmail",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "24-hour idempotency key (1–128 URL-safe chars).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Recipient claim email resend queued asynchronously.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResendCredentialEmailResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Re-enqueue a recipient claim email for an active, non-expired live credential",
+        "tags": [
+          "Credentials"
+        ]
+      }
+    },
     "/api/v1/credentials/{id}/revoke": {
       "post": {
         "operationId": "V1CredentialsController_revoke",
@@ -1359,6 +1413,53 @@
           }
         ],
         "summary": "Create a new Certificate or Digital Badge visual design",
+        "tags": [
+          "Designs"
+        ]
+      }
+    },
+    "/api/v1/designs/assets": {
+      "post": {
+        "operationId": "V1DesignsController_uploadAsset",
+        "parameters": [
+          {
+            "name": "Credify-Version",
+            "in": "header",
+            "description": "Pinned Credify B2B API version (default: 2027-01-01).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadDesignAssetDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Uploaded design overlay image or signature asset.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadDesignAssetResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Upload a validated overlay image or signature asset (PNG, JPEG, WebP, or sanitized SVG <= 3 MiB)",
         "tags": [
           "Designs"
         ]
@@ -4907,6 +5008,8 @@
                 "type": "string",
                 "enum": [
                   "NotoSans",
+                  "NotoSerif",
+                  "DancingScript",
                   "NotoSansGeorgian",
                   "NotoSansArabic",
                   "NotoSansCJK"
@@ -7689,6 +7792,68 @@
           }
         }
       },
+      "PreviewDesignDraftDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "widthPx": {
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 4096
+          },
+          "heightPx": {
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 4096
+          },
+          "transparentBg": {
+            "type": "boolean"
+          },
+          "starterKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "cert_classic_academic",
+              "cert_modern_minimal",
+              "cert_executive_dark",
+              "cert_portrait_diploma",
+              "badge_tech_hex",
+              "badge_academic_seal",
+              "badge_crest_shield",
+              "badge_ribbon_medallion",
+              null
+            ]
+          },
+          "tintMode": {
+            "type": "string",
+            "enum": [
+              "ORG_BRAND",
+              "CUSTOM",
+              "ORIGINAL"
+            ]
+          },
+          "accentColorHex": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "elements": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/DesignOverlayElementDto"
+            }
+          }
+        }
+      },
       "PreviewDesignDto": {
         "type": "object",
         "properties": {
@@ -7706,6 +7871,9 @@
           },
           "isTest": {
             "type": "boolean"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/PreviewDesignDraftDto"
           }
         }
       },
@@ -7779,6 +7947,28 @@
           },
           "fittedFontSize": {
             "type": "number"
+          }
+        }
+      },
+      "ResendCredentialEmailResponseDto": {
+        "type": "object",
+        "required": [
+          "credentialId",
+          "jobId",
+          "status"
+        ],
+        "properties": {
+          "credentialId": {
+            "type": "string"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "QUEUED"
+            ]
           }
         }
       },
@@ -8622,6 +8812,57 @@
           },
           "isActive": {
             "type": "boolean"
+          }
+        }
+      },
+      "UploadDesignAssetDto": {
+        "type": "object",
+        "required": [
+          "mimeType",
+          "dataBase64"
+        ],
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "mimeType": {
+            "type": "string",
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp",
+              "image/svg+xml"
+            ]
+          },
+          "dataBase64": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4500000
+          }
+        }
+      },
+      "UploadDesignAssetResponseDto": {
+        "type": "object",
+        "required": [
+          "storageKey",
+          "contentType",
+          "sizeBytes",
+          "url"
+        ],
+        "properties": {
+          "storageKey": {
+            "type": "string"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "url": {
+            "type": "string"
           }
         }
       },

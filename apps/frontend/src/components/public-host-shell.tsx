@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
-import { BRAND_HEX_COLOR_REGEX } from "@credify/helpers";
+import { BRAND_HEX_COLOR_REGEX, getContrastingTextColor } from "@credify/helpers";
 import { sanitizeExternalUrl } from "../lib/navigation";
 import {
   computeBrandHoverHex,
@@ -72,6 +72,7 @@ export async function PublicHostShell({
   const themeOverrideStyle: CSSProperties | undefined = brandColor
     ? ({
         "--credify-brand": brandColor,
+        "--credify-brand-fg": getContrastingTextColor(brandColor),
         ...(brandHoverColor ? { "--credify-brand-hover": brandHoverColor } : {}),
       } as CSSProperties)
     : undefined;

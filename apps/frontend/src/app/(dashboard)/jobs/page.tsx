@@ -69,7 +69,8 @@ function isRetryableJob(job: AsyncJobDto): boolean {
     job.type === "BATCH_ISSUANCE" ||
     job.type === "CREDENTIAL_RENDER" ||
     job.type === "CREDENTIAL_RERENDER" ||
-    job.type === "WEBHOOK_DELIVERY"
+    job.type === "WEBHOOK_DELIVERY" ||
+    job.type === "RECIPIENT_EMAIL"
   );
 }
 

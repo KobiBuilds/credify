@@ -42,14 +42,20 @@ test.describe("Milestone 8 — F034 Flexible Billing & Branding Entitlements Bro
       .analyze();
     expect(billingLightAxe.violations).toEqual([]);
 
-    // 3. Visit /domains in self-hosted mode -> hideCredifyBranding toggle is enabled
+    // 3. Visit /domains -> confirms pointer to unified Brand Kit on /settings#brand
     await page.goto("/domains");
-    await expect(page.getByText("White-Label Branding")).toBeVisible();
+    await expect(page.locator('a[href="/settings#brand"]').first()).toBeVisible();
+
+    // 4. Visit /settings#brand in self-hosted mode -> hideCredifyBranding toggle is enabled
+    await page.goto("/settings#brand");
+    await expect(
+      page.getByRole("heading", { name: "Organization Profile & Brand Kit" }),
+    ).toBeVisible();
     const hideCheckbox = page.getByLabel(/Hide .*Powered by Credify/i);
     await expect(hideCheckbox).toBeVisible();
     await expect(hideCheckbox).toBeEnabled();
 
-    // 4. Intercept GET /orgs/current/branding to simulate Cloud canHideCredifyBranding=false
+    // 5. Intercept GET /orgs/current/branding to simulate Cloud canHideCredifyBranding=false
     await page.route("**/api/orgs/current/branding", async (route) => {
       if (route.request().method() === "GET") {
         await route.fulfill({
@@ -81,12 +87,12 @@ test.describe("Milestone 8 — F034 Flexible Billing & Branding Entitlements Bro
     await expect(upgradeLink).toHaveAttribute("href", "/billing");
     await expect(page.getByLabel(/Hide .*Powered by Credify/i)).toBeDisabled();
 
-    // WCAG 2.1 AA audit on /domains (mobile dark mode)
+    // WCAG 2.1 AA audit on /settings (mobile dark mode)
     await page.setViewportSize({ width: 390, height: 844 });
     await setE2eTheme(page, "dark");
-    const domainsMobileDarkAxe = await new AxeBuilder({ page })
+    const settingsMobileDarkAxe = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
       .analyze();
-    expect(domainsMobileDarkAxe.violations).toEqual([]);
+    expect(settingsMobileDarkAxe.violations).toEqual([]);
   });
 });

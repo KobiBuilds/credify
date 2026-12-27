@@ -299,11 +299,14 @@ export class CredentialArtifactService {
 
       const renderData = {
         credentialId: credential.id,
+        publicCode: credential.publicCode,
         recipientName: credential.recipientName,
         achievementName: credential.achievementName,
         achievementDescription: credential.achievementDescription,
         issuerName: org.name,
         issuedAt: credential.issuedAt,
+        validFrom: credential.validFrom,
+        expiresAt: credential.expiresAt,
         verificationUrl,
         customFields:
           (credential.customFieldsJson as Record<string, string | number | boolean> | null) ?? null,

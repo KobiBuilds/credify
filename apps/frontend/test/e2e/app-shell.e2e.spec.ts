@@ -77,14 +77,10 @@ test.describe("F004 Frontend App Shell Browser E2E", () => {
       page.getByRole("heading", { name: "Issued Credentials", exact: true }),
     ).toBeVisible();
 
-    // Advanced Settings menu starts collapsed on primary routes, then expands to reveal Domains/Team/Billing/etc.
-    const advancedToggle = page.getByTestId("sidebar-advanced-toggle");
-    await expect(advancedToggle).toHaveAttribute("aria-expanded", "false");
-    await expect(page.getByRole("link", { name: "Domains", exact: true })).toHaveCount(0);
-    await advancedToggle.click();
-    await expect(advancedToggle).toHaveAttribute("aria-expanded", "true");
-
-    await page.getByRole("link", { name: "Domains", exact: true }).click();
+    // Reorganized 3-section sidebar IA exposes Organization & Developers directly (no collapsed Advanced Settings accordion)
+    await expect(page.getByTestId("sidebar-advanced-toggle")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Domains & Email", exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "Domains & Email", exact: true }).click();
     await expect(page).toHaveURL(/\/domains$/);
     await expect(
       page.getByRole("heading", { name: "Domains & White-Label Delivery", exact: true }),
@@ -126,9 +122,10 @@ test.describe("F004 Frontend App Shell Browser E2E", () => {
     await expect(
       colleaguePage.getByRole("heading", { name: /Welcome back, Grace Hopper/i }),
     ).toBeVisible();
-    // MEMBER role must not see Billing or Audit Logs even when Advanced Settings is expanded
-    await colleaguePage.getByTestId("sidebar-advanced-toggle").click();
-    await expect(colleaguePage.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
+    // MEMBER role must see Brand & Settings while Billing and Audit Logs stay adminOnly
+    await expect(
+      colleaguePage.getByRole("link", { name: "Brand & Settings", exact: true }),
+    ).toBeVisible();
     await expect(colleaguePage.getByRole("link", { name: "Billing" })).toHaveCount(0);
     await expect(colleaguePage.getByRole("link", { name: "Audit Logs" })).toHaveCount(0);
     await colleagueContext.close();
@@ -204,7 +201,6 @@ test.describe("F004 Frontend App Shell Browser E2E", () => {
     expect(pinnedTopBarCheck.triggerInHeaderTop).toBe(true);
 
     // Reproduce error toast fired while "Create Scoped API Key" modal <dialog> is open
-    await page.getByTestId("sidebar-advanced-toggle").click();
     await page.getByRole("link", { name: "API Keys", exact: true }).click();
     await expect(page).toHaveURL(/\/api-keys$/);
     await page.getByRole("button", { name: /Create API Key/i }).click();

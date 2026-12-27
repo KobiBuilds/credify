@@ -230,6 +230,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/credentials/{id}/resend-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Re-enqueue a recipient claim email for an active, non-expired live credential */
+        post: operations["V1CredentialsController_resendEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/credentials/{id}/revoke": {
         parameters: {
             query?: never;
@@ -276,6 +293,23 @@ export interface paths {
         put?: never;
         /** Create a new Certificate or Digital Badge visual design */
         post: operations["V1DesignsController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/designs/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload a validated overlay image or signature asset (PNG, JPEG, WebP, or sanitized SVG <= 3 MiB) */
+        post: operations["V1DesignsController_uploadAsset"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1151,7 +1185,7 @@ export interface components {
             width: number;
             height: number;
             /** @enum {string} */
-            fontFamily: "NotoSans" | "NotoSansGeorgian" | "NotoSansArabic" | "NotoSansCJK";
+            fontFamily: "NotoSans" | "NotoSerif" | "DancingScript" | "NotoSansGeorgian" | "NotoSansArabic" | "NotoSansCJK";
             minFontSize: number;
             maxFontSize: number;
             /** @enum {integer} */
@@ -1814,6 +1848,18 @@ export interface components {
             row: components["schemas"]["RosterNormalizedRowDto"];
             summary: components["schemas"]["RosterPreflightSummaryDto"];
         };
+        PreviewDesignDraftDto: {
+            name?: string;
+            widthPx?: number;
+            heightPx?: number;
+            transparentBg?: boolean;
+            /** @enum {string|null} */
+            starterKey?: "cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion" | null;
+            /** @enum {string} */
+            tintMode?: "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
+            accentColorHex?: string | null;
+            elements?: components["schemas"]["DesignOverlayElementDto"][];
+        };
         PreviewDesignDto: {
             sampleData?: {
                 [key: string]: unknown;
@@ -1821,6 +1867,7 @@ export interface components {
             /** @enum {string} */
             format?: "png" | "svg" | "pdf";
             isTest?: boolean;
+            draft?: components["schemas"]["PreviewDesignDraftDto"];
         };
         ReRenderCredentialDto: {
             /** @enum {string} */
@@ -1841,6 +1888,12 @@ export interface components {
             /** @enum {string} */
             reason: "TEXT_OVERFLOW" | "MIN_FONT_REACHED";
             fittedFontSize: number;
+        };
+        ResendCredentialEmailResponseDto: {
+            credentialId: string;
+            jobId: string;
+            /** @enum {string} */
+            status: "QUEUED";
         };
         RevokeCredentialDto: {
             reason: string;
@@ -2030,6 +2083,18 @@ export interface components {
             description?: string | null;
             events?: ("credential.issued" | "credential.rendered" | "credential.updated" | "credential.suspended" | "credential.reinstated" | "credential.revoked" | "batch.completed")[];
             isActive?: boolean;
+        };
+        UploadDesignAssetDto: {
+            fileName?: string;
+            /** @enum {string} */
+            mimeType: "image/png" | "image/jpeg" | "image/webp" | "image/svg+xml";
+            dataBase64: string;
+        };
+        UploadDesignAssetResponseDto: {
+            storageKey: string;
+            contentType: string;
+            sizeBytes: number;
+            url: string;
         };
         WebhookDeliveryDto: {
             id: string;
@@ -2600,6 +2665,33 @@ export interface operations {
             };
         };
     };
+    V1CredentialsController_resendEmail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
+                "Credify-Version"?: string;
+                /** @description 24-hour idempotency key (1–128 URL-safe chars). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Recipient claim email resend queued asynchronously. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendCredentialEmailResponseDto"];
+                };
+            };
+        };
+    };
     V1CredentialsController_revoke: {
         parameters: {
             query?: never;
@@ -2715,6 +2807,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DesignTemplateDto"];
+                };
+            };
+        };
+    };
+    V1DesignsController_uploadAsset: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
+                "Credify-Version"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadDesignAssetDto"];
+            };
+        };
+        responses: {
+            /** @description Uploaded design overlay image or signature asset. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadDesignAssetResponseDto"];
                 };
             };
         };

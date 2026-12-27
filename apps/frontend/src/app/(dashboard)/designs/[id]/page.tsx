@@ -33,6 +33,7 @@ import {
   Select,
   previewDesign,
   updateDesign,
+  uploadDesignAsset,
   useDesign,
   useDesignStarters,
   useOrgBranding,
@@ -58,14 +59,24 @@ const QUICK_BINDINGS = [
   { label: "Achievement", value: "{{achievement_name}}" },
   { label: "Issuer", value: "{{issuer_name}}" },
   { label: "Issued Date", value: "{{issued_at}}" },
+  { label: "Valid From", value: "{{valid_from}}" },
+  { label: "Expires At", value: "{{expires_at}}" },
+  { label: "Public Code", value: "{{public_code}}" },
   { label: "Credential ID", value: "{{credential_id}}" },
 ];
 
 const FONT_OPTIONS: Array<{ value: DesignFontFamily; label: string }> = [
   { value: "NotoSans", label: "Noto Sans (Latin / Cyrillic / Greek)" },
+  { value: "NotoSerif", label: "Noto Serif (Classic Diploma)" },
+  { value: "DancingScript", label: "Dancing Script (Signature / Calligraphy)" },
   { value: "NotoSansGeorgian", label: "Noto Sans Georgian" },
   { value: "NotoSansArabic", label: "Noto Sans Arabic (RTL)" },
   { value: "NotoSansCJK", label: "Noto Sans CJK" },
+];
+
+const FONT_WEIGHT_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "400", label: "Regular (400)" },
+  { value: "700", label: "Bold (700)" },
 ];
 
 const ALIGN_OPTIONS: Array<{ value: DesignElementAlign; label: string }> = [
@@ -73,6 +84,11 @@ const ALIGN_OPTIONS: Array<{ value: DesignElementAlign; label: string }> = [
   { value: "center", label: "Center" },
   { value: "right", label: "Right" },
 ];
+
+const OVERLAY_ASSET_KEY_REGEX =
+  /^public\/designs\/(org_[a-zA-Z0-9_-]+)\/assets\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:png|jpg|jpeg|webp|svg))$/i;
+
+const MAX_OVERLAY_ASSET_BYTES = 3 * 1024 * 1024;
 
 const CHECKERBOARD_STYLE = {
   backgroundImage:
@@ -92,7 +108,7 @@ interface DragState {
   originHeight: number;
 }
 
-function readPngAsBase64(file: File): Promise<string> {
+function readFileAsBase64(file: File): Promise<string> {
   return file.arrayBuffer().then((buf) => {
     const bytes = new Uint8Array(buf);
     let binary = "";
@@ -100,6 +116,39 @@ function readPngAsBase64(file: File): Promise<string> {
       binary += String.fromCharCode(bytes[i]!);
     }
     return btoa(binary);
+  });
+}
+
+function resolveOverlayAssetMimeType(
+  file: File,
+): "image/png" | "image/jpeg" | "image/webp" | "image/svg+xml" | null {
+  const mime = file.type.toLowerCase();
+  const lowerName = file.name.toLowerCase();
+  if (mime === "image/png" || lowerName.endsWith(".png")) return "image/png";
+  if (
+    mime === "image/jpeg" ||
+    mime === "image/jpg" ||
+    lowerName.endsWith(".jpg") ||
+    lowerName.endsWith(".jpeg")
+  ) {
+    return "image/jpeg";
+  }
+  if (mime === "image/webp" || lowerName.endsWith(".webp")) return "image/webp";
+  if (mime === "image/svg+xml" || lowerName.endsWith(".svg")) return "image/svg+xml";
+  return null;
+}
+
+function resolveOverlayAssetUrl(
+  storageKey: string,
+  apiBaseUrl: string,
+  allowLoopbackHttp: boolean,
+): string | null {
+  const match = OVERLAY_ASSET_KEY_REGEX.exec(storageKey.trim());
+  if (!match) return null;
+  const base = apiBaseUrl.replace(/\/+$/, "");
+  return sanitizeExternalUrl(`${base}/public/designs/assets/${match[1]}/${match[2]}`, {
+    allowRelativePaths: ["/api/public/"],
+    allowLoopbackHttp,
   });
 }
 
@@ -135,12 +184,15 @@ export default function DesignStudioPage() {
 
   const [saving, setSaving] = useState(false);
   const [uploadingBg, setUploadingBg] = useState(false);
+  const [uploadingAsset, setUploadingAsset] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [previewFormat, setPreviewFormat] = useState<"png" | "svg" | "pdf">("png");
   const [previewResult, setPreviewResult] = useState<DesignPreviewResponseDto | null>(null);
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  const overlayAssetInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceAssetInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!design) return;
@@ -234,22 +286,85 @@ export default function DesignStudioPage() {
     setSelectedId(newEl.id);
   }
 
-  function addImageLayer() {
-    if (!design || !orgId) return;
-    const w = Math.round(design.widthPx * 0.18);
-    const h = Math.round(design.heightPx * 0.18);
-    const newEl: DesignImageElement = {
-      id: `img_${Date.now().toString(36)}`,
-      type: "image",
-      storageKey: `public/designs/${orgId}/seal.png`,
-      x: Math.round(design.widthPx * 0.1),
-      y: Math.round(design.heightPx * 0.1),
-      width: w,
-      height: h,
-      objectFit: "contain",
-    };
-    setElements((prev) => [...prev, newEl]);
-    setSelectedId(newEl.id);
+  async function handleUploadOverlayAsset(
+    event: ChangeEvent<HTMLInputElement>,
+    replaceElementId?: string,
+  ) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !orgId || !workspaceId || !design) return;
+    if (file.size > MAX_OVERLAY_ASSET_BYTES) {
+      toast({
+        variant: "error",
+        title: "Overlay image must be at most 3 MB.",
+      });
+      return;
+    }
+    const mimeType = resolveOverlayAssetMimeType(file);
+    if (!mimeType) {
+      toast({
+        variant: "error",
+        title: "Unsupported image format",
+        description: "Upload a PNG, JPEG, WebP, or sanitized SVG image (up to 3 MB).",
+      });
+      return;
+    }
+
+    setUploadingAsset(true);
+    try {
+      const uploaded = await uploadDesignAsset(
+        orgId,
+        workspaceId,
+        {
+          fileName: file.name,
+          mimeType,
+          dataBase64: await readFileAsBase64(file),
+        },
+        apiBaseUrl,
+      );
+      if (replaceElementId) {
+        updateElement(replaceElementId, (el) =>
+          el.type === "image" ? { ...el, storageKey: uploaded.storageKey } : el,
+        );
+        toast({
+          variant: "success",
+          title: "Overlay image replaced",
+          description: "Click Save Design when you are ready to publish changes.",
+        });
+      } else {
+        const w = Math.round(design.widthPx * 0.18);
+        const h = Math.round(design.heightPx * 0.18);
+        const newEl: DesignImageElement = {
+          id: `img_${Date.now().toString(36)}`,
+          type: "image",
+          storageKey: uploaded.storageKey,
+          x: Math.round(design.widthPx * 0.1),
+          y: Math.round(design.heightPx * 0.1),
+          width: w,
+          height: h,
+          objectFit: "contain",
+        };
+        setElements((prev) => [...prev, newEl]);
+        setSelectedId(newEl.id);
+        toast({
+          variant: "success",
+          title: "Image layer added",
+          description: "Drag or resize on the canvas, then click Preview or Save Design.",
+        });
+      }
+    } catch (err) {
+      toast({
+        variant: "error",
+        title: "Failed to upload overlay image",
+        description: err instanceof ApiError ? err.message : "Upload rejected.",
+        action:
+          err instanceof ApiError && err.statusCode === 402
+            ? { label: "View Billing", href: "/billing" }
+            : undefined,
+      });
+    } finally {
+      setUploadingAsset(false);
+    }
   }
 
   function removeElement(id: string) {
@@ -376,7 +491,7 @@ export default function DesignStudioPage() {
     try {
       const payload = isSvg
         ? { backgroundSvg: await file.text() }
-        : { backgroundPngBase64: await readPngAsBase64(file) };
+        : { backgroundPngBase64: await readFileAsBase64(file) };
       await updateDesign(orgId, workspaceId, design.id, payload, apiBaseUrl);
       setStarterKey(null);
       await designQuery.mutate();
@@ -390,6 +505,10 @@ export default function DesignStudioPage() {
         variant: "error",
         title: "Failed to upload background",
         description: err instanceof ApiError ? err.message : "Upload rejected.",
+        action:
+          err instanceof ApiError && err.statusCode === 402
+            ? { label: "View Billing", href: "/billing" }
+            : undefined,
       });
     } finally {
       setUploadingBg(false);
@@ -401,9 +520,8 @@ export default function DesignStudioPage() {
     setPreviewing(true);
     setPreviewFormat(fmt);
     try {
-      if (canManage) {
-        await updateDesign(orgId, workspaceId, design.id, buildSavePayload(), apiBaseUrl);
-        await designQuery.mutate();
+      if (tintMode === "CUSTOM" && !BRAND_HEX_COLOR_REGEX.test(accentColorHex.trim())) {
+        throw new Error("Custom accent color must be a valid #RRGGBB hex value.");
       }
       const res = await previewDesign(
         orgId,
@@ -411,9 +529,17 @@ export default function DesignStudioPage() {
         design.id,
         {
           format: fmt,
+          draft: {
+            name: name.trim() || design.name,
+            transparentBg,
+            starterKey,
+            tintMode,
+            accentColorHex: tintMode === "CUSTOM" ? accentColorHex.trim().toUpperCase() : null,
+            elements,
+          },
           sampleData: {
             recipientName: "Ada Lovelace",
-            achievementName: design.name,
+            achievementName: name.trim() || design.name,
             achievementDescription: "Verified open digital credential",
             issuerName: activeOrg?.name ?? "Credify Academy",
           },
@@ -552,10 +678,26 @@ export default function DesignStudioPage() {
                     <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
                     QR
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={addImageLayer}>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={uploadingAsset}
+                    data-testid="upload-image-layer-button"
+                    onClick={() => overlayAssetInputRef.current?.click()}
+                  >
                     <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                    Image
+                    {uploadingAsset ? "Uploading…" : "Image / Signature"}
                   </Button>
+                  <input
+                    ref={overlayAssetInputRef}
+                    data-testid="upload-image-layer-input"
+                    aria-label="Upload image or signature overlay"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg"
+                    className="sr-only"
+                    disabled={uploadingAsset}
+                    onChange={(e) => void handleUploadOverlayAsset(e)}
+                  />
                 </div>
               )}
             </div>
@@ -610,6 +752,10 @@ export default function DesignStudioPage() {
                         : el.type === "logo"
                           ? "Org Logo"
                           : "Image";
+                  const imageOverlayUrl =
+                    el.type === "image"
+                      ? resolveOverlayAssetUrl(el.storageKey, apiBaseUrl, allowLoopbackHttp)
+                      : null;
 
                   return (
                     <div
@@ -643,7 +789,11 @@ export default function DesignStudioPage() {
                       {el.type === "text" && (
                         <span
                           className="w-full truncate font-medium"
-                          style={{ color: el.color, textAlign: el.align }}
+                          style={{
+                            color: el.color,
+                            textAlign: el.align,
+                            fontWeight: el.fontWeight,
+                          }}
                         >
                           {el.binding}
                         </span>
@@ -660,12 +810,22 @@ export default function DesignStudioPage() {
                           Org Logo
                         </span>
                       )}
-                      {el.type === "image" && (
-                        <span className="inline-flex flex-col items-center gap-0.5 text-[10px] font-semibold text-slate-700">
-                          <ImageIcon className="h-4 w-4" aria-hidden="true" />
-                          Image
-                        </span>
-                      )}
+                      {el.type === "image" &&
+                        (imageOverlayUrl ? (
+                          <img
+                            src={imageOverlayUrl}
+                            alt={`Overlay asset ${el.id}`}
+                            data-testid={`canvas-image-layer-${el.id}`}
+                            className={`pointer-events-none h-full w-full ${
+                              el.objectFit === "cover" ? "object-cover" : "object-contain"
+                            }`}
+                          />
+                        ) : (
+                          <span className="inline-flex flex-col items-center gap-0.5 text-[10px] font-semibold text-slate-700">
+                            <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                            Image
+                          </span>
+                        ))}
 
                       {canManage && isSelected && (
                         <div
@@ -1092,6 +1252,19 @@ export default function DesignStudioPage() {
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <Select
+                        label="Font weight"
+                        disabled={!canManage}
+                        value={String(selectedElement.fontWeight)}
+                        onChange={(e) =>
+                          updateElement(selectedElement.id, (el) =>
+                            el.type === "text"
+                              ? { ...el, fontWeight: Number(e.target.value) === 700 ? 700 : 400 }
+                              : el,
+                          )
+                        }
+                        options={FONT_WEIGHT_OPTIONS}
+                      />
+                      <Select
                         label="Alignment"
                         disabled={!canManage}
                         value={selectedElement.align}
@@ -1104,16 +1277,38 @@ export default function DesignStudioPage() {
                         }
                         options={ALIGN_OPTIONS}
                       />
-                      <Input
-                        label="Color"
+                    </div>
+                    <div className="flex items-end gap-2">
+                      <input
+                        type="color"
+                        aria-label="Text color picker"
                         disabled={!canManage}
-                        value={selectedElement.color}
+                        value={
+                          BRAND_HEX_COLOR_REGEX.test(selectedElement.color)
+                            ? selectedElement.color
+                            : "#0F172A"
+                        }
                         onChange={(e) =>
                           updateElement(selectedElement.id, (el) =>
-                            el.type === "text" ? { ...el, color: e.target.value } : el,
+                            el.type === "text"
+                              ? { ...el, color: e.target.value.toUpperCase() }
+                              : el,
                           )
                         }
+                        className="h-10 w-12 cursor-pointer rounded-lg border border-border bg-surface p-1"
                       />
+                      <div className="flex-1">
+                        <Input
+                          label="Color"
+                          disabled={!canManage}
+                          value={selectedElement.color}
+                          onChange={(e) =>
+                            updateElement(selectedElement.id, (el) =>
+                              el.type === "text" ? { ...el, color: e.target.value } : el,
+                            )
+                          }
+                        />
+                      </div>
                     </div>
                   </>
                 )}
@@ -1123,8 +1318,8 @@ export default function DesignStudioPage() {
                     <p className="rounded-lg border border-border bg-bg p-2.5 text-xs text-muted">
                       <Sparkles className="mr-1 inline h-3.5 w-3.5 text-brand" aria-hidden="true" />
                       Automatically renders your Organization Logo from{" "}
-                      <Link href="/settings" className="text-brand underline">
-                        Settings
+                      <Link href="/settings#brand" className="text-brand underline">
+                        Brand &amp; Settings
                       </Link>
                       . Skipped gracefully if no logo is set.
                     </p>
@@ -1148,16 +1343,59 @@ export default function DesignStudioPage() {
                 )}
 
                 {selectedElement.type === "image" && (
-                  <Input
-                    label="Storage key (public/designs/<orgId>/...)"
-                    disabled={!canManage}
-                    value={selectedElement.storageKey}
-                    onChange={(e) =>
-                      updateElement(selectedElement.id, (el) =>
-                        el.type === "image" ? { ...el, storageKey: e.target.value } : el,
-                      )
-                    }
-                  />
+                  <div className="space-y-3">
+                    {canManage ? (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          loading={uploadingAsset}
+                          data-testid="replace-image-layer-button"
+                          onClick={() => replaceAssetInputRef.current?.click()}
+                          className="w-full"
+                        >
+                          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                          {uploadingAsset ? "Uploading…" : "Replace Image / Signature"}
+                        </Button>
+                        <input
+                          ref={replaceAssetInputRef}
+                          data-testid="replace-image-layer-input"
+                          aria-label="Replace image or signature overlay"
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg"
+                          className="sr-only"
+                          disabled={uploadingAsset}
+                          onChange={(e) => void handleUploadOverlayAsset(e, selectedElement.id)}
+                        />
+                      </>
+                    ) : null}
+                    <Select
+                      label="Object fit"
+                      disabled={!canManage}
+                      value={selectedElement.objectFit ?? "contain"}
+                      onChange={(e) =>
+                        updateElement(selectedElement.id, (el) =>
+                          el.type === "image"
+                            ? { ...el, objectFit: e.target.value as "contain" | "cover" }
+                            : el,
+                        )
+                      }
+                      options={[
+                        { value: "contain", label: "Contain (preserve aspect ratio)" },
+                        { value: "cover", label: "Cover (fill box)" },
+                      ]}
+                    />
+                    <Input
+                      label="Storage key"
+                      disabled={!canManage}
+                      value={selectedElement.storageKey}
+                      onChange={(e) =>
+                        updateElement(selectedElement.id, (el) =>
+                          el.type === "image" ? { ...el, storageKey: e.target.value } : el,
+                        )
+                      }
+                    />
+                  </div>
                 )}
 
                 {/* Coordinates */}

@@ -113,7 +113,14 @@ const DESIGN_TEXT_ELEMENT_SCHEMA: SchemaObject = {
     height: { type: "number", minimum: 1, maximum: 4096 },
     fontFamily: {
       type: "string",
-      enum: ["NotoSans", "NotoSansGeorgian", "NotoSansArabic", "NotoSansCJK"],
+      enum: [
+        "NotoSans",
+        "NotoSerif",
+        "DancingScript",
+        "NotoSansGeorgian",
+        "NotoSansArabic",
+        "NotoSansCJK",
+      ],
     },
     minFontSize: { type: "number", minimum: 4, maximum: 400 },
     maxFontSize: { type: "number", minimum: 6, maximum: 400 },
@@ -534,6 +541,23 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       },
     },
   },
+  PreviewDesignDraftDto: {
+    type: "object",
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: 160 },
+      widthPx: { type: "integer", minimum: 256, maximum: 4096 },
+      heightPx: { type: "integer", minimum: 256, maximum: 4096 },
+      transparentBg: { type: "boolean" },
+      starterKey: { type: ["string", "null"], enum: [...DESIGN_STARTER_KEYS, null] },
+      tintMode: { type: "string", enum: DESIGN_TINT_MODES },
+      accentColorHex: { type: ["string", "null"], pattern: "^#[0-9a-fA-F]{6}$" },
+      elements: {
+        type: "array",
+        maxItems: 50,
+        items: { $ref: "#/components/schemas/DesignOverlayElementDto" },
+      },
+    },
+  },
   PreviewDesignDto: {
     type: "object",
     properties: {
@@ -543,6 +567,29 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       },
       format: { type: "string", enum: ["png", "svg", "pdf"] },
       isTest: { type: "boolean" },
+      draft: { $ref: "#/components/schemas/PreviewDesignDraftDto" },
+    },
+  },
+  UploadDesignAssetDto: {
+    type: "object",
+    required: ["mimeType", "dataBase64"],
+    properties: {
+      fileName: { type: "string", maxLength: 200 },
+      mimeType: {
+        type: "string",
+        enum: ["image/png", "image/jpeg", "image/webp", "image/svg+xml"],
+      },
+      dataBase64: { type: "string", minLength: 1, maxLength: 4500000 },
+    },
+  },
+  UploadDesignAssetResponseDto: {
+    type: "object",
+    required: ["storageKey", "contentType", "sizeBytes", "url"],
+    properties: {
+      storageKey: { type: "string" },
+      contentType: { type: "string" },
+      sizeBytes: { type: "integer", minimum: 1 },
+      url: { type: "string" },
     },
   },
   DesignTemplateDto: {
@@ -1052,6 +1099,15 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       jobId: { type: "string" },
       temporalWorkflowId: { type: "string" },
       designSource: { type: "string", enum: ["live", "snapshot"] },
+      status: { type: "string", enum: ["QUEUED"] },
+    },
+  },
+  ResendCredentialEmailResponseDto: {
+    type: "object",
+    required: ["credentialId", "jobId", "status"],
+    properties: {
+      credentialId: { type: "string" },
+      jobId: { type: "string" },
       status: { type: "string", enum: ["QUEUED"] },
     },
   },
@@ -1737,6 +1793,14 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
       },
     },
   },
+  V1CredentialsController_resendEmail: {
+    responses: {
+      "202": {
+        description: "Recipient claim email resend queued asynchronously.",
+        schema: { $ref: "#/components/schemas/ResendCredentialEmailResponseDto" },
+      },
+    },
+  },
   V1CredentialsController_revoke: {
     responses: {
       "200": {
@@ -1809,6 +1873,14 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
         description: "Live brand-tinted PNG thumbnail of a starter design.",
         contentType: "image/png",
         schema: { type: "string", format: "binary" },
+      },
+    },
+  },
+  V1DesignsController_uploadAsset: {
+    responses: {
+      "201": {
+        description: "Uploaded design overlay image or signature asset.",
+        schema: { $ref: "#/components/schemas/UploadDesignAssetResponseDto" },
       },
     },
   },

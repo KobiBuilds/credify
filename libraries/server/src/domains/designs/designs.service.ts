@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   BadRequestException,
   ForbiddenException,
@@ -24,6 +24,7 @@ import {
   type DesignTintModeValue,
   type DesignTemplateDto,
   type RenderWarningDto,
+  type UploadDesignAssetResponseDto,
 } from "@credify/helpers";
 import {
   DEFAULT_V1_CURSOR_LIMIT,
@@ -48,9 +49,13 @@ import { OrganizationRepository } from "../../database/repositories/organization
 import type { CreateDesignDto } from "../../dtos/designs/create-design.dto.js";
 import type { PreviewDesignDto } from "../../dtos/designs/preview-design.dto.js";
 import type { UpdateDesignDto } from "../../dtos/designs/update-design.dto.js";
+import type { UploadDesignAssetDto } from "../../dtos/designs/upload-design-asset.dto.js";
 import { OrgStorageAccountingService } from "../../providers/storage/org-storage-accounting.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
-import { canonicalizeStorageKey } from "../../providers/storage/storage-validation.util.js";
+import {
+  assertSafeSvgPayload,
+  canonicalizeStorageKey,
+} from "../../providers/storage/storage-validation.util.js";
 import { toRenderDesignConfig } from "../../rendering/credential-artifact.service.js";
 import {
   CredentialRenderService,
@@ -64,6 +69,12 @@ import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff]);
+const RIFF_MAGIC = Buffer.from("RIFF", "ascii");
+const WEBP_MAGIC = Buffer.from("WEBP", "ascii");
+const MAX_OVERLAY_ASSET_BYTES = 3 * 1024 * 1024;
+const DESIGN_ASSET_FILENAME_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|jpeg|webp|svg)$/i;
 
 function parsePngDimensions(pngBuf: Buffer): { width: number; height: number } {
   if (pngBuf.length < 24 || !pngBuf.subarray(0, 8).equals(PNG_MAGIC)) {
@@ -833,6 +844,58 @@ export class DesignsService {
       throw new BadRequestException("PDF preview is not supported for BADGE designs.");
     }
 
+    // F041 §4.2: Merge validated in-memory draft without mutating the persisted DesignTemplate row
+    let effectiveDesign: DesignTemplateRecord = design;
+    if (dto.draft) {
+      const draft = dto.draft;
+      const effectiveElements =
+        draft.elements !== undefined
+          ? validateDesignElements(draft.elements, organizationId)
+          : (design.elementsJson as unknown as DesignOverlayElement[]);
+
+      let effectiveStarterKey: string | null = design.starterKey;
+      let effectiveBackgroundStorageKey: string | null = design.backgroundStorageKey;
+      let effectiveBackgroundContentType: string | null = design.backgroundContentType;
+
+      if (draft.starterKey !== undefined) {
+        if (draft.starterKey === null) {
+          effectiveStarterKey = null;
+        } else {
+          const validStarterKey = this.starterAssetService.assertValidStarterKey(draft.starterKey);
+          const starterDef = this.starterAssetService.getStarterDefinition(validStarterKey);
+          if (!starterDef || starterDef.kind !== design.kind) {
+            throw new BadRequestException(
+              `Starter "${validStarterKey}" is not valid for a ${design.kind} design.`,
+            );
+          }
+          effectiveStarterKey = validStarterKey;
+          if (validStarterKey !== design.starterKey) {
+            effectiveBackgroundStorageKey = null;
+            effectiveBackgroundContentType = null;
+          }
+        }
+      }
+
+      const requestedTintMode = (draft.tintMode ?? design.tintMode) as DesignTintModeValue;
+      const requestedAccentHex =
+        draft.accentColorHex !== undefined ? draft.accentColorHex : design.accentColorHex;
+      const normalizedTint = normalizeTintSettings(requestedTintMode, requestedAccentHex);
+
+      effectiveDesign = {
+        ...design,
+        name: draft.name !== undefined ? draft.name.trim() || design.name : design.name,
+        widthPx: draft.widthPx ?? design.widthPx,
+        heightPx: draft.heightPx ?? design.heightPx,
+        transparentBg: draft.transparentBg ?? design.transparentBg,
+        starterKey: effectiveStarterKey,
+        tintMode: normalizedTint.tintMode,
+        accentColorHex: normalizedTint.accentColorHex,
+        backgroundStorageKey: effectiveBackgroundStorageKey,
+        backgroundContentType: effectiveBackgroundContentType,
+        elementsJson: effectiveElements as unknown as Prisma.JsonValue,
+      };
+    }
+
     const sample = dto.sampleData ?? {};
     const recipientName =
       typeof sample.recipientName === "string" && sample.recipientName.trim().length > 0
@@ -841,20 +904,26 @@ export class DesignsService {
     const achievementName =
       typeof sample.achievementName === "string" && sample.achievementName.trim().length > 0
         ? sample.achievementName.trim()
-        : design.name;
+        : effectiveDesign.name;
     const achievementDescription =
       typeof sample.achievementDescription === "string" &&
       sample.achievementDescription.trim().length > 0
         ? sample.achievementDescription.trim()
-        : (design.description ?? "Demonstrated mastery of all curriculum requirements.");
+        : (effectiveDesign.description ?? "Demonstrated mastery of all curriculum requirements.");
     const issuerName =
       typeof sample.issuerName === "string" && sample.issuerName.trim().length > 0
         ? sample.issuerName.trim()
         : org.name;
+    const now = new Date();
+    const defaultExpiresAt = new Date(now.getTime() + 730 * 86_400_000);
+    const samplePublicCode =
+      typeof sample.publicCode === "string" && sample.publicCode.trim().length > 0
+        ? sample.publicCode.trim()
+        : "CRED2027PREVIEW";
 
     const preview = await this.renderService.renderPreview({
       organizationId,
-      design: toRenderDesignConfig(design),
+      design: toRenderDesignConfig(effectiveDesign),
       orgBranding: {
         brandPrimaryColor: org.brandPrimaryColor,
         logoStorageKey: org.logoStorageKey,
@@ -862,11 +931,14 @@ export class DesignsService {
       },
       data: {
         credentialId: "preview-credential-id",
+        publicCode: samplePublicCode,
         recipientName,
         achievementName,
         achievementDescription,
         issuerName,
-        issuedAt: new Date(),
+        issuedAt: now,
+        validFrom: sample.validFrom ?? now,
+        expiresAt: sample.expiresAt ?? defaultExpiresAt,
         verificationUrl: `${this.didService.getConfiguredBaseOrigin()}/verify`,
         customFields:
           typeof sample.customFields === "object" && sample.customFields !== null
@@ -874,7 +946,7 @@ export class DesignsService {
             : null,
       },
       format,
-      maxWidthPx: design.kind === "BADGE" ? Math.min(design.widthPx, 512) : 1024,
+      maxWidthPx: effectiveDesign.kind === "BADGE" ? Math.min(effectiveDesign.widthPx, 512) : 1024,
       isTest: dto.isTest === true,
     });
 
@@ -890,6 +962,109 @@ export class DesignsService {
       contentType: format === "svg" ? "image/svg+xml; charset=utf-8" : preview.contentType,
       warnings: preview.warnings,
     };
+  }
+
+  /**
+   * Uploads a validated overlay image or signature asset under `public/designs/{orgId}/assets/{uuid}.{ext}`
+   * while atomically enforcing organization storage quotas (F041 §4.2).
+   */
+  async uploadDesignAsset(
+    organizationId: string,
+    dto: UploadDesignAssetDto,
+  ): Promise<UploadDesignAssetResponseDto> {
+    const rawBase64 = dto.dataBase64.replace(/^data:[^;]+;base64,/i, "").trim();
+    const buf = Buffer.from(rawBase64, "base64");
+    if (buf.length === 0) {
+      throw new BadRequestException("Asset payload is empty or invalid base64.");
+    }
+    if (buf.length > MAX_OVERLAY_ASSET_BYTES) {
+      throw new BadRequestException(
+        `Overlay asset exceeds maximum size of ${MAX_OVERLAY_ASSET_BYTES / (1024 * 1024)} MiB.`,
+      );
+    }
+
+    let ext: "png" | "jpg" | "webp" | "svg";
+    if (dto.mimeType === "image/png") {
+      if (buf.length < 8 || !buf.subarray(0, 8).equals(PNG_MAGIC)) {
+        throw new BadRequestException("Invalid PNG asset: file header magic mismatch.");
+      }
+      ext = "png";
+    } else if (dto.mimeType === "image/jpeg") {
+      if (buf.length < 3 || !buf.subarray(0, 3).equals(JPEG_MAGIC)) {
+        throw new BadRequestException("Invalid JPEG asset: file header magic mismatch.");
+      }
+      ext = "jpg";
+    } else if (dto.mimeType === "image/webp") {
+      if (
+        buf.length < 12 ||
+        !buf.subarray(0, 4).equals(RIFF_MAGIC) ||
+        !buf.subarray(8, 12).equals(WEBP_MAGIC)
+      ) {
+        throw new BadRequestException("Invalid WebP asset: file header magic mismatch.");
+      }
+      ext = "webp";
+    } else if (dto.mimeType === "image/svg+xml") {
+      assertSafeSvgPayload(dto.fileName || "design-overlay.svg", "image/svg+xml", buf, {
+        blockExternalUris: true,
+      });
+      ext = "svg";
+    } else {
+      throw new BadRequestException("Unsupported overlay asset mimeType.");
+    }
+
+    const fileName = `${randomUUID()}.${ext}`;
+    const storageKey = `public/designs/${organizationId}/assets/${fileName}`;
+
+    await this.uploadDesignBackground({
+      organizationId,
+      key: storageKey,
+      body: buf,
+      contentType: dto.mimeType,
+    });
+
+    return {
+      storageKey,
+      contentType: dto.mimeType,
+      sizeBytes: buf.length,
+      url: `/api/public/designs/assets/${encodeURIComponent(organizationId)}/${encodeURIComponent(fileName)}`,
+    };
+  }
+
+  /**
+   * Serves a tenant-scoped public design overlay asset via StorageService (F041 §4.2).
+   */
+  async getPublicDesignAsset(
+    organizationId: string,
+    fileName: string,
+  ): Promise<{ body: Buffer; contentType: string }> {
+    const trimmedName = fileName.trim();
+    if (!DESIGN_ASSET_FILENAME_REGEX.test(trimmedName)) {
+      throw new NotFoundException("Design asset not found.");
+    }
+
+    const org = await this.organizationRepository.findPortalProfileById(organizationId);
+    if (!org) {
+      throw new NotFoundException("Design asset not found.");
+    }
+    if (org.quarantinePublicPortal) {
+      throw new PortalQuarantinedException();
+    }
+
+    const key = `public/designs/${organizationId}/assets/${trimmedName}`;
+    try {
+      const obj = await this.storageService.get(key);
+      const lower = trimmedName.toLowerCase();
+      const contentType = lower.endsWith(".svg")
+        ? "image/svg+xml; charset=utf-8"
+        : lower.endsWith(".png")
+          ? "image/png"
+          : lower.endsWith(".webp")
+            ? "image/webp"
+            : "image/jpeg";
+      return { body: obj.body, contentType };
+    } catch {
+      throw new NotFoundException("Design asset not found.");
+    }
   }
 
   /**

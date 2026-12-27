@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import {
   ApiError,
+  BRAND_HEX_COLOR_REGEX,
   Badge,
   Button,
   DataTable,
@@ -28,6 +29,7 @@ import {
   Select,
   createCredential,
   deleteAchievement,
+  getContrastingTextColor,
   reinstateCredential,
   revokeCredential,
   suspendCredential,
@@ -35,6 +37,7 @@ import {
   useAchievement,
   useCredentials,
   useDesigns,
+  useOrgBranding,
   useToast,
   useVariables,
   type AchievementMetadataDto,
@@ -68,6 +71,7 @@ export default function CredentialHubPage() {
 
   const achievementQuery = useAchievement(orgId, workspaceId, achievementId);
   const designsQuery = useDesigns(orgId, workspaceId);
+  const brandingQuery = useOrgBranding(orgId, Boolean(orgId));
   const [issuedPage, setIssuedPage] = useState(1);
   const [issuedSearch, setIssuedSearch] = useState("");
   const issuedQuery = useCredentials(
@@ -860,21 +864,63 @@ export default function CredentialHubPage() {
               disabled={!canManage}
               value={emailIntroText}
               onChange={(e) => setEmailIntroText(e.target.value)}
-              placeholder="Congratulations on completing the program! Add your badge to LinkedIn or download your printable PDF certificate below."
+              placeholder="Congratulations {{recipient_name}} on completing {{achievement_name}}! Verify code: {{public_code}}."
               className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg focus:border-brand focus:outline-none"
             />
+            <p className="text-xs text-muted">
+              Supports <code>{"{{recipient_name}}"}</code>, <code>{"{{achievement_name}}"}</code>,{" "}
+              <code>{"{{issuer_name}}"}</code>, and <code>{"{{public_code}}"}</code>.
+            </p>
           </div>
 
-          <div className="rounded-xl border border-border bg-bg p-4 space-y-1.5 text-xs">
-            <p className="font-semibold text-muted uppercase tracking-wider text-[11px]">
-              Claim Email Preview
-            </p>
-            <p className="text-sm font-semibold text-fg">Subject: {emailPreviewSubject}</p>
-            <p className="text-muted">
-              {emailIntroText.trim() ||
-                `Congratulations Ada Lovelace! ${activeOrg?.name ?? "Your Organization"} has awarded you "${name || achievement.name}".`}
-            </p>
-          </div>
+          {(() => {
+            const previewIssuerName = activeOrg?.name ?? "Your Organization";
+            const previewAchievementName = name.trim() || achievement.name;
+            const previewCtaColor =
+              brandingQuery.data?.branding?.brandPrimaryColor &&
+              BRAND_HEX_COLOR_REGEX.test(brandingQuery.data.branding.brandPrimaryColor.trim())
+                ? brandingQuery.data.branding.brandPrimaryColor.trim()
+                : "#4f46e5";
+            const previewCtaTextColor = getContrastingTextColor(previewCtaColor);
+            const interpolatedIntro = emailIntroText.trim()
+              ? emailIntroText
+                  .trim()
+                  .replace(/\{\{\s*recipient_name\s*\}\}/g, "Ada Lovelace")
+                  .replace(/\{\{\s*achievement_name\s*\}\}/g, previewAchievementName)
+                  .replace(/\{\{\s*issuer_name\s*\}\}/g, previewIssuerName)
+                  .replace(/\{\{\s*public_code\s*\}\}/g, "CRED2027DEMO")
+              : "";
+
+            return (
+              <div
+                data-testid="claim-email-preview"
+                className="rounded-xl border border-border bg-bg p-4 space-y-2.5 text-xs"
+              >
+                <p className="font-semibold text-muted uppercase tracking-wider text-[11px]">
+                  Claim Email Preview
+                </p>
+                <p className="text-sm font-semibold text-fg">Subject: {emailPreviewSubject}</p>
+                <div className="rounded-lg border border-border bg-surface p-4 space-y-2 text-sm text-fg">
+                  <p>Hello Ada Lovelace,</p>
+                  <p>
+                    <strong>{previewIssuerName}</strong> has issued you the digital credential{" "}
+                    <strong>{previewAchievementName}</strong>.
+                  </p>
+                  {interpolatedIntro ? (
+                    <p className="text-muted whitespace-pre-line">{interpolatedIntro}</p>
+                  ) : null}
+                  <div className="pt-2">
+                    <span
+                      style={{ backgroundColor: previewCtaColor, color: previewCtaTextColor }}
+                      className="inline-block rounded-lg px-4 py-2 text-xs font-semibold"
+                    >
+                      View &amp; Share Your Credential
+                    </span>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </section>
       )}
 

@@ -25,6 +25,7 @@ import BillingPage from "./billing/page";
 import TeamPage from "./team/page";
 import BatchStudioPage from "./batch/page";
 import DomainsPage from "./domains/page";
+import SettingsPage from "./settings/page";
 import JobsPage from "./jobs/page";
 import AuditLogsPage from "./audit-logs/page";
 
@@ -532,13 +533,30 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     expect(subscribeBtn?.disabled).toBe(false);
   });
 
-  it("disables hideCredifyBranding toggle with upgrade link on /domains when canHideCredifyBranding=false (F034 AC-8)", async () => {
+  it("points /domains to /settings#brand and disables hideCredifyBranding toggle with upgrade link on /settings when canHideCredifyBranding=false (F034 AC-8 + F041)", async () => {
     mockTenant = makeTenant("OWNER");
     globalThis.fetch = vi.fn().mockImplementation((url: string) => {
       if (url.includes("/orgs/current/domains")) {
         return Promise.resolve(
           jsonResponse({ domains: [], activeProvider: "caddy", cnameTarget: "localhost" }),
         );
+      }
+      if (url.includes("/orgs/current/keys")) {
+        return Promise.resolve(
+          jsonResponse({
+            organizationId: "org-1",
+            slug: "acme-university",
+            rootDidUri: "did:web:acme.example",
+            pathDidUri: "did:web:localhost:org:acme-university",
+            activeDidUri: "did:web:localhost:org:acme-university",
+            pathDidDocumentUrl: "http://localhost:4000/api/public/org/acme-university/did.json",
+            rootDidDocumentUrl: null,
+            keys: [],
+          }),
+        );
+      }
+      if (url.includes("/orgs/current/endorsements")) {
+        return Promise.resolve(jsonResponse({ items: [] }));
       }
       if (url.includes("/orgs/current/branding")) {
         return Promise.resolve(
@@ -552,6 +570,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
               issuerWebsiteUrl: null,
               portalSupportEmail: null,
               portalFooterText: null,
+              linkedinOrganizationId: null,
             },
           }),
         );
@@ -589,6 +608,11 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     });
 
     await renderUI(<DomainsPage />, true);
+    await vi.waitFor(() => {
+      expect(container!.querySelector('a[href="/settings#brand"]')).not.toBeNull();
+    });
+
+    await renderUI(<SettingsPage />, true);
     await vi.waitFor(() => {
       expect(container!.textContent).toContain("Upgrade Required");
     });

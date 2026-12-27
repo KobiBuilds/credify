@@ -143,7 +143,6 @@ test.describe("Milestone 3 (F013–F018) Full-Stack Browser E2E", () => {
     await expect(page).toHaveURL(/\/credentials\/[^/]+$/);
     await expect(page.getByRole("heading", { name: "CS101 Distributed Systems" })).toBeVisible();
 
-    await page.getByTestId("sidebar-advanced-toggle").click();
     await page.getByRole("link", { name: "LMS (LTI 1.3)", exact: true }).click();
     await expect(page).toHaveURL(/\/integrations\/lms$/);
     await page.getByRole("button", { name: "Add LMS Registration" }).first().click();

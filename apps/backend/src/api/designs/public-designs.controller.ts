@@ -12,6 +12,25 @@ export class PublicDesignsController {
     private readonly publicPortalService: PublicPortalService,
   ) {}
 
+  @Get("assets/:orgId/:fileName")
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "public:design-asset", limit: 180, windowSeconds: 60 })
+  async getPublicDesignAsset(
+    @Param("orgId", new ParseEntityIdPipe("org")) orgId: string,
+    @Param("fileName") fileName: string,
+    @Res() res: Response,
+  ): Promise<void> {
+    const result = await this.designsService.getPublicDesignAsset(orgId, fileName);
+    res
+      .status(200)
+      .setHeader("Content-Type", result.contentType)
+      .setHeader("Cache-Control", "public, max-age=31536000, immutable")
+      .setHeader("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; sandbox")
+      .setHeader("Cross-Origin-Resource-Policy", "cross-origin")
+      .setHeader("X-Content-Type-Options", "nosniff")
+      .send(result.body);
+  }
+
   @Get(":id/emblem.png")
   @UseGuards(AuthRateLimitGuard)
   @AuthRateLimit({ bucket: "public:design-emblem", limit: 180, windowSeconds: 60 })

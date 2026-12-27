@@ -13,12 +13,17 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import type { Response } from "express";
-import type { DesignStarterCatalogItemDto, DesignTemplateDto } from "@credify/helpers";
+import type {
+  DesignStarterCatalogItemDto,
+  DesignTemplateDto,
+  UploadDesignAssetResponseDto,
+} from "@credify/helpers";
 import {
   CreateDesignDto,
   DesignsService,
   PreviewDesignDto,
   UpdateDesignDto,
+  UploadDesignAssetDto,
 } from "@credify/server";
 import {
   GetOrgId,
@@ -28,6 +33,7 @@ import {
 import { RequiresPlanLimit } from "../../common/decorators/plan-limit.decorator.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
+import { OrgRateLimitGuard } from "../../common/guards/org-rate-limit.guard.js";
 import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
@@ -65,6 +71,17 @@ export class DesignsController {
       .setHeader("Cache-Control", "private, max-age=300")
       .setHeader("X-Content-Type-Options", "nosniff")
       .send(result.body);
+  }
+
+  @Post("assets")
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(OrgRateLimitGuard)
+  @RequireWorkspacePermissions("workspace:designs:manage")
+  async uploadAsset(
+    @GetOrgId() orgId: string,
+    @Body() dto: UploadDesignAssetDto,
+  ): Promise<UploadDesignAssetResponseDto> {
+    return this.designsService.uploadDesignAsset(orgId, dto);
   }
 
   @Get()

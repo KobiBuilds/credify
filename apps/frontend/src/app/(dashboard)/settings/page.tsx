@@ -1,10 +1,12 @@
 "use client";
 
 import { type ChangeEvent, type FormEvent, useEffect, useState } from "react";
+import Link from "next/link";
 import { AlertTriangle, Palette, Trash2, Upload } from "lucide-react";
 import {
   ApiError,
   BRAND_HEX_COLOR_REGEX,
+  Badge,
   Button,
   Dialog,
   Input,
@@ -45,12 +47,19 @@ export default function SettingsPage() {
   const isLastWorkspace = activeOrg.workspaces.length <= 1;
 
   const brandingQuery = useOrgBranding(activeOrg.id, true);
+  const canHideCredifyBranding = brandingQuery.data?.branding?.canHideCredifyBranding ?? true;
 
-  // Organization Profile state
+  // Organization Profile & Brand Kit state
   const [orgName, setOrgName] = useState(activeOrg.name);
   const [orgSlug, setOrgSlug] = useState(activeOrg.slug);
   const [orgLogoUrl, setOrgLogoUrl] = useState(activeOrg.logoUrl ?? "");
   const [brandColor, setBrandColor] = useState("#0F766E");
+  const [faviconUrl, setFaviconUrl] = useState("");
+  const [issuerWebsiteUrl, setIssuerWebsiteUrl] = useState("");
+  const [portalSupportEmail, setPortalSupportEmail] = useState("");
+  const [portalFooterText, setPortalFooterText] = useState("");
+  const [linkedinOrganizationId, setLinkedinOrganizationId] = useState("");
+  const [hideCredifyBranding, setHideCredifyBranding] = useState(false);
   const [savingOrg, setSavingOrg] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
 
@@ -75,11 +84,18 @@ export default function SettingsPage() {
   }, [activeOrg]);
 
   useEffect(() => {
-    if (brandingQuery.data?.branding) {
-      setBrandColor(brandingQuery.data.branding.brandPrimaryColor || "#0F766E");
-      if (brandingQuery.data.branding.logoUrl) {
-        setOrgLogoUrl(brandingQuery.data.branding.logoUrl);
+    const b = brandingQuery.data?.branding;
+    if (b) {
+      setBrandColor(b.brandPrimaryColor || "#0F766E");
+      if (b.logoUrl) {
+        setOrgLogoUrl(b.logoUrl);
       }
+      setFaviconUrl(b.faviconUrl ?? "");
+      setIssuerWebsiteUrl(b.issuerWebsiteUrl ?? "");
+      setPortalSupportEmail(b.portalSupportEmail ?? "");
+      setPortalFooterText(b.portalFooterText ?? "");
+      setLinkedinOrganizationId(b.linkedinOrganizationId ?? "");
+      setHideCredifyBranding(b.hideCredifyBranding);
     }
   }, [brandingQuery.data]);
 
@@ -189,17 +205,26 @@ export default function SettingsPage() {
         activeOrg.id,
         {
           logoUrl: orgLogoUrl.trim() || null,
-          ...(normalizedBrandColor ? { brandPrimaryColor: normalizedBrandColor } : {}),
+          brandPrimaryColor: normalizedBrandColor || null,
+          faviconUrl: faviconUrl.trim() || null,
+          issuerWebsiteUrl: issuerWebsiteUrl.trim() || null,
+          portalSupportEmail: portalSupportEmail.trim() || null,
+          portalFooterText: portalFooterText.trim() || null,
+          linkedinOrganizationId: linkedinOrganizationId.trim() || null,
+          ...(canHideCredifyBranding ? { hideCredifyBranding } : {}),
         },
         apiBaseUrl,
       );
       await Promise.all([brandingQuery.mutate(), refreshSession()]);
-      toast({ title: "Organization profile & branding saved", variant: "success" });
+      toast({ title: "Organization profile & brand kit saved", variant: "success" });
     } catch (err) {
       toast({
         title: "Failed to save organization",
         description: err instanceof ApiError ? err.message : "Update failed.",
         variant: "error",
+        ...(err instanceof ApiError && err.statusCode === 402
+          ? { action: { label: "View Billing", href: "/billing" } }
+          : {}),
       });
     } finally {
       setSavingOrg(false);
@@ -288,13 +313,16 @@ export default function SettingsPage() {
         </p>
       </div>
 
-      {/* Organization Profile & Branding */}
-      <section className="rounded-2xl border border-border bg-surface p-6 space-y-5">
+      {/* Organization Profile & Unified Brand Kit (#brand) */}
+      <section
+        id="brand"
+        className="scroll-mt-20 rounded-2xl border border-border bg-surface p-6 space-y-5"
+      >
         <div>
           <h2 className="text-lg font-semibold text-fg">Organization Profile &amp; Brand Kit</h2>
           <p className="text-xs text-muted">
             {isOrgAdmin
-              ? "Your brand primary color automatically tints starter Certificates & Badges, and your uploaded logo fills {{issuer_logo}} slots."
+              ? "Your brand primary color automatically tints starter Certificates & Badges, and your logo and portal metadata power recipient portals and claim emails."
               : "Read-only view. Organization Owners and Admins can edit these fields."}
           </p>
         </div>
@@ -390,14 +418,83 @@ export default function SettingsPage() {
             </div>
             <p className="flex-1 min-w-[200px] text-xs text-muted">
               Used to auto-tint your Starter Gallery Certificates &amp; Badges and accent public
-              recipient portals.
+              recipient portals and claim emails.
             </p>
+          </div>
+
+          <Input
+            label="Favicon URL"
+            placeholder="https://cdn.acme.edu/favicon.ico"
+            disabled={!isOrgAdmin}
+            value={faviconUrl}
+            onChange={(e) => setFaviconUrl(e.target.value)}
+          />
+          <Input
+            label="Issuer Website URL"
+            placeholder="https://acme.edu"
+            disabled={!isOrgAdmin}
+            value={issuerWebsiteUrl}
+            onChange={(e) => setIssuerWebsiteUrl(e.target.value)}
+          />
+          <Input
+            label="Portal Support Email"
+            type="email"
+            placeholder="credentials@acme.edu"
+            disabled={!isOrgAdmin}
+            value={portalSupportEmail}
+            onChange={(e) => setPortalSupportEmail(e.target.value)}
+          />
+          <Input
+            label="LinkedIn Organization ID (Optional)"
+            placeholder="1441"
+            hint="Numeric LinkedIn Company ID so 1-click Add to Profile links your official company page and logo."
+            maxLength={20}
+            disabled={!isOrgAdmin}
+            value={linkedinOrganizationId}
+            onChange={(e) => setLinkedinOrganizationId(e.target.value)}
+          />
+          <div className="sm:col-span-2">
+            <Input
+              label="Portal Footer Text"
+              placeholder="© 2027 Acme University. All rights reserved."
+              maxLength={280}
+              disabled={!isOrgAdmin}
+              value={portalFooterText}
+              onChange={(e) => setPortalFooterText(e.target.value)}
+            />
+          </div>
+
+          <div className="sm:col-span-2 space-y-1.5">
+            <label
+              className={`flex items-center gap-2 text-sm ${
+                canHideCredifyBranding ? "text-fg" : "text-muted"
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={canHideCredifyBranding ? hideCredifyBranding : false}
+                onChange={(e) => setHideCredifyBranding(e.target.checked)}
+                disabled={!isOrgAdmin || !canHideCredifyBranding}
+                className="h-4 w-4 rounded border-border"
+              />
+              <span>Hide &ldquo;Powered by Credify&rdquo; badge on recipient portals</span>
+              {!canHideCredifyBranding ? <Badge variant="neutral">Upgrade Required</Badge> : null}
+            </label>
+            {!canHideCredifyBranding ? (
+              <p className="pl-6 text-xs text-muted">
+                Your current Cloud plan includes Credify attribution on portals and emails.{" "}
+                <Link href="/billing" className="font-medium text-brand underline">
+                  Upgrade on Billing
+                </Link>{" "}
+                to remove Credify branding.
+              </p>
+            ) : null}
           </div>
 
           {isOrgAdmin && (
             <div className="sm:col-span-2 flex justify-end">
               <Button type="submit" loading={savingOrg}>
-                Save organization
+                Save organization &amp; brand kit
               </Button>
             </div>
           )}
