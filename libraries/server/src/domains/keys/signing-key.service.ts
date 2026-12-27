@@ -4,8 +4,10 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import {
   AUDIT_ACTIONS,
@@ -22,6 +24,7 @@ import { OrganizationRepository } from "../../database/repositories/organization
 import {
   OrganizationKeyRepository,
   type OrganizationKeyPublicRecord,
+  type OrganizationKeySigningRecord,
 } from "../../database/repositories/organization-key.repository.js";
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
 import {
@@ -35,6 +38,7 @@ import {
   parseP256PrivateKeyFromPem,
 } from "../../providers/credentials/p256-multikey.util.js";
 import type { SigningKeyMaterial } from "../../providers/credentials/credential-standard-provider.interface.js";
+import { createLocalPemSigningMaterial } from "../../providers/credentials/local-credential-signer.js";
 import type { ImportByokKeyDto } from "../../dtos/keys/import-byok-key.dto.js";
 import { BillingService } from "../billing/billing.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
@@ -91,6 +95,8 @@ function toPublicKeyDto(
     algorithm: row.algorithm,
     origin: row.origin,
     status: row.status,
+    signerProvider: row.signerProvider ?? "LOCAL_ENCRYPTED",
+    keyUsage: row.keyUsage ?? "ASSERTION",
     publicKeyMultibase: row.publicKeyMultibase,
     publicKeyJwk,
     fingerprint: row.fingerprint,
@@ -103,8 +109,21 @@ function toPublicKeyDto(
   };
 }
 
+interface PreparedGeneratedKey {
+  id: string;
+  keyFragment: string;
+  algorithm: SigningKeyAlgorithm;
+  publicKeyMultibase: string;
+  publicKeyJwk: Ed25519PublicJwk | P256PublicJwk;
+  encryptedPrivateKey: string;
+  fingerprint: string;
+  keyUsage: string;
+}
+
 @Injectable()
 export class SigningKeyService {
+  private readonly logger = new Logger(SigningKeyService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly organizationRepository: OrganizationRepository,
@@ -178,6 +197,7 @@ export class SigningKeyService {
       organizationId,
       tx,
       algorithm,
+      "ASSERTION",
     );
     const activeDidUri = await this.didService.resolveActiveIssuerDid(organizationId);
 
@@ -185,13 +205,29 @@ export class SigningKeyService {
       return toPublicKeyDto(existing, activeDidUri);
     }
 
+    // Generate & encrypt outside DB transaction when we own the transaction (F039 §4.5)
+    const prepared = await this.prepareGeneratedKey(organizationId, undefined, algorithm);
+
     try {
       const created = tx
-        ? await this.generateAndInsertActiveKeyTx(tx, organizationId, undefined, algorithm)
-        : await this.prisma.$transaction((innerTx) =>
-            this.generateAndInsertActiveKeyTx(innerTx, organizationId, undefined, algorithm),
+        ? await this.insertPreparedActiveKeyTx(tx, organizationId, prepared)
+        : await this.prisma.$transaction(
+            async (innerTx) => {
+              await this.lockOrganizationTx(innerTx, organizationId);
+              const raced = await this.organizationKeyRepository.findActivePublicByOrg(
+                organizationId,
+                innerTx,
+                algorithm,
+                "ASSERTION",
+              );
+              if (raced) {
+                return raced;
+              }
+              return this.insertPreparedActiveKeyTx(innerTx, organizationId, prepared);
+            },
+            { maxWait: 10_000, timeout: 15_000 },
           );
-      if (!tx) {
+      if (!tx && created.id === prepared.id) {
         await this.auditLogService?.recordBestEffort({
           organizationId,
           workspaceId: null,
@@ -212,6 +248,7 @@ export class SigningKeyService {
           organizationId,
           undefined,
           algorithm,
+          "ASSERTION",
         );
         if (winner) {
           return toPublicKeyDto(winner, activeDidUri);
@@ -232,38 +269,46 @@ export class SigningKeyService {
     const activeDidUri = await this.didService.resolveActiveIssuerDid(organizationId);
     const fragment = keyFragment?.trim() || generateDefaultKeyFragment(algorithm);
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      const existingFragment = await this.organizationKeyRepository.findByFragmentInOrg(
-        organizationId,
-        fragment,
-        tx,
-      );
-      if (existingFragment) {
-        throw new ConflictException(
-          `Signing key fragment "${fragment}" already exists in this organization.`,
+    // Pre-generate & KMS-encrypt key strictly outside the DB transaction (F039 §4.5).
+    const prepared = await this.prepareGeneratedKey(organizationId, fragment, algorithm);
+
+    const created = await this.prisma.$transaction(
+      async (tx) => {
+        await this.lockOrganizationTx(tx, organizationId);
+
+        const existingFragment = await this.organizationKeyRepository.findByFragmentInOrg(
+          organizationId,
+          fragment,
+          tx,
         );
-      }
+        if (existingFragment) {
+          throw new ConflictException(
+            `Signing key fragment "${fragment}" already exists in this organization.`,
+          );
+        }
 
-      await this.organizationKeyRepository.retireActiveKeys(
-        organizationId,
-        new Date(),
-        tx,
-        algorithm,
-      );
-      const inserted = await this.generateAndInsertActiveKeyTx(
-        tx,
-        organizationId,
-        fragment,
-        algorithm,
-      );
+        await this.organizationKeyRepository.retireActiveKeys(
+          organizationId,
+          new Date(),
+          tx,
+          algorithm,
+          "ASSERTION",
+        );
+        const inserted = await this.insertPreparedActiveKeyTx(tx, organizationId, prepared);
 
-      // Gate KeyLifecyclePort strictly to Ed25519 so P-256 key rotation never touches StatusLists.
-      if (algorithm === "Ed25519" && this.keyLifecyclePort) {
-        await this.keyLifecyclePort.onSigningKeyChanged(tx, organizationId);
-      }
+        // Fast transactional cache invalidation strictly for Ed25519 ASSERTION keys.
+        if (algorithm === "Ed25519" && this.keyLifecyclePort) {
+          await this.keyLifecyclePort.onSigningKeyChanged(tx, organizationId);
+        }
 
-      return inserted;
-    });
+        return inserted;
+      },
+      { maxWait: 10_000, timeout: 15_000 },
+    );
+
+    if (algorithm === "Ed25519" && this.keyLifecyclePort?.prewarmStatusListCaches) {
+      await this.prewarmStatusListsBestEffort(organizationId);
+    }
 
     await this.auditLogService?.recordBestEffort({
       organizationId,
@@ -337,61 +382,77 @@ export class SigningKeyService {
       pemBuffer.fill(0);
     }
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      const existingFragment = await this.organizationKeyRepository.findByFragmentInOrg(
-        organizationId,
-        fragment,
-        tx,
-      );
-      if (existingFragment) {
-        throw new ConflictException(
-          `Signing key fragment "${fragment}" already exists in this organization.`,
-        );
-      }
+    const created = await this.prisma.$transaction(
+      async (tx) => {
+        await this.lockOrganizationTx(tx, organizationId);
 
-      const existingFingerprint = await this.organizationKeyRepository.findByFingerprintInOrg(
-        organizationId,
-        fingerprint,
-        tx,
-      );
-      if (existingFingerprint) {
-        throw new ConflictException(
-          `An identical ${algorithm} key (matching fingerprint) is already imported in this organization.`,
-        );
-      }
-
-      if (activateImmediately) {
-        await this.organizationKeyRepository.retireActiveKeys(
+        const existingFragment = await this.organizationKeyRepository.findByFragmentInOrg(
           organizationId,
-          new Date(),
+          fragment,
           tx,
-          algorithm,
         );
-      }
+        if (existingFragment) {
+          throw new ConflictException(
+            `Signing key fragment "${fragment}" already exists in this organization.`,
+          );
+        }
 
-      const inserted = await this.organizationKeyRepository.create(
-        {
-          id: keyId,
+        const existingFingerprint = await this.organizationKeyRepository.findByFingerprintInOrg(
           organizationId,
-          keyFragment: fragment,
-          algorithm,
-          origin: "BYOK",
-          status: activateImmediately ? "ACTIVE" : "RETIRED",
-          publicKeyMultibase,
-          publicKeyJwkJson: publicKeyJwk as unknown as Prisma.InputJsonValue,
-          encryptedPrivateKey,
           fingerprint,
-        },
-        tx,
-      );
+          tx,
+        );
+        if (existingFingerprint) {
+          throw new ConflictException(
+            `An identical ${algorithm} key (matching fingerprint) is already imported in this organization.`,
+          );
+        }
 
-      // Gate KeyLifecyclePort strictly to Ed25519 so P-256 BYOK import never re-signs StatusLists.
-      if (activateImmediately && algorithm === "Ed25519" && this.keyLifecyclePort) {
-        await this.keyLifecyclePort.onSigningKeyChanged(tx, organizationId);
-      }
+        if (activateImmediately) {
+          await this.organizationKeyRepository.retireActiveKeys(
+            organizationId,
+            new Date(),
+            tx,
+            algorithm,
+            "ASSERTION",
+          );
+        }
 
-      return inserted;
-    });
+        const inserted = await this.organizationKeyRepository.create(
+          {
+            id: keyId,
+            organizationId,
+            keyFragment: fragment,
+            algorithm,
+            origin: "BYOK",
+            status: activateImmediately ? "ACTIVE" : "RETIRED",
+            signerProvider: "LOCAL_ENCRYPTED",
+            keyUsage: "ASSERTION",
+            publicKeyMultibase,
+            publicKeyJwkJson: publicKeyJwk as unknown as Prisma.InputJsonValue,
+            encryptedPrivateKey,
+            fingerprint,
+          },
+          tx,
+        );
+
+        // Gate KeyLifecyclePort strictly to active Ed25519 ASSERTION keys.
+        if (activateImmediately && algorithm === "Ed25519" && this.keyLifecyclePort) {
+          await this.keyLifecyclePort.onSigningKeyChanged(tx, organizationId);
+        }
+
+        return inserted;
+      },
+      { maxWait: 10_000, timeout: 15_000 },
+    );
+
+    if (
+      activateImmediately &&
+      algorithm === "Ed25519" &&
+      this.keyLifecyclePort?.prewarmStatusListCaches
+    ) {
+      await this.prewarmStatusListsBestEffort(organizationId);
+    }
 
     await this.auditLogService?.recordBestEffort({
       organizationId,
@@ -425,46 +486,76 @@ export class SigningKeyService {
       throw new BadRequestException("Revocation reason must not be empty.");
     }
 
-    const result = await this.prisma.$transaction(async (tx) => {
-      const existing = await this.organizationKeyRepository.findPublicByIdInOrg(
-        organizationId,
-        keyId,
-        tx,
-      );
-      if (!existing) {
-        throw new NotFoundException("Signing key not found.");
-      }
-      if (existing.status === "REVOKED") {
-        throw new ConflictException("Signing key is already revoked.");
-      }
+    // Pre-read key outside DB tx so replacement key generation + KMS encrypt happen outside tx.
+    const preRead = await this.organizationKeyRepository.findPublicByIdInOrg(organizationId, keyId);
+    if (!preRead) {
+      throw new NotFoundException("Signing key not found.");
+    }
+    if (preRead.status === "REVOKED") {
+      throw new ConflictException("Signing key is already revoked.");
+    }
 
-      const keyAlgorithm: SigningKeyAlgorithm =
-        existing.algorithm === "P-256" ? "P-256" : "Ed25519";
-      const wasActive = existing.status === "ACTIVE";
-      const revokedKey = await this.organizationKeyRepository.markRevoked(
-        existing.id,
-        new Date(),
-        trimmedReason,
-        tx,
-      );
+    const preReadAlgorithm: SigningKeyAlgorithm =
+      preRead.algorithm === "P-256" ? "P-256" : "Ed25519";
+    const preReadUsage = preRead.keyUsage ?? "ASSERTION";
+    const preparedReplacement =
+      preRead.status === "ACTIVE"
+        ? await this.prepareGeneratedKey(organizationId, undefined, preReadAlgorithm, preReadUsage)
+        : null;
 
-      let replacementKey: OrganizationKeyPublicRecord | undefined;
-      if (wasActive) {
-        replacementKey = await this.generateAndInsertActiveKeyTx(
-          tx,
+    const result = await this.prisma.$transaction(
+      async (tx) => {
+        await this.lockOrganizationTx(tx, organizationId);
+
+        const existing = await this.organizationKeyRepository.findPublicByIdInOrg(
           organizationId,
-          undefined,
-          keyAlgorithm,
+          keyId,
+          tx,
         );
-      }
+        if (!existing) {
+          throw new NotFoundException("Signing key not found.");
+        }
+        if (existing.status === "REVOKED") {
+          throw new ConflictException("Signing key is already revoked.");
+        }
 
-      // Gate KeyLifecyclePort strictly to Ed25519 so revoking a P-256 key never touches StatusLists.
-      if (keyAlgorithm === "Ed25519" && this.keyLifecyclePort) {
-        await this.keyLifecyclePort.onSigningKeyChanged(tx, organizationId);
-      }
+        const keyAlgorithm: SigningKeyAlgorithm =
+          existing.algorithm === "P-256" ? "P-256" : "Ed25519";
+        const keyUsage = existing.keyUsage ?? "ASSERTION";
+        const wasActive = existing.status === "ACTIVE";
+        const revokedKey = await this.organizationKeyRepository.markRevoked(
+          existing.id,
+          new Date(),
+          trimmedReason,
+          tx,
+        );
 
-      return { revokedKey, replacementKey };
-    });
+        let replacementKey: OrganizationKeyPublicRecord | undefined;
+        if (wasActive && preparedReplacement) {
+          replacementKey = await this.insertPreparedActiveKeyTx(
+            tx,
+            organizationId,
+            preparedReplacement,
+          );
+        }
+
+        // Fast transactional cache invalidation strictly for Ed25519 ASSERTION keys.
+        if (keyAlgorithm === "Ed25519" && keyUsage === "ASSERTION" && this.keyLifecyclePort) {
+          await this.keyLifecyclePort.onSigningKeyChanged(tx, organizationId);
+        }
+
+        return { revokedKey, replacementKey, keyAlgorithm, keyUsage };
+      },
+      { maxWait: 10_000, timeout: 15_000 },
+    );
+
+    if (
+      result.keyAlgorithm === "Ed25519" &&
+      result.keyUsage === "ASSERTION" &&
+      this.keyLifecyclePort?.prewarmStatusListCaches
+    ) {
+      await this.prewarmStatusListsBestEffort(organizationId);
+    }
 
     await this.auditLogService?.recordBestEffort({
       organizationId,
@@ -493,10 +584,83 @@ export class SigningKeyService {
     tx?: Prisma.TransactionClient,
     algorithm: SigningKeyAlgorithm = "Ed25519",
   ): Promise<SigningKeyMaterial> {
+    const signingRow = await this.resolveOrProvisionActiveSigningKeyRow(
+      organizationId,
+      tx,
+      algorithm,
+    );
+    const issuerDid = await this.didService.resolveActiveIssuerDid(organizationId, undefined, tx);
+    return this.buildSigningMaterial(organizationId, signingRow, issuerDid);
+  }
+
+  /**
+   * Always resolves signing material bound to the immutable platform DID
+   * (`did:web:<platform>:orgs:<orgId>` or configured platform root DID) for platform-hosted
+   * StatusLists so custom-domain changes or deletions never corrupt StatusList signatures.
+   */
+  async getPlatformSigningMaterial(
+    organizationId: string,
+    tx?: Prisma.TransactionClient,
+    algorithm: SigningKeyAlgorithm = "Ed25519",
+  ): Promise<SigningKeyMaterial> {
+    const signingRow = await this.resolveOrProvisionActiveSigningKeyRow(
+      organizationId,
+      tx,
+      algorithm,
+    );
+    const platformDid = await this.didService.resolvePlatformIssuerDid(organizationId, tx);
+    return this.buildSigningMaterial(organizationId, signingRow, platformDid);
+  }
+
+  /**
+   * Resolves signing material preserving a credential's original immutable `issuerDid`
+   * (for PATCH / GDPR erasure OB-30 §10 refresh identity preservation). Falls back to
+   * the organization's current active DID with a warning if the original custom domain
+   * was break-glass deleted.
+   */
+  async getSigningMaterialForDid(
+    organizationId: string,
+    explicitIssuerDid: string,
+    tx?: Prisma.TransactionClient,
+    algorithm: SigningKeyAlgorithm = "Ed25519",
+  ): Promise<{ material: SigningKeyMaterial; didFallbackUsed: boolean }> {
+    const signingRow = await this.resolveOrProvisionActiveSigningKeyRow(
+      organizationId,
+      tx,
+      algorithm,
+    );
+    const owned = await this.didService.isIssuerDidOwnedByOrganization(
+      organizationId,
+      explicitIssuerDid,
+      tx,
+    );
+    if (owned) {
+      return {
+        material: await this.buildSigningMaterial(organizationId, signingRow, explicitIssuerDid),
+        didFallbackUsed: false,
+      };
+    }
+
+    const fallbackDid = await this.didService.resolveActiveIssuerDid(organizationId, undefined, tx);
+    this.logger.warn(
+      `Original issuerDid "${explicitIssuerDid}" is no longer controlled by org "${organizationId}"; falling back to active DID "${fallbackDid}".`,
+    );
+    return {
+      material: await this.buildSigningMaterial(organizationId, signingRow, fallbackDid),
+      didFallbackUsed: true,
+    };
+  }
+
+  private async resolveOrProvisionActiveSigningKeyRow(
+    organizationId: string,
+    tx: Prisma.TransactionClient | undefined,
+    algorithm: SigningKeyAlgorithm,
+  ): Promise<OrganizationKeySigningRecord> {
     let signingRow = await this.organizationKeyRepository.findActiveSigningKey(
       organizationId,
       tx,
       algorithm,
+      "ASSERTION",
     );
     if (!signingRow) {
       await this.ensureOrganizationHasActiveKey(organizationId, tx, algorithm);
@@ -504,6 +668,7 @@ export class SigningKeyService {
         organizationId,
         tx,
         algorithm,
+        "ASSERTION",
       );
     }
 
@@ -512,30 +677,77 @@ export class SigningKeyService {
         `Unable to provision an active ${algorithm} signing key for organization.`,
       );
     }
+    return signingRow;
+  }
 
-    const issuerDid = await this.didService.resolveActiveIssuerDid(organizationId);
+  private async buildSigningMaterial(
+    organizationId: string,
+    signingRow: OrganizationKeySigningRecord,
+    issuerDid: string,
+  ): Promise<SigningKeyMaterial> {
+    const signerProvider = signingRow.signerProvider ?? "LOCAL_ENCRYPTED";
+    if (signerProvider !== "LOCAL_ENCRYPTED") {
+      throw new ServiceUnavailableException(
+        `Signing key "${signingRow.id}" requires signer provider "${signerProvider}" which is not yet enabled on this host.`,
+      );
+    }
+    if (!signingRow.encryptedPrivateKey) {
+      throw new ServiceUnavailableException(
+        `Signing key "${signingRow.id}" is missing encrypted private key material.`,
+      );
+    }
+
     const aad = buildKeyAad(organizationId, signingRow.id);
     const privateKeyPkcs8Pem = await this.encryptionService.decrypt(
       signingRow.encryptedPrivateKey,
       aad,
     );
 
-    return {
+    const algorithm: SigningKeyAlgorithm = signingRow.algorithm === "P-256" ? "P-256" : "Ed25519";
+    return createLocalPemSigningMaterial({
       keyId: signingRow.id,
       verificationMethodId: `${issuerDid}#${signingRow.keyFragment}`,
       issuerDid,
       publicKeyMultibase: signingRow.publicKeyMultibase,
+      algorithm,
       privateKeyPkcs8Pem,
-      algorithm: (signingRow.algorithm === "P-256" ? "P-256" : "Ed25519") as SigningKeyAlgorithm,
-    };
+    });
   }
 
-  private async generateAndInsertActiveKeyTx(
+  private async lockOrganizationTx(
     tx: Prisma.TransactionClient,
+    organizationId: string,
+  ): Promise<void> {
+    if (typeof tx.organization?.update !== "function") {
+      return;
+    }
+    try {
+      await tx.organization.update({
+        where: { id: organizationId },
+        data: { updatedAt: new Date() },
+        select: { id: true },
+      });
+    } catch {
+      throw new NotFoundException("Organization not found.");
+    }
+  }
+
+  private async prewarmStatusListsBestEffort(organizationId: string): Promise<void> {
+    try {
+      await this.keyLifecyclePort?.prewarmStatusListCaches?.(organizationId);
+    } catch (err) {
+      this.logger.warn(
+        `Best-effort StatusList pre-warm failed for org "${organizationId}" (lazy singleflight will re-sign on read): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  private async prepareGeneratedKey(
     organizationId: string,
     explicitFragment?: string,
     algorithm: SigningKeyAlgorithm = "Ed25519",
-  ): Promise<OrganizationKeyPublicRecord> {
+    keyUsage = "ASSERTION",
+  ): Promise<PreparedGeneratedKey> {
     const keyId = generatePrefixedId("key");
     const fragment = explicitFragment || generateDefaultKeyFragment(algorithm);
 
@@ -564,18 +776,37 @@ export class SigningKeyService {
       pkcs8PemBuffer.fill(0);
     }
 
+    return {
+      id: keyId,
+      keyFragment: fragment,
+      algorithm,
+      publicKeyMultibase,
+      publicKeyJwk,
+      encryptedPrivateKey,
+      fingerprint,
+      keyUsage,
+    };
+  }
+
+  private async insertPreparedActiveKeyTx(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    prepared: PreparedGeneratedKey,
+  ): Promise<OrganizationKeyPublicRecord> {
     return this.organizationKeyRepository.create(
       {
-        id: keyId,
+        id: prepared.id,
         organizationId,
-        keyFragment: fragment,
-        algorithm,
+        keyFragment: prepared.keyFragment,
+        algorithm: prepared.algorithm,
         origin: "GENERATED",
         status: "ACTIVE",
-        publicKeyMultibase,
-        publicKeyJwkJson: publicKeyJwk as unknown as Prisma.InputJsonValue,
-        encryptedPrivateKey,
-        fingerprint,
+        signerProvider: "LOCAL_ENCRYPTED",
+        keyUsage: prepared.keyUsage,
+        publicKeyMultibase: prepared.publicKeyMultibase,
+        publicKeyJwkJson: prepared.publicKeyJwk as unknown as Prisma.InputJsonValue,
+        encryptedPrivateKey: prepared.encryptedPrivateKey,
+        fingerprint: prepared.fingerprint,
       },
       tx,
     );

@@ -336,9 +336,29 @@ export class StatusListService implements KeyLifecyclePort {
     );
   }
 
+  private readonly inflightResigns = new Map<string, Promise<Record<string, unknown>>>();
+
+  private extractCachedIssuerDid(doc: Prisma.JsonValue | null): string | null {
+    if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
+      return null;
+    }
+    const issuer = (doc as Record<string, unknown>).issuer;
+    if (typeof issuer === "string" && issuer.trim().length > 0) {
+      return issuer.trim();
+    }
+    if (issuer && typeof issuer === "object" && !Array.isArray(issuer)) {
+      const id = (issuer as Record<string, unknown>).id;
+      if (typeof id === "string" && id.trim().length > 0) {
+        return id.trim();
+      }
+    }
+    return null;
+  }
+
   /**
    * KEY_LIFECYCLE_PORT callback invoked inside SigningKeyService rotation/revocation transactions.
-   * Re-signs all StatusList documents belonging to the organization using the new ACTIVE key.
+   * Atomically invalidates cached StatusList documents via a single SQL UPDATE (zero KMS RPCs
+   * or RDFC-1.0 signing inside the DB transaction — F039 §4.5).
    */
   async onSigningKeyChanged(tx: Prisma.TransactionClient, organizationId: string): Promise<void> {
     const org = await tx.organization.findFirst({
@@ -349,29 +369,72 @@ export class StatusListService implements KeyLifecyclePort {
       return;
     }
 
-    const shards = await this.statusListRepository.listByOrganization(organizationId, tx);
+    await this.statusListRepository.invalidateCachesForOrganization(organizationId, tx);
+  }
+
+  /**
+   * Post-commit best-effort pre-warm executed outside SigningKeyService's DB transaction using
+   * a single preloaded platform signing material so key rotation never hits 5s P2028 timeouts.
+   */
+  async prewarmStatusListCaches(organizationId: string): Promise<void> {
+    const shards = await this.statusListRepository.listByOrganization(organizationId);
+    if (shards.length === 0) {
+      return;
+    }
+
+    const platformSigningMaterial =
+      await this.signingKeyService.getPlatformSigningMaterial(organizationId);
+
     for (const shard of shards) {
-      const { signedDocument, signingKeyId } = await this.signStatusListDocumentTx(
-        tx,
-        org.id,
-        shard.id,
-        shard.encodedList,
-        shard.purpose,
-      );
-      await this.statusListRepository.update(
-        shard.id,
-        {
-          signingKeyId,
-          signedListCredentialJson: signedDocument as Prisma.InputJsonValue,
+      await this.prisma.$transaction(
+        async (tx) => {
+          const locked = await tx.statusList.update({
+            where: { id: shard.id },
+            data: { updatedAt: new Date() },
+            select: {
+              id: true,
+              purpose: true,
+              encodedList: true,
+              signingKeyId: true,
+              signedListCredentialJson: true,
+            },
+          });
+          if (
+            locked.signedListCredentialJson &&
+            locked.signingKeyId === platformSigningMaterial.keyId &&
+            this.extractCachedIssuerDid(locked.signedListCredentialJson) ===
+              platformSigningMaterial.issuerDid
+          ) {
+            return;
+          }
+
+          const { signedDocument, signingKeyId } = await this.signStatusListDocumentTx(
+            tx,
+            organizationId,
+            locked.id,
+            locked.encodedList,
+            locked.purpose,
+            platformSigningMaterial,
+          );
+          await this.statusListRepository.update(
+            locked.id,
+            {
+              signingKeyId,
+              signedListCredentialJson: signedDocument as Prisma.InputJsonValue,
+            },
+            tx,
+          );
         },
-        tx,
+        { maxWait: 10_000, timeout: 15_000 },
       );
     }
   }
 
   /**
    * Public read of a signed BitstringStatusListCredential JSON-LD document.
-   * Lazily re-signs if cached document is missing or signed by a non-ACTIVE key.
+   * Lazily re-signs with in-process singleflight coalescing whenever the cached document is
+   * missing, signed by a non-ACTIVE key, or signed by an issuer DID other than the immutable
+   * platform DID (F039 §4.3).
    */
   async getSignedStatusListCredential(
     orgId: string,
@@ -391,55 +454,80 @@ export class StatusListService implements KeyLifecyclePort {
       throw new NotFoundException(`Status list "${statusListId}" not found.`);
     }
 
-    const activeKey = await this.signingKeyService.ensureOrganizationHasActiveKey(org.id);
-    if (shard.signedListCredentialJson && shard.signingKeyId === activeKey.id) {
+    const [activeKey, platformDidUri] = await Promise.all([
+      this.signingKeyService.ensureOrganizationHasActiveKey(org.id),
+      this.didService.resolvePlatformIssuerDid(org.id),
+    ]);
+    if (
+      shard.signedListCredentialJson &&
+      shard.signingKeyId === activeKey.id &&
+      this.extractCachedIssuerDid(shard.signedListCredentialJson) === platformDidUri
+    ) {
       return shard.signedListCredentialJson as Record<string, unknown>;
     }
 
-    const preloadedSigningMaterial = await this.signingKeyService.getActiveSigningMaterial(org.id);
+    const existingInflight = this.inflightResigns.get(shard.id);
+    if (existingInflight) {
+      return existingInflight;
+    }
 
-    return this.prisma.$transaction(
-      async (tx) => {
-        // Law #5 revocation integrity: acquire row lock and re-read fresh encodedList inside tx so
-        // a concurrent setBit (revoke/suspend/reinstate) during the KMS RPC is never overwritten.
-        const locked = await tx.statusList.update({
-          where: { id: shard.id },
-          data: { updatedAt: new Date() },
-          select: {
-            id: true,
-            purpose: true,
-            encodedList: true,
-            signingKeyId: true,
-            signedListCredentialJson: true,
-          },
-        });
-        if (
-          locked.signedListCredentialJson &&
-          locked.signingKeyId === preloadedSigningMaterial.keyId
-        ) {
-          return locked.signedListCredentialJson as Record<string, unknown>;
-        }
+    const resignPromise = (async (): Promise<Record<string, unknown>> => {
+      const preloadedSigningMaterial = await this.signingKeyService.getPlatformSigningMaterial(
+        org.id,
+      );
 
-        const { signedDocument, signingKeyId } = await this.signStatusListDocumentTx(
-          tx,
-          org.id,
-          locked.id,
-          locked.encodedList,
-          locked.purpose,
-          preloadedSigningMaterial,
-        );
-        await this.statusListRepository.update(
-          locked.id,
-          {
-            signingKeyId,
-            signedListCredentialJson: signedDocument as Prisma.InputJsonValue,
-          },
-          tx,
-        );
-        return signedDocument;
-      },
-      { maxWait: 10_000, timeout: 15_000 },
-    );
+      return this.prisma.$transaction(
+        async (tx) => {
+          // Law #5 revocation integrity: acquire row lock and re-read fresh encodedList inside tx so
+          // a concurrent setBit (revoke/suspend/reinstate) during the KMS RPC is never overwritten.
+          const locked = await tx.statusList.update({
+            where: { id: shard.id },
+            data: { updatedAt: new Date() },
+            select: {
+              id: true,
+              purpose: true,
+              encodedList: true,
+              signingKeyId: true,
+              signedListCredentialJson: true,
+            },
+          });
+          if (
+            locked.signedListCredentialJson &&
+            locked.signingKeyId === preloadedSigningMaterial.keyId &&
+            this.extractCachedIssuerDid(locked.signedListCredentialJson) ===
+              preloadedSigningMaterial.issuerDid
+          ) {
+            return locked.signedListCredentialJson as Record<string, unknown>;
+          }
+
+          const { signedDocument, signingKeyId } = await this.signStatusListDocumentTx(
+            tx,
+            org.id,
+            locked.id,
+            locked.encodedList,
+            locked.purpose,
+            preloadedSigningMaterial,
+          );
+          await this.statusListRepository.update(
+            locked.id,
+            {
+              signingKeyId,
+              signedListCredentialJson: signedDocument as Prisma.InputJsonValue,
+            },
+            tx,
+          );
+          return signedDocument;
+        },
+        { maxWait: 10_000, timeout: 15_000 },
+      );
+    })();
+
+    this.inflightResigns.set(shard.id, resignPromise);
+    try {
+      return await resignPromise;
+    } finally {
+      this.inflightResigns.delete(shard.id);
+    }
   }
 
   private async signStatusListDocumentTx(
@@ -450,12 +538,14 @@ export class StatusListService implements KeyLifecyclePort {
     purpose: StatusListPurpose = "REVOCATION",
     preloadedSigningMaterial?: SigningKeyMaterial,
   ): Promise<{ signedDocument: Record<string, unknown>; signingKeyId: string }> {
+    const platformDidUri = await this.didService.resolvePlatformIssuerDid(organizationId, tx);
     const signingMaterial =
       preloadedSigningMaterial &&
+      preloadedSigningMaterial.issuerDid === platformDidUri &&
       (preloadedSigningMaterial.algorithm === "Ed25519" ||
         preloadedSigningMaterial.algorithm === undefined)
         ? preloadedSigningMaterial
-        : await this.signingKeyService.getActiveSigningMaterial(organizationId, tx);
+        : await this.signingKeyService.getPlatformSigningMaterial(organizationId, tx);
     const listUrl = this.buildStatusListUrl(organizationId, statusListId);
     const nowIso = new Date().toISOString();
     const statusPurpose = purpose === "SUSPENSION" ? "suspension" : "revocation";
@@ -477,7 +567,7 @@ export class StatusListService implements KeyLifecyclePort {
     const { signedDocument } = await signDocumentEddsaRdfc2022({
       document,
       verificationMethodId: signingMaterial.verificationMethodId,
-      privateKeyPkcs8Pem: signingMaterial.privateKeyPkcs8Pem,
+      signer: signingMaterial.signer,
     });
 
     return {

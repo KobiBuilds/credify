@@ -1,3 +1,8 @@
+import type {
+  CredentialCryptosuiteKey,
+  CredentialStandardKey,
+  CredentialStatusMode,
+} from "./credentials.contracts.js";
 import type { RenderWarningDto } from "./designs.contracts.js";
 
 export const CREDIFY_API_VERSION = "2027-01-01" as const;
@@ -165,9 +170,9 @@ export interface DryRunCredentialResponseDto {
   dryRun: true;
   valid: true;
   isTest: boolean;
-  standardType: "OBV3";
-  cryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
-  statusMode?: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
+  standardType: CredentialStandardKey;
+  cryptosuite?: CredentialCryptosuiteKey;
+  statusMode?: CredentialStatusMode;
   issuerDid: string;
   achievementId: string | null;
   certificateDesignId: string | null;

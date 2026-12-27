@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { BadRequestException, Inject, Injectable, Optional } from "@nestjs/common";
 import type {
+  CredentialProofFormat,
   EndorsementTargetType,
   EndorsementVerificationSummary,
   SelectiveDisclosureVerificationSummary,
@@ -40,6 +41,7 @@ import {
   getBitstringStatusValue,
   VALID_BITSTRING_STATUS_SIZES,
 } from "../credentials/bitstring.util.js";
+import { resolvePublicSignedPayloadOrThrow } from "../credentials/public-credential-redaction.util.js";
 import { StatusListService } from "../credentials/status-list.service.js";
 import { DidService } from "../keys/did.service.js";
 import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "../keys/domain-resolver.port.js";
@@ -547,7 +549,7 @@ export class VerifierService {
     }
 
     let activePayload = normalized.normalizedPayload;
-    let activeProofFormat: "DATA_INTEGRITY" | "VC_JWT" = normalized.proofFormat;
+    let activeProofFormat: CredentialProofFormat = normalized.proofFormat;
     let meta = extractMetadata(activePayload);
 
     if (provider.validateConformance) {
@@ -1299,7 +1301,12 @@ export class VerifierService {
         endorserDid: sub.issuerDid ?? preview.endorserDid,
         endorserName: preview.endorserName,
         endorsementComment: sub.endorsementComment ?? preview.endorsementComment,
-        proofFormat: sub.proofFormat ?? entry.expectedFormat,
+        proofFormat:
+          sub.proofFormat === "VC_JWT"
+            ? "VC_JWT"
+            : sub.proofFormat === "DATA_INTEGRITY"
+              ? "DATA_INTEGRITY"
+              : entry.expectedFormat,
         valid,
         status,
         issuedAt: sub.issuedAt,
@@ -1338,7 +1345,7 @@ export class VerifierService {
     refreshed: boolean;
     originalValidFrom: string | null;
     recipientVerified?: boolean | null;
-    proofFormat: "DATA_INTEGRITY" | "VC_JWT" | null;
+    proofFormat: CredentialProofFormat | null;
     cryptosuite?: string | null;
     selectiveDisclosure?: SelectiveDisclosureVerificationSummary | null;
     endorsements?: EndorsementVerificationSummary[];
@@ -1382,7 +1389,7 @@ export class VerifierService {
   }): Promise<{
     refreshed: boolean;
     payload?: Record<string, unknown>;
-    proofFormat?: "DATA_INTEGRITY" | "VC_JWT";
+    proofFormat?: CredentialProofFormat;
     cryptosuite?: string | null;
     selectiveDisclosure?: SelectiveDisclosureVerificationSummary | null;
     issuerDid?: string | null;
@@ -1443,10 +1450,8 @@ export class VerifierService {
                 },
               };
             }
-            candidateRaw = (row.publicSignedPayloadJson ?? row.signedPayloadJson) as Record<
-              string,
-              unknown
-            >;
+            candidateRaw =
+              resolvePublicSignedPayloadOrThrow(row) ?? row.signedPayloadCompact ?? null;
           } else if (localEndorsementMatch && this.issuedEndorsementRepository) {
             const endorsementId = decodeURIComponent(localEndorsementMatch[1]);
             const row = await this.issuedEndorsementRepository.findPublicById(endorsementId);
@@ -1635,21 +1640,21 @@ export class VerifierService {
       }
     }
 
-    // F028 §4.2: Never downgrade an ecdsa-sd-2023 base proof (0xd9 0x5d 0x00) to a redacted
-    // public derived proof (0xd9 0x5d 0x01) of the same revision; otherwise optional claims
-    // (such as credentialSubject.name / identifier) would be stripped prior to OB-30 §9.3 matching.
-    if (
-      origIsEcdsaSdBase &&
-      nextIsEcdsaSdDerived &&
-      (!Number.isFinite(origMs) || !Number.isFinite(nextMs) || nextMs <= origMs)
-    ) {
+    // F028 §4.2 & F039 §4.4: NEVER overwrite an ecdsa-sd-2023 base proof (0xd9 0x5d 0x00) with a
+    // redacted public derived proof (0xd9 0x5d 0x01), even when a newer revision exists; otherwise
+    // optional claims (such as credentialSubject.name / identifier) are stripped prior to OB-30 §9.3
+    // recipient matching (preventing false RECIPIENT_MISMATCH).
+    if (origIsEcdsaSdBase && nextIsEcdsaSdDerived) {
+      const hasNewerRevision =
+        Number.isFinite(origMs) && Number.isFinite(nextMs) && nextMs > origMs;
       return {
         refreshed: false,
         check: {
           name: "credential_refresh",
           passed: true,
-          detail:
-            "Credential is already at the latest issuer revision (preserved ecdsa-sd-2023 base proof over same-revision derived proof).",
+          detail: hasNewerRevision
+            ? `Newer issuer revision detected (${nextStartRaw ?? "updated"}), but preserved holder ecdsa-sd-2023 base proof claims instead of downgrading to a redacted derived proof.`
+            : "Credential is already at the latest issuer revision (preserved ecdsa-sd-2023 base proof over same-revision derived proof).",
         },
       };
     }
@@ -1862,15 +1867,7 @@ export class VerifierService {
       const listId = decodeURIComponent(match[2]);
       const isExactPlatformOrigin = parsed.origin.toLowerCase() === configuredOrigin.toLowerCase();
 
-      let isVerifiedCustomDomainForOrg = false;
-      if (!isExactPlatformOrigin && this.domainResolver && parsed.protocol === "https:") {
-        const customOrg = await this.domainResolver.resolveOrganizationByHost(parsed.host);
-        if (customOrg && customOrg.organizationId === orgId) {
-          isVerifiedCustomDomainForOrg = true;
-        }
-      }
-
-      if (isExactPlatformOrigin || isVerifiedCustomDomainForOrg) {
+      if (isExactPlatformOrigin) {
         const localDoc = await this.statusListService.getSignedStatusListCredential(orgId, listId);
         return { rawList: localDoc, localStatusListId: listId };
       }

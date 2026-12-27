@@ -7,6 +7,7 @@ export const ISSUED_ENDORSEMENT_SELECT = {
   organizationId: true,
   workspaceId: true,
   signingKeyId: true,
+  issuerDid: true,
   status: true,
   name: true,
   description: true,
@@ -32,6 +33,7 @@ export interface IssuedEndorsementRecord {
   organizationId: string;
   workspaceId: string;
   signingKeyId: string | null;
+  issuerDid: string;
   status: CredentialStatus;
   name: string;
   description: string | null;
@@ -64,6 +66,7 @@ export class IssuedEndorsementRepository {
       organizationId: string;
       workspaceId: string;
       signingKeyId: string | null;
+      issuerDid: string;
       status: CredentialStatus;
       name: string;
       description: string | null;
@@ -84,6 +87,20 @@ export class IssuedEndorsementRepository {
     return db.issuedEndorsement.create({
       data,
       select: ISSUED_ENDORSEMENT_SELECT,
+    });
+  }
+
+  async countActiveByIssuerDid(
+    organizationId: string,
+    issuerDid: string,
+    db: DbClient = this.prisma,
+  ): Promise<number> {
+    return db.issuedEndorsement.count({
+      where: {
+        organizationId,
+        issuerDid,
+        deletedAt: null,
+      },
     });
   }
 

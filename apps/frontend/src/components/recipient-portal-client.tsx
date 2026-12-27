@@ -291,7 +291,11 @@ export function RecipientPortalClient({
   async function handleLiveReverify() {
     setReVerifying(true);
     try {
-      const liveResult = await verifyCredentialJson(credential.signedPayloadJson, apiBaseUrl);
+      const verifiablePayload = credential.signedPayloadJson ?? credential.signedPayloadCompact;
+      if (!verifiablePayload) {
+        throw new Error("Verifiable credential payload is unavailable.");
+      }
+      const liveResult = await verifyCredentialJson(verifiablePayload, apiBaseUrl);
       setVerification(liveResult);
       onVerify?.();
       void recordPublicAnalyticsEvent(

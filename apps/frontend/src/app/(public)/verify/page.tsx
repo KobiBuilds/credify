@@ -48,8 +48,13 @@ function VerifyPageContent() {
     fetchPublicCredential(prefillId, apiBaseUrl)
       .then(async ({ credential }) => {
         if (cancelled) return;
-        setJsonInput(JSON.stringify(credential.signedPayloadJson, null, 2));
-        const verification = await verifyCredentialJson(credential.signedPayloadJson, apiBaseUrl);
+        const payload = credential.signedPayloadJson ?? credential.signedPayloadCompact;
+        if (!payload) {
+          setErrorMessage("Credential payload is unavailable.");
+          return;
+        }
+        setJsonInput(typeof payload === "string" ? payload : JSON.stringify(payload, null, 2));
+        const verification = await verifyCredentialJson(payload, apiBaseUrl);
         if (!cancelled) {
           setResult(verification);
         }

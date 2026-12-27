@@ -394,7 +394,7 @@ describe("F017 Live E2E: Apple .pkpass, Google Wallet JWT, PassKit Live Refresh 
       where: { credentialId: activeCred.id },
       select: { encryptedPushToken: true },
     });
-    expect(storedReg?.encryptedPushToken.startsWith("enc:v1:")).toBe(true);
+    expect(storedReg?.encryptedPushToken.startsWith("enc:v2:")).toBe(true);
 
     // Repeat registration returns 200
     const repeatRegRes = await fetch(

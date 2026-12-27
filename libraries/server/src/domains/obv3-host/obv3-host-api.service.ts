@@ -310,6 +310,8 @@ export class Obv3HostApiService {
     const [credifyRows, externalRows] = await Promise.all([
       this.issuedCredentialRepository.listNonTestForRecipientEmail(
         tokenContext.learnerProfile.email,
+        undefined,
+        { standardType: "OBV3", excludeFutureValidFrom: true },
       ),
       this.learnerExternalCredentialRepository.listActiveByLearner(tokenContext.learnerProfile.id),
     ]);

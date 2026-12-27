@@ -122,10 +122,12 @@ export { EmailProviderManager } from "./providers/mail/email-provider.manager.js
 export { EmailService } from "./providers/mail/email.service.js";
 
 // Pluggable Encryption, Storage & Billing Providers
-export type {
-  EncryptionProvider,
-  EncryptionProviderId,
-  ParsedEncryptionEnvelope,
+export {
+  hasEncryptionEnvelopePrefix,
+  parseEncryptionEnvelope,
+  type EncryptionProvider,
+  type EncryptionProviderId,
+  type ParsedEncryptionEnvelope,
 } from "./providers/encryption/encryption-provider.interface.js";
 export { LocalAesGcmProvider } from "./providers/encryption/local-aes-gcm.provider.js";
 export { AwsKmsProvider } from "./providers/encryption/aws-kms.provider.js";
@@ -326,6 +328,8 @@ export {
 } from "./database/repositories/organization-key.repository.js";
 export type {
   CredentialSignRequest,
+  CredentialSignatureEncoding,
+  CredentialSigner,
   CredentialStandardProvider,
   CredentialSubjectInput,
   CredentialVerificationCheck,
@@ -337,6 +341,10 @@ export type {
   SigningKeyMaterial,
   VerificationKeyReference,
 } from "./providers/credentials/credential-standard-provider.interface.js";
+export {
+  createLocalPemCredentialSigner,
+  createLocalPemSigningMaterial,
+} from "./providers/credentials/local-credential-signer.js";
 export {
   canonicalizeJsonJcs,
   decodeBase58Btc,
@@ -446,6 +454,14 @@ export {
   StatusListService,
   type AllocatedStatusListSlot,
 } from "./domains/credentials/status-list.service.js";
+export {
+  SELECTIVE_DISCLOSURE_REDACTED_RECIPIENT_NAME,
+  isJsonPointerCoveredByMandatory,
+  redactPublicCredentialFields,
+  resolveEffectiveMandatoryPointerList,
+  resolvePublicSignedPayloadOrThrow,
+  type RedactedPublicCredentialFields,
+} from "./domains/credentials/public-credential-redaction.util.js";
 export {
   CredentialsService,
   computeEffectiveCredentialStatus,

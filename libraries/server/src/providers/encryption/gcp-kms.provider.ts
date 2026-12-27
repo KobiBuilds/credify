@@ -104,7 +104,7 @@ export class GcpKmsProvider implements EncryptionProvider {
     const dek = randomBytes(AES_256_KEY_BYTES);
 
     try {
-      const additionalAuthenticatedData = buildEnvelopeAad(keyId, aad);
+      const additionalAuthenticatedData = buildEnvelopeAad(keyId, aad, this.id);
       const plaintextCrc32c = computeCrc32c(dek);
       const aadCrc32c = computeCrc32c(additionalAuthenticatedData);
 
@@ -157,7 +157,7 @@ export class GcpKmsProvider implements EncryptionProvider {
       header.writeUInt16BE(encryptedDataKey.byteLength, 1);
 
       const payload = Buffer.concat([header, encryptedDataKey, iv, authTag, ciphertextBuf]);
-      return formatEncryptionEnvelope(keyId, payload);
+      return formatEncryptionEnvelope(keyId, payload, this.id);
     } finally {
       dek.fill(0);
     }
@@ -165,7 +165,13 @@ export class GcpKmsProvider implements EncryptionProvider {
 
   async decrypt(ciphertext: string, aad?: string): Promise<string> {
     const { kmsKeyName, client } = this.resolveConfig(false);
-    const { keyId, payload } = parseEncryptionEnvelope(ciphertext);
+    const parsed = parseEncryptionEnvelope(ciphertext);
+    if (parsed.version === 2 && parsed.provider !== this.id) {
+      throw new Error(
+        `Encrypted envelope provider "${parsed.provider}" does not match "${this.id}".`,
+      );
+    }
+    const { keyId, payload } = parsed;
 
     if (payload.length < 3) {
       throw new Error("Encrypted GCP KMS envelope payload is truncated.");
@@ -191,7 +197,7 @@ export class GcpKmsProvider implements EncryptionProvider {
     const authTag = payload.subarray(tagStart, cipherStart);
     const encrypted = payload.subarray(cipherStart);
 
-    const additionalAuthenticatedData = buildEnvelopeAad(keyId, aad);
+    const additionalAuthenticatedData = buildEnvelopeAad(keyId, aad, parsed.provider);
     const ciphertextCrc32c = computeCrc32c(encryptedDataKey);
     const aadCrc32c = computeCrc32c(additionalAuthenticatedData);
 

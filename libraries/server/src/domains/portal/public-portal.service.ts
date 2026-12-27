@@ -21,6 +21,7 @@ import { WalletProviderManager } from "../../providers/wallets/wallet-provider.m
 import { BillingService } from "../billing/billing.service.js";
 import { PortalQuarantinedException } from "../billing/suspension.exceptions.js";
 import { CredentialsService } from "../credentials/credentials.service.js";
+import { resolvePublicSignedPayloadOrThrow } from "../credentials/public-credential-redaction.util.js";
 import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "../keys/domain-resolver.port.js";
 import { DidService } from "../keys/did.service.js";
 import { VerifierService } from "../verifier/verifier.service.js";
@@ -277,11 +278,9 @@ export class PublicPortalService {
       }));
     }
 
-    const publicSignedPayload = (row.publicSignedPayloadJson ?? row.signedPayloadJson) as Record<
-      string,
-      unknown
-    >;
-    const verification = await this.verifierService.verifyJsonCredential(publicSignedPayload, {
+    const publicSignedPayload = resolvePublicSignedPayloadOrThrow(row);
+    const verificationPayload = publicSignedPayload ?? row.signedPayloadCompact ?? {};
+    const verification = await this.verifierService.verifyJsonCredential(verificationPayload, {
       skipRefresh: true,
     });
 
@@ -357,8 +356,8 @@ export class PublicPortalService {
     const shareActions = await this.walletProviderManager.getShareActions({
       organizationId: org.id,
       credentialId: row.id,
-      recipientName: row.recipientName,
-      achievementName: row.achievementName,
+      recipientName: publicCredential.recipientName,
+      achievementName: publicCredential.achievementName,
       issuerName: org.name,
       linkedinOrganizationId: org.linkedinOrganizationId,
       brandPrimaryColor: issuer.brandPrimaryColor,

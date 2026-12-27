@@ -27,6 +27,7 @@ import {
   PortalQuarantinedException,
 } from "../domains/billing/suspension.exceptions.js";
 import { DidService } from "../domains/keys/did.service.js";
+import { resolvePublicSignedPayloadOrThrow } from "../domains/credentials/public-credential-redaction.util.js";
 import { PortalUrlService } from "../domains/portal/portal-url.service.js";
 import { PublicPortalService } from "../domains/portal/public-portal.service.js";
 import { AsyncJobsService } from "../domains/jobs/async-jobs.service.js";
@@ -308,8 +309,10 @@ export class CredentialArtifactService {
           (credential.customFieldsJson as Record<string, string | number | boolean> | null) ?? null,
       };
 
-      const signedPayloadJson = (credential.publicSignedPayloadJson ??
-        credential.signedPayloadJson) as Record<string, unknown>;
+      const signedPayloadJson = resolvePublicSignedPayloadOrThrow(credential) as Record<
+        string,
+        unknown
+      >;
 
       const warnings: RenderWarningDto[] = [];
       let certRendered: { svg: string; png: Buffer; pdf: Buffer } | null = null;

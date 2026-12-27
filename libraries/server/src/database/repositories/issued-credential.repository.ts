@@ -1,5 +1,10 @@
 import { Injectable } from "@nestjs/common";
-import { generatePrefixedId, isPrefixedId, isPublicCode } from "@credify/helpers";
+import {
+  generatePrefixedId,
+  isPrefixedId,
+  isPublicCode,
+  type CredentialStatusFilter,
+} from "@credify/helpers";
 import type {
   CredentialStandard,
   CredentialStatus,
@@ -18,7 +23,9 @@ export const ISSUED_CREDENTIAL_ISSUER_SELECT = {
   organizationId: true,
   workspaceId: true,
   signingKeyId: true,
+  issuerDid: true,
   standardType: true,
+  proofFormat: true,
   status: true,
   statusMode: true,
   revision: true,
@@ -36,6 +43,7 @@ export const ISSUED_CREDENTIAL_ISSUER_SELECT = {
   cryptosuite: true,
   mandatoryPointersJson: true,
   signedPayloadJson: true,
+  signedPayloadCompact: true,
   publicSignedPayloadJson: true,
   proofSummaryJson: true,
   statusListId: true,
@@ -80,7 +88,9 @@ export const ISSUED_CREDENTIAL_PUBLIC_SELECT = {
   publicCode: true,
   organizationId: true,
   workspaceId: true,
+  issuerDid: true,
   standardType: true,
+  proofFormat: true,
   status: true,
   statusMode: true,
   revision: true,
@@ -94,7 +104,9 @@ export const ISSUED_CREDENTIAL_PUBLIC_SELECT = {
   subjectMetadataJson: true,
   evidenceJson: true,
   cryptosuite: true,
+  mandatoryPointersJson: true,
   signedPayloadJson: true,
+  signedPayloadCompact: true,
   publicSignedPayloadJson: true,
   proofSummaryJson: true,
   statusListId: true,
@@ -139,6 +151,10 @@ const ISSUED_CREDENTIAL_CLAIM_EMAIL_SELECT = {
   publicCode: true,
   organizationId: true,
   workspaceId: true,
+  status: true,
+  validFrom: true,
+  expiresAt: true,
+  erasedAt: true,
   recipientName: true,
   recipientEmail: true,
   achievementName: true,
@@ -208,6 +224,10 @@ export interface IssuedCredentialClaimEmailRecord {
   publicCode: string;
   organizationId: string;
   workspaceId: string;
+  status: CredentialStatus;
+  validFrom: Date;
+  expiresAt: Date | null;
+  erasedAt: Date | null;
   recipientName: string;
   recipientEmail: string;
   achievementName: string;
@@ -247,7 +267,7 @@ export interface IssuedCredentialLearnerRecord {
   statusMode: CredentialStatusMode;
   revision: number;
   cryptosuite: string;
-  signedPayloadJson: Prisma.JsonValue;
+  signedPayloadJson: Prisma.JsonValue | null;
   issuedAt: Date;
   validFrom: Date;
   expiresAt: Date | null;
@@ -274,7 +294,9 @@ export interface IssuedCredentialIssuerRecord {
   organizationId: string;
   workspaceId: string;
   signingKeyId: string | null;
+  issuerDid: string;
   standardType: CredentialStandard;
+  proofFormat: string;
   status: CredentialStatus;
   statusMode: CredentialStatusMode;
   revision: number;
@@ -291,7 +313,8 @@ export interface IssuedCredentialIssuerRecord {
   customFieldsJson: Prisma.JsonValue | null;
   cryptosuite: string;
   mandatoryPointersJson: Prisma.JsonValue | null;
-  signedPayloadJson: Prisma.JsonValue;
+  signedPayloadJson: Prisma.JsonValue | null;
+  signedPayloadCompact: string | null;
   publicSignedPayloadJson: Prisma.JsonValue | null;
   proofSummaryJson: Prisma.JsonValue;
   statusListId: string | null;
@@ -331,7 +354,9 @@ export interface IssuedCredentialPublicRecord {
   publicCode: string;
   organizationId: string;
   workspaceId: string;
+  issuerDid: string;
   standardType: CredentialStandard;
+  proofFormat: string;
   status: CredentialStatus;
   statusMode: CredentialStatusMode;
   revision: number;
@@ -345,7 +370,9 @@ export interface IssuedCredentialPublicRecord {
   subjectMetadataJson: Prisma.JsonValue | null;
   evidenceJson: Prisma.JsonValue | null;
   cryptosuite: string;
-  signedPayloadJson: Prisma.JsonValue;
+  mandatoryPointersJson: Prisma.JsonValue | null;
+  signedPayloadJson: Prisma.JsonValue | null;
+  signedPayloadCompact: string | null;
   publicSignedPayloadJson: Prisma.JsonValue | null;
   proofSummaryJson: Prisma.JsonValue;
   statusListId: string | null;
@@ -392,7 +419,9 @@ export class IssuedCredentialRepository {
       organizationId: string;
       workspaceId: string;
       signingKeyId: string | null;
+      issuerDid: string;
       standardType: CredentialStandard;
+      proofFormat?: string;
       status: CredentialStatus;
       statusMode?: CredentialStatusMode;
       revision: number;
@@ -411,7 +440,8 @@ export class IssuedCredentialRepository {
       customFieldsJson: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       cryptosuite?: string;
       mandatoryPointersJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
-      signedPayloadJson: Prisma.InputJsonValue;
+      signedPayloadJson: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      signedPayloadCompact?: string | null;
       publicSignedPayloadJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       proofSummaryJson: Prisma.InputJsonValue;
       statusListId: string | null;
@@ -441,9 +471,24 @@ export class IssuedCredentialRepository {
       data: {
         ...data,
         id: data.id ?? generatePrefixedId("crd"),
+        proofFormat: data.proofFormat ?? "DATA_INTEGRITY",
         validFrom: data.validFrom ?? data.issuedAt,
       },
       select: ISSUED_CREDENTIAL_ISSUER_SELECT,
+    });
+  }
+
+  async countActiveByIssuerDid(
+    organizationId: string,
+    issuerDid: string,
+    db: DbClient = this.prisma,
+  ): Promise<number> {
+    return db.issuedCredential.count({
+      where: {
+        organizationId,
+        issuerDid,
+        deletedAt: null,
+      },
     });
   }
 
@@ -652,7 +697,7 @@ export class IssuedCredentialRepository {
   private buildWorkspaceListWhere(input: {
     organizationId: string;
     workspaceId: string;
-    status?: CredentialStatus;
+    status?: CredentialStatusFilter;
     q?: string;
     isTest?: boolean;
     achievementId?: string;
@@ -681,12 +726,21 @@ export class IssuedCredentialRepository {
 
     if (input.status === "EXPIRED") {
       andFilters.push({
-        OR: [{ status: "EXPIRED" }, { status: "ACTIVE", expiresAt: { lte: now } }],
+        OR: [
+          { status: "EXPIRED" },
+          { status: "ACTIVE", validFrom: { lte: now }, expiresAt: { lte: now } },
+        ],
       });
     } else if (input.status === "ACTIVE") {
       andFilters.push({
         status: "ACTIVE",
+        validFrom: { lte: now },
         OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      });
+    } else if (input.status === "NOT_YET_VALID") {
+      andFilters.push({
+        status: "ACTIVE",
+        validFrom: { gt: now },
       });
     } else if (input.status) {
       andFilters.push({ status: input.status });
@@ -721,7 +775,7 @@ export class IssuedCredentialRepository {
       workspaceId: string;
       page: number;
       limit: number;
-      status?: CredentialStatus;
+      status?: CredentialStatusFilter;
       q?: string;
       isTest?: boolean;
       achievementId?: string;
@@ -753,7 +807,7 @@ export class IssuedCredentialRepository {
       workspaceId: string;
       limit: number;
       cursor?: { createdAt: Date; id: string };
-      status?: CredentialStatus;
+      status?: CredentialStatusFilter;
       q?: string;
       isTest?: boolean;
       achievementId?: string;
@@ -776,6 +830,8 @@ export class IssuedCredentialRepository {
     id: string,
     data: {
       signingKeyId: string | null;
+      issuerDid?: string;
+      proofFormat?: string;
       revision: number;
       recipientName: string;
       recipientEmail: string;
@@ -792,7 +848,8 @@ export class IssuedCredentialRepository {
       customFieldsJson: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       cryptosuite?: string;
       mandatoryPointersJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
-      signedPayloadJson: Prisma.InputJsonValue;
+      signedPayloadJson: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      signedPayloadCompact?: string | null;
       publicSignedPayloadJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       proofSummaryJson: Prisma.InputJsonValue;
       validFrom?: Date;
@@ -804,6 +861,69 @@ export class IssuedCredentialRepository {
     return db.issuedCredential.update({
       where: { id },
       data,
+      select: ISSUED_CREDENTIAL_ISSUER_SELECT,
+    });
+  }
+
+  /**
+   * Optimistic CAS patch update (F039 §4.5): atomically verifies expected revision,
+   * ACTIVE status, non-erased, and non-deleted state before writing, preventing lost updates,
+   * Temporal re-render ID collisions, and GDPR PII resurrection.
+   */
+  async updatePatchedCas(
+    guard: {
+      id: string;
+      organizationId: string;
+      workspaceId: string;
+      expectedRevision: number;
+    },
+    data: {
+      signingKeyId: string | null;
+      issuerDid?: string;
+      proofFormat?: string;
+      revision: number;
+      recipientName: string;
+      recipientEmail: string;
+      recipientEmailHash?: string;
+      identitySalt: string;
+      achievementName: string;
+      achievementDescription: string;
+      achievementCriteriaNarrative: string | null;
+      achievementImageUrl: string | null;
+      achievementType?: string | null;
+      achievementMetadataJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      subjectMetadataJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      evidenceJson: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      customFieldsJson: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      cryptosuite?: string;
+      mandatoryPointersJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      signedPayloadJson: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      signedPayloadCompact?: string | null;
+      publicSignedPayloadJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      proofSummaryJson: Prisma.InputJsonValue;
+      validFrom?: Date;
+      expiresAt: Date | null;
+      claimedAt?: Date | null;
+    },
+    db: DbClient = this.prisma,
+  ): Promise<IssuedCredentialIssuerRecord | null> {
+    const res = await db.issuedCredential.updateMany({
+      where: {
+        id: guard.id,
+        organizationId: guard.organizationId,
+        workspaceId: guard.workspaceId,
+        revision: guard.expectedRevision,
+        status: "ACTIVE",
+        erasedAt: null,
+        deletedAt: null,
+      },
+      data,
+    });
+    if (res.count === 0) {
+      return null;
+    }
+    return db.issuedCredential.findUnique({
+      where: { id: guard.id },
       select: ISSUED_CREDENTIAL_ISSUER_SELECT,
     });
   }
@@ -1023,6 +1143,10 @@ export class IssuedCredentialRepository {
   async listNonTestForRecipientEmail(
     normalizedEmail: string,
     db: DbClient = this.prisma,
+    options?: {
+      standardType?: CredentialStandard;
+      excludeFutureValidFrom?: boolean;
+    },
   ): Promise<IssuedCredentialLearnerRecord[]> {
     return db.issuedCredential.findMany({
       where: {
@@ -1030,6 +1154,8 @@ export class IssuedCredentialRepository {
         deletedAt: null,
         isTest: false,
         organization: { deletedAt: null },
+        ...(options?.standardType ? { standardType: options.standardType } : {}),
+        ...(options?.excludeFutureValidFrom ? { validFrom: { lte: new Date() } } : {}),
       },
       orderBy: { issuedAt: "desc" },
       select: ISSUED_CREDENTIAL_LEARNER_SELECT,

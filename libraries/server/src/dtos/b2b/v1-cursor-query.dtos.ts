@@ -4,10 +4,11 @@ import {
   ALL_ASYNC_JOB_STATUSES,
   ALL_ASYNC_JOB_TYPES,
   ALL_AUDIT_ACTOR_TYPES,
+  ALL_CREDENTIAL_STATUS_FILTERS,
   type AsyncJobStatusValue,
   type AsyncJobTypeValue,
   type AuditActorTypeValue,
-  type CredentialStatusKey,
+  type CredentialStatusFilter,
 } from "@credify/helpers";
 import { CursorQueryDto } from "../common/cursor-query.dto.js";
 import { IsEntityId } from "../common/is-entity-id.decorator.js";
@@ -29,8 +30,8 @@ function parseStrictBoolean({ value }: { value: unknown }): unknown {
 
 export class V1ListCredentialsQueryDto extends CursorQueryDto {
   @IsOptional()
-  @IsIn(["PENDING", "PROCESSING", "ACTIVE", "SUSPENDED", "REVOKED", "EXPIRED", "FAILED"])
-  status?: CredentialStatusKey;
+  @IsIn(ALL_CREDENTIAL_STATUS_FILTERS)
+  status?: CredentialStatusFilter;
 
   @IsOptional()
   @IsString()

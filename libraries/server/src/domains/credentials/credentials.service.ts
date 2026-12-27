@@ -18,6 +18,7 @@ import {
   type AttachedEndorsementRecord,
   type CredentialCryptosuiteKey,
   type CredentialEvidenceItem,
+  type CredentialProofFormat,
   type CredentialStandardKey,
   type CredentialStatusKey,
   type CredentialStatusMode,
@@ -34,7 +35,7 @@ import {
   normalizeCursorLimit,
   parseKeysetCursorOrThrow,
 } from "../../common/cursor-pagination.util.js";
-import { Prisma } from "../../database/generated/prisma/client.js";
+import { Prisma, type CredentialStandard } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
 import { AchievementRepository } from "../../database/repositories/achievement.repository.js";
 import {
@@ -90,6 +91,10 @@ import {
   CREDENTIAL_ASSET_LIFECYCLE_PORT,
   type CredentialAssetLifecyclePort,
 } from "./credential-asset-lifecycle.port.js";
+import {
+  redactPublicCredentialFields,
+  resolvePublicSignedPayloadOrThrow,
+} from "./public-credential-redaction.util.js";
 import { computeNextMonotonicValidFrom, extractStoredValidFrom } from "./valid-from.util.js";
 import { StatusListService } from "./status-list.service.js";
 
@@ -233,13 +238,15 @@ export class CredentialsService {
       expiresAt: row.expiresAt,
     });
     const cryptosuite: CredentialCryptosuiteKey =
-      row.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
+      row.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : row.cryptosuite || "eddsa-rdfc-2022";
     return {
       id: row.id,
       publicCode: row.publicCode,
       organizationId: row.organizationId,
       workspaceId: row.workspaceId,
+      issuerDid: row.issuerDid,
       standardType: row.standardType as CredentialStandardKey,
+      proofFormat: (row.proofFormat ?? "DATA_INTEGRITY") as CredentialProofFormat,
       cryptosuite,
       mandatoryPointers: Array.isArray(row.mandatoryPointersJson)
         ? row.mandatoryPointersJson.filter((p): p is string => typeof p === "string")
@@ -260,7 +267,8 @@ export class CredentialsService {
       evidence: (row.evidenceJson as CredentialEvidenceItem[] | null) ?? null,
       customFields:
         (row.customFieldsJson as Record<string, string | number | boolean> | null) ?? null,
-      signedPayloadJson: row.signedPayloadJson as Record<string, unknown>,
+      signedPayloadJson: (row.signedPayloadJson as Record<string, unknown> | null) ?? null,
+      signedPayloadCompact: row.signedPayloadCompact ?? null,
       proofSummaryJson: row.proofSummaryJson as Record<string, unknown>,
       publicCredentialUrl: this.buildPublicCredentialUrl(row.id),
       portalUrl: this.formatPortalUrl(row.publicCode, portalOrigin),
@@ -310,38 +318,34 @@ export class CredentialsService {
       effectiveStatus === "SUSPENDED" ||
       effectiveStatus === "NOT_YET_VALID";
     const cryptosuite: CredentialCryptosuiteKey =
-      row.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
-    const isSelectiveDisclosure = cryptosuite === "ecdsa-sd-2023";
-    // F028 §4.2: Public endpoints NEVER serve an ecdsa-sd-2023 base proof (0xd9 0x5d 0x00 / hmacKey).
-    const publicPayload = (row.publicSignedPayloadJson ?? row.signedPayloadJson) as Record<
-      string,
-      unknown
-    >;
+      row.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : row.cryptosuite || "eddsa-rdfc-2022";
+    // F028 §4.2 & F039 §4.4: Fail-closed public payload resolution (never fall back to ecdsa-sd-2023 base proof)
+    const publicPayload = resolvePublicSignedPayloadOrThrow(row);
+    const redacted = redactPublicCredentialFields(row);
     return {
       id: row.id,
       publicCode: row.publicCode,
       organizationId: row.organizationId,
       workspaceId: row.workspaceId,
+      issuerDid: row.issuerDid,
       standardType: row.standardType as CredentialStandardKey,
+      proofFormat: (row.proofFormat ?? "DATA_INTEGRITY") as CredentialProofFormat,
       cryptosuite,
       statusMode,
       status,
       effectiveStatus,
       revision: row.revision,
-      recipientName: row.recipientName,
+      recipientName: redacted.recipientName,
       achievementName: row.achievementName,
-      achievementDescription: row.achievementDescription,
-      achievementCriteriaNarrative: row.achievementCriteriaNarrative,
+      achievementDescription: redacted.achievementDescription,
+      achievementCriteriaNarrative: redacted.achievementCriteriaNarrative,
       achievementImageUrl: row.achievementImageUrl,
       achievementType: row.achievementType ?? null,
-      achievementMetadata: (row.achievementMetadataJson as AchievementMetadataDto | null) ?? null,
-      subjectMetadata: isSelectiveDisclosure
-        ? null
-        : ((row.subjectMetadataJson as AchievementSubjectMetadataDto | null) ?? null),
-      evidence: isSelectiveDisclosure
-        ? null
-        : ((row.evidenceJson as CredentialEvidenceItem[] | null) ?? null),
+      achievementMetadata: redacted.achievementMetadata,
+      subjectMetadata: redacted.subjectMetadata,
+      evidence: redacted.evidence,
       signedPayloadJson: publicPayload,
+      signedPayloadCompact: row.signedPayloadCompact ?? null,
       proofSummaryJson: row.proofSummaryJson as Record<string, unknown>,
       publicCredentialUrl: this.buildPublicCredentialUrl(row.id),
       portalUrl: this.formatPortalUrl(row.publicCode, portalOrigin),
@@ -352,12 +356,12 @@ export class CredentialsService {
       revocationReason: row.revocationReason,
       suspendedAt: row.suspendedAt ? row.suspendedAt.toISOString() : null,
       suspensionReason: row.suspensionReason ?? null,
-      certificatePdfKey: row.certificatePdfKey,
-      certificatePngKey: row.certificatePngKey,
-      certificateSvgKey: row.certificateSvgKey,
-      badgePngKey: row.badgePngKey,
-      badgeSvgKey: row.badgeSvgKey,
-      // Never leak ogImageKey once REVOKED, SUSPENDED, or NOT_YET_VALID (F011 §4.1, F032 §4.2)
+      // F039 §4.4: Null all 6 artifact keys once REVOKED, SUSPENDED, or NOT_YET_VALID
+      certificatePdfKey: isContained ? null : row.certificatePdfKey,
+      certificatePngKey: isContained ? null : row.certificatePngKey,
+      certificateSvgKey: isContained ? null : row.certificateSvgKey,
+      badgePngKey: isContained ? null : row.badgePngKey,
+      badgeSvgKey: isContained ? null : row.badgeSvgKey,
       ogImageKey: isContained ? null : row.ogImageKey,
       achievementId: row.achievementId,
       certificateDesignId: row.certificateDesignId,
@@ -640,10 +644,20 @@ export class CredentialsService {
       dto.statusMode ??
       (achievementRow?.defaultStatusMode as CredentialStatusMode | undefined) ??
       "REVOCATION_ONLY";
-    if (isPreRevoked && resolvedStatusMode === "SUSPENSION_ONLY") {
+    const standardType: CredentialStandardKey = dto.standardType ?? "OBV3";
+    if (standardType === "OBV3" && resolvedStatusMode === "NONE") {
+      throw new BadRequestException({
+        code: "INVALID_STATUS_MODE",
+        message: 'statusMode "NONE" is not supported for Open Badges 3.0 credentials.',
+      });
+    }
+    if (
+      isPreRevoked &&
+      (resolvedStatusMode === "SUSPENSION_ONLY" || resolvedStatusMode === "NONE")
+    ) {
       throw new BadRequestException({
         code: "CREDENTIAL_REVOCATION_UNSUPPORTED",
-        message: "Pre-revoked credentials cannot be issued in SUSPENSION_ONLY status mode.",
+        message: "Pre-revoked credentials cannot be issued in SUSPENSION_ONLY or NONE status mode.",
       });
     }
 
@@ -745,7 +759,6 @@ export class CredentialsService {
           }
         : null;
 
-    const standardType: CredentialStandardKey = dto.standardType ?? "OBV3";
     const provider = this.credentialStandardManager.getProvider(standardType);
     const credentialId = generatePrefixedId("crd");
     RequestContextStore.patch({
@@ -819,16 +832,20 @@ export class CredentialsService {
       undefined,
       requiredAlgorithm,
     );
-    const statusListSigningKey =
-      signingKey.algorithm === "Ed25519"
+    // F039 §4.3: Platform-hosted StatusLists are ALWAYS signed with the immutable platform DID.
+    const needsStatusList = resolvedStatusMode !== "NONE";
+    const platformDid = needsStatusList
+      ? await this.didService.resolvePlatformIssuerDid(organizationId)
+      : null;
+    const statusListSigningKey = !needsStatusList
+      ? undefined
+      : signingKey.algorithm === "Ed25519" && signingKey.issuerDid === platformDid
         ? signingKey
-        : isPreRevoked
-          ? await this.signingKeyService.getActiveSigningMaterial(
-              organizationId,
-              undefined,
-              "Ed25519",
-            )
-          : undefined;
+        : await this.signingKeyService.getPlatformSigningMaterial(
+            organizationId,
+            undefined,
+            "Ed25519",
+          );
 
     const matchedOrgEndorsements = filterAttachedEndorsementsForTarget(
       rawOrgEndorsements,
@@ -838,7 +855,7 @@ export class CredentialsService {
     // Step 1: Allocate bitstring status list slot(s) via lock-free-on-org fast path
     // (single auto-committed conditional status_lists UPDATE; slow-path org lock only on rollover).
     const revocationSlot =
-      resolvedStatusMode !== "SUSPENSION_ONLY"
+      resolvedStatusMode === "REVOCATION_ONLY" || resolvedStatusMode === "REVOCATION_AND_SUSPENSION"
         ? await this.statusListService.allocateSlot(
             organizationId,
             "REVOCATION",
@@ -847,7 +864,7 @@ export class CredentialsService {
           )
         : null;
     const suspensionSlot =
-      resolvedStatusMode !== "REVOCATION_ONLY"
+      resolvedStatusMode === "SUSPENSION_ONLY" || resolvedStatusMode === "REVOCATION_AND_SUSPENSION"
         ? await this.statusListService.allocateSlot(
             organizationId,
             "SUSPENSION",
@@ -974,7 +991,9 @@ export class CredentialsService {
               organizationId,
               workspaceId,
               signingKeyId: signingKey.keyId,
-              standardType,
+              issuerDid: signingKey.issuerDid,
+              standardType: standardType as CredentialStandard,
+              proofFormat: envelope.proofFormat ?? "DATA_INTEGRITY",
               cryptosuite: envelope.cryptosuite ?? resolvedCryptosuite,
               mandatoryPointersJson:
                 envelope.mandatoryPointers && envelope.mandatoryPointers.length > 0
@@ -1004,7 +1023,10 @@ export class CredentialsService {
               customFieldsJson: dto.customFields
                 ? (dto.customFields as unknown as Prisma.InputJsonValue)
                 : Prisma.JsonNull,
-              signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
+              signedPayloadJson: envelope.signedPayloadJson
+                ? (envelope.signedPayloadJson as Prisma.InputJsonValue)
+                : Prisma.JsonNull,
+              signedPayloadCompact: envelope.signedPayloadCompact ?? null,
               publicSignedPayloadJson: envelope.publicSignedPayloadJson
                 ? (envelope.publicSignedPayloadJson as Prisma.InputJsonValue)
                 : Prisma.JsonNull,
@@ -1228,7 +1250,8 @@ export class CredentialsService {
     if (verifiedCustomOrgId && row.organizationId !== verifiedCustomOrgId) {
       throw new NotFoundException("Credential achievement not found.");
     }
-    const payload = asRecord(row.signedPayloadJson);
+    // F039 §4.4: Always read from fail-closed public payload (never base proof signedPayloadJson)
+    const payload = resolvePublicSignedPayloadOrThrow(row);
     const subject = asRecord(payload?.credentialSubject);
     const achievement = asRecord(subject?.achievement);
     if (!achievement) {
@@ -1254,14 +1277,209 @@ export class CredentialsService {
       subjectMetadata: dto.subjectMetadata as AchievementSubjectMetadataDto | null | undefined,
     });
 
-    const [org, orgEndorsementsRow] = await Promise.all([
+    const [org, orgEndorsementsRow, existing] = await Promise.all([
       this.organizationRepository.findActiveById(organizationId),
       typeof this.organizationRepository.findAttachedEndorsementsById === "function"
         ? this.organizationRepository.findAttachedEndorsementsById(organizationId)
         : Promise.resolve(null),
+      this.issuedCredentialRepository.findInternalForPatch(
+        organizationId,
+        workspaceId,
+        credentialId,
+        this.prisma,
+        isTestFilter,
+      ),
     ]);
     if (!org) {
       throw new NotFoundException("Organization not found.");
+    }
+    if (!existing) {
+      throw new NotFoundException("Credential not found.");
+    }
+
+    if (existing.erasedAt) {
+      throw new ConflictException({
+        code: "CREDENTIAL_ERASED",
+        message: "Cannot update an erased credential.",
+      });
+    }
+
+    if (existing.status === "REVOKED") {
+      throw new ConflictException("Cannot update a revoked credential.");
+    }
+
+    if (existing.status === "SUSPENDED") {
+      throw new ConflictException({
+        code: "CREDENTIAL_SUSPENDED",
+        message: "Cannot update a suspended credential. Reinstate the credential first.",
+      });
+    }
+
+    if (existing.status !== "ACTIVE") {
+      throw new ConflictException({
+        code: "CREDENTIAL_NOT_PATCHABLE",
+        message: `Cannot update a credential in "${existing.status}" status.`,
+      });
+    }
+
+    const hasDesignSnapshot = Boolean(parseCredentialDesignSnapshot(existing.designSnapshotJson));
+    if (dto.reRenderDesignSource === "snapshot" && !hasDesignSnapshot) {
+      throw new BadRequestException({
+        code: "DESIGN_SNAPSHOT_UNAVAILABLE",
+        message: "No design snapshot is stored on this credential.",
+      });
+    }
+
+    const baseOrigin = this.didService.getConfiguredBaseOrigin();
+    const nextRecipientName =
+      dto.recipientName !== undefined ? dto.recipientName.trim() : existing.recipientName;
+    const nextRecipientEmail =
+      dto.recipientEmail !== undefined
+        ? normalizeEmail(dto.recipientEmail)
+        : existing.recipientEmail;
+    const nextIdentitySalt =
+      dto.recipientEmail !== undefined && nextRecipientEmail !== existing.recipientEmail
+        ? randomBytes(16).toString("hex")
+        : existing.identitySalt;
+    const nextAchievementName =
+      dto.achievementName !== undefined ? dto.achievementName.trim() : existing.achievementName;
+    const nextAchievementDescription =
+      dto.achievementDescription !== undefined
+        ? dto.achievementDescription.trim()
+        : existing.achievementDescription;
+    const nextCriteriaNarrative =
+      dto.achievementCriteriaNarrative !== undefined
+        ? dto.achievementCriteriaNarrative === null
+          ? null
+          : dto.achievementCriteriaNarrative.trim()
+        : existing.achievementCriteriaNarrative;
+    const nextImageUrl =
+      dto.achievementImageUrl !== undefined
+        ? dto.achievementImageUrl
+        : existing.achievementImageUrl;
+    const nextAchievementImageUrl = resolveAbsoluteCredentialAssetUrl(nextImageUrl, baseOrigin);
+    const nextAchievementType =
+      dto.achievementType !== undefined
+        ? dto.achievementType === null
+          ? null
+          : dto.achievementType.trim()
+        : existing.achievementType;
+
+    const existingAchievementMeta =
+      (existing.achievementMetadataJson as AchievementMetadataDto | null) ?? null;
+    const nextAchievementMeta =
+      dto.achievementMetadata !== undefined
+        ? mergeMetadataObject<AchievementMetadataDto>(
+            existingAchievementMeta,
+            dto.achievementMetadata as AchievementMetadataDto | null,
+          )
+        : existingAchievementMeta;
+
+    const existingSubjectMeta =
+      (existing.subjectMetadataJson as AchievementSubjectMetadataDto | null) ?? null;
+    const nextSubjectMeta =
+      dto.subjectMetadata !== undefined
+        ? mergeMetadataObject<AchievementSubjectMetadataDto>(
+            existingSubjectMeta,
+            dto.subjectMetadata as AchievementSubjectMetadataDto | null,
+          )
+        : existingSubjectMeta;
+
+    const callerTouchedExternalAchievementId =
+      dto.achievementMetadata === null ||
+      (dto.achievementMetadata !== undefined &&
+        Object.prototype.hasOwnProperty.call(dto.achievementMetadata, "externalAchievementId"));
+    const existingAchievementId = extractStoredAchievementId(existing.signedPayloadJson);
+    const resolvedAchievementId = callerTouchedExternalAchievementId
+      ? this.resolveCanonicalAchievementId({
+          credentialId: existing.id,
+          achievementId: existing.achievementId,
+          achievementMetadata: nextAchievementMeta,
+        })
+      : (existingAchievementId ??
+        this.resolveCanonicalAchievementId({
+          credentialId: existing.id,
+          achievementId: existing.achievementId,
+          achievementMetadata: nextAchievementMeta,
+        }));
+
+    const nextExpiresAt =
+      dto.expiresAt !== undefined
+        ? dto.expiresAt === null
+          ? null
+          : new Date(dto.expiresAt)
+        : existing.expiresAt;
+    if (nextExpiresAt !== null && Number.isNaN(nextExpiresAt.getTime())) {
+      throw new BadRequestException({
+        code: "INVALID_VALIDITY_WINDOW",
+        message: "expiresAt must be a valid ISO-8601 date-time.",
+      });
+    }
+
+    const nowMs = Date.now();
+    const prevValidFrom = extractStoredValidFrom(
+      existing.signedPayloadJson,
+      existing.validFrom ?? existing.issuedAt,
+    );
+    const isFutureScheduled = prevValidFrom.getTime() > nowMs;
+
+    let nextValidFrom: Date;
+    if (dto.validFrom !== undefined) {
+      const parsedValidFrom = new Date(dto.validFrom);
+      if (Number.isNaN(parsedValidFrom.getTime())) {
+        throw new BadRequestException({
+          code: "INVALID_VALIDITY_WINDOW",
+          message: "validFrom must be a valid ISO-8601 date-time.",
+        });
+      }
+      if (isFutureScheduled) {
+        // F039 §4.5: While NOT_YET_VALID, allow fixing a mistyped future validFrom to any timestamp
+        // >= issuedAt and strictly < nextExpiresAt before the credential activates.
+        if (parsedValidFrom.getTime() < existing.issuedAt.getTime()) {
+          throw new BadRequestException({
+            code: "INVALID_VALIDITY_WINDOW",
+            message: "validFrom cannot precede credential issuedAt.",
+          });
+        }
+      } else if (parsedValidFrom.getTime() <= prevValidFrom.getTime()) {
+        throw new BadRequestException({
+          code: "INVALID_VALIDITY_WINDOW",
+          message: "validFrom must be strictly greater than the previous validFrom.",
+        });
+      }
+      if (nextExpiresAt !== null && parsedValidFrom.getTime() >= nextExpiresAt.getTime()) {
+        throw new BadRequestException({
+          code: "INVALID_VALIDITY_WINDOW",
+          message: "validFrom must be strictly before expiresAt.",
+        });
+      }
+      nextValidFrom = parsedValidFrom;
+    } else if (isFutureScheduled) {
+      // F039 §4.5: Metadata-only patch on a future-dated credential advances revision without
+      // pushing validFrom further forward.
+      if (nextExpiresAt !== null && prevValidFrom.getTime() >= nextExpiresAt.getTime()) {
+        throw new BadRequestException({
+          code: "INVALID_VALIDITY_WINDOW",
+          message: "Expiration timestamp must be after credential validFrom.",
+        });
+      }
+      nextValidFrom = prevValidFrom;
+    } else {
+      if (
+        dto.expiresAt !== undefined &&
+        dto.expiresAt !== null &&
+        nextExpiresAt !== null &&
+        nextExpiresAt.getTime() <= Math.max(nowMs, prevValidFrom.getTime() + 1)
+      ) {
+        throw new BadRequestException({
+          code: "INVALID_VALIDITY_WINDOW",
+          message: "Expiration timestamp must be after credential validFrom.",
+        });
+      }
+      nextValidFrom = await computeNextMonotonicValidFrom({
+        previousValidFrom: prevValidFrom,
+        expiresAt: nextExpiresAt,
+      });
     }
 
     if (typeof this.billingService.consumeDailySafetyQuota === "function") {
@@ -1276,311 +1494,145 @@ export class CredentialsService {
     const rawOrgEndorsements = parseAttachedEndorsementsJson(
       orgEndorsementsRow?.attachedEndorsementsJson,
     );
+    let rawAchievementEndorsements: AttachedEndorsementRecord[] = [];
+    if (existing.achievementId && this.achievementRepository) {
+      const ach = await this.achievementRepository.findPublicById(existing.achievementId);
+      rawAchievementEndorsements = parseAttachedEndorsementsJson(ach?.attachedEndorsementsJson);
+    }
 
-    const baseOrigin = this.didService.getConfiguredBaseOrigin();
     const issuerProfileUrl = this.portalUrlService
       ? await this.portalUrlService.resolveIssuerProfileUrl(organizationId, org.issuerWebsiteUrl)
       : (sanitizeIssuerProfileUrl(org.issuerWebsiteUrl) ??
         sanitizeIssuerProfileUrl(this.getFallbackPortalOrigin()));
     const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin);
 
-    const updated = await this.prisma.$transaction(
+    const nextEvidence =
+      dto.evidence !== undefined
+        ? dto.evidence
+        : ((existing.evidenceJson as CredentialEvidenceItem[] | null) ?? null);
+    const nextCustomFields =
+      dto.customFields !== undefined
+        ? dto.customFields
+        : ((existing.customFieldsJson as Record<string, string | number | boolean> | null) ?? null);
+
+    const existingCryptosuite: CredentialCryptosuiteKey =
+      existing.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
+    const existingMandatoryPointers = Array.isArray(existing.mandatoryPointersJson)
+      ? existing.mandatoryPointersJson.filter((p): p is string => typeof p === "string")
+      : undefined;
+    const patchAlgorithm = existingCryptosuite === "ecdsa-sd-2023" ? "P-256" : "Ed25519";
+
+    const provider = this.credentialStandardManager.getProvider(
+      existing.standardType as CredentialStandardKey,
+    );
+
+    // F039 §4.3 & §4.5: Resolve signing material & execute KMS + RDFC-1.0 signing strictly OUTSIDE
+    // any DB transaction, preserving original issuerDid for OB-30 §10 (id, issuer.id) continuity.
+    const { material: signingKey, didFallbackUsed } =
+      await this.signingKeyService.getSigningMaterialForDid(
+        organizationId,
+        existing.issuerDid,
+        undefined,
+        patchAlgorithm,
+      );
+
+    const statusEntries: CredentialStatusEntryInput[] = [];
+    if (existing.statusListId !== null && existing.statusListIndex !== null) {
+      const revocationListUrl = this.statusListService.buildStatusListUrl(
+        org.id,
+        existing.statusListId,
+      );
+      statusEntries.push({
+        id: `${revocationListUrl}#${existing.statusListIndex}`,
+        statusListCredential: revocationListUrl,
+        statusListIndex: String(existing.statusListIndex),
+        statusPurpose: "revocation",
+      });
+    }
+    if (existing.suspensionStatusListId !== null && existing.suspensionStatusListIndex !== null) {
+      const suspensionListUrl = this.statusListService.buildStatusListUrl(
+        org.id,
+        existing.suspensionStatusListId,
+      );
+      statusEntries.push({
+        id: `${suspensionListUrl}#${existing.suspensionStatusListIndex}`,
+        statusListCredential: suspensionListUrl,
+        statusListIndex: String(existing.suspensionStatusListIndex),
+        statusPurpose: "suspension",
+      });
+    }
+    const credentialUri = this.buildPublicCredentialUrl(existing.id);
+
+    const matchedOrgEndorsements = filterAttachedEndorsementsForTarget(
+      rawOrgEndorsements,
+      signingKey.issuerDid,
+    );
+    const matchedAchievementEndorsements = filterAttachedEndorsementsForTarget(
+      rawAchievementEndorsements,
+      resolvedAchievementId,
+    );
+
+    const envelope = await provider.sign({
+      credentialId: existing.id,
+      credentialUri,
+      refreshServiceUrl: credentialUri,
+      cryptosuite: existingCryptosuite,
+      ...(existingMandatoryPointers
+        ? {
+            mandatoryPointers: existingMandatoryPointers,
+            ignoreMissingMandatoryPointers: true,
+          }
+        : {}),
+      issuer: {
+        did: signingKey.issuerDid,
+        name: org.name,
+        ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
+        ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
+        ...(matchedOrgEndorsements.length > 0 ? { endorsements: matchedOrgEndorsements } : {}),
+      },
+      subject: {
+        recipientName: nextRecipientName,
+        recipientEmail: nextRecipientEmail,
+        identitySalt: nextIdentitySalt,
+        achievementId: resolvedAchievementId,
+        achievementName: nextAchievementName,
+        achievementDescription: nextAchievementDescription,
+        ...(nextCriteriaNarrative ? { achievementCriteriaNarrative: nextCriteriaNarrative } : {}),
+        ...(nextAchievementImageUrl ? { achievementImageUrl: nextAchievementImageUrl } : {}),
+        ...(nextAchievementType ? { achievementType: nextAchievementType } : {}),
+        ...(nextAchievementMeta ? { achievementMetadata: nextAchievementMeta } : {}),
+        ...(nextSubjectMeta ? { subjectMetadata: nextSubjectMeta } : {}),
+        ...(matchedAchievementEndorsements.length > 0
+          ? { achievementEndorsements: matchedAchievementEndorsements }
+          : {}),
+        awardedAt: existing.issuedAt,
+        issuedAt: existing.issuedAt,
+        validFrom: nextValidFrom,
+        ...(nextExpiresAt ? { expiresAt: nextExpiresAt } : {}),
+        statusEntries,
+        ...(nextCustomFields ? { customFields: nextCustomFields } : {}),
+        ...(nextEvidence ? { evidence: nextEvidence } : {}),
+      },
+      signingKey,
+    });
+
+    const emailChanged = nextRecipientEmail !== existing.recipientEmail;
+    const resolvedDesignSource: ReRenderDesignSource =
+      dto.reRenderDesignSource ?? (hasDesignSnapshot ? "snapshot" : "live");
+
+    const updatedRow = await this.prisma.$transaction(
       async (tx) => {
-        const existing = await this.issuedCredentialRepository.findInternalForPatch(
-          organizationId,
-          workspaceId,
-          credentialId,
-          tx,
-          isTestFilter,
-        );
-        if (!existing) {
-          throw new NotFoundException("Credential not found.");
-        }
-
-        if (existing.erasedAt) {
-          throw new ConflictException({
-            code: "CREDENTIAL_ERASED",
-            message: "Cannot update an erased credential.",
-          });
-        }
-
-        if (existing.status === "REVOKED") {
-          throw new ConflictException("Cannot update a revoked credential.");
-        }
-
-        if (existing.status === "SUSPENDED") {
-          throw new ConflictException({
-            code: "CREDENTIAL_SUSPENDED",
-            message: "Cannot update a suspended credential. Reinstate the credential first.",
-          });
-        }
-
-        const nextRecipientName =
-          dto.recipientName !== undefined ? dto.recipientName.trim() : existing.recipientName;
-        const nextRecipientEmail =
-          dto.recipientEmail !== undefined
-            ? normalizeEmail(dto.recipientEmail)
-            : existing.recipientEmail;
-        const nextIdentitySalt =
-          dto.recipientEmail !== undefined && nextRecipientEmail !== existing.recipientEmail
-            ? randomBytes(16).toString("hex")
-            : existing.identitySalt;
-        const nextAchievementName =
-          dto.achievementName !== undefined ? dto.achievementName.trim() : existing.achievementName;
-        const nextAchievementDescription =
-          dto.achievementDescription !== undefined
-            ? dto.achievementDescription.trim()
-            : existing.achievementDescription;
-        const nextCriteriaNarrative =
-          dto.achievementCriteriaNarrative !== undefined
-            ? dto.achievementCriteriaNarrative === null
-              ? null
-              : dto.achievementCriteriaNarrative.trim()
-            : existing.achievementCriteriaNarrative;
-        const nextImageUrl =
-          dto.achievementImageUrl !== undefined
-            ? dto.achievementImageUrl
-            : existing.achievementImageUrl;
-        const nextAchievementImageUrl = resolveAbsoluteCredentialAssetUrl(nextImageUrl, baseOrigin);
-        const nextAchievementType =
-          dto.achievementType !== undefined
-            ? dto.achievementType === null
-              ? null
-              : dto.achievementType.trim()
-            : existing.achievementType;
-
-        const existingAchievementMeta =
-          (existing.achievementMetadataJson as AchievementMetadataDto | null) ?? null;
-        const nextAchievementMeta =
-          dto.achievementMetadata !== undefined
-            ? mergeMetadataObject<AchievementMetadataDto>(
-                existingAchievementMeta,
-                dto.achievementMetadata as AchievementMetadataDto | null,
-              )
-            : existingAchievementMeta;
-
-        const existingSubjectMeta =
-          (existing.subjectMetadataJson as AchievementSubjectMetadataDto | null) ?? null;
-        const nextSubjectMeta =
-          dto.subjectMetadata !== undefined
-            ? mergeMetadataObject<AchievementSubjectMetadataDto>(
-                existingSubjectMeta,
-                dto.subjectMetadata as AchievementSubjectMetadataDto | null,
-              )
-            : existingSubjectMeta;
-
-        const callerTouchedExternalAchievementId =
-          dto.achievementMetadata === null ||
-          (dto.achievementMetadata !== undefined &&
-            Object.prototype.hasOwnProperty.call(dto.achievementMetadata, "externalAchievementId"));
-        const existingAchievementId = extractStoredAchievementId(existing.signedPayloadJson);
-        const resolvedAchievementId = callerTouchedExternalAchievementId
-          ? this.resolveCanonicalAchievementId({
-              credentialId: existing.id,
-              achievementId: existing.achievementId,
-              achievementMetadata: nextAchievementMeta,
-            })
-          : (existingAchievementId ??
-            this.resolveCanonicalAchievementId({
-              credentialId: existing.id,
-              achievementId: existing.achievementId,
-              achievementMetadata: nextAchievementMeta,
-            }));
-
-        let rawAchievementEndorsements: AttachedEndorsementRecord[] = [];
-        if (existing.achievementId && this.achievementRepository) {
-          const ach = await this.achievementRepository.findPublicById(existing.achievementId, tx);
-          rawAchievementEndorsements = parseAttachedEndorsementsJson(ach?.attachedEndorsementsJson);
-        }
-
-        const nextExpiresAt =
-          dto.expiresAt !== undefined
-            ? dto.expiresAt === null
-              ? null
-              : new Date(dto.expiresAt)
-            : existing.expiresAt;
-        const prevValidFrom = extractStoredValidFrom(
-          existing.signedPayloadJson,
-          existing.validFrom ?? existing.issuedAt,
-        );
-        let nextValidFrom: Date;
-        if (dto.validFrom !== undefined) {
-          const parsedValidFrom = new Date(dto.validFrom);
-          if (Number.isNaN(parsedValidFrom.getTime())) {
-            throw new BadRequestException({
-              code: "INVALID_VALIDITY_WINDOW",
-              message: "validFrom must be a valid ISO-8601 date-time.",
-            });
-          }
-          if (parsedValidFrom.getTime() <= prevValidFrom.getTime()) {
-            throw new BadRequestException({
-              code: "INVALID_VALIDITY_WINDOW",
-              message: "validFrom must be strictly greater than the previous validFrom.",
-            });
-          }
-          if (nextExpiresAt !== null && parsedValidFrom.getTime() >= nextExpiresAt.getTime()) {
-            throw new BadRequestException({
-              code: "INVALID_VALIDITY_WINDOW",
-              message: "validFrom must be strictly before expiresAt.",
-            });
-          }
-          nextValidFrom = parsedValidFrom;
-        } else if (prevValidFrom.getTime() > Date.now()) {
-          // F032 §5: Monotonicity guard on PATCH with future validFrom (+1ms without prematurely activating)
-          const bumpedMs = prevValidFrom.getTime() + 1;
-          if (nextExpiresAt !== null && bumpedMs >= nextExpiresAt.getTime()) {
-            throw new BadRequestException({
-              code: "INVALID_VALIDITY_WINDOW",
-              message: "Expiration timestamp must be after credential validFrom.",
-            });
-          }
-          nextValidFrom = new Date(bumpedMs);
-        } else {
-          if (
-            dto.expiresAt !== undefined &&
-            dto.expiresAt !== null &&
-            nextExpiresAt !== null &&
-            nextExpiresAt.getTime() <= Math.max(Date.now(), prevValidFrom.getTime() + 1)
-          ) {
-            throw new BadRequestException({
-              code: "INVALID_VALIDITY_WINDOW",
-              message: "Expiration timestamp must be after credential validFrom.",
-            });
-          }
-          nextValidFrom = await computeNextMonotonicValidFrom({
-            previousValidFrom: prevValidFrom,
-            expiresAt: nextExpiresAt,
-          });
-        }
-        const nextEvidence =
-          dto.evidence !== undefined
-            ? dto.evidence
-            : ((existing.evidenceJson as CredentialEvidenceItem[] | null) ?? null);
-        const nextCustomFields =
-          dto.customFields !== undefined
-            ? dto.customFields
-            : ((existing.customFieldsJson as Record<string, string | number | boolean> | null) ??
-              null);
-
-        const existingCryptosuite: CredentialCryptosuiteKey =
-          existing.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
-        const existingMandatoryPointers = Array.isArray(existing.mandatoryPointersJson)
-          ? existing.mandatoryPointersJson.filter((p): p is string => typeof p === "string")
-          : undefined;
-        const patchAlgorithm = existingCryptosuite === "ecdsa-sd-2023" ? "P-256" : "Ed25519";
-
-        const hasDesignSnapshot = Boolean(
-          parseCredentialDesignSnapshot(existing.designSnapshotJson),
-        );
-        if (dto.reRenderDesignSource === "snapshot" && !hasDesignSnapshot) {
-          throw new BadRequestException({
-            code: "DESIGN_SNAPSHOT_UNAVAILABLE",
-            message: "No design snapshot is stored on this credential.",
-          });
-        }
-
-        const provider = this.credentialStandardManager.getProvider(
-          existing.standardType as CredentialStandardKey,
-        );
-        const signingKey = await this.signingKeyService.getActiveSigningMaterial(
-          organizationId,
-          tx,
-          patchAlgorithm,
-        );
-        const statusEntries: CredentialStatusEntryInput[] = [];
-        if (existing.statusListId !== null && existing.statusListIndex !== null) {
-          const revocationListUrl = this.statusListService.buildStatusListUrl(
-            org.id,
-            existing.statusListId,
-          );
-          statusEntries.push({
-            id: `${revocationListUrl}#${existing.statusListIndex}`,
-            statusListCredential: revocationListUrl,
-            statusListIndex: String(existing.statusListIndex),
-            statusPurpose: "revocation",
-          });
-        }
-        if (
-          existing.suspensionStatusListId !== null &&
-          existing.suspensionStatusListIndex !== null
-        ) {
-          const suspensionListUrl = this.statusListService.buildStatusListUrl(
-            org.id,
-            existing.suspensionStatusListId,
-          );
-          statusEntries.push({
-            id: `${suspensionListUrl}#${existing.suspensionStatusListIndex}`,
-            statusListCredential: suspensionListUrl,
-            statusListIndex: String(existing.suspensionStatusListIndex),
-            statusPurpose: "suspension",
-          });
-        }
-        const credentialUri = this.buildPublicCredentialUrl(existing.id);
-
-        const matchedOrgEndorsements = filterAttachedEndorsementsForTarget(
-          rawOrgEndorsements,
-          signingKey.issuerDid,
-        );
-        const matchedAchievementEndorsements = filterAttachedEndorsementsForTarget(
-          rawAchievementEndorsements,
-          resolvedAchievementId,
-        );
-
-        const envelope = await provider.sign({
-          credentialId: existing.id,
-          credentialUri,
-          refreshServiceUrl: credentialUri,
-          cryptosuite: existingCryptosuite,
-          ...(existingMandatoryPointers
-            ? {
-                mandatoryPointers: existingMandatoryPointers,
-                ignoreMissingMandatoryPointers: true,
-              }
-            : {}),
-          issuer: {
-            did: signingKey.issuerDid,
-            name: org.name,
-            ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
-            ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
-            ...(matchedOrgEndorsements.length > 0 ? { endorsements: matchedOrgEndorsements } : {}),
+        const row = await this.issuedCredentialRepository.updatePatchedCas(
+          {
+            id: existing.id,
+            organizationId,
+            workspaceId,
+            expectedRevision: existing.revision,
           },
-          subject: {
-            recipientName: nextRecipientName,
-            recipientEmail: nextRecipientEmail,
-            identitySalt: nextIdentitySalt,
-            achievementId: resolvedAchievementId,
-            achievementName: nextAchievementName,
-            achievementDescription: nextAchievementDescription,
-            ...(nextCriteriaNarrative
-              ? { achievementCriteriaNarrative: nextCriteriaNarrative }
-              : {}),
-            ...(nextAchievementImageUrl ? { achievementImageUrl: nextAchievementImageUrl } : {}),
-            ...(nextAchievementType ? { achievementType: nextAchievementType } : {}),
-            ...(nextAchievementMeta ? { achievementMetadata: nextAchievementMeta } : {}),
-            ...(nextSubjectMeta ? { subjectMetadata: nextSubjectMeta } : {}),
-            ...(matchedAchievementEndorsements.length > 0
-              ? { achievementEndorsements: matchedAchievementEndorsements }
-              : {}),
-            awardedAt: existing.issuedAt,
-            issuedAt: existing.issuedAt,
-            validFrom: nextValidFrom,
-            ...(nextExpiresAt ? { expiresAt: nextExpiresAt } : {}),
-            statusEntries,
-            ...(nextCustomFields ? { customFields: nextCustomFields } : {}),
-            ...(nextEvidence ? { evidence: nextEvidence } : {}),
-          },
-          signingKey,
-        });
-
-        const emailChanged = nextRecipientEmail !== existing.recipientEmail;
-        if (emailChanged && this.learnerVisibilityRepository) {
-          await this.learnerVisibilityRepository.deleteAllForCredential(existing.id, tx);
-        }
-
-        const row = await this.issuedCredentialRepository.updatePatched(
-          existing.id,
           {
             signingKeyId: signingKey.keyId,
+            issuerDid: signingKey.issuerDid,
+            proofFormat: envelope.proofFormat ?? existing.proofFormat ?? "DATA_INTEGRITY",
             revision: existing.revision + 1,
             recipientName: nextRecipientName,
             recipientEmail: nextRecipientEmail,
@@ -1607,7 +1659,10 @@ export class CredentialsService {
               envelope.mandatoryPointers && envelope.mandatoryPointers.length > 0
                 ? (envelope.mandatoryPointers as unknown as Prisma.InputJsonValue)
                 : Prisma.JsonNull,
-            signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
+            signedPayloadJson: envelope.signedPayloadJson
+              ? (envelope.signedPayloadJson as Prisma.InputJsonValue)
+              : Prisma.JsonNull,
+            signedPayloadCompact: envelope.signedPayloadCompact ?? null,
             publicSignedPayloadJson: envelope.publicSignedPayloadJson
               ? (envelope.publicSignedPayloadJson as Prisma.InputJsonValue)
               : Prisma.JsonNull,
@@ -1619,9 +1674,19 @@ export class CredentialsService {
           tx,
         );
 
-        const resolvedDesignSource: ReRenderDesignSource =
-          dto.reRenderDesignSource ?? (hasDesignSnapshot ? "snapshot" : "live");
-        return { row, designSource: resolvedDesignSource };
+        if (!row) {
+          throw new ConflictException({
+            code: "CREDENTIAL_CONFLICT",
+            message:
+              "Credential was modified, revoked, suspended, or erased concurrently. Retry with latest revision.",
+          });
+        }
+
+        if (emailChanged && this.learnerVisibilityRepository) {
+          await this.learnerVisibilityRepository.deleteAllForCredential(existing.id, tx);
+        }
+
+        return row;
       },
       { maxWait: 10_000, timeout: 15_000 },
     );
@@ -1630,9 +1695,9 @@ export class CredentialsService {
       await this.credentialAssetLifecycle.onCredentialPatched({
         organizationId,
         workspaceId,
-        credentialId: updated.row.id,
-        revision: updated.row.revision,
-        designSource: updated.designSource,
+        credentialId: updatedRow.id,
+        revision: updatedRow.revision,
+        designSource: resolvedDesignSource,
       });
     }
 
@@ -1641,18 +1706,25 @@ export class CredentialsService {
       workspaceId,
       action: AUDIT_ACTIONS.CREDENTIAL_PATCHED,
       resourceType: "credential",
-      resourceId: updated.row.id,
+      resourceId: updatedRow.id,
       metadata: {
-        revision: updated.row.revision,
-        designSource: updated.designSource,
+        revision: updatedRow.revision,
+        designSource: resolvedDesignSource,
         fieldsChanged: Object.keys(dto).filter(
           (k) => (dto as Record<string, unknown>)[k] !== undefined,
         ),
+        ...(didFallbackUsed
+          ? {
+              issuerDidFallbackWarning: true,
+              previousIssuerDid: existing.issuerDid,
+              fallbackIssuerDid: signingKey.issuerDid,
+            }
+          : {}),
       },
     });
 
     const portalOrigin = await this.resolvePortalOrigin(organizationId);
-    return this.toIssuerDto(updated.row, portalOrigin);
+    return this.toIssuerDto(updatedRow, portalOrigin);
   }
 
   /**
@@ -1776,20 +1848,21 @@ export class CredentialsService {
     }
     if (
       existingPrecheck.statusMode === "SUSPENSION_ONLY" ||
+      existingPrecheck.statusMode === "NONE" ||
       existingPrecheck.statusListId === null ||
       existingPrecheck.statusListIndex === null
     ) {
       throw new BadRequestException({
         code: "CREDENTIAL_REVOCATION_UNSUPPORTED",
         message:
-          "This credential was issued in SUSPENSION_ONLY mode and does not support permanent revocation.",
+          "This credential was issued in a status mode that does not support permanent revocation.",
       });
     }
     if (existingPrecheck.status === "REVOKED") {
       throw new ConflictException("Credential is already revoked.");
     }
 
-    const statusListSigningKey = await this.signingKeyService.getActiveSigningMaterial(
+    const statusListSigningKey = await this.signingKeyService.getPlatformSigningMaterial(
       organizationId,
       undefined,
       "Ed25519",
@@ -1810,13 +1883,14 @@ export class CredentialsService {
 
         if (
           existing.statusMode === "SUSPENSION_ONLY" ||
+          existing.statusMode === "NONE" ||
           existing.statusListId === null ||
           existing.statusListIndex === null
         ) {
           throw new BadRequestException({
             code: "CREDENTIAL_REVOCATION_UNSUPPORTED",
             message:
-              "This credential was issued in SUSPENSION_ONLY mode and does not support permanent revocation.",
+              "This credential was issued in a status mode that does not support permanent revocation.",
           });
         }
 
@@ -1895,13 +1969,13 @@ export class CredentialsService {
     }
     if (
       existingPrecheck.statusMode === "REVOCATION_ONLY" ||
+      existingPrecheck.statusMode === "NONE" ||
       existingPrecheck.suspensionStatusListId === null ||
       existingPrecheck.suspensionStatusListIndex === null
     ) {
       throw new BadRequestException({
         code: "CREDENTIAL_SUSPENSION_UNSUPPORTED",
-        message:
-          "This credential was issued in REVOCATION_ONLY mode and does not support suspension.",
+        message: "This credential was issued in a status mode that does not support suspension.",
       });
     }
     if (existingPrecheck.status === "REVOKED") {
@@ -1930,7 +2004,7 @@ export class CredentialsService {
       });
     }
 
-    const statusListSigningKey = await this.signingKeyService.getActiveSigningMaterial(
+    const statusListSigningKey = await this.signingKeyService.getPlatformSigningMaterial(
       organizationId,
       undefined,
       "Ed25519",
@@ -1951,13 +2025,14 @@ export class CredentialsService {
 
         if (
           existing.statusMode === "REVOCATION_ONLY" ||
+          existing.statusMode === "NONE" ||
           existing.suspensionStatusListId === null ||
           existing.suspensionStatusListIndex === null
         ) {
           throw new BadRequestException({
             code: "CREDENTIAL_SUSPENSION_UNSUPPORTED",
             message:
-              "This credential was issued in REVOCATION_ONLY mode and does not support suspension.",
+              "This credential was issued in a status mode that does not support suspension.",
           });
         }
 
@@ -2075,7 +2150,7 @@ export class CredentialsService {
       });
     }
 
-    const statusListSigningKey = await this.signingKeyService.getActiveSigningMaterial(
+    const statusListSigningKey = await this.signingKeyService.getPlatformSigningMaterial(
       organizationId,
       undefined,
       "Ed25519",

@@ -4,7 +4,7 @@ title: Protocol & Signer Seams, Custom-Domain DID Anchoring, Crypto/Privacy Inte
 milestone: M10
 wedge: Core / W1
 license_zone: AGPL-3.0
-status: approved
+status: in-progress
 depends_on: [F005, F006, F009, F023, F026, F028, F031, F032]
 ---
 

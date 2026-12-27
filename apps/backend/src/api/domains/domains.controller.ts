@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from "@nestjs/common";
 import { CreateCustomDomainDto, DomainsService } from "@credify/server";
@@ -70,7 +71,10 @@ export class DomainsController {
   async deleteDomain(
     @GetOrgId() organizationId: string,
     @Param("id", new ParseEntityIdPipe("dom")) id: string,
+    @Query("force") force?: string,
   ) {
-    return this.domainsService.deleteDomain(organizationId, id);
+    return this.domainsService.deleteDomain(organizationId, id, {
+      force: force?.trim().toLowerCase() === "true",
+    });
   }
 }

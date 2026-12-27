@@ -22,6 +22,14 @@ export class EncryptionProviderManager {
     }
   }
 
+  getProviderById(id: EncryptionProviderId): EncryptionProvider {
+    const provider = this.providers.get(id);
+    if (!provider) {
+      throw new Error(`Unsupported encryption provider "${id}".`);
+    }
+    return provider;
+  }
+
   getActiveProvider(): EncryptionProvider {
     const configured = (process.env.ENCRYPTION_PROVIDER?.trim() || "local") as EncryptionProviderId;
     const provider = this.providers.get(configured);

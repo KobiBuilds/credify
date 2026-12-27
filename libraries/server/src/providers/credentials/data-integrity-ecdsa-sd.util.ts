@@ -1,7 +1,6 @@
 import {
   createHash,
   createHmac,
-  createPrivateKey,
   generateKeyPairSync,
   randomBytes,
   sign,
@@ -11,7 +10,10 @@ import {
 import { decode as cborDecode, encode as cborEncode } from "cborg";
 import jsonld from "jsonld";
 import * as rdfCanonize from "rdf-canonize";
-import type { ResolvedVerificationMethod } from "./credential-standard-provider.interface.js";
+import type {
+  CredentialSigner,
+  ResolvedVerificationMethod,
+} from "./credential-standard-provider.interface.js";
 import { decodeBase58Btc } from "./ed25519-multikey.util.js";
 import { extractIssuerDid } from "./data-integrity-eddsa.util.js";
 import { offlineDocumentLoader, type RemoteJsonLdDocument } from "./offline-context-loader.js";
@@ -979,7 +981,7 @@ export function resolveEffectiveMandatoryPointers(input: {
 export async function signDocumentEcdsaSd2023Base(input: {
   document: Record<string, unknown>;
   verificationMethodId: string;
-  privateKeyPkcs8Pem: string;
+  signer: Pick<CredentialSigner, "algorithm" | "sign">;
   mandatoryPointers: string[];
   created?: Date | string;
   documentLoader?: JsonLdDocumentLoader;
@@ -1052,24 +1054,17 @@ export async function signDocumentEcdsaSd2023Base(input: {
   const mandatoryHash = hashMandatoryNQuads(mandatoryGroup.matching.values());
   const baseSignData = serializeBaseSignData(proofHash, ephemeralPublicKey35, mandatoryHash);
 
-  const privateKeyBuf = Buffer.from(input.privateKeyPkcs8Pem, "utf8");
-  let baseSignature: Uint8Array;
-  try {
-    const issuerPrivateKey = createPrivateKey({ key: privateKeyBuf, format: "pem" });
-    if (
-      issuerPrivateKey.asymmetricKeyType !== "ec" ||
-      issuerPrivateKey.asymmetricKeyDetails?.namedCurve !== "prime256v1"
-    ) {
-      throw new Error("ecdsa-sd-2023 requires an EC P-256 (prime256v1) issuer signing key.");
-    }
-    baseSignature = new Uint8Array(
-      sign("sha256", baseSignData, {
-        key: issuerPrivateKey,
-        dsaEncoding: "ieee-p1363",
-      }),
+  if (input.signer.algorithm !== "P-256") {
+    throw new Error("ecdsa-sd-2023 requires an EC P-256 (prime256v1) issuer signing key.");
+  }
+  const baseSignature = await input.signer.sign(baseSignData, {
+    hashAlgorithm: "sha256",
+    signatureEncoding: "ieee-p1363",
+  });
+  if (baseSignature.length !== 64) {
+    throw new Error(
+      `ecdsa-sd-2023 expects a 64-byte IEEE P1363 P-256 signature, received ${baseSignature.length} bytes.`,
     );
-  } finally {
-    privateKeyBuf.fill(0);
   }
 
   const signatures: Uint8Array[] = [];

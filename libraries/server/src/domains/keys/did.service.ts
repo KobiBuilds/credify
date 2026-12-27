@@ -7,6 +7,7 @@ import {
   type OnModuleInit,
 } from "@nestjs/common";
 import { isPrefixedId } from "@credify/helpers";
+import type { Prisma } from "../../database/generated/prisma/client.js";
 import {
   OrganizationRepository,
   type OrganizationRecord,
@@ -231,8 +232,77 @@ export class DidService implements OnModuleInit {
     return false;
   }
 
-  async resolveActiveIssuerDid(organizationId: string, requestHost?: string): Promise<string> {
-    const org = await this.organizationRepository.findActiveById(organizationId);
+  async resolvePlatformIssuerDid(
+    organizationId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<string> {
+    const org = await this.organizationRepository.findActiveById(organizationId, tx);
+    if (!org) {
+      throw new NotFoundException("Organization not found.");
+    }
+
+    const baseOrigin = this.getConfiguredBaseOrigin();
+    const useRoot = await this.isRootDidActiveForOrganization(org);
+    return useRoot
+      ? this.buildDidWebForHostAndPath(baseOrigin)
+      : this.buildDidWebForHostAndPath(baseOrigin, ["orgs", org.id]);
+  }
+
+  async isIssuerDidOwnedByOrganization(
+    organizationId: string,
+    issuerDid: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<boolean> {
+    const normalized = issuerDid.trim();
+    if (!normalized.startsWith("did:web:")) {
+      return false;
+    }
+
+    const org = await this.organizationRepository.findActiveById(organizationId, tx);
+    if (!org) {
+      return false;
+    }
+
+    const baseOrigin = this.getConfiguredBaseOrigin();
+    const pathPlatformDid = this.buildDidWebForHostAndPath(baseOrigin, ["orgs", org.id]);
+    if (normalized === pathPlatformDid) {
+      return true;
+    }
+
+    if (await this.isRootDidActiveForOrganization(org)) {
+      const rootPlatformDid = this.buildDidWebForHostAndPath(baseOrigin);
+      if (normalized === rootPlatformDid) {
+        return true;
+      }
+    }
+
+    const remainder = normalized.slice("did:web:".length);
+    const segments = remainder.split(":");
+    if (segments.length === 1 && segments[0] && this.domainResolver) {
+      let decodedAuthority: string;
+      try {
+        decodedAuthority = normalizeAuthority(decodeURIComponent(segments[0]));
+      } catch {
+        return false;
+      }
+      if (typeof this.domainResolver.resolveOrganizationByHost === "function") {
+        const resolved = await this.domainResolver.resolveOrganizationByHost(decodedAuthority);
+        return resolved !== null && resolved.organizationId === org.id;
+      }
+      const resolvedSlug =
+        await this.domainResolver.resolveOrganizationSlugByHost(decodedAuthority);
+      return resolvedSlug !== null && resolvedSlug === org.slug;
+    }
+
+    return false;
+  }
+
+  async resolveActiveIssuerDid(
+    organizationId: string,
+    requestHost?: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<string> {
+    const org = await this.organizationRepository.findActiveById(organizationId, tx);
     if (!org) {
       throw new NotFoundException("Organization not found.");
     }
@@ -324,12 +394,19 @@ export class DidService implements OnModuleInit {
   }
 
   async buildDidDocument(organizationId: string, didUri: string): Promise<DidDocument> {
-    const keys = await this.organizationKeyRepository.listByOrganization(organizationId);
+    const keys = await this.organizationKeyRepository.listByOrganization(
+      organizationId,
+      undefined,
+      "ASSERTION",
+    );
 
     const verificationMethod: DidVerificationMethodDocument[] = [];
     const assertionMethod: string[] = [];
 
     for (const key of keys) {
+      if (key.keyUsage && key.keyUsage !== "ASSERTION") {
+        continue;
+      }
       const vmId = `${didUri}#${key.keyFragment}`;
       const entry: DidVerificationMethodDocument = {
         id: vmId,

@@ -1,6 +1,9 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
 import type { CredentialStandardKey } from "@credify/helpers";
-import type { CredentialStandardProvider } from "./credential-standard-provider.interface.js";
+import type {
+  CredentialPayloadInput,
+  CredentialStandardProvider,
+} from "./credential-standard-provider.interface.js";
 import { OpenBadgesV3Provider } from "./open-badges-v3.provider.js";
 
 @Injectable()
@@ -23,7 +26,7 @@ export class CredentialStandardManager {
     return provider;
   }
 
-  detectProvider(payload: Record<string, unknown> | string): CredentialStandardProvider | null {
+  detectProvider(payload: CredentialPayloadInput): CredentialStandardProvider | null {
     for (const provider of this.providers.values()) {
       if (provider.supportsPayload(payload)) {
         return provider;

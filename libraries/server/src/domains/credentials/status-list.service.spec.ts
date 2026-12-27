@@ -3,6 +3,7 @@ import { BadRequestException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 import { extractEd25519PublicMaterial } from "../../providers/credentials/ed25519-multikey.util.js";
 import { SelectiveDisclosurePointerError } from "../../providers/credentials/data-integrity-ecdsa-sd.util.js";
+import { createLocalPemSigningMaterial } from "../../providers/credentials/local-credential-signer.js";
 import type { SigningKeyMaterial } from "../../providers/credentials/credential-standard-provider.interface.js";
 import { OrgStorageAccountingService } from "../../providers/storage/org-storage-accounting.service.js";
 import { createEmptyEncodedBitstring } from "./bitstring.util.js";
@@ -12,14 +13,14 @@ import { StatusListService } from "./status-list.service.js";
 function createTestEd25519Material(): SigningKeyMaterial {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const { publicKeyMultibase } = extractEd25519PublicMaterial(publicKey);
-  return {
+  return createLocalPemSigningMaterial({
     keyId: "key_0196f8a2b3c47abc8def012345",
     issuerDid: "did:web:localhost%3A4000:orgs:org_0196f8a2b3c47abc8def012345",
     verificationMethodId: "did:web:localhost%3A4000:orgs:org_0196f8a2b3c47abc8def012345#key-1",
     publicKeyMultibase,
     privateKeyPkcs8Pem: privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
     algorithm: "Ed25519",
-  };
+  });
 }
 
 describe("StatusListService fast-path allocation & CredentialsService decoupled signing (P2028 prevention)", () => {
@@ -51,6 +52,7 @@ describe("StatusListService fast-path allocation & CredentialsService decoupled 
     };
     const signingKeyService = {
       getActiveSigningMaterial: vi.fn(async () => signingMaterial),
+      getPlatformSigningMaterial: vi.fn(async () => signingMaterial),
     };
     const prisma = {
       organization: {
@@ -74,7 +76,10 @@ describe("StatusListService fast-path allocation & CredentialsService decoupled 
       prisma as never,
       {} as never,
       statusListRepository as never,
-      { getConfiguredBaseOrigin: () => "https://issuer.example.org" } as never,
+      {
+        getConfiguredBaseOrigin: () => "https://issuer.example.org",
+        resolvePlatformIssuerDid: vi.fn(async () => signingMaterial.issuerDid),
+      } as never,
       signingKeyService as never,
     );
 
@@ -100,6 +105,7 @@ describe("StatusListService fast-path allocation & CredentialsService decoupled 
       }),
     );
     expect(signingKeyService.getActiveSigningMaterial).not.toHaveBeenCalled();
+    expect(signingKeyService.getPlatformSigningMaterial).not.toHaveBeenCalled();
   });
 
   it("falls back to a fresh org-locked transaction on last-slot P2025 race and reuses preloaded Ed25519 signing material", async () => {
@@ -134,6 +140,7 @@ describe("StatusListService fast-path allocation & CredentialsService decoupled 
     };
     const signingKeyService = {
       getActiveSigningMaterial: vi.fn(async () => signingMaterial),
+      getPlatformSigningMaterial: vi.fn(async () => signingMaterial),
     };
 
     const tx = {
@@ -162,7 +169,10 @@ describe("StatusListService fast-path allocation & CredentialsService decoupled 
       prisma as never,
       {} as never,
       statusListRepository as never,
-      { getConfiguredBaseOrigin: () => "https://issuer.example.org" } as never,
+      {
+        getConfiguredBaseOrigin: () => "https://issuer.example.org",
+        resolvePlatformIssuerDid: vi.fn(async () => signingMaterial.issuerDid),
+      } as never,
       signingKeyService as never,
     );
 
@@ -181,8 +191,9 @@ describe("StatusListService fast-path allocation & CredentialsService decoupled 
       }),
       tx,
     );
-    // Preloaded Ed25519 key reused without triggering a KMS decrypt inside tx
+    // Preloaded Ed25519 platform key reused without triggering a KMS decrypt inside tx
     expect(signingKeyService.getActiveSigningMaterial).not.toHaveBeenCalled();
+    expect(signingKeyService.getPlatformSigningMaterial).not.toHaveBeenCalled();
   });
 
   it("executes getActiveSigningMaterial, allocateSlot, and provider.sign strictly outside Prisma transactions, preserves zero quota charge on sign error, and reuses envelope across publicCode retries", async () => {
@@ -210,6 +221,7 @@ describe("StatusListService fast-path allocation & CredentialsService decoupled 
         events.push("kms:decrypt");
         return signingMaterial;
       }),
+      getPlatformSigningMaterial: vi.fn(async () => signingMaterial),
     };
 
     const statusListService = {
@@ -236,6 +248,7 @@ describe("StatusListService fast-path allocation & CredentialsService decoupled 
           throw new SelectiveDisclosurePointerError("Invalid mandatory pointer");
         }
         return {
+          proofFormat: "DATA_INTEGRITY" as const,
           cryptosuite: "eddsa-rdfc-2022" as const,
           identitySalt: "salt123",
           signedPayloadJson: { id: "urn:cred:1" },
@@ -285,7 +298,10 @@ describe("StatusListService fast-path allocation & CredentialsService decoupled 
       issuedCredentialRepository as never,
       statusListService as never,
       signingKeyService as never,
-      { getConfiguredBaseOrigin: () => "https://issuer.example.org" } as never,
+      {
+        getConfiguredBaseOrigin: () => "https://issuer.example.org",
+        resolvePlatformIssuerDid: vi.fn(async () => signingMaterial.issuerDid),
+      } as never,
       { getProvider: () => provider } as never,
       billingService as never,
     );
@@ -436,9 +452,13 @@ describe("StatusListService fast-path allocation & CredentialsService decoupled 
       prisma as never,
       { findActiveById: vi.fn(async () => ({ id: orgId })) } as never,
       statusListRepository as never,
-      { getConfiguredBaseOrigin: () => "https://issuer.example.org" } as never,
+      {
+        getConfiguredBaseOrigin: () => "https://issuer.example.org",
+        resolvePlatformIssuerDid: vi.fn(async () => signingMaterial.issuerDid),
+      } as never,
       {
         ensureOrganizationHasActiveKey: vi.fn(async () => ({ id: signingMaterial.keyId })),
+        getPlatformSigningMaterial: vi.fn(async () => signingMaterial),
         getActiveSigningMaterial: vi.fn(async () => signingMaterial),
       } as never,
     );

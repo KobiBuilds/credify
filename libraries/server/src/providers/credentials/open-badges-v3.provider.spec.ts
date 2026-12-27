@@ -8,6 +8,7 @@ import {
 } from "./ed25519-multikey.util.js";
 import { getBundledContextUrls, offlineDocumentLoader } from "./offline-context-loader.js";
 import { signDocumentEddsaJcs2022 } from "./data-integrity-eddsa.util.js";
+import { createLocalPemSigningMaterial } from "./local-credential-signer.js";
 import { OpenBadgesV3Provider } from "./open-badges-v3.provider.js";
 
 describe("OpenBadgesV3Provider & CredentialStandardManager (F005)", () => {
@@ -20,6 +21,14 @@ describe("OpenBadgesV3Provider & CredentialStandardManager (F005)", () => {
       extractEd25519PublicMaterial(publicKey);
     const privateKeyPkcs8Pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
     const privateKeyJwk = privateKey.export({ format: "jwk" }) as Record<string, unknown>;
+    const signingKey = createLocalPemSigningMaterial({
+      keyId: "key-test-1",
+      issuerDid,
+      verificationMethodId: `${issuerDid}#key-1`,
+      publicKeyMultibase,
+      privateKeyPkcs8Pem,
+      algorithm: "Ed25519",
+    });
     return {
       keyId: "key-test-1",
       issuerDid,
@@ -29,6 +38,7 @@ describe("OpenBadgesV3Provider & CredentialStandardManager (F005)", () => {
       fingerprint,
       privateKeyPkcs8Pem,
       privateKeyJwk,
+      signingKey,
     };
   }
 
@@ -67,23 +77,19 @@ describe("OpenBadgesV3Provider & CredentialStandardManager (F005)", () => {
         achievementDescription: "Completed advanced distributed systems curriculum.",
         issuedAt: new Date("2026-11-28T00:00:00.000Z"),
       },
-      signingKey: {
-        keyId: key.keyId,
-        verificationMethodId: key.verificationMethodId,
-        issuerDid: key.issuerDid,
-        publicKeyMultibase: key.publicKeyMultibase,
-        privateKeyPkcs8Pem: key.privateKeyPkcs8Pem,
-      },
+      signingKey: key.signingKey,
     });
 
+    const signedDoc = envelope.signedPayloadJson!;
     expect(envelope.standardType).toBe("OBV3");
+    expect(envelope.proofFormat).toBe("DATA_INTEGRITY");
     expect(envelope.proofSummaryJson.cryptosuite).toBe("eddsa-rdfc-2022");
-    expect(JSON.stringify(envelope.signedPayloadJson)).not.toContain("ada.lovelace@example.org");
+    expect(JSON.stringify(signedDoc)).not.toContain("ada.lovelace@example.org");
     expect(envelope.recipientIdentityHash).toMatch(/^sha256\$[a-f0-9]{64}$/);
-    expect(manager.detectProvider(envelope.signedPayloadJson)?.id).toBe("OBV3");
+    expect(manager.detectProvider(signedDoc)?.id).toBe("OBV3");
 
     const verified = await resolvedProvider.verifyProof({
-      payload: envelope.signedPayloadJson,
+      payload: signedDoc,
       resolveVerificationMethod: async (vmId) =>
         vmId === key.verificationMethodId
           ? {
@@ -100,7 +106,7 @@ describe("OpenBadgesV3Provider & CredentialStandardManager (F005)", () => {
     expect(verified.expired).toBe(false);
 
     // Tamper with recipient name -> signature verification MUST fail
-    const tampered = structuredClone(envelope.signedPayloadJson);
+    const tampered = structuredClone(signedDoc);
     (tampered.credentialSubject as Record<string, unknown>).name = "Mallory";
     const tamperedRes = await resolvedProvider.verifyProof({
       payload: tampered,
@@ -114,7 +120,7 @@ describe("OpenBadgesV3Provider & CredentialStandardManager (F005)", () => {
 
     // Revoked verification method -> verification MUST fail
     const revokedRes = await resolvedProvider.verifyProof({
-      payload: envelope.signedPayloadJson,
+      payload: signedDoc,
       resolveVerificationMethod: async (vmId) => ({
         id: vmId,
         controller: key.issuerDid,
@@ -149,7 +155,7 @@ describe("OpenBadgesV3Provider & CredentialStandardManager (F005)", () => {
         },
       },
       verificationMethodId: key.verificationMethodId,
-      privateKeyPkcs8Pem: key.privateKeyPkcs8Pem,
+      signer: key.signingKey.signer,
     });
 
     const verified = await provider.verifyProof({

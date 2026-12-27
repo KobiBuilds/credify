@@ -1534,8 +1534,11 @@ export class McpServerService {
               credentialId,
               mode,
             );
-            payloadToVerify = cred.signedPayloadJson;
-            const verified = await this.verifierService.verifyJsonCredential(payloadToVerify, {
+            const resolvedPayload = cred.signedPayloadJson ?? cred.signedPayloadCompact;
+            if (!resolvedPayload) {
+              return formatToolError("NOT_FOUND", "Credential signed payload is unavailable.", 404);
+            }
+            const verified = await this.verifierService.verifyJsonCredential(resolvedPayload, {
               skipRefresh: true,
             });
             return formatToolSuccess(verified);

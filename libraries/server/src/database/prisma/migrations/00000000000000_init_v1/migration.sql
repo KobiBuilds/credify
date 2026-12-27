@@ -2,7 +2,7 @@
 CREATE SCHEMA IF NOT EXISTS "public";
 
 -- CreateEnum
-CREATE TYPE "plan_tier" AS ENUM ('FREE', 'STARTER', 'GROWTH', 'SCALE');
+CREATE TYPE "email_suppression_reason" AS ENUM ('HARD_BOUNCE', 'COMPLAINT', 'MANUAL');
 
 -- CreateEnum
 CREATE TYPE "billing_webhook_status" AS ENUM ('PROCESSING', 'PROCESSED', 'IGNORED', 'FAILED');
@@ -17,10 +17,13 @@ CREATE TYPE "org_key_status" AS ENUM ('ACTIVE', 'RETIRED', 'REVOKED');
 CREATE TYPE "org_key_origin" AS ENUM ('GENERATED', 'BYOK');
 
 -- CreateEnum
-CREATE TYPE "credential_status" AS ENUM ('PENDING', 'PROCESSING', 'ACTIVE', 'REVOKED', 'EXPIRED', 'FAILED');
+CREATE TYPE "credential_status" AS ENUM ('PENDING', 'PROCESSING', 'ACTIVE', 'SUSPENDED', 'REVOKED', 'EXPIRED', 'FAILED');
 
 -- CreateEnum
-CREATE TYPE "status_list_purpose" AS ENUM ('REVOCATION');
+CREATE TYPE "status_list_purpose" AS ENUM ('REVOCATION', 'SUSPENSION');
+
+-- CreateEnum
+CREATE TYPE "credential_status_mode" AS ENUM ('REVOCATION_ONLY', 'SUSPENSION_ONLY', 'REVOCATION_AND_SUSPENSION', 'NONE');
 
 -- CreateEnum
 CREATE TYPE "design_kind" AS ENUM ('CERTIFICATE', 'BADGE');
@@ -110,6 +113,8 @@ CREATE TABLE "users" (
     "avatar_url" TEXT,
     "password_hash" TEXT,
     "email_verified_at" TIMESTAMP(3),
+    "suspended_at" TIMESTAMP(3),
+    "suspension_reason" TEXT,
     "deleted_at" TIMESTAMP(3),
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMP(3) NOT NULL,
@@ -161,6 +166,34 @@ CREATE TABLE "password_reset_tokens" (
 );
 
 -- CreateTable
+CREATE TABLE "email_verification_tokens" (
+    "id" TEXT NOT NULL,
+    "user_id" TEXT NOT NULL,
+    "email" TEXT NOT NULL,
+    "token_hash" TEXT NOT NULL,
+    "expires_at" TIMESTAMP(3) NOT NULL,
+    "used_at" TIMESTAMP(3),
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "email_verification_tokens_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "email_suppressions" (
+    "id" TEXT NOT NULL,
+    "email_hash" TEXT NOT NULL,
+    "domain_preview" TEXT,
+    "reason" "email_suppression_reason" NOT NULL,
+    "provider" TEXT NOT NULL,
+    "source_event_id" TEXT,
+    "diagnostic_code" TEXT,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "expires_at" TIMESTAMP(3),
+
+    CONSTRAINT "email_suppressions_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
 CREATE TABLE "organizations" (
     "id" TEXT NOT NULL,
     "name" TEXT NOT NULL,
@@ -174,18 +207,34 @@ CREATE TABLE "organizations" (
     "portal_support_email" TEXT,
     "portal_footer_text" TEXT,
     "linkedin_organization_id" TEXT,
+    "verified_domain" TEXT,
+    "verified_domain_source" TEXT,
+    "domain_verified_at" TIMESTAMP(3),
+    "pending_domain_verification_host" TEXT,
+    "pending_domain_verification_token" TEXT,
     "attached_endorsements_json" JSONB,
-    "plan_tier" "plan_tier" NOT NULL DEFAULT 'FREE',
+    "plan_key" TEXT NOT NULL DEFAULT 'free',
+    "billing_interval" TEXT,
+    "has_had_subscription" BOOLEAN NOT NULL DEFAULT false,
+    "trial_ends_at" TIMESTAMP(3),
+    "plan_overrides_json" JSONB,
+    "quota_grace_alerted_at" TIMESTAMP(3),
     "stripe_customer_id" TEXT,
     "stripe_subscription_id" TEXT,
     "extra_credits" INTEGER NOT NULL DEFAULT 0,
     "period_credentials_issued" INTEGER NOT NULL DEFAULT 0,
+    "period_test_credentials_issued" INTEGER NOT NULL DEFAULT 0,
+    "test_period_start" TIMESTAMP(3),
     "annual_credentials_issued" INTEGER NOT NULL DEFAULT 0,
     "annual_period_start" TIMESTAMP(3),
     "annual_period_end" TIMESTAMP(3),
-    "active_templates_count" INTEGER NOT NULL DEFAULT 0,
+    "active_designs_count" INTEGER NOT NULL DEFAULT 0,
+    "storage_used_bytes" BIGINT NOT NULL DEFAULT 0,
     "billing_period_start" TIMESTAMP(3),
     "billing_period_end" TIMESTAMP(3),
+    "suspended_at" TIMESTAMP(3),
+    "suspension_reason" TEXT,
+    "quarantine_public_portal" BOOLEAN NOT NULL DEFAULT false,
     "deleted_at" TIMESTAMP(3),
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMP(3) NOT NULL,
@@ -271,9 +320,12 @@ CREATE TABLE "organization_keys" (
     "algorithm" TEXT NOT NULL DEFAULT 'Ed25519',
     "origin" "org_key_origin" NOT NULL DEFAULT 'GENERATED',
     "status" "org_key_status" NOT NULL DEFAULT 'ACTIVE',
+    "signer_provider" TEXT NOT NULL DEFAULT 'LOCAL_ENCRYPTED',
+    "external_key_ref" TEXT,
+    "key_usage" TEXT NOT NULL DEFAULT 'ASSERTION',
     "public_key_multibase" TEXT NOT NULL,
     "public_key_jwk_json" JSONB NOT NULL,
-    "encrypted_private_key" TEXT NOT NULL,
+    "encrypted_private_key" TEXT,
     "fingerprint" TEXT NOT NULL,
     "rotated_at" TIMESTAMP(3),
     "revoked_at" TIMESTAMP(3),
@@ -310,8 +362,11 @@ CREATE TABLE "issued_credentials" (
     "organization_id" TEXT NOT NULL,
     "workspace_id" TEXT NOT NULL,
     "signing_key_id" TEXT,
+    "issuer_did" TEXT NOT NULL,
     "standard_type" "credential_standard" NOT NULL DEFAULT 'OBV3',
+    "proof_format" TEXT NOT NULL DEFAULT 'DATA_INTEGRITY',
     "status" "credential_status" NOT NULL DEFAULT 'ACTIVE',
+    "status_mode" "credential_status_mode" NOT NULL DEFAULT 'REVOCATION_ONLY',
     "revision" INTEGER NOT NULL DEFAULT 1,
     "recipient_name" TEXT NOT NULL,
     "recipient_email" TEXT NOT NULL,
@@ -328,13 +383,19 @@ CREATE TABLE "issued_credentials" (
     "custom_fields_json" JSONB,
     "cryptosuite" TEXT NOT NULL DEFAULT 'eddsa-rdfc-2022',
     "mandatory_pointers_json" JSONB,
-    "signed_payload_json" JSONB NOT NULL,
+    "signed_payload_json" JSONB,
+    "signed_payload_compact" TEXT,
     "public_signed_payload_json" JSONB,
     "proof_summary_json" JSONB NOT NULL,
-    "status_list_id" TEXT NOT NULL,
-    "status_list_index" INTEGER NOT NULL,
+    "status_list_id" TEXT,
+    "status_list_index" INTEGER,
+    "suspension_status_list_id" TEXT,
+    "suspension_status_list_index" INTEGER,
     "issued_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "valid_from" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "expires_at" TIMESTAMP(3),
+    "suspended_at" TIMESTAMP(3),
+    "suspension_reason" TEXT,
     "revoked_at" TIMESTAMP(3),
     "revocation_reason" TEXT,
     "certificate_pdf_key" TEXT,
@@ -402,6 +463,7 @@ CREATE TABLE "achievements" (
     "attached_endorsements_json" JSONB,
     "default_cryptosuite" TEXT NOT NULL DEFAULT 'eddsa-rdfc-2022',
     "default_mandatory_pointers_json" JSONB,
+    "default_status_mode" "credential_status_mode" NOT NULL DEFAULT 'REVOCATION_ONLY',
     "default_expires_in_days" INTEGER,
     "email_subject_template" TEXT,
     "email_intro_text" TEXT,
@@ -418,6 +480,7 @@ CREATE TABLE "issued_endorsements" (
     "organization_id" TEXT NOT NULL,
     "workspace_id" TEXT NOT NULL,
     "signing_key_id" TEXT,
+    "issuer_did" TEXT NOT NULL,
     "status" "credential_status" NOT NULL DEFAULT 'ACTIVE',
     "name" TEXT NOT NULL,
     "description" TEXT,
@@ -476,7 +539,7 @@ CREATE TABLE "api_keys" (
     "key_prefix" TEXT NOT NULL,
     "key_hash" TEXT NOT NULL,
     "scopes" TEXT[],
-    "api_version" TEXT NOT NULL DEFAULT '2026-11-01',
+    "api_version" TEXT NOT NULL DEFAULT '2027-01-01',
     "created_by_user_id" TEXT,
     "last_used_at" TIMESTAMP(3),
     "expires_at" TIMESTAMP(3),
@@ -496,6 +559,8 @@ CREATE TABLE "webhook_endpoints" (
     "description" TEXT,
     "events" TEXT[],
     "encrypted_secret" TEXT NOT NULL,
+    "previous_encrypted_secret" TEXT,
+    "previous_secret_expires_at" TIMESTAMP(3),
     "is_active" BOOLEAN NOT NULL DEFAULT true,
     "deleted_at" TIMESTAMP(3),
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1038,11 +1103,25 @@ CREATE TABLE "data_subject_requests" (
     CONSTRAINT "data_subject_requests_pkey" PRIMARY KEY ("id")
 );
 
+-- CreateTable
+CREATE TABLE "storage_object_stats" (
+    "storage_key" TEXT NOT NULL,
+    "organization_id" TEXT NOT NULL,
+    "size_bytes" BIGINT NOT NULL,
+    "category" TEXT NOT NULL,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "storage_object_stats_pkey" PRIMARY KEY ("storage_key")
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "roles_key_key" ON "roles"("key");
 
 -- CreateIndex
 CREATE INDEX "users_email_deleted_at_idx" ON "users"("email", "deleted_at");
+
+-- CreateIndex
+CREATE INDEX "users_suspended_at_idx" ON "users"("suspended_at");
 
 -- CreateIndex
 CREATE INDEX "oauth_identities_user_id_idx" ON "oauth_identities"("user_id");
@@ -1072,6 +1151,24 @@ CREATE INDEX "password_reset_tokens_user_id_idx" ON "password_reset_tokens"("use
 CREATE INDEX "password_reset_tokens_expires_at_idx" ON "password_reset_tokens"("expires_at");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "email_verification_tokens_token_hash_key" ON "email_verification_tokens"("token_hash");
+
+-- CreateIndex
+CREATE INDEX "email_verification_tokens_user_id_created_at_idx" ON "email_verification_tokens"("user_id", "created_at");
+
+-- CreateIndex
+CREATE INDEX "email_verification_tokens_expires_at_idx" ON "email_verification_tokens"("expires_at");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "email_suppressions_email_hash_key" ON "email_suppressions"("email_hash");
+
+-- CreateIndex
+CREATE INDEX "email_suppressions_reason_created_at_idx" ON "email_suppressions"("reason", "created_at");
+
+-- CreateIndex
+CREATE INDEX "email_suppressions_expires_at_idx" ON "email_suppressions"("expires_at");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "organizations_stripe_customer_id_key" ON "organizations"("stripe_customer_id");
 
 -- CreateIndex
@@ -1082,6 +1179,15 @@ CREATE INDEX "organizations_slug_deleted_at_idx" ON "organizations"("slug", "del
 
 -- CreateIndex
 CREATE INDEX "organizations_deleted_at_idx" ON "organizations"("deleted_at");
+
+-- CreateIndex
+CREATE INDEX "organizations_plan_key_deleted_at_idx" ON "organizations"("plan_key", "deleted_at");
+
+-- CreateIndex
+CREATE INDEX "organizations_suspended_at_idx" ON "organizations"("suspended_at");
+
+-- CreateIndex
+CREATE INDEX "organizations_verified_domain_idx" ON "organizations"("verified_domain");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "billing_webhook_events_stripe_event_id_key" ON "billing_webhook_events"("stripe_event_id");
@@ -1126,7 +1232,7 @@ CREATE INDEX "org_invites_expires_at_idx" ON "org_invites"("expires_at");
 CREATE INDEX "organization_keys_organization_id_status_deleted_at_idx" ON "organization_keys"("organization_id", "status", "deleted_at");
 
 -- CreateIndex
-CREATE INDEX "organization_keys_organization_id_algorithm_status_deleted__idx" ON "organization_keys"("organization_id", "algorithm", "status", "deleted_at");
+CREATE INDEX "organization_keys_organization_id_algorithm_key_usage_statu_idx" ON "organization_keys"("organization_id", "algorithm", "key_usage", "status", "deleted_at");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "organization_keys_organization_id_key_fragment_key" ON "organization_keys"("organization_id", "key_fragment");
@@ -1141,10 +1247,16 @@ CREATE UNIQUE INDEX "status_lists_organization_id_purpose_shard_number_key" ON "
 CREATE UNIQUE INDEX "issued_credentials_public_code_key" ON "issued_credentials"("public_code");
 
 -- CreateIndex
-CREATE INDEX "issued_credentials_organization_id_workspace_id_deleted_at__idx" ON "issued_credentials"("organization_id", "workspace_id", "deleted_at", "created_at");
+CREATE INDEX "issued_credentials_organization_id_workspace_id_deleted_at__idx" ON "issued_credentials"("organization_id", "workspace_id", "deleted_at", "created_at", "id");
+
+-- CreateIndex
+CREATE INDEX "issued_credentials_organization_id_workspace_id_status_vali_idx" ON "issued_credentials"("organization_id", "workspace_id", "status", "valid_from");
 
 -- CreateIndex
 CREATE INDEX "issued_credentials_organization_id_workspace_id_achievement_idx" ON "issued_credentials"("organization_id", "workspace_id", "achievement_type");
+
+-- CreateIndex
+CREATE INDEX "issued_credentials_organization_id_issuer_did_deleted_at_idx" ON "issued_credentials"("organization_id", "issuer_did", "deleted_at");
 
 -- CreateIndex
 CREATE INDEX "issued_credentials_achievement_id_deleted_at_idx" ON "issued_credentials"("achievement_id", "deleted_at");
@@ -1186,13 +1298,16 @@ CREATE INDEX "issued_credentials_recipient_email_hash_idx" ON "issued_credential
 CREATE UNIQUE INDEX "issued_credentials_status_list_id_status_list_index_key" ON "issued_credentials"("status_list_id", "status_list_index");
 
 -- CreateIndex
-CREATE INDEX "design_templates_organization_id_workspace_id_deleted_at_cr_idx" ON "design_templates"("organization_id", "workspace_id", "deleted_at", "created_at");
+CREATE UNIQUE INDEX "issued_credentials_suspension_status_list_id_suspension_sta_key" ON "issued_credentials"("suspension_status_list_id", "suspension_status_list_index");
+
+-- CreateIndex
+CREATE INDEX "design_templates_organization_id_workspace_id_deleted_at_cr_idx" ON "design_templates"("organization_id", "workspace_id", "deleted_at", "created_at", "id");
 
 -- CreateIndex
 CREATE INDEX "design_templates_organization_id_workspace_id_kind_deleted__idx" ON "design_templates"("organization_id", "workspace_id", "kind", "deleted_at");
 
 -- CreateIndex
-CREATE INDEX "achievements_organization_id_workspace_id_deleted_at_create_idx" ON "achievements"("organization_id", "workspace_id", "deleted_at", "created_at");
+CREATE INDEX "achievements_organization_id_workspace_id_deleted_at_create_idx" ON "achievements"("organization_id", "workspace_id", "deleted_at", "created_at", "id");
 
 -- CreateIndex
 CREATE INDEX "achievements_organization_id_workspace_id_achievement_type_idx" ON "achievements"("organization_id", "workspace_id", "achievement_type");
@@ -1204,7 +1319,10 @@ CREATE INDEX "achievements_certificate_design_id_idx" ON "achievements"("certifi
 CREATE INDEX "achievements_badge_design_id_idx" ON "achievements"("badge_design_id");
 
 -- CreateIndex
-CREATE INDEX "issued_endorsements_organization_id_workspace_id_deleted_at_idx" ON "issued_endorsements"("organization_id", "workspace_id", "deleted_at", "created_at");
+CREATE INDEX "issued_endorsements_organization_id_workspace_id_deleted_at_idx" ON "issued_endorsements"("organization_id", "workspace_id", "deleted_at", "created_at", "id");
+
+-- CreateIndex
+CREATE INDEX "issued_endorsements_organization_id_issuer_did_deleted_at_idx" ON "issued_endorsements"("organization_id", "issuer_did", "deleted_at");
 
 -- CreateIndex
 CREATE INDEX "issued_endorsements_organization_id_status_deleted_at_idx" ON "issued_endorsements"("organization_id", "status", "deleted_at");
@@ -1219,7 +1337,7 @@ CREATE INDEX "issued_endorsements_workspace_id_external_id_idx" ON "issued_endor
 CREATE UNIQUE INDEX "issued_endorsements_status_list_id_status_list_index_key" ON "issued_endorsements"("status_list_id", "status_list_index");
 
 -- CreateIndex
-CREATE INDEX "issuance_batches_organization_id_workspace_id_created_at_idx" ON "issuance_batches"("organization_id", "workspace_id", "created_at");
+CREATE INDEX "issuance_batches_organization_id_workspace_id_created_at_id_idx" ON "issuance_batches"("organization_id", "workspace_id", "created_at", "id");
 
 -- CreateIndex
 CREATE INDEX "issuance_batches_organization_id_workspace_id_is_test_creat_idx" ON "issuance_batches"("organization_id", "workspace_id", "is_test", "created_at");
@@ -1234,7 +1352,13 @@ CREATE INDEX "api_keys_organization_id_workspace_id_revoked_at_idx" ON "api_keys
 CREATE INDEX "webhook_endpoints_organization_id_workspace_id_is_active_de_idx" ON "webhook_endpoints"("organization_id", "workspace_id", "is_active", "deleted_at");
 
 -- CreateIndex
-CREATE INDEX "webhook_deliveries_webhook_endpoint_id_created_at_idx" ON "webhook_deliveries"("webhook_endpoint_id", "created_at");
+CREATE INDEX "webhook_endpoints_organization_id_workspace_id_deleted_at_c_idx" ON "webhook_endpoints"("organization_id", "workspace_id", "deleted_at", "created_at", "id");
+
+-- CreateIndex
+CREATE INDEX "webhook_deliveries_webhook_endpoint_id_created_at_id_idx" ON "webhook_deliveries"("webhook_endpoint_id", "created_at", "id");
+
+-- CreateIndex
+CREATE INDEX "webhook_deliveries_organization_id_workspace_id_created_at__idx" ON "webhook_deliveries"("organization_id", "workspace_id", "created_at", "id");
 
 -- CreateIndex
 CREATE INDEX "webhook_deliveries_workspace_id_status_created_at_idx" ON "webhook_deliveries"("workspace_id", "status", "created_at");
@@ -1417,7 +1541,7 @@ CREATE INDEX "billing_meter_deliveries_organization_id_created_at_idx" ON "billi
 CREATE INDEX "billing_meter_deliveries_status_created_at_idx" ON "billing_meter_deliveries"("status", "created_at");
 
 -- CreateIndex
-CREATE INDEX "async_jobs_organization_id_workspace_id_created_at_idx" ON "async_jobs"("organization_id", "workspace_id", "created_at");
+CREATE INDEX "async_jobs_organization_id_workspace_id_created_at_id_idx" ON "async_jobs"("organization_id", "workspace_id", "created_at", "id");
 
 -- CreateIndex
 CREATE INDEX "async_jobs_workspace_id_status_created_at_idx" ON "async_jobs"("workspace_id", "status", "created_at");
@@ -1435,10 +1559,10 @@ CREATE INDEX "async_jobs_temporal_workflow_id_idx" ON "async_jobs"("temporal_wor
 CREATE INDEX "async_job_events_job_id_created_at_idx" ON "async_job_events"("job_id", "created_at");
 
 -- CreateIndex
-CREATE INDEX "audit_logs_organization_id_created_at_idx" ON "audit_logs"("organization_id", "created_at");
+CREATE INDEX "audit_logs_organization_id_created_at_id_idx" ON "audit_logs"("organization_id", "created_at", "id");
 
 -- CreateIndex
-CREATE INDEX "audit_logs_organization_id_workspace_id_created_at_idx" ON "audit_logs"("organization_id", "workspace_id", "created_at");
+CREATE INDEX "audit_logs_organization_id_workspace_id_created_at_id_idx" ON "audit_logs"("organization_id", "workspace_id", "created_at", "id");
 
 -- CreateIndex
 CREATE INDEX "audit_logs_organization_id_action_created_at_idx" ON "audit_logs"("organization_id", "action", "created_at");
@@ -1452,6 +1576,9 @@ CREATE INDEX "data_subject_requests_organization_id_created_at_idx" ON "data_sub
 -- CreateIndex
 CREATE INDEX "data_subject_requests_organization_id_subject_email_hash_idx" ON "data_subject_requests"("organization_id", "subject_email_hash");
 
+-- CreateIndex
+CREATE INDEX "storage_object_stats_organization_id_category_idx" ON "storage_object_stats"("organization_id", "category");
+
 -- AddForeignKey
 ALTER TABLE "oauth_identities" ADD CONSTRAINT "oauth_identities_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
@@ -1460,6 +1587,9 @@ ALTER TABLE "refresh_tokens" ADD CONSTRAINT "refresh_tokens_user_id_fkey" FOREIG
 
 -- AddForeignKey
 ALTER TABLE "password_reset_tokens" ADD CONSTRAINT "password_reset_tokens_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "email_verification_tokens" ADD CONSTRAINT "email_verification_tokens_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "billing_webhook_events" ADD CONSTRAINT "billing_webhook_events_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations"("id") ON DELETE SET NULL ON UPDATE CASCADE;
@@ -1517,6 +1647,9 @@ ALTER TABLE "issued_credentials" ADD CONSTRAINT "issued_credentials_signing_key_
 
 -- AddForeignKey
 ALTER TABLE "issued_credentials" ADD CONSTRAINT "issued_credentials_status_list_id_fkey" FOREIGN KEY ("status_list_id") REFERENCES "status_lists"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "issued_credentials" ADD CONSTRAINT "issued_credentials_suspension_status_list_id_fkey" FOREIGN KEY ("suspension_status_list_id") REFERENCES "status_lists"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "issued_credentials" ADD CONSTRAINT "issued_credentials_achievement_id_fkey" FOREIGN KEY ("achievement_id") REFERENCES "achievements"("id") ON DELETE SET NULL ON UPDATE CASCADE;
@@ -1746,9 +1879,13 @@ ALTER TABLE "data_subject_requests" ADD CONSTRAINT "data_subject_requests_organi
 -- AddForeignKey
 ALTER TABLE "data_subject_requests" ADD CONSTRAINT "data_subject_requests_requested_by_user_id_fkey" FOREIGN KEY ("requested_by_user_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
+-- AddForeignKey
+ALTER TABLE "storage_object_stats" ADD CONSTRAINT "storage_object_stats_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+
 
 -- ============================================================================
--- F031 §3.4 — Partial Unique Indexes (Operational Soft-Delete & Active-Only)
+-- F031 §3.4 / F039 §3.2 — Partial Unique Indexes (Operational Soft-Delete & Active-Only)
 -- ============================================================================
 
 -- 1. Operational active-only User email uniqueness (allows clean soft-delete & re-registration)
@@ -1766,9 +1903,9 @@ CREATE UNIQUE INDEX "workspaces_active_org_slug_uidx"
   ON "workspaces" ("organization_id", "slug")
   WHERE "deleted_at" IS NULL;
 
--- 4. Single ACTIVE OrganizationKey per (organization_id, algorithm) (preserved from F028)
+-- 4. Single ACTIVE OrganizationKey per (organization_id, algorithm, key_usage) (F039 §3.2)
 CREATE UNIQUE INDEX "organization_keys_single_active_per_alg_idx"
-  ON "organization_keys" ("organization_id", "algorithm")
+  ON "organization_keys" ("organization_id", "algorithm", "key_usage")
   WHERE "status" = 'ACTIVE' AND "deleted_at" IS NULL;
 
 -- 5. Active-only workspace externalId deduplication on IssuedCredential (preserved from F015)
@@ -1815,3 +1952,26 @@ CREATE UNIQUE INDEX "learner_external_credentials_active_uidx"
 CREATE UNIQUE INDEX "lms_registrations_active_workspace_platform_uidx"
   ON "lms_registrations" ("workspace_id", "issuer", "client_id", COALESCE("deployment_id", ''))
   WHERE "deleted_at" IS NULL;
+
+-- ============================================================================
+-- F032 §3.2 / F039 §3.1 — Strict status_mode <-> Bitstring Status List Invariants
+-- ============================================================================
+
+ALTER TABLE "issued_credentials"
+  ADD CONSTRAINT "issued_credentials_status_mode_lists_chk" CHECK (
+    ("status_mode" = 'REVOCATION_ONLY'
+      AND "status_list_id" IS NOT NULL AND "status_list_index" IS NOT NULL
+      AND "suspension_status_list_id" IS NULL AND "suspension_status_list_index" IS NULL)
+    OR
+    ("status_mode" = 'SUSPENSION_ONLY'
+      AND "suspension_status_list_id" IS NOT NULL AND "suspension_status_list_index" IS NOT NULL
+      AND "status_list_id" IS NULL AND "status_list_index" IS NULL)
+    OR
+    ("status_mode" = 'REVOCATION_AND_SUSPENSION'
+      AND "status_list_id" IS NOT NULL AND "status_list_index" IS NOT NULL
+      AND "suspension_status_list_id" IS NOT NULL AND "suspension_status_list_index" IS NOT NULL)
+    OR
+    ("status_mode" = 'NONE'
+      AND "status_list_id" IS NULL AND "status_list_index" IS NULL
+      AND "suspension_status_list_id" IS NULL AND "suspension_status_list_index" IS NULL)
+  );

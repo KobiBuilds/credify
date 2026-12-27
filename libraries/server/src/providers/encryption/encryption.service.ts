@@ -4,7 +4,11 @@ import {
   OnModuleInit,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import { ENVELOPE_PREFIX, isValidEncryptionEnvelope } from "./encryption-provider.interface.js";
+import {
+  hasEncryptionEnvelopePrefix,
+  isValidEncryptionEnvelope,
+  parseEncryptionEnvelope,
+} from "./encryption-provider.interface.js";
 import { EncryptionProviderManager } from "./encryption-provider.manager.js";
 
 @Injectable()
@@ -38,7 +42,7 @@ export class EncryptionService implements OnModuleInit {
       throw new BadRequestException("Plaintext value must be a string.");
     }
 
-    if (plaintext.startsWith(ENVELOPE_PREFIX)) {
+    if (hasEncryptionEnvelopePrefix(plaintext)) {
       throw new BadRequestException("Value is already encrypted with an envelope prefix.");
     }
 
@@ -50,6 +54,12 @@ export class EncryptionService implements OnModuleInit {
       throw new BadRequestException("Invalid encrypted envelope format.");
     }
 
-    return this.providerManager.getActiveProvider().decrypt(ciphertext, aad);
+    const parsed = parseEncryptionEnvelope(ciphertext);
+    const provider =
+      parsed.version === 2 && parsed.provider
+        ? this.providerManager.getProviderById(parsed.provider)
+        : this.providerManager.getActiveProvider();
+
+    return provider.decrypt(ciphertext, aad);
   }
 }
