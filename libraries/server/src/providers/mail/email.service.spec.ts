@@ -387,4 +387,55 @@ describe("EmailService", () => {
     expect(res.provider).toBe("console");
     expect(findInternalByOrganizationId).not.toHaveBeenCalled();
   });
+
+  it("sends HTML-escaped password changed/set security alert emails with non-tokenized forgotPasswordUrl (F038 AC-7)", async () => {
+    const sendSpy = vi.spyOn(service, "send");
+    const occurredAt = new Date("2026-12-27T10:00:00.000Z");
+
+    await service.sendPasswordChangedEmail({
+      to: "alice@example.com",
+      recipientName: 'Alice <img src=x onerror="alert(1)">',
+      action: "changed",
+      forgotPasswordUrl: "https://app.example.com/forgot-password",
+      occurredAt,
+    });
+
+    expect(sendSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        to: "alice@example.com",
+        subject: "Your Credify password was changed",
+        html: expect.stringContaining("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;"),
+        text: expect.stringContaining("https://app.example.com/forgot-password"),
+      }),
+    );
+
+    await service.sendPasswordChangedEmail({
+      to: "alice@example.com",
+      recipientName: "Alice",
+      action: "set",
+      forgotPasswordUrl: "https://app.example.com/forgot-password",
+      occurredAt,
+    });
+
+    expect(sendSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        subject: "A password was added to your Credify account",
+        html: expect.stringContaining("https://app.example.com/forgot-password"),
+      }),
+    );
+
+    const authMailer = new ConsoleAuthMailer();
+    const authLogSpy = vi
+      .spyOn((authMailer as unknown as { logger: { log: (m: string) => void } }).logger, "log")
+      .mockImplementation(() => undefined);
+    await authMailer.sendPasswordChangedEmail({
+      to: "alice@example.com",
+      recipientName: "Alice",
+      action: "changed",
+      forgotPasswordUrl: "https://app.example.com/forgot-password",
+      occurredAt,
+    });
+    expect(authLogSpy.mock.calls[0]?.[0]).toContain('"event":"auth.password_changed_email"');
+    expect(authLogSpy.mock.calls[0]?.[0]).toContain('"action":"changed"');
+  });
 });

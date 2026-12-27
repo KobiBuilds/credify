@@ -400,6 +400,7 @@ export function configureBackendApp(app: INestApplication): void {
   app.use("/api/v1/designs", jsonDesign);
   app.use("/api/designs", jsonDesign);
   app.use("/api/orgs/current/branding/logo", jsonLogo);
+  app.use("/api/auth/me/avatar", express.json({ limit: "4mb", verify: captureRawBody }));
   app.use("/api/verify", express.json({ limit: "512kb", verify: captureRawBody }));
   app.use(
     "/ims/ob/v3p0/credentials",

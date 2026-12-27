@@ -11,14 +11,21 @@ import type {
   AuthSessionResponse,
   BillingCheckoutResponseDto,
   BillingPortalResponseDto,
+  ChangePasswordRequestDto,
+  ChangePasswordResponseDto,
   CreateOrgInviteResponseDto,
   CreateOrgResponseDto,
   InspectOrgInviteResultDto,
   OrgMemberDto,
   OrganizationDto,
   PlaygroundPreviewRequestDto,
+  PublicUserDto,
   QuickIssueSelfResponseDto,
+  RevokeOtherSessionsResponseDto,
+  RevokeSessionResponseDto,
   SystemRoleKey,
+  UpdateProfileRequestDto,
+  UploadAvatarRequestDto,
   WorkspaceDto,
   WorkspaceMemberDto,
 } from "./types.js";
@@ -104,6 +111,63 @@ export function resetPassword(
     method: "POST",
     body: input,
     skipAuthRefresh: true,
+    baseUrl,
+  });
+}
+
+export function updateMyProfile(
+  input: UpdateProfileRequestDto,
+  baseUrl?: string,
+): Promise<{ user: PublicUserDto }> {
+  return apiFetch<{ user: PublicUserDto }>("/auth/me", {
+    method: "PATCH",
+    body: input,
+    baseUrl,
+  });
+}
+
+export function uploadMyAvatar(
+  input: UploadAvatarRequestDto,
+  baseUrl?: string,
+): Promise<{ user: PublicUserDto }> {
+  return apiFetch<{ user: PublicUserDto }>("/auth/me/avatar", {
+    method: "POST",
+    body: input,
+    baseUrl,
+  });
+}
+
+export function removeMyAvatar(baseUrl?: string): Promise<{ user: PublicUserDto }> {
+  return apiFetch<{ user: PublicUserDto }>("/auth/me/avatar", {
+    method: "DELETE",
+    baseUrl,
+  });
+}
+
+export function changeMyPassword(
+  input: ChangePasswordRequestDto,
+  baseUrl?: string,
+): Promise<ChangePasswordResponseDto> {
+  return apiFetch<ChangePasswordResponseDto>("/auth/change-password", {
+    method: "POST",
+    body: input,
+    baseUrl,
+  });
+}
+
+export function revokeMySession(
+  sessionId: string,
+  baseUrl?: string,
+): Promise<RevokeSessionResponseDto> {
+  return apiFetch<RevokeSessionResponseDto>(`/auth/sessions/${encodeURIComponent(sessionId)}`, {
+    method: "DELETE",
+    baseUrl,
+  });
+}
+
+export function revokeOtherSessions(baseUrl?: string): Promise<RevokeOtherSessionsResponseDto> {
+  return apiFetch<RevokeOtherSessionsResponseDto>("/auth/sessions", {
+    method: "DELETE",
     baseUrl,
   });
 }

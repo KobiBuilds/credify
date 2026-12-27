@@ -3,6 +3,7 @@ import type {
   AuthMailerPort,
   EmailVerificationEmailInput,
   OrgInviteEmailInput,
+  PasswordChangedEmailInput,
   PasswordResetEmailInput,
 } from "./auth-mailer.port.js";
 
@@ -19,6 +20,18 @@ export class ConsoleAuthMailer implements AuthMailerPort {
         recipientName: input.recipientName,
         ...(isProd ? { resetUrlRedacted: true } : { resetUrl: input.resetUrl }),
         expiresAt: input.expiresAt.toISOString(),
+      }),
+    );
+  }
+
+  async sendPasswordChangedEmail(input: PasswordChangedEmailInput): Promise<void> {
+    this.logger.log(
+      JSON.stringify({
+        event: "auth.password_changed_email",
+        to: input.to,
+        recipientName: input.recipientName,
+        action: input.action,
+        occurredAt: input.occurredAt.toISOString(),
       }),
     );
   }

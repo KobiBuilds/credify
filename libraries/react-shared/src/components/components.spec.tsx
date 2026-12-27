@@ -10,6 +10,8 @@ import { Badge } from "./badge.js";
 import { DataTable } from "./data-table.js";
 import { EmptyState } from "./empty-state.js";
 import { ErrorReferenceBadge } from "./error-reference-badge.js";
+import { UserAvatar, sanitizeAvatarUrl } from "./user-avatar.js";
+import { DropdownMenu, DropdownMenuGroup } from "./dropdown-menu.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -414,5 +416,138 @@ describe("@credify/react-shared owned UI primitives", () => {
       );
     });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders UserAvatar initials, blocks unsafe URL schemes, and recovers when avatarUrl updates after load error (F038 AC-2, AC-5)", async () => {
+    expect(sanitizeAvatarUrl("https://cdn.example.com/a.png")).toBe(
+      "https://cdn.example.com/a.png",
+    );
+    expect(sanitizeAvatarUrl("/api/public/avatars/usr_1/file.png")).toBe(
+      "/api/public/avatars/usr_1/file.png",
+    );
+    expect(sanitizeAvatarUrl("javascript:alert(1)")).toBeNull();
+    expect(sanitizeAvatarUrl("data:image/svg+xml;base64,PHN2Zz4=")).toBeNull();
+    expect(sanitizeAvatarUrl("//evil.example.com/x.png")).toBeNull();
+    expect(sanitizeAvatarUrl("/\\evil.example.com/x.png")).toBeNull();
+    expect(sanitizeAvatarUrl("/\n/evil.example.com/x.png")).toBeNull();
+
+    await act(async () => {
+      root!.render(<UserAvatar name="Ada Lovelace" avatarUrl="javascript:alert(1)" />);
+    });
+    expect(container!.querySelector("img")).toBeNull();
+    expect(container!.textContent).toBe("AL");
+
+    await act(async () => {
+      root!.render(
+        <UserAvatar name="Ada Lovelace" avatarUrl="https://cdn.example.com/broken.png" />,
+      );
+    });
+    const brokenImg = container!.querySelector("img")!;
+    expect(brokenImg).not.toBeNull();
+    await act(async () => {
+      brokenImg.dispatchEvent(new Event("error"));
+    });
+    expect(container!.querySelector("img")).toBeNull();
+    expect(container!.textContent).toBe("AL");
+
+    await act(async () => {
+      root!.render(<UserAvatar name="Ada Lovelace" avatarUrl="https://cdn.example.com/good.png" />);
+    });
+    const nextImg = container!.querySelector("img")!;
+    expect(nextImg).not.toBeNull();
+    expect(nextImg.getAttribute("src")).toBe("https://cdn.example.com/good.png");
+  });
+
+  it("implements accessible DropdownMenu disclosure popover with inner role=menu keyboard navigation and focus restoration (F038 AC-2)", async () => {
+    await act(async () => {
+      root!.render(
+        <div>
+          <button type="button" data-testid="outside-btn">
+            Outside
+          </button>
+          <DropdownMenu
+            panelTestId="test-dropdown-panel"
+            renderTrigger={({ toggle, buttonRef, ariaExpanded, ariaControls }) => (
+              <button
+                ref={buttonRef}
+                type="button"
+                onClick={toggle}
+                aria-expanded={ariaExpanded}
+                aria-controls={ariaControls}
+                data-testid="test-dropdown-trigger"
+              >
+                Account
+              </button>
+            )}
+          >
+            <div>Identity Header</div>
+            <DropdownMenuGroup ariaLabel="Account links">
+              <a href="/account" role="menuitem">
+                Profile
+              </a>
+              <a href="/account?tab=security" role="menuitem">
+                Security
+              </a>
+              <a href="/account?tab=sessions" role="menuitem">
+                Sessions
+              </a>
+            </DropdownMenuGroup>
+          </DropdownMenu>
+        </div>,
+      );
+    });
+
+    const trigger = container!.querySelector(
+      '[data-testid="test-dropdown-trigger"]',
+    ) as HTMLButtonElement;
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger.getAttribute("aria-controls")).toBeNull();
+
+    await act(async () => {
+      trigger.click();
+    });
+    const panel = container!.querySelector('[data-testid="test-dropdown-panel"]') as HTMLElement;
+    expect(panel).not.toBeNull();
+    expect(panel.getAttribute("role")).toBeNull();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(trigger.getAttribute("aria-controls")).toBe(panel.id);
+
+    const menu = panel.querySelector('[role="menu"]') as HTMLElement;
+    const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+    expect(items).toHaveLength(3);
+    items[0]!.focus();
+    expect(document.activeElement).toBe(items[0]);
+
+    await act(async () => {
+      menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    });
+    expect(document.activeElement).toBe(items[1]);
+
+    await act(async () => {
+      menu.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    });
+    expect(document.activeElement).toBe(items[2]);
+
+    await act(async () => {
+      menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    });
+    expect(document.activeElement).toBe(items[0]);
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(container!.querySelector('[data-testid="test-dropdown-panel"]')).toBeNull();
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+
+    await act(async () => {
+      trigger.click();
+    });
+    expect(container!.querySelector('[data-testid="test-dropdown-panel"]')).not.toBeNull();
+    const outsideBtn = container!.querySelector('[data-testid="outside-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      outsideBtn.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    });
+    expect(container!.querySelector('[data-testid="test-dropdown-panel"]')).toBeNull();
   });
 });

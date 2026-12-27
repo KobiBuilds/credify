@@ -1,4 +1,4 @@
-# Credify Feature Roadmap (`F001` – `F037`)
+# Credify Feature Roadmap (`F001` – `F038`)
 
 > Status lifecycle: `planned` → `draft` → `approved` → `in-progress` → `verified`
 
@@ -83,3 +83,9 @@
 | [F035](./features/F035-universal-resource-quotas-and-abuse-safety-engine.md) | Universal Resource Quota & Anti-Abuse Safety Engine (25 Org Quotas, Atomic `storageUsedBytes`, Multi-Org Cap, Test-Issuance Guard, Public Caps, Downgrade Policy, `402`/`429` & Operator Kill-Switch) | Core / Cloud | `AGPL-3.0` + `MIT` | `F034` | `verified` |
 | [F036](./features/F036-trust-email-verification-turnstile-and-deliverability.md) | Day-1 Trust, Email Verification Soft-Gate, Reserved Slugs, Domain-Verified Badges, Cloudflare Turnstile & Bounce/Complaint Deliverability Spine | Core / W2 | `AGPL-3.0` | `F031`, `F035` | `verified` |
 | [F037](./features/F037-plg-activation-dashboard-try-playground-and-nocode-hub.md) | PLG Acquisition Funnel: Clickable Portal Attribution, 60-Second Activation Dashboard, Public `/try` Starter Playground & `/integrations` No-Code Hub | W2 / Cloud | `AGPL-3.0` | `F031`, `F033`, `F034`, `F035`, `F036` | `verified` |
+
+## Milestone 9 — Post-RC Account Ergonomics & Personal Security
+
+| Spec | Title | Wedge | License Zone | Depends On | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [F038](./features/F038-account-menu-profile-and-session-management.md) | Account Menu Dropdown, Inline Appearance Switcher & Personal `/account` Page (Profile, Avatar, Password & Active Sessions) | Core / UX | `AGPL-3.0` | `F002`, `F003`, `F004`, `F031`, `F036` | `verified` |

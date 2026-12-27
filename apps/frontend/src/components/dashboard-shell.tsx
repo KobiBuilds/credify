@@ -18,7 +18,6 @@ import {
   KeyRound,
   LayoutDashboard,
   LifeBuoy,
-  LogOut,
   Mail,
   Menu,
   Palette,
@@ -47,7 +46,7 @@ import {
 } from "@credify/react-shared";
 import { persistActiveTenantSelection, useTenant } from "../context/tenant-context";
 import { slugifyName } from "../lib/navigation";
-import { ThemeToggle } from "./theme-toggle";
+import { AccountMenu } from "./account-menu";
 
 interface NavItem {
   href: string;
@@ -410,7 +409,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Sticky Top Bar (Theme Switch + Account & Sign Out always accessible on long pages) */}
+        {/* Sticky Top Bar (Compact Account Menu Pill with Inline Appearance Switcher & Sign Out) */}
         <header
           data-testid="dashboard-top-bar"
           className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-xs sm:px-8"
@@ -428,25 +427,8 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             <span className="truncate font-semibold text-fg lg:hidden">{activeOrg.name}</span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            <ThemeToggle />
-            <div className="flex items-center gap-2.5 rounded-xl border border-border bg-surface-elevated/60 p-1 sm:pl-3 sm:pr-1.5">
-              <div className="hidden min-w-0 max-w-48 text-right sm:block">
-                <p className="truncate text-xs font-medium leading-tight text-fg">{user.name}</p>
-                <p className="truncate text-[11px] leading-tight text-muted">{user.email}</p>
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                loading={signingOut}
-                onClick={handleSignOut}
-                aria-label="Sign out"
-                title="Sign out"
-              >
-                <LogOut className="h-4 w-4" aria-hidden="true" />
-                <span className="sr-only md:not-sr-only">Sign out</span>
-              </Button>
-            </div>
+          <div className="flex shrink-0 items-center">
+            <AccountMenu user={user} signingOut={signingOut} onSignOut={handleSignOut} />
           </div>
         </header>
 

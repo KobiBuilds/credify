@@ -24,8 +24,17 @@ export interface EmailVerificationEmailInput {
   expiresInHours: number;
 }
 
+export interface PasswordChangedEmailInput {
+  to: string;
+  recipientName: string;
+  action: "changed" | "set";
+  forgotPasswordUrl: string;
+  occurredAt: Date;
+}
+
 export interface AuthMailerPort {
   sendPasswordResetEmail(input: PasswordResetEmailInput): Promise<void>;
+  sendPasswordChangedEmail?(input: PasswordChangedEmailInput): Promise<void>;
   sendOrgInviteEmail(input: OrgInviteEmailInput): Promise<void>;
   sendEmailVerificationEmail(input: EmailVerificationEmailInput): Promise<void>;
 }

@@ -74,4 +74,28 @@ export class OAuthIdentityRepository {
       },
     });
   }
+
+  async listPublicByUserId(userId: string): Promise<
+    Array<{
+      id: string;
+      provider: string;
+      email: string | null;
+      displayName: string | null;
+      avatarUrl: string | null;
+      createdAt: Date;
+    }>
+  > {
+    return this.prisma.oAuthIdentity.findMany({
+      where: { userId },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        provider: true,
+        email: true,
+        displayName: true,
+        avatarUrl: true,
+        createdAt: true,
+      },
+    });
+  }
 }

@@ -1,10 +1,12 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -14,18 +16,22 @@ import {
 import type { Response } from "express";
 import {
   AuthService,
+  ChangePasswordDto,
   ForgotPasswordDto,
   LoginDto,
   OAuthStartQueryDto,
   RefreshTokenDto,
   RegisterDto,
   ResetPasswordDto,
+  UpdateProfileDto,
+  UploadAvatarDto,
   VerifyEmailDto,
   type PublicUser,
 } from "@credify/server";
 import { AuthRateLimit, CurrentUser } from "../../common/decorators/auth.decorators.js";
 import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
+import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 import {
   OAUTH_TX_COOKIE,
@@ -132,6 +138,73 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   async me(@CurrentUser() user: PublicUser) {
     return this.authService.getMe(user.id);
+  }
+
+  @Patch("me")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "auth:profile:update", limit: 20, windowSeconds: 60 })
+  async updateProfile(@CurrentUser() user: PublicUser, @Body() dto: UpdateProfileDto) {
+    return this.authService.updateProfile(user.id, dto);
+  }
+
+  @Post("me/avatar")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "auth:avatar:upload", limit: 10, windowSeconds: 60 })
+  async uploadAvatar(@CurrentUser() user: PublicUser, @Body() dto: UploadAvatarDto) {
+    return this.authService.uploadAvatar(user.id, dto);
+  }
+
+  @Delete("me/avatar")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "auth:avatar:remove", limit: 10, windowSeconds: 60 })
+  async removeAvatar(@CurrentUser() user: PublicUser) {
+    return this.authService.removeAvatar(user.id);
+  }
+
+  @Post("change-password")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "auth:change-password", limit: 10, windowSeconds: 300 })
+  async changePassword(
+    @CurrentUser() user: PublicUser,
+    @Body() dto: ChangePasswordDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    const rawRefreshToken = req.cookies?.[REFRESH_TOKEN_COOKIE];
+    return this.authService.changePassword(user.id, dto, rawRefreshToken);
+  }
+
+  @Get("security")
+  @UseGuards(JwtAuthGuard, AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "auth:security:read", limit: 60, windowSeconds: 60 })
+  async getSecurity(@CurrentUser() user: PublicUser, @Req() req: AuthenticatedRequest) {
+    const rawRefreshToken = req.cookies?.[REFRESH_TOKEN_COOKIE];
+    return this.authService.getAccountSecurity(user.id, rawRefreshToken);
+  }
+
+  @Delete("sessions/:sessionId")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "auth:sessions:revoke", limit: 20, windowSeconds: 60 })
+  async revokeSession(
+    @CurrentUser() user: PublicUser,
+    @Param("sessionId", new ParseEntityIdPipe("rft")) sessionId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    const rawRefreshToken = req.cookies?.[REFRESH_TOKEN_COOKIE];
+    return this.authService.revokeSession(user.id, sessionId, rawRefreshToken);
+  }
+
+  @Delete("sessions")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, AuthRateLimitGuard)
+  @AuthRateLimit({ bucket: "auth:sessions:revoke-all", limit: 10, windowSeconds: 60 })
+  async revokeOtherSessions(@CurrentUser() user: PublicUser, @Req() req: AuthenticatedRequest) {
+    const rawRefreshToken = req.cookies?.[REFRESH_TOKEN_COOKIE];
+    return this.authService.revokeOtherSessions(user.id, rawRefreshToken);
   }
 
   @Get("oauth/:provider")

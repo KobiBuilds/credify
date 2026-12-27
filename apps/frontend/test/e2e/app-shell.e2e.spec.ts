@@ -140,17 +140,20 @@ test.describe("F004 Frontend App Shell Browser E2E", () => {
     await expect(page.getByRole("button", { name: /Upgrade to/i })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Manage Subscription/i })).toHaveCount(0);
 
-    // 8. Toggle theme Dark -> Light and verify persistence across full page reload
+    // 8. Toggle theme Dark -> Light via Account Menu and verify persistence across full page reload
+    await page.getByTestId("account-menu-trigger").click();
     await page.getByRole("button", { name: "Use Dark theme" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await expect(page.getByTestId("account-menu-panel")).toBeVisible();
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
+    await page.getByTestId("account-menu-trigger").click();
     await page.getByRole("button", { name: "Use Light theme" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 
-    // 9. Sign out -> returns to /login and protects /
-    await page.getByRole("button", { name: "Sign out" }).click();
+    // 9. Sign out via Account Menu -> returns to /login and protects /
+    await page.getByTestId("account-menu-signout").click();
     await expect(page).toHaveURL(/\/login/);
     await page.goto("/");
     await expect(page).toHaveURL(/\/login/);
@@ -174,29 +177,22 @@ test.describe("F004 Frontend App Shell Browser E2E", () => {
     await page.getByRole("button", { name: "Create organization" }).click();
     await expect(page).toHaveURL(/\/$/);
 
-    // Verify ThemeToggle and Sign out stay pinned at the top of the viewport on tall pages
+    // Verify AccountMenu trigger stays pinned at the top of the viewport on tall pages
     const pinnedTopBarCheck = await page.evaluate(() => {
       const spacer = document.createElement("div");
       spacer.style.height = "2600px";
       document.querySelector("main")?.appendChild(spacer);
       window.scrollTo(0, 1800);
       const topBar = document.querySelector('header[data-testid="dashboard-top-bar"]');
-      const themeBtn = document.querySelector('button[aria-label="Use Dark theme"]');
-      const signOutBtn = document.querySelector('button[aria-label="Sign out"]');
+      const triggerBtn = document.querySelector('button[data-testid="account-menu-trigger"]');
       const result = {
         scrolledY: window.scrollY,
         topBarTop: topBar ? Math.round(topBar.getBoundingClientRect().top) : -1,
-        themeInHeaderTop: Boolean(
-          themeBtn &&
-          topBar?.contains(themeBtn) &&
-          themeBtn.getBoundingClientRect().top >= 0 &&
-          themeBtn.getBoundingClientRect().bottom <= 80,
-        ),
-        signOutInHeaderTop: Boolean(
-          signOutBtn &&
-          topBar?.contains(signOutBtn) &&
-          signOutBtn.getBoundingClientRect().top >= 0 &&
-          signOutBtn.getBoundingClientRect().bottom <= 80,
+        triggerInHeaderTop: Boolean(
+          triggerBtn &&
+          topBar?.contains(triggerBtn) &&
+          triggerBtn.getBoundingClientRect().top >= 0 &&
+          triggerBtn.getBoundingClientRect().bottom <= 80,
         ),
       };
       spacer.remove();
@@ -205,8 +201,7 @@ test.describe("F004 Frontend App Shell Browser E2E", () => {
     });
     expect(pinnedTopBarCheck.scrolledY).toBeGreaterThanOrEqual(1500);
     expect(pinnedTopBarCheck.topBarTop).toBe(0);
-    expect(pinnedTopBarCheck.themeInHeaderTop).toBe(true);
-    expect(pinnedTopBarCheck.signOutInHeaderTop).toBe(true);
+    expect(pinnedTopBarCheck.triggerInHeaderTop).toBe(true);
 
     // Reproduce error toast fired while "Create Scoped API Key" modal <dialog> is open
     await page.getByTestId("sidebar-advanced-toggle").click();

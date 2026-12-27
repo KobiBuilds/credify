@@ -237,6 +237,7 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
       "/billing",
       "/jobs",
       "/audit-logs",
+      "/account",
       `/c/${issuedCred.id}`,
     ];
     for (const vp of VIEWPORTS) {
@@ -260,9 +261,10 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
     });
     await page.getByRole("button", { name: "Close", exact: true }).click();
 
-    // 4. Toggle Dark theme via the real UI control and re-scan key authenticated & public routes
+    // 4. Toggle Dark theme via the real Account Menu control and re-scan key authenticated & public routes
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/", { waitUntil: "load" });
+    await page.getByTestId("account-menu-trigger").click();
     await page.getByRole("button", { name: "Use Dark theme" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
@@ -277,6 +279,7 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
       "/billing",
       "/jobs",
       "/audit-logs",
+      "/account",
       `/c/${issuedCred.id}`,
       "/verify",
     ]) {
@@ -284,6 +287,7 @@ test.describe("F024 Pillar 4 — Accessibility (WCAG 2.1 AA) & Responsive Layout
     }
 
     await page.goto("/", { waitUntil: "load" });
+    await page.getByTestId("account-menu-trigger").click();
     await page.getByRole("button", { name: "Use Light theme" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 

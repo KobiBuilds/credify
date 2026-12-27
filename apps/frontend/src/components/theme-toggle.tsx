@@ -13,14 +13,22 @@ const OPTIONS: ReadonlyArray<{
   { value: "system", label: "System", icon: Monitor },
 ];
 
-export function ThemeToggle() {
+export interface ThemeToggleProps {
+  fullWidth?: boolean;
+}
+
+export function ThemeToggle({ fullWidth = false }: ThemeToggleProps = {}) {
   const { preference, setPreference } = useTheme();
 
   return (
     <div
       role="group"
       aria-label="Theme preference"
-      className="inline-flex items-center rounded-lg border border-border bg-surface-elevated p-0.5"
+      className={
+        fullWidth
+          ? "grid w-full grid-cols-3 items-center rounded-lg border border-border bg-surface-elevated p-0.5"
+          : "inline-flex items-center rounded-lg border border-border bg-surface-elevated p-0.5"
+      }
     >
       {OPTIONS.map(({ value, label, icon: Icon }) => {
         const active = preference === value;
@@ -32,12 +40,12 @@ export function ThemeToggle() {
             aria-pressed={active}
             aria-label={`Use ${label} theme`}
             title={`${label} theme`}
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer ${
               active ? "bg-surface text-fg shadow-xs" : "text-muted hover:text-fg"
             }`}
           >
-            <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">{label}</span>
+            <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className={fullWidth ? "" : "sr-only sm:not-sr-only"}>{label}</span>
           </button>
         );
       })}
