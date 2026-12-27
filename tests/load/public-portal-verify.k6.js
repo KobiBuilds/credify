@@ -3,8 +3,15 @@ import { check, sleep } from "k6";
 
 const API_BASE_URL = (__ENV.API_BASE_URL || "http://localhost:4000/api").replace(/\/+$/, "");
 const CREDENTIAL_ID = __ENV.CREDENTIAL_ID || "";
-const MAX_VUS = Number(__ENV.K6_MAX_VUS || 20);
-const DURATION = __ENV.K6_DURATION || "60s";
+// Use PORTAL_MAX_VUS / PORTAL_DURATION instead of k6's reserved K6_DURATION env var,
+// which k6 interprets as `--duration` and silently replaces `options.stages` with 1 VU.
+const MAX_VUS = Math.max(1, Number(__ENV.PORTAL_MAX_VUS || __ENV.K6_MAX_VUS || 20));
+const DURATION = __ENV.PORTAL_DURATION || "60s";
+const VERIFY_P95_MS = Math.max(100, Number(__ENV.VERIFY_P95_MS || 300));
+const PORTAL_P95_MS = Math.max(100, Number(__ENV.PORTAL_P95_MS || 350));
+
+let loggedPortalError = false;
+let loggedVerifyError = false;
 
 export const options = {
   stages: [
@@ -14,8 +21,8 @@ export const options = {
   ],
   thresholds: {
     http_req_failed: ["rate<0.005"],
-    "http_req_duration{endpoint:verify}": ["p(95)<300"],
-    "http_req_duration{endpoint:portal}": ["p(95)<350"],
+    "http_req_duration{endpoint:verify}": [`p(95)<${VERIFY_P95_MS}`],
+    "http_req_duration{endpoint:portal}": [`p(95)<${PORTAL_P95_MS}`],
   },
 };
 
@@ -54,6 +61,12 @@ export default function (data) {
     "portal returns 200": (r) => r.status === 200,
     "portal contains credential id": (r) => r.body && r.body.includes(data.credentialId),
   });
+  if (portalRes.status !== 200 && !loggedPortalError) {
+    loggedPortalError = true;
+    console.error(
+      `[public-portal-verify.k6] GET /public/portal/credentials returned HTTP ${portalRes.status}${portalRes.status === 429 ? " (raise RATE_LIMIT_MULTIPLIER on target non-prod env)" : ""}.`,
+    );
+  }
 
   const verifyRes = http.post(`${API_BASE_URL}/verify`, data.verifyBody, {
     headers: { "Content-Type": "application/json" },
@@ -70,6 +83,12 @@ export default function (data) {
       }
     },
   });
+  if (verifyRes.status !== 200 && !loggedVerifyError) {
+    loggedVerifyError = true;
+    console.error(
+      `[public-portal-verify.k6] POST /verify returned HTTP ${verifyRes.status}${verifyRes.status === 429 ? " (default limit is 60/60s per IP; raise RATE_LIMIT_MULTIPLIER on target non-prod env)" : ""}.`,
+    );
+  }
 
   sleep(0.2);
 }
