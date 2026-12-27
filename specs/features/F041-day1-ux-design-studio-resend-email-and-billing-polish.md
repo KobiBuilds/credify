@@ -4,7 +4,7 @@ title: Day-1 UX Polish — Resend Claim Email, Issued Detail Drawer, Design Stud
 milestone: M10
 wedge: W2 / Cloud
 license_zone: AGPL-3.0 + MIT
-status: in-progress
+status: verified
 depends_on: [F007, F009, F010, F011, F030, F034, F037, F038, F039, F040]
 ---
 

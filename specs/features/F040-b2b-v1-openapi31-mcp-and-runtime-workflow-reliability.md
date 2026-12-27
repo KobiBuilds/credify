@@ -4,7 +4,7 @@ title: B2B API 2027-01-01 Contract Fixes, OpenAPI 3.1, SDK/MCP Parity & Pre-Free
 milestone: M10
 wedge: W3 / Core
 license_zone: AGPL-3.0 + MIT
-status: in-progress
+status: verified
 depends_on: [F008, F013, F014, F018, F022, F033, F035, F037, F039]
 ---
 
