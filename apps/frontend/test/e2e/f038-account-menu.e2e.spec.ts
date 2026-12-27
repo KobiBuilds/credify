@@ -11,6 +11,23 @@ async function expectZeroBlockingAxeViolations(
   page: import("@playwright/test").Page,
   label: string,
 ) {
+  // Wait for any in-flight CSS color transitions (e.g. inline theme toggle) to finish
+  // before measuring WCAG contrast ratios so axe never samples mid-interpolation colors.
+  await page.evaluate(async () => {
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+    const transitions = document
+      .getAnimations()
+      .filter((anim) => typeof CSSTransition !== "undefined" && anim instanceof CSSTransition);
+    if (transitions.length > 0) {
+      await Promise.race([
+        Promise.allSettled(transitions.map((anim) => anim.finished)),
+        new Promise<void>((resolve) => setTimeout(resolve, 1000)),
+      ]);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    }
+  });
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
     .analyze();
