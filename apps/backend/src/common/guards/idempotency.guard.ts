@@ -28,10 +28,6 @@ export class IdempotencyGuard implements CanActivate {
       return true;
     }
 
-    if (req.query?.["dry_run"] === "true") {
-      return true;
-    }
-
     if (!IDEMPOTENCY_KEY_REGEX.test(idempotencyKey)) {
       throw new BadRequestException(
         "Idempotency-Key must be 1 to 128 URL-safe characters (letters, digits, '.', '_', ':', '-').",

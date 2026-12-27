@@ -66,6 +66,8 @@ export {
   type RosterNormalizedRow,
   type RosterPreflight,
   type RosterRowsCursorPaginatedResponse,
+  type RotateWebhookSecretInput,
+  type RotateWebhookSecretResponse,
   type SelectiveDisclosureVerificationSummary,
   type SuspendCredentialInput,
   type UpdateAchievementInput,

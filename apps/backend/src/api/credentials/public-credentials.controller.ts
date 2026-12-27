@@ -3,6 +3,7 @@ import {
   Get,
   Headers,
   Logger,
+  NotAcceptableException,
   NotFoundException,
   Param,
   Query,
@@ -18,6 +19,84 @@ import {
 } from "@credify/server";
 import { AuthRateLimit } from "../../common/decorators/auth.decorators.js";
 import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
+
+const SUPPORTED_DATA_INTEGRITY_MEDIA_TYPES = [
+  "application/vc+ld+json",
+  "application/ld+json",
+  "application/json",
+] as const;
+
+function negotiatePublicCredentialAccept(
+  rawAccept: string | undefined,
+  proofFormat: string,
+): string | null {
+  const preferred: readonly string[] =
+    proofFormat === "DATA_INTEGRITY"
+      ? SUPPORTED_DATA_INTEGRITY_MEDIA_TYPES
+      : ["application/vc+ld+json", "application/ld+json", "application/json"];
+
+  if (!rawAccept || rawAccept.trim().length === 0) {
+    return preferred[0] ?? "application/vc+ld+json";
+  }
+
+  const ranges = rawAccept
+    .split(",")
+    .map((part) => {
+      const [rawType, ...params] = part.trim().split(";");
+      const mediaType = (rawType ?? "").trim().toLowerCase();
+      let q = 1;
+      for (const param of params) {
+        const [k, v] = param.split("=").map((s) => s.trim().toLowerCase());
+        if (k === "q" && v !== undefined) {
+          const parsed = Number.parseFloat(v);
+          if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) {
+            q = parsed;
+          } else {
+            q = 0;
+          }
+        }
+      }
+      return { mediaType, q };
+    })
+    .filter((entry) => entry.mediaType.length > 0);
+
+  if (ranges.length === 0) {
+    return preferred[0] ?? "application/vc+ld+json";
+  }
+
+  let bestType: string | null = null;
+  let bestQ = 0;
+  let bestSpecificity = -1;
+
+  for (const candidate of preferred) {
+    const [candMain] = candidate.split("/");
+    let matchedQ = -1;
+    let matchedSpec = -1;
+    for (const range of ranges) {
+      let spec = -1;
+      if (range.mediaType === candidate) {
+        spec = 2;
+      } else if (range.mediaType === `${candMain}/*`) {
+        spec = 1;
+      } else if (range.mediaType === "*/*") {
+        spec = 0;
+      }
+      if (spec > matchedSpec || (spec === matchedSpec && spec >= 0 && range.q > matchedQ)) {
+        matchedSpec = spec;
+        matchedQ = range.q;
+      }
+    }
+    if (matchedQ > 0) {
+      if (matchedQ > bestQ || (matchedQ === bestQ && matchedSpec > bestSpecificity)) {
+        bestQ = matchedQ;
+        bestSpecificity = matchedSpec;
+        bestType = candidate;
+      }
+    }
+  }
+
+  return bestType;
+}
 
 @Controller("public/credentials")
 export class PublicCredentialsController {
@@ -183,7 +262,7 @@ export class PublicCredentialsController {
   @AuthRateLimit({ bucket: "public:credential-json", limit: 180, windowSeconds: 60 })
   async getPublicCredential(
     @Param("id") id: string,
-    @Headers("accept") _accept: string | undefined,
+    @Headers("accept") accept: string | undefined,
     @Headers("host") hostHeader: string | undefined,
     @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
     @Headers("x-credify-portal-secret") portalSecret: string | undefined,
@@ -219,9 +298,19 @@ export class PublicCredentialsController {
       return;
     }
 
+    const negotiatedContentType = negotiatePublicCredentialAccept(
+      accept,
+      credential.proofFormat ?? "DATA_INTEGRITY",
+    );
+    if (!negotiatedContentType) {
+      throw new NotAcceptableException(
+        "Unsupported Accept media type. Supported types: application/vc+ld+json, application/ld+json, application/json.",
+      );
+    }
+
     res
       .status(200)
-      .setHeader("Content-Type", "application/vc+ld+json; charset=utf-8")
+      .setHeader("Content-Type", `${negotiatedContentType}; charset=utf-8`)
       .setHeader("X-Content-Type-Options", "nosniff");
     if (wantsDownload) {
       res.setHeader(

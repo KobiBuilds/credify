@@ -7,7 +7,7 @@ import {
   RateLimitExceededError,
 } from "./errors.js";
 
-export const SDK_VERSION = "0.1.0";
+export const SDK_VERSION = "1.0.0";
 export const DEFAULT_API_VERSION = "2027-01-01";
 
 type Schemas = components["schemas"];
@@ -77,8 +77,10 @@ export type PaginatedWebhookEndpoints = Schemas["ListWebhookEndpointsResponseDto
 export type CreateWebhookEndpointInput = Schemas["CreateWebhookEndpointDto"];
 export type CreateWebhookEndpointResponse = Schemas["CreateWebhookEndpointResponseDto"];
 export type UpdateWebhookEndpointInput = Schemas["UpdateWebhookEndpointDto"];
+export type RotateWebhookSecretInput = Schemas["RotateWebhookSecretDto"];
+export type RotateWebhookSecretResponse = Schemas["RotateWebhookSecretResponseDto"];
 export type WebhookDelivery = Schemas["WebhookDeliveryDto"];
-export type PaginatedWebhookDeliveries = Schemas["PaginatedWebhookDeliveriesDto"];
+export type PaginatedWebhookDeliveries = Schemas["CursorPaginatedWebhookDeliveriesDto"];
 export type AsyncJobEvent = Schemas["AsyncJobEventDto"];
 export type AsyncJob = Schemas["AsyncJobDto"];
 export type AsyncJobDetail = Schemas["AsyncJobDetailDto"];
@@ -112,7 +114,7 @@ export interface EndorsementVerificationSummary {
   endorserDid: string | null;
   endorserName: string | null;
   endorsementComment: string | null;
-  proofFormat: "DATA_INTEGRITY" | "VC_JWT" | null;
+  proofFormat: string | null;
   valid: boolean;
   status: VerificationStatus;
   issuedAt: string | null;
@@ -145,7 +147,7 @@ export interface VerificationResult {
   refreshed?: boolean;
   originalValidFrom?: string | null;
   recipientVerified?: boolean | null;
-  proofFormat?: "DATA_INTEGRITY" | "VC_JWT" | null;
+  proofFormat?: string | null;
   cryptosuite?: string | null;
   selectiveDisclosure?: SelectiveDisclosureVerificationSummary | null;
   credentialType?: "AchievementCredential" | "EndorsementCredential" | null;
@@ -176,7 +178,7 @@ export interface CursorPaginationParams {
 }
 
 export interface ListCredentialsParams extends CursorPaginationParams {
-  status?: IssuedCredential["status"];
+  status?: IssuedCredential["status"] | "NOT_YET_VALID";
   q?: string;
   isTest?: boolean | "true" | "false";
   achievementId?: string;
@@ -198,7 +200,7 @@ export interface ListEndorsementsParams extends CursorPaginationParams {
 }
 
 export interface ListBatchesParams extends CursorPaginationParams {
-  isTest?: boolean;
+  isTest?: boolean | "true" | "false";
 }
 
 export interface ListJobsParams extends CursorPaginationParams {
@@ -386,6 +388,7 @@ export class CredifyClient {
     attachEndorsement: (
       id: string,
       input: AttachEndorsementInput,
+      options?: { idempotencyKey?: string },
     ) => Promise<AttachEndorsementResponse>;
     detachEndorsement: (id: string, attachmentId: string) => Promise<DetachEndorsementResponse>;
   };
@@ -422,8 +425,16 @@ export class CredifyClient {
     iterateEndpoints: (
       query?: Omit<ListWebhookEndpointsParams, "cursor">,
     ) => AsyncGenerator<WebhookEndpoint, void, undefined>;
-    createEndpoint: (input: CreateWebhookEndpointInput) => Promise<CreateWebhookEndpointResponse>;
+    createEndpoint: (
+      input: CreateWebhookEndpointInput,
+      options?: { idempotencyKey?: string },
+    ) => Promise<CreateWebhookEndpointResponse>;
     updateEndpoint: (id: string, patch: UpdateWebhookEndpointInput) => Promise<WebhookEndpoint>;
+    rotateSecret: (
+      id: string,
+      input?: RotateWebhookSecretInput,
+      options?: { idempotencyKey?: string },
+    ) => Promise<RotateWebhookSecretResponse>;
     deleteEndpoint: (id: string) => Promise<DeletedResponse>;
     listDeliveries: (
       endpointId: string,
@@ -433,7 +444,10 @@ export class CredifyClient {
       endpointId: string,
       query?: Omit<ListWebhookDeliveriesParams, "cursor">,
     ) => AsyncGenerator<WebhookDelivery, void, undefined>;
-    replayDelivery: (deliveryId: string) => Promise<WebhookDelivery>;
+    replayDelivery: (
+      deliveryId: string,
+      options?: { idempotencyKey?: string },
+    ) => Promise<WebhookDelivery>;
   };
 
   public readonly verify: {
@@ -492,7 +506,7 @@ export class CredifyClient {
       dryRun: (input) =>
         this.request<DryRunCredentialResponse>({
           method: "POST",
-          path: "/credentials?dry_run=true",
+          path: "/credentials/dry-run",
           body: input,
         }),
       issueBatch: (input, opts) =>
@@ -771,11 +785,12 @@ export class CredifyClient {
           method: "DELETE",
           path: `/achievements/${encodeURIComponent(id)}`,
         }),
-      attachEndorsement: (id, input) =>
+      attachEndorsement: (id, input, opts) =>
         this.request<AttachEndorsementResponse>({
           method: "POST",
           path: `/achievements/${encodeURIComponent(id)}/endorsements`,
           body: input,
+          idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
         }),
       detachEndorsement: (id, attachmentId) =>
         this.request<DetachEndorsementResponse>({
@@ -853,17 +868,25 @@ export class CredifyClient {
             ...(cursor ? { cursor } : {}),
           }),
         ),
-      createEndpoint: (input) =>
+      createEndpoint: (input, opts) =>
         this.request<CreateWebhookEndpointResponse>({
           method: "POST",
           path: "/webhooks",
           body: input,
+          idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
         }),
       updateEndpoint: (id, patch) =>
         this.request<WebhookEndpoint>({
           method: "PATCH",
           path: `/webhooks/${encodeURIComponent(id)}`,
           body: patch,
+        }),
+      rotateSecret: (id, input, opts) =>
+        this.request<RotateWebhookSecretResponse>({
+          method: "POST",
+          path: `/webhooks/${encodeURIComponent(id)}/rotate-secret`,
+          body: input ?? {},
+          idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
         }),
       deleteEndpoint: (id) =>
         this.request<DeletedResponse>({
@@ -882,10 +905,11 @@ export class CredifyClient {
             ...(cursor ? { cursor } : {}),
           }),
         ),
-      replayDelivery: (deliveryId) =>
+      replayDelivery: (deliveryId, opts) =>
         this.request<WebhookDelivery>({
           method: "POST",
           path: `/webhooks/deliveries/${encodeURIComponent(deliveryId)}/replay`,
+          idempotencyKey: opts?.idempotencyKey ?? generateIdempotencyKey(),
         }),
     };
 

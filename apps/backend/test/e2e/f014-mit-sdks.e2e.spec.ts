@@ -209,7 +209,8 @@ describe("F014/F030 MIT SDKs, /api/v1/designs CRUD & Cookie-Free Embed CORS Live
     expect(issued.status).toBe("ACTIVE");
     expect(issued.certificateDesignId).toBe(createdDesign.id);
 
-    const verified = await sdk.verify.json(issued.signedPayloadJson);
+    expect(issued.signedPayloadJson).toBeTruthy();
+    const verified = await sdk.verify.json(issued.signedPayloadJson!);
     expect(verified.valid).toBe(true);
     expect(verified.status).toBe("VALID");
 
@@ -268,7 +269,7 @@ describe("F014/F030 MIT SDKs, /api/v1/designs CRUD & Cookie-Free Embed CORS Live
       });
       expect(sigCheck.timestamp).toBeGreaterThan(0);
 
-      const verifiedAfterRevoke = await sdk.verify.json(issued.signedPayloadJson);
+      const verifiedAfterRevoke = await sdk.verify.json(issued.signedPayloadJson!);
       expect(verifiedAfterRevoke.valid).toBe(false);
       expect(verifiedAfterRevoke.status).toBe("REVOKED");
     } finally {

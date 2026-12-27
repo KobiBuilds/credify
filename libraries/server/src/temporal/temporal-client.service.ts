@@ -9,6 +9,8 @@ import {
 import { OpenTelemetryWorkflowClientInterceptor } from "@temporalio/interceptors-opentelemetry-v2";
 import type { MaintenanceCleanupResultDto } from "@credify/helpers";
 import {
+  BILLING_ACTIVE_HOSTED_SNAPSHOT_SCHEDULE_ID,
+  BILLING_METER_FLUSH_SCHEDULE_ID,
   CANCEL_BATCH_SIGNAL,
   DELIVER_WEBHOOK_WORKFLOW_V1,
   FLUSH_BILLING_METERS_WORKFLOW_V1,
@@ -18,6 +20,7 @@ import {
   MAINTENANCE_CLEANUP_WORKFLOW_V1,
   MAX_TEMPORAL_PAYLOAD_BYTES,
   RE_RENDER_CREDENTIAL_WORKFLOW_V1,
+  SEND_CREDENTIAL_EMAIL_WORKFLOW_V1,
   SYSTEM_PING_WORKFLOW_V1,
   TEMPORAL_TASK_QUEUES,
   type DeliverWebhookWorkflowInput,
@@ -27,6 +30,7 @@ import {
   type IssueCredentialWorkflowInput,
   type MaintenanceCleanupWorkflowInput,
   type ReRenderCredentialWorkflowInput,
+  type SendCredentialEmailWorkflowInput,
   type SystemPingInput,
   type SystemPingResult,
   type TemporalTaskQueue,
@@ -339,9 +343,108 @@ export class TemporalClientService implements OnModuleDestroy {
       taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
       workflowId,
       args: [input],
-      workflowExecutionTimeout: "30m",
+      workflowExecutionTimeout: "36h",
     });
     return { workflowId };
+  }
+
+  async startSendCredentialEmailWorkflow(
+    input: SendCredentialEmailWorkflowInput,
+    options?: { workflowIdSuffix?: string },
+  ): Promise<{ workflowId: string }> {
+    const suffix = options?.workflowIdSuffix?.trim() || input.validFromIso?.trim() || randomUUID();
+    const workflowId = `send-credential-email:${input.credentialId}:${suffix}`;
+    await this.startWorkflow<[SendCredentialEmailWorkflowInput]>({
+      workflowType: SEND_CREDENTIAL_EMAIL_WORKFLOW_V1,
+      taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
+      workflowId,
+      args: [input],
+    });
+    return { workflowId };
+  }
+
+  private async ensureCronSchedule(input: {
+    scheduleId: string;
+    cronExpression: string;
+    workflowType: string;
+    args: unknown[];
+    workflowExecutionTimeout: TemporalWorkflowTimeout;
+  }): Promise<{ scheduleId: string; status: "created" | "updated" }> {
+    const client = await this.getClient();
+    const scheduleSpec = {
+      cronExpressions: [input.cronExpression],
+    };
+
+    try {
+      await client.schedule.create({
+        scheduleId: input.scheduleId,
+        spec: scheduleSpec,
+        action: {
+          type: "startWorkflow",
+          workflowType: input.workflowType,
+          taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
+          args: input.args,
+          workflowExecutionTimeout: input.workflowExecutionTimeout,
+        },
+        policies: {
+          overlap: ScheduleOverlapPolicy.SKIP,
+        },
+      });
+      return { scheduleId: input.scheduleId, status: "created" };
+    } catch (err) {
+      const name = err instanceof Error ? err.name : "";
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        name === "ScheduleAlreadyRunning" ||
+        msg.toLowerCase().includes("already exists") ||
+        msg.toLowerCase().includes("already running")
+      ) {
+        const handle = client.schedule.getHandle(input.scheduleId);
+        await handle.update((prev) => ({
+          ...prev,
+          spec: {
+            cronExpressions: [input.cronExpression],
+          },
+          policies: {
+            ...prev.policies,
+            overlap: ScheduleOverlapPolicy.SKIP,
+          },
+        }));
+        return { scheduleId: input.scheduleId, status: "updated" };
+      }
+      throw err;
+    }
+  }
+
+  async ensureBillingMeterSchedules(options?: {
+    flushCron?: string;
+    snapshotCron?: string;
+  }): Promise<Array<{ scheduleId: string; status: "created" | "updated" }>> {
+    const flushCron =
+      options?.flushCron?.trim() || process.env.BILLING_METER_FLUSH_CRON?.trim() || "0 * * * *";
+    const snapshotCron =
+      options?.snapshotCron?.trim() ||
+      process.env.BILLING_ACTIVE_HOSTED_SNAPSHOT_CRON?.trim() ||
+      "15 0 * * *";
+
+    const [flushResult, snapshotResult] = await Promise.all([
+      this.ensureCronSchedule({
+        scheduleId: BILLING_METER_FLUSH_SCHEDULE_ID,
+        cronExpression: flushCron,
+        workflowType: FLUSH_BILLING_METERS_WORKFLOW_V1,
+        args: [{ includeActiveHostedSnapshot: false }],
+        workflowExecutionTimeout: "15m",
+      }),
+      this.ensureCronSchedule({
+        scheduleId: BILLING_ACTIVE_HOSTED_SNAPSHOT_SCHEDULE_ID,
+        cronExpression: snapshotCron,
+        workflowType: FLUSH_BILLING_METERS_WORKFLOW_V1,
+        args: [{ includeActiveHostedSnapshot: true }],
+        workflowExecutionTimeout: "15m",
+      }),
+    ]);
+
+    return [flushResult, snapshotResult];
   }
 
   async executeFlushBillingMeters(

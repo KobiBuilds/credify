@@ -19,11 +19,13 @@ import type { Response } from "express";
 import type {
   CreateWebhookEndpointResponseDto,
   CursorPaginatedResponseDto,
+  RotateWebhookSecretResponseDto,
   WebhookDeliveryDto,
   WebhookEndpointDto,
 } from "@credify/helpers";
 import {
   CreateWebhookEndpointDto,
+  RotateWebhookSecretDto,
   UpdateWebhookEndpointDto,
   V1ListWebhookDeliveriesQueryDto,
   V1ListWebhooksQueryDto,
@@ -32,9 +34,11 @@ import {
 import { GetOrgId, GetWorkspaceId } from "../../common/decorators/auth.decorators.js";
 import { RequireScopes } from "../../common/decorators/scopes.decorator.js";
 import { CombinedAuthGuard } from "../../common/guards/combined-auth.guard.js";
+import { IdempotencyGuard } from "../../common/guards/idempotency.guard.js";
 import { OrgRateLimitGuard } from "../../common/guards/org-rate-limit.guard.js";
 import { ScopesGuard } from "../../common/guards/scopes.guard.js";
 import { CredifyVersionInterceptor } from "../../common/interceptors/credify-version.interceptor.js";
+import { IdempotencyInterceptor } from "../../common/interceptors/idempotency.interceptor.js";
 import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 import { setNextPageLinkHeader } from "../../common/utils/cursor-link-header.util.js";
@@ -68,7 +72,14 @@ export class V1WebhooksController {
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
+  @UseGuards(IdempotencyGuard)
+  @UseInterceptors(IdempotencyInterceptor)
   @RequireScopes("webhooks:manage")
+  @ApiHeader({
+    name: "Idempotency-Key",
+    required: false,
+    description: "24-hour idempotency key (1–128 URL-safe chars).",
+  })
   @ApiOperation({ summary: "Create an SSRF-validated webhook endpoint (returns secret once)" })
   async create(
     @GetOrgId() orgId: string,
@@ -88,6 +99,29 @@ export class V1WebhooksController {
     @Body() dto: UpdateWebhookEndpointDto,
   ): Promise<WebhookEndpointDto> {
     return this.webhooksService.updateEndpoint(orgId, workspaceId, id, dto);
+  }
+
+  @Post(":id/rotate-secret")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(IdempotencyGuard)
+  @UseInterceptors(IdempotencyInterceptor)
+  @RequireScopes("webhooks:manage")
+  @ApiHeader({
+    name: "Idempotency-Key",
+    required: false,
+    description: "24-hour idempotency key (1–128 URL-safe chars).",
+  })
+  @ApiOperation({
+    summary:
+      "Rotate a webhook endpoint signing secret with an optional zero-downtime dual-key grace window",
+  })
+  async rotateSecret(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", new ParseEntityIdPipe("whk")) id: string,
+    @Body() dto?: RotateWebhookSecretDto,
+  ): Promise<RotateWebhookSecretResponseDto> {
+    return this.webhooksService.rotateSecret(orgId, workspaceId, id, dto?.gracePeriodHours);
   }
 
   @Delete(":id")
@@ -131,7 +165,14 @@ export class V1WebhooksController {
 
   @Post("deliveries/:deliveryId/replay")
   @HttpCode(HttpStatus.ACCEPTED)
+  @UseGuards(IdempotencyGuard)
+  @UseInterceptors(IdempotencyInterceptor)
   @RequireScopes("webhooks:manage")
+  @ApiHeader({
+    name: "Idempotency-Key",
+    required: false,
+    description: "24-hour idempotency key (1–128 URL-safe chars).",
+  })
   @ApiOperation({ summary: "Replay a historical webhook delivery preserving original eventId" })
   async replayDelivery(
     @Req() req: AuthenticatedRequest,

@@ -939,8 +939,8 @@ export function rotateWebhookSecret(
   workspaceId: string,
   endpointId: string,
   baseUrl?: string,
-): Promise<import("./types.js").CreateWebhookEndpointResponseDto> {
-  return apiFetch<import("./types.js").CreateWebhookEndpointResponseDto>(
+): Promise<import("./types.js").RotateWebhookSecretResponseDto> {
+  return apiFetch<import("./types.js").RotateWebhookSecretResponseDto>(
     `/webhooks/${encodeURIComponent(endpointId)}/rotate-secret`,
     {
       method: "POST",
@@ -1043,16 +1043,13 @@ export function dryRunV1Credential(
   },
   baseUrl?: string,
 ): Promise<import("./types.js").DryRunCredentialResponseDto> {
-  return apiFetch<import("./types.js").DryRunCredentialResponseDto>(
-    "/v1/credentials?dry_run=true",
-    {
-      method: "POST",
-      orgId,
-      workspaceId,
-      body: input,
-      baseUrl,
-    },
-  );
+  return apiFetch<import("./types.js").DryRunCredentialResponseDto>("/v1/credentials/dry-run", {
+    method: "POST",
+    orgId,
+    workspaceId,
+    body: input,
+    baseUrl,
+  });
 }
 
 // --- F009: Custom Domains, Org Branding & Per-Org Email ---

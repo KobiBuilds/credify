@@ -7,7 +7,12 @@ import {
 } from "@nestjs/common";
 import { plainToInstance } from "class-transformer";
 import { validateSync, type ValidationError } from "class-validator";
-import type { ApiKeyScope, WebhookDeliveryStatusValue, WebhookEventType } from "@credify/helpers";
+import {
+  isPrefixedId,
+  type ApiKeyScope,
+  type WebhookDeliveryStatusValue,
+  type WebhookEventType,
+} from "@credify/helpers";
 import { DEFAULT_MCP_CURSOR_LIMIT } from "../../common/cursor-pagination.util.js";
 import { AnalyticsDateRangeQueryDto } from "../../dtos/analytics/analytics.dto.js";
 import { BatchIssueCredentialsDto } from "../../dtos/b2b/batch-issue-credentials.dto.js";
@@ -109,7 +114,8 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
   },
   {
     name: "get_design",
-    description: "Fetch a single Certificate or Badge design in the bound workspace by UUID.",
+    description:
+      "Fetch a single Certificate or Badge design in the bound workspace by prefixed ID (dsn_...).",
     requiredAnyScopes: ["designs:read"],
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
@@ -138,7 +144,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "get_achievement",
     description:
-      "Fetch a single credential definition (Achievement) in the bound workspace by UUID.",
+      "Fetch a single credential definition (Achievement) in the bound workspace by prefixed ID (ach_...).",
     requiredAnyScopes: ["achievements:read"],
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
@@ -162,7 +168,16 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
         limit: { type: "integer", minimum: 1, maximum: 100 },
         status: {
           type: "string",
-          enum: ["PENDING", "PROCESSING", "ACTIVE", "SUSPENDED", "REVOKED", "EXPIRED", "FAILED"],
+          enum: [
+            "PENDING",
+            "PROCESSING",
+            "ACTIVE",
+            "NOT_YET_VALID",
+            "SUSPENDED",
+            "REVOKED",
+            "EXPIRED",
+            "FAILED",
+          ],
         },
         achievementId: { type: "string" },
         search: { type: "string" },
@@ -171,7 +186,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
   },
   {
     name: "get_credential",
-    description: "Fetch a single issued credential and its portalUrl by UUID.",
+    description: "Fetch a single issued credential and its portalUrl by prefixed ID (crd_...).",
     requiredAnyScopes: ["credentials:read"],
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
@@ -326,7 +341,8 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
   },
   {
     name: "get_batch_status",
-    description: "Retrieve live progress and errors for an issuance batch by UUID.",
+    description:
+      "Retrieve live progress and errors for an issuance batch by prefixed ID (bat_...).",
     requiredAnyScopes: ["credentials:read"],
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
@@ -462,7 +478,7 @@ const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "get_job_status",
     description:
-      "Retrieve live status, progress counts, and ordered step-level execution timeline for a workspace async job by UUID.",
+      "Retrieve live status, progress counts, and ordered step-level execution timeline for a workspace async job by prefixed ID (job_...).",
     requiredAnyScopes: ["jobs:read"],
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
@@ -529,19 +545,20 @@ const MCP_RESOURCE_TEMPLATES = [
   {
     uriTemplate: "credify://designs/{designId}",
     name: "Design Template",
-    description: "Fetch a specific workspace Certificate or Badge design by UUID.",
+    description: "Fetch a specific workspace Certificate or Badge design by prefixed ID (dsn_...).",
     mimeType: "application/json",
   },
   {
     uriTemplate: "credify://achievements/{achievementId}",
     name: "Credential Definition (Achievement)",
-    description: "Fetch a specific workspace credential definition (Achievement) by UUID.",
+    description:
+      "Fetch a specific workspace credential definition (Achievement) by prefixed ID (ach_...).",
     mimeType: "application/json",
   },
   {
     uriTemplate: "credify://credentials/{credentialId}",
     name: "Issued Credential",
-    description: "Fetch a specific mode-scoped issued credential by UUID.",
+    description: "Fetch a specific mode-scoped issued credential by prefixed ID (crd_...).",
     mimeType: "application/json",
   },
 ];
@@ -566,7 +583,7 @@ const MCP_PROMPTS = [
     arguments: [
       {
         name: "credentialId",
-        description: "UUID of the credential to audit.",
+        description: "Prefixed ID (crd_...) of the credential to audit.",
         required: true,
       },
     ],
@@ -1766,8 +1783,8 @@ export class McpServerService {
       return this.designsService.listDesigns(orgId, workspaceId);
     }
 
-    const designMatch = uri.match(/^credify:\/\/designs\/([0-9a-f-]{36})$/i);
-    if (designMatch) {
+    const designMatch = uri.match(/^credify:\/\/designs\/([^/]+)$/);
+    if (designMatch && isPrefixedId(designMatch[1], "dsn")) {
       if (!this.hasAnyRequiredScope(principal, ["designs:read"])) {
         throw new ForbiddenException("Missing required scope: designs:read.");
       }
@@ -1781,16 +1798,16 @@ export class McpServerService {
       return this.achievementsService.listAchievements(orgId, workspaceId);
     }
 
-    const achievementMatch = uri.match(/^credify:\/\/achievements\/([0-9a-f-]{36})$/i);
-    if (achievementMatch) {
+    const achievementMatch = uri.match(/^credify:\/\/achievements\/([^/]+)$/);
+    if (achievementMatch && isPrefixedId(achievementMatch[1], "ach")) {
       if (!this.hasAnyRequiredScope(principal, ["achievements:read"])) {
         throw new ForbiddenException("Missing required scope: achievements:read.");
       }
       return this.achievementsService.getAchievement(orgId, workspaceId, achievementMatch[1]);
     }
 
-    const credentialMatch = uri.match(/^credify:\/\/credentials\/([0-9a-f-]{36})$/i);
-    if (credentialMatch) {
+    const credentialMatch = uri.match(/^credify:\/\/credentials\/([^/]+)$/);
+    if (credentialMatch && isPrefixedId(credentialMatch[1], "crd")) {
       if (!this.hasAnyRequiredScope(principal, ["credentials:read"])) {
         throw new ForbiddenException("Missing required scope: credentials:read.");
       }

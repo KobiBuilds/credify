@@ -234,8 +234,16 @@ export class DesignsService {
     }
   }
 
-  listStarters(): { items: DesignStarterCatalogItemDto[] } {
-    return { items: this.starterAssetService.listCatalog() };
+  listStarters(kindRaw?: string): { items: DesignStarterCatalogItemDto[] } {
+    const items = this.starterAssetService.listCatalog();
+    if (!kindRaw || kindRaw.trim().length === 0) {
+      return { items };
+    }
+    const normalized = kindRaw.trim().toUpperCase();
+    if (normalized !== "CERTIFICATE" && normalized !== "BADGE") {
+      throw new BadRequestException('kind must be either "CERTIFICATE" or "BADGE".');
+    }
+    return { items: items.filter((item) => item.kind === normalized) };
   }
 
   async getStarterPreviewPng(

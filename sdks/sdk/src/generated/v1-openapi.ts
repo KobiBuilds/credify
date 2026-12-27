@@ -136,7 +136,7 @@ export interface paths {
         /** List issued credentials in the workspace with cursor pagination */
         get: operations["V1CredentialsController_list"];
         put?: never;
-        /** Issue a signed OBv3 credential (or preflight with ?dry_run=true) */
+        /** Issue a signed OBv3 credential */
         post: operations["V1CredentialsController_issue"];
         delete?: never;
         options?: never;
@@ -155,6 +155,23 @@ export interface paths {
         put?: never;
         /** Enqueue an asynchronous batch of 1–500 credentials with upfront atomic quota check */
         post: operations["V1CredentialsController_issueBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/credentials/dry-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Validate and preview an OBv3 credential payload without persisting or consuming quota */
+        post: operations["V1CredentialsController_dryRun"];
         delete?: never;
         options?: never;
         head?: never;
@@ -695,6 +712,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/webhooks/{id}/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate a webhook endpoint signing secret with an optional zero-downtime dual-key grace window */
+        post: operations["V1WebhooksController_rotateSecret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -708,8 +742,8 @@ export interface components {
             criteriaNarrative: string | null;
             certificateDesignId: string | null;
             badgeDesignId: string | null;
-            certificateDesign: components["schemas"]["DesignSummaryDto"];
-            badgeDesign: components["schemas"]["DesignSummaryDto"];
+            certificateDesign: components["schemas"]["DesignSummaryDto"] | null;
+            badgeDesign: components["schemas"]["DesignSummaryDto"] | null;
             achievementType: string | null;
             achievementMetadata: {
                 /** Format: uri */
@@ -752,8 +786,12 @@ export interface components {
                     }[];
                 }[];
             } | null;
-            /** @enum {string} */
-            defaultCryptosuite: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            /**
+             * @description Cryptographic signing suite (known values: eddsa-rdfc-2022, ecdsa-sd-2023; extensible for future suites).
+             * @example eddsa-rdfc-2022
+             * @example ecdsa-sd-2023
+             */
+            defaultCryptosuite: string;
             defaultMandatoryPointers: string[] | null;
             defaultExpiresInDays: number | null;
             /** @enum {string} */
@@ -971,8 +1009,12 @@ export interface components {
                     name?: string;
                     narrative?: string;
                 }[];
-                /** @enum {string} */
-                cryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+                /**
+                 * @description Cryptographic signing suite (known values: eddsa-rdfc-2022, ecdsa-sd-2023; extensible for future suites).
+                 * @example eddsa-rdfc-2022
+                 * @example ecdsa-sd-2023
+                 */
+                cryptosuite?: string;
                 mandatoryPointers?: string[];
                 sendRecipientEmail?: boolean;
             }[];
@@ -1025,8 +1067,12 @@ export interface components {
                     }[];
                 }[];
             };
-            /** @enum {string} */
-            defaultCryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            /**
+             * @description Cryptographic signing suite (known values: eddsa-rdfc-2022, ecdsa-sd-2023; extensible for future suites).
+             * @example eddsa-rdfc-2022
+             * @example ecdsa-sd-2023
+             */
+            defaultCryptosuite?: string;
             defaultMandatoryPointers?: string[];
             defaultExpiresInDays?: number | null;
             /** @enum {string} */
@@ -1085,6 +1131,11 @@ export interface components {
         CreateWebhookEndpointResponseDto: {
             endpoint: components["schemas"]["WebhookEndpointDto"];
             secret: string;
+        };
+        CursorPaginatedWebhookDeliveriesDto: {
+            data: components["schemas"]["WebhookDeliveryDto"][];
+            nextCursor: string | null;
+            hasMore: boolean;
         };
         DeletedResponseDto: {
             /** @enum {boolean} */
@@ -1172,8 +1223,7 @@ export interface components {
             preset: "A4_LANDSCAPE" | "A4_PORTRAIT" | "LETTER_LANDSCAPE" | "LETTER_PORTRAIT" | "BADGE_SQUARE" | "CUSTOM";
             widthPx: number;
             heightPx: number;
-            /** @enum {string|null} */
-            starterKey: "cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion" | null;
+            starterKey: ("cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion") | null;
             /** @enum {string} */
             tintMode: "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
             accentColorHex: string | null;
@@ -1192,8 +1242,7 @@ export interface components {
             widthPx: number;
             heightPx: number;
             transparentBg: boolean;
-            /** @enum {string|null} */
-            starterKey: "cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion" | null;
+            starterKey: ("cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion") | null;
             /** @enum {string} */
             tintMode: "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
             accentColorHex: string | null;
@@ -1234,10 +1283,17 @@ export interface components {
             /** @enum {boolean} */
             valid: true;
             isTest: boolean;
-            /** @enum {string} */
-            standardType: "OBV3";
-            /** @enum {string} */
-            cryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            /**
+             * @description Credential standard identifier (known values: OBV3; extensible for future standards).
+             * @example OBV3
+             */
+            standardType: string;
+            /**
+             * @description Cryptographic signing suite (known values: eddsa-rdfc-2022, ecdsa-sd-2023; extensible for future suites).
+             * @example eddsa-rdfc-2022
+             * @example ecdsa-sd-2023
+             */
+            cryptosuite?: string;
             /** @enum {string} */
             statusMode?: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
             issuerDid: string;
@@ -1283,8 +1339,11 @@ export interface components {
             reason: string;
         };
         IssueV1CredentialDto: {
-            /** @enum {string} */
-            standardType?: "OBV3";
+            /**
+             * @description Credential standard identifier (known values: OBV3; extensible for future standards).
+             * @example OBV3
+             */
+            standardType?: string;
             achievementId?: string;
             certificateDesignId?: string;
             badgeDesignId?: string;
@@ -1387,8 +1446,12 @@ export interface components {
                 name?: string;
                 narrative?: string;
             }[];
-            /** @enum {string} */
-            cryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            /**
+             * @description Cryptographic signing suite (known values: eddsa-rdfc-2022, ecdsa-sd-2023; extensible for future suites).
+             * @example eddsa-rdfc-2022
+             * @example ecdsa-sd-2023
+             */
+            cryptosuite?: string;
             mandatoryPointers?: string[];
             isTest?: boolean;
             sendRecipientEmail?: boolean;
@@ -1398,10 +1461,24 @@ export interface components {
             publicCode: string;
             organizationId: string;
             workspaceId: string;
-            /** @enum {string} */
-            standardType: "OBV3";
-            /** @enum {string} */
-            cryptosuite: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            issuerDid: string;
+            /**
+             * @description Credential standard identifier (known values: OBV3; extensible for future standards).
+             * @example OBV3
+             */
+            standardType: string;
+            /**
+             * @description Cryptographic proof envelope format (known values: DATA_INTEGRITY, VC_JWT; extensible for future formats such as SD_JWT_VC).
+             * @example DATA_INTEGRITY
+             * @example VC_JWT
+             */
+            proofFormat: string;
+            /**
+             * @description Cryptographic signing suite (known values: eddsa-rdfc-2022, ecdsa-sd-2023; extensible for future suites).
+             * @example eddsa-rdfc-2022
+             * @example ecdsa-sd-2023
+             */
+            cryptosuite: string;
             mandatoryPointers?: string[] | null;
             /** @enum {string} */
             statusMode: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
@@ -1498,7 +1575,8 @@ export interface components {
             } | null;
             signedPayloadJson: {
                 [key: string]: unknown;
-            };
+            } | null;
+            signedPayloadCompact?: string | null;
             proofSummaryJson: {
                 [key: string]: unknown;
             };
@@ -1620,11 +1698,6 @@ export interface components {
         PaginatedRosterRowsDto: {
             preflightId: string;
             data: components["schemas"]["RosterNormalizedRowDto"][];
-            nextCursor: string | null;
-            hasMore: boolean;
-        };
-        PaginatedWebhookDeliveriesDto: {
-            data: components["schemas"]["WebhookDeliveryDto"][];
             nextCursor: string | null;
             hasMore: boolean;
         };
@@ -1855,6 +1928,16 @@ export interface components {
             message: string;
             rawValue?: string;
         };
+        RotateWebhookSecretDto: {
+            /** @description Dual-key signing grace window in hours (0 for immediate cutover; defaults to 24). */
+            gracePeriodHours?: number;
+        };
+        RotateWebhookSecretResponseDto: {
+            endpoint: components["schemas"]["WebhookEndpointDto"];
+            secret: string;
+            /** Format: date-time */
+            previousSecretExpiresAt: string | null;
+        };
         SuspendCredentialDto: {
             reason?: string;
         };
@@ -1906,8 +1989,12 @@ export interface components {
                     }[];
                 }[];
             } | null;
-            /** @enum {string} */
-            defaultCryptosuite?: "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+            /**
+             * @description Cryptographic signing suite (known values: eddsa-rdfc-2022, ecdsa-sd-2023; extensible for future suites).
+             * @example eddsa-rdfc-2022
+             * @example ecdsa-sd-2023
+             */
+            defaultCryptosuite?: string;
             defaultMandatoryPointers?: string[] | null;
             defaultExpiresInDays?: number | null;
             /** @enum {string} */
@@ -1923,8 +2010,7 @@ export interface components {
             widthPx?: number;
             heightPx?: number;
             transparentBg?: boolean;
-            /** @enum {string|null} */
-            starterKey?: "cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion" | null;
+            starterKey?: ("cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion") | null;
             /** @enum {string} */
             tintMode?: "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
             accentColorHex?: string | null;
@@ -2137,6 +2223,8 @@ export interface operations {
             header?: {
                 /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
+                /** @description 24-hour idempotency key (1–128 URL-safe chars). */
+                "Idempotency-Key"?: string;
             };
             path: {
                 id: string;
@@ -2222,10 +2310,10 @@ export interface operations {
     V1BatchesController_list: {
         parameters: {
             query?: {
+                isTest?: "true" | "false";
                 /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
                 cursor?: string;
                 limit?: number;
-                isTest?: boolean;
             };
             header?: {
                 /** @description Pinned Credify B2B API version (default: 2027-01-01). */
@@ -2279,7 +2367,7 @@ export interface operations {
                 /** @description Opaque keyset pagination cursor returned as nextCursor from the previous page. */
                 cursor?: string;
                 limit?: number;
-                status?: "PENDING" | "PROCESSING" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "FAILED";
+                status?: "PENDING" | "PROCESSING" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "FAILED" | "NOT_YET_VALID";
                 q?: string;
                 achievementId?: string;
                 batchId?: string;
@@ -2308,9 +2396,7 @@ export interface operations {
     };
     V1CredentialsController_issue: {
         parameters: {
-            query?: {
-                dry_run?: "true" | "false";
-            };
+            query?: never;
             header?: {
                 /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
@@ -2326,16 +2412,16 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Dry-run credential preflight result. */
+            /** @description Deduplicated existing issued credential returned via externalId. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DryRunCredentialResponseDto"];
+                    "application/json": components["schemas"]["IssuedCredentialDto"];
                 };
             };
-            /** @description Issued signed OBv3 credential. */
+            /** @description Issued signed credential. */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -2371,6 +2457,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnqueueBatchResponseDto"];
+                };
+            };
+        };
+    };
+    V1CredentialsController_dryRun: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
+                "Credify-Version"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueV1CredentialDto"];
+            };
+        };
+        responses: {
+            /** @description Dry-run credential preflight result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DryRunCredentialResponseDto"];
                 };
             };
         };
@@ -2608,7 +2721,9 @@ export interface operations {
     };
     V1DesignsController_listStarters: {
         parameters: {
-            query?: never;
+            query?: {
+                kind?: "CERTIFICATE" | "BADGE";
+            };
             header?: {
                 /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
@@ -3288,6 +3403,8 @@ export interface operations {
             header?: {
                 /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
+                /** @description 24-hour idempotency key (1–128 URL-safe chars). */
+                "Idempotency-Key"?: string;
             };
             path?: never;
             cookie?: never;
@@ -3315,6 +3432,8 @@ export interface operations {
             header?: {
                 /** @description Pinned Credify B2B API version (default: 2027-01-01). */
                 "Credify-Version"?: string;
+                /** @description 24-hour idempotency key (1–128 URL-safe chars). */
+                "Idempotency-Key"?: string;
             };
             path: {
                 deliveryId: string;
@@ -3331,6 +3450,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WebhookDeliveryDto"];
                 };
+            };
+            /** @description Webhook delivery payload has expired past the 90-day retention window and cannot be replayed. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -3412,7 +3538,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaginatedWebhookDeliveriesDto"];
+                    "application/json": components["schemas"]["CursorPaginatedWebhookDeliveriesDto"];
+                };
+            };
+        };
+    };
+    V1WebhooksController_rotateSecret: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Pinned Credify B2B API version (default: 2027-01-01). */
+                "Credify-Version"?: string;
+                /** @description 24-hour idempotency key (1–128 URL-safe chars). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateWebhookSecretDto"];
+            };
+        };
+        responses: {
+            /** @description Rotated webhook signing secret with optional dual-key grace window. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotateWebhookSecretResponseDto"];
                 };
             };
         };

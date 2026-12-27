@@ -24,11 +24,13 @@ const webhookActivities = proxyActivities<WebhookDeliveryActivitiesProxy>({
   taskQueue: "webhooks",
   startToCloseTimeout: "30s",
   retry: {
-    maximumAttempts: 2,
+    maximumAttempts: 1,
   },
 });
 
-const BACKOFF_DELAYS_MS = [2_000, 10_000, 30_000, 120_000] as const;
+const BACKOFF_DELAYS_MS = [
+  10_000, 60_000, 300_000, 900_000, 3_600_000, 10_800_000, 21_600_000, 43_200_000,
+] as const;
 
 export async function deliverWebhookWorkflowV1(
   input: DeliverWebhookWorkflowInput,

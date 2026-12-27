@@ -67,7 +67,6 @@ function enumerateUtcDateKeys(fromUtc: Date, toUtc: Date): string[] {
 export class AnalyticsService implements OnModuleDestroy {
   private readonly logger = new Logger(AnalyticsService.name);
   private redis: Redis | null = null;
-  private redisReady = false;
 
   // Bounded TTL-evicting in-memory fallback when Redis is unavailable (max 10,000 entries)
   private readonly memorySalts = new Map<string, { salt: string; expiresAtMs: number }>();
@@ -88,25 +87,19 @@ export class AnalyticsService implements OnModuleDestroy {
           enableOfflineQueue: false,
           maxRetriesPerRequest: 1,
           connectTimeout: 500,
-          retryStrategy: (times: number) => (times > 10 ? null : Math.min(times * 250, 2_000)),
-        });
-        client.on("ready", () => {
-          this.redisReady = true;
-        });
-        client.on("close", () => {
-          this.redisReady = false;
+          retryStrategy: (times: number) => Math.min(times * 250, 5_000),
         });
         client.on("error", (err: Error) => {
-          this.redisReady = false;
           this.logger.debug(`Redis analytics unavailable, using memory fallback: ${err.message}`);
         });
         this.redis = client;
-        void client.connect().catch(() => {
-          this.redisReady = false;
+        void client.connect().catch((err: unknown) => {
+          this.logger.debug(
+            `Initial Redis analytics connect failed (will retry): ${err instanceof Error ? err.message : String(err)}`,
+          );
         });
       } catch {
         this.redis = null;
-        this.redisReady = false;
       }
     }
   }
@@ -119,7 +112,6 @@ export class AnalyticsService implements OnModuleDestroy {
         this.redis.disconnect();
       }
       this.redis = null;
-      this.redisReady = false;
     }
   }
 
@@ -139,7 +131,7 @@ export class AnalyticsService implements OnModuleDestroy {
     const nowMs = Date.now();
     const redisKey = `credify:analytics:salt:${dateKey}`;
 
-    if (this.redis && this.redisReady) {
+    if (this.redis && this.redis.status === "ready") {
       try {
         const candidate = randomBytes(32).toString("hex");
         // Atomic SET NX + GET read-back so concurrent workers at UTC midnight share the exact same winning salt
@@ -148,8 +140,10 @@ export class AnalyticsService implements OnModuleDestroy {
         if (winningSalt) {
           return winningSalt;
         }
-      } catch {
-        this.redisReady = false;
+      } catch (err) {
+        this.logger.debug(
+          `Redis analytics salt failed, falling back to memory: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     }
 
@@ -185,13 +179,15 @@ export class AnalyticsService implements OnModuleDestroy {
       .update(`${salt}|${credentialId}|${clientIp}|${truncatedUa}`, "utf8")
       .digest("hex");
 
-    if (this.redis && this.redisReady) {
+    if (this.redis && this.redis.status === "ready") {
       try {
         const uvKey = `credify:analytics:uv:${dateKey}:${visitorHash}`;
         const setResult = await this.redis.set(uvKey, "1", "EX", DAILY_SALT_TTL_SECONDS, "NX");
         return setResult === "OK";
-      } catch {
-        this.redisReady = false;
+      } catch (err) {
+        this.logger.debug(
+          `Redis analytics unique view mark failed, falling back to memory: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     }
 

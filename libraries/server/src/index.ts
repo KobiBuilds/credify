@@ -294,11 +294,14 @@ export { CreateBillingPortalDto } from "./dtos/billing/create-billing-portal.dto
 
 // Temporal Client (client-only, zero worker threads)
 export {
+  BILLING_ACTIVE_HOSTED_SNAPSHOT_SCHEDULE_ID,
+  BILLING_METER_FLUSH_SCHEDULE_ID,
   DELIVER_WEBHOOK_WORKFLOW_V1,
   ISSUE_BATCH_WORKFLOW_V1,
   ISSUE_CREDENTIAL_WORKFLOW_V1,
   MAX_TEMPORAL_PAYLOAD_BYTES,
   RE_RENDER_CREDENTIAL_WORKFLOW_V1,
+  SEND_CREDENTIAL_EMAIL_WORKFLOW_V1,
   SYSTEM_PING_WORKFLOW_V1,
   TEMPORAL_TASK_QUEUES,
   type DeliverWebhookWorkflowInput,
@@ -307,6 +310,7 @@ export {
   type IssueCredentialWorkflowInput,
   type QueueProbeReport,
   type ReRenderCredentialWorkflowInput,
+  type SendCredentialEmailWorkflowInput,
   type SystemPingInput,
   type SystemPingResult,
   type TemporalTaskQueue,
@@ -602,6 +606,7 @@ export {
 export { TemporalCredentialAssetLifecycleAdapter } from "./domains/b2b/temporal-credential-asset-lifecycle.adapter.js";
 export { CreateApiKeyDto } from "./dtos/b2b/create-api-key.dto.js";
 export { CreateWebhookEndpointDto } from "./dtos/b2b/create-webhook-endpoint.dto.js";
+export { RotateWebhookSecretDto } from "./dtos/b2b/rotate-webhook-secret.dto.js";
 export { UpdateWebhookEndpointDto } from "./dtos/b2b/update-webhook-endpoint.dto.js";
 export { ListWebhookDeliveriesQueryDto } from "./dtos/b2b/list-webhook-deliveries-query.dto.js";
 export { IssueV1CredentialDto } from "./dtos/b2b/issue-v1-credential.dto.js";

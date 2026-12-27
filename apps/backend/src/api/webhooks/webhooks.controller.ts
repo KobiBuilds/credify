@@ -14,12 +14,14 @@ import {
 import type {
   CreateWebhookEndpointResponseDto,
   PaginatedWebhookDeliveriesDto,
+  RotateWebhookSecretResponseDto,
   WebhookDeliveryDto,
   WebhookEndpointDto,
 } from "@credify/helpers";
 import {
   CreateWebhookEndpointDto,
   ListWebhookDeliveriesQueryDto,
+  RotateWebhookSecretDto,
   UpdateWebhookEndpointDto,
   WebhooksService,
 } from "@credify/server";
@@ -77,8 +79,9 @@ export class WebhooksController {
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
     @Param("id", new ParseEntityIdPipe("whk")) id: string,
-  ): Promise<CreateWebhookEndpointResponseDto> {
-    return this.webhooksService.rotateSecret(orgId, workspaceId, id);
+    @Body() dto?: RotateWebhookSecretDto,
+  ): Promise<RotateWebhookSecretResponseDto> {
+    return this.webhooksService.rotateSecret(orgId, workspaceId, id, dto?.gracePeriodHours);
   }
 
   @Delete(":id")

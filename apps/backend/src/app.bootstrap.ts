@@ -394,6 +394,7 @@ export function configureBackendApp(app: INestApplication): void {
   const jsonRoster = express.json({ limit: rosterJsonLimitBytes, verify: captureRawBody });
   const jsonDesign = express.json({ limit: designJsonLimitBytes, verify: captureRawBody });
   const jsonLogo = express.json({ limit: logoJsonLimitBytes, verify: captureRawBody });
+  app.use("/api/v1/credentials/batch", express.json({ limit: "5mb", verify: captureRawBody }));
   app.use("/api/v1/rosters/preflight", jsonRoster);
   app.use("/api/mcp/messages", json10mb);
   app.use("/api/mcp", json10mb);

@@ -480,9 +480,9 @@ describe("F035 Universal Resource Quotas & Anti-Abuse Safety Engine Live E2E (PG
     expect(testCred2.status).toBe(402);
     expect(((await testCred2.json()) as { metric: string }).metric).toBe("testCredentialsMonthly");
 
-    // Dry-run on /api/v1/credentials with TEST key still bypasses quota cleanly (reset Redis per-min rl first)
+    // Dry-run on /api/v1/credentials/dry-run with TEST key still bypasses quota cleanly (reset Redis per-min rl first)
     await flushE2eRedis();
-    const dryRunRes = await fetch(`${live.baseUrl}/api/v1/credentials?dry_run=true`, {
+    const dryRunRes = await fetch(`${live.baseUrl}/api/v1/credentials/dry-run`, {
       method: "POST",
       headers: testHeaders,
       body: JSON.stringify({

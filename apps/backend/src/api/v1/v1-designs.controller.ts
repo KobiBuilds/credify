@@ -57,8 +57,9 @@ export class V1DesignsController {
   @Get("starters")
   @RequireScopes("designs:read")
   @ApiOperation({ summary: "List built-in curated Certificate & Digital Badge starter designs" })
-  listStarters(): { items: DesignStarterCatalogItemDto[] } {
-    return this.designsService.listStarters();
+  @ApiQuery({ name: "kind", required: false, enum: ["CERTIFICATE", "BADGE"] })
+  listStarters(@Query("kind") kind?: string): { items: DesignStarterCatalogItemDto[] } {
+    return this.designsService.listStarters(kind);
   }
 
   @Get("starters/:key/preview")

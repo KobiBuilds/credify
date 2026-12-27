@@ -5,7 +5,9 @@ import { Prisma } from "../../database/generated/prisma/client.js";
 import { IdempotencyRecordRepository } from "../../database/repositories/idempotency-record.repository.js";
 
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
-const IDEMPOTENCY_TTL_SECONDS = 24 * 60 * 60;
+const IDEMPOTENCY_REDIS_CACHE_TTL_SECONDS = 300;
+const IDEMPOTENCY_REDIS_MAX_BYTES = 16_384;
+const IDEMPOTENCY_IN_FLIGHT_LEASE_MS = 120_000;
 
 export type IdempotencyReadOnlyLookup =
   | { kind: "NONE" }
@@ -58,7 +60,6 @@ function buildRedisKey(
 export class IdempotencyService implements OnModuleDestroy {
   private readonly logger = new Logger(IdempotencyService.name);
   private redis: Redis | null = null;
-  private redisReady = false;
 
   constructor(private readonly repository: IdempotencyRecordRepository) {
     const redisUrl = process.env.REDIS_URL?.trim();
@@ -72,26 +73,23 @@ export class IdempotencyService implements OnModuleDestroy {
           enableOfflineQueue: false,
           maxRetriesPerRequest: 1,
           connectTimeout: 500,
-          retryStrategy: (times: number) => (times > 10 ? null : Math.min(times * 250, 2_000)),
+          retryStrategy: (times: number) => Math.min(times * 250, 5_000),
         });
 
-        client.on("ready", () => {
-          this.redisReady = true;
-        });
-        client.on("close", () => {
-          this.redisReady = false;
-        });
-        client.on("error", () => {
-          this.redisReady = false;
+        client.on("error", (err: Error) => {
+          this.logger.debug(
+            `Redis idempotency cache unavailable, falling back to PostgreSQL: ${err.message}`,
+          );
         });
 
         this.redis = client;
-        void client.connect().catch(() => {
-          this.redisReady = false;
+        void client.connect().catch((err: unknown) => {
+          this.logger.debug(
+            `Initial Redis idempotency connect failed (will retry): ${err instanceof Error ? err.message : String(err)}`,
+          );
         });
       } catch {
         this.redis = null;
-        this.redisReady = false;
       }
     }
   }
@@ -100,7 +98,6 @@ export class IdempotencyService implements OnModuleDestroy {
     if (this.redis) {
       const client = this.redis;
       this.redis = null;
-      this.redisReady = false;
       await client.quit().catch(() => {
         client.disconnect();
       });
@@ -108,8 +105,9 @@ export class IdempotencyService implements OnModuleDestroy {
   }
 
   /**
-   * Read-only pre-quota lookup (F008 §4.3 step 3).
+   * Read-only pre-quota lookup (F008 §4.3 step 3, F040 §4.4).
    * Never inserts a statusCode=null lock so a subsequent 402 from PlanGateGuard cannot orphan a lock.
+   * Reclaims crashed in-flight locks older than 120 seconds.
    */
   async lookupReadOnly(input: {
     workspaceId: string;
@@ -153,17 +151,28 @@ export class IdempotencyService implements OnModuleDestroy {
       return { kind: "NONE" };
     }
 
-    if (existing.expiresAt.getTime() <= Date.now()) {
+    const nowMs = Date.now();
+    if (existing.expiresAt.getTime() <= nowMs) {
       await this.repository.deleteById(existing.id);
       return { kind: "NONE" };
     }
 
-    if (existing.requestHash !== input.requestHash) {
-      return { kind: "CONFLICT_PAYLOAD" };
+    if (existing.statusCode === null) {
+      if (nowMs - existing.createdAt.getTime() > IDEMPOTENCY_IN_FLIGHT_LEASE_MS) {
+        await this.repository.deleteStaleInFlightById(
+          existing.id,
+          new Date(nowMs - IDEMPOTENCY_IN_FLIGHT_LEASE_MS),
+        );
+        return { kind: "NONE" };
+      }
+      if (existing.requestHash !== input.requestHash) {
+        return { kind: "CONFLICT_PAYLOAD" };
+      }
+      return { kind: "IN_PROGRESS" };
     }
 
-    if (existing.statusCode === null) {
-      return { kind: "IN_PROGRESS" };
+    if (existing.requestHash !== input.requestHash) {
+      return { kind: "CONFLICT_PAYLOAD" };
     }
 
     await this.writeRedisCache(cacheKey, {
@@ -180,8 +189,8 @@ export class IdempotencyService implements OnModuleDestroy {
   }
 
   /**
-   * Post-guard in-flight lock acquisition (F008 §4.3 step 5).
-   * Maps concurrent P2002 unique constraint race cleanly to 409 IDEMPOTENCY_IN_PROGRESS.
+   * Post-guard in-flight lock acquisition (F008 §4.3 step 5, F040 §4.4).
+   * Atomically reclaims stale (>120s) statusCode=null locks on P2002 before failing with 409.
    */
   async acquireInFlightLock(input: {
     workspaceId: string;
@@ -204,6 +213,34 @@ export class IdempotencyService implements OnModuleDestroy {
       return { recordId: created.id };
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+        const staleBefore = new Date(Date.now() - IDEMPOTENCY_IN_FLIGHT_LEASE_MS);
+        const reclaimed = await this.repository.deleteStaleInFlightByCompositeKey(
+          input.workspaceId,
+          input.method,
+          input.path,
+          input.idempotencyKey,
+          staleBefore,
+        );
+        if (reclaimed > 0) {
+          try {
+            const retried = await this.repository.createInFlight({
+              workspaceId: input.workspaceId,
+              method: input.method,
+              path: input.path,
+              idempotencyKey: input.idempotencyKey,
+              requestHash: input.requestHash,
+              expiresAt,
+            });
+            return { recordId: retried.id };
+          } catch (retryErr) {
+            if (
+              !(retryErr instanceof Prisma.PrismaClientKnownRequestError) ||
+              retryErr.code !== "P2002"
+            ) {
+              throw retryErr;
+            }
+          }
+        }
         throw new ConflictException({
           code: "IDEMPOTENCY_IN_PROGRESS",
           message: "A request with this Idempotency-Key is currently in progress.",
@@ -253,7 +290,7 @@ export class IdempotencyService implements OnModuleDestroy {
   }
 
   private async readRedisCache(key: string): Promise<string | null> {
-    if (!this.redis || !this.redisReady) {
+    if (!this.redis || this.redis.status !== "ready") {
       return null;
     }
     try {
@@ -264,11 +301,15 @@ export class IdempotencyService implements OnModuleDestroy {
   }
 
   private async writeRedisCache(key: string, entry: CachedIdempotencyEntry): Promise<void> {
-    if (!this.redis || !this.redisReady) {
+    if (!this.redis || this.redis.status !== "ready") {
       return;
     }
     try {
-      await this.redis.set(key, JSON.stringify(entry), "EX", IDEMPOTENCY_TTL_SECONDS);
+      const serialized = JSON.stringify(entry);
+      if (Buffer.byteLength(serialized, "utf8") > IDEMPOTENCY_REDIS_MAX_BYTES) {
+        return;
+      }
+      await this.redis.set(key, serialized, "EX", IDEMPOTENCY_REDIS_CACHE_TTL_SECONDS);
     } catch {
       // Non-fatal: PostgreSQL remains the authoritative idempotency store
     }

@@ -103,6 +103,10 @@ export interface CreateWebhookEndpointResponseDto {
   secret: string;
 }
 
+export interface RotateWebhookSecretResponseDto extends CreateWebhookEndpointResponseDto {
+  previousSecretExpiresAt: string | null;
+}
+
 export interface WebhookDeliveryDto {
   id: string;
   organizationId: string;

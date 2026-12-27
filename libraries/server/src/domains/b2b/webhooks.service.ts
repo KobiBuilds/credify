@@ -1,11 +1,20 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { Inject, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
+import {
+  BadRequestException,
+  GoneException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from "@nestjs/common";
 import {
   AUDIT_ACTIONS,
   generatePrefixedId,
   type CreateWebhookEndpointResponseDto,
   type CursorPaginatedResponseDto,
   type PaginatedWebhookDeliveriesDto,
+  type RotateWebhookSecretResponseDto,
   type WebhookDeliveryDto,
   type WebhookDeliveryStatusValue,
   type WebhookEndpointDto,
@@ -57,11 +66,22 @@ export function buildWebhookSecretAad(organizationId: string, endpointId: string
   return `org:${organizationId}:webhook:${endpointId}`;
 }
 
+export function signWebhookPayloadWithSecrets(
+  secrets: string[],
+  timestampUnix: number,
+  rawBody: string,
+): string {
+  const signatures = secrets.map((secret) => {
+    const digest = createHmac("sha256", secret)
+      .update(`${timestampUnix}.${rawBody}`, "utf8")
+      .digest("hex");
+    return `v1=${digest}`;
+  });
+  return `t=${timestampUnix},${signatures.join(",")}`;
+}
+
 export function signWebhookPayload(secret: string, timestampUnix: number, rawBody: string): string {
-  const digest = createHmac("sha256", secret)
-    .update(`${timestampUnix}.${rawBody}`, "utf8")
-    .digest("hex");
-  return `t=${timestampUnix},v1=${digest}`;
+  return signWebhookPayloadWithSecrets([secret], timestampUnix, rawBody);
 }
 
 function truncateText(value: string | null | undefined, max = MAX_PREVIEW_CHARS): string | null {
@@ -240,25 +260,37 @@ export class WebhooksService {
     organizationId: string,
     workspaceId: string,
     endpointId: string,
-  ): Promise<CreateWebhookEndpointResponseDto> {
-    const existing = await this.endpointRepository.findActiveByIdInWorkspace(
-      organizationId,
-      workspaceId,
-      endpointId,
-    );
-    if (!existing) {
-      throw new NotFoundException("Webhook endpoint not found.");
+    gracePeriodHours = 24,
+  ): Promise<RotateWebhookSecretResponseDto> {
+    if (!Number.isInteger(gracePeriodHours) || gracePeriodHours < 0 || gracePeriodHours > 168) {
+      throw new BadRequestException("gracePeriodHours must be an integer between 0 and 168.");
     }
 
     const rawSecret = `cred_whs_${randomBytes(16).toString("hex")}`;
     const encryptedSecret = await this.encryptionService.encrypt(
       rawSecret,
-      buildWebhookSecretAad(organizationId, existing.id),
+      buildWebhookSecretAad(organizationId, endpointId),
     );
-    const updated = await this.endpointRepository.update(existing.id, { encryptedSecret });
+    const previousSecretExpiresAt =
+      gracePeriodHours > 0 ? new Date(Date.now() + gracePeriodHours * 3_600_000) : null;
+
+    const updated = await this.endpointRepository.rotateSecretAtomic({
+      organizationId,
+      workspaceId,
+      id: endpointId,
+      newEncryptedSecret: encryptedSecret,
+      previousSecretExpiresAt,
+    });
+    if (!updated) {
+      throw new NotFoundException("Webhook endpoint not found.");
+    }
+
     return {
       endpoint: this.toEndpointDto(updated),
       secret: rawSecret,
+      previousSecretExpiresAt: previousSecretExpiresAt
+        ? previousSecretExpiresAt.toISOString()
+        : null,
     };
   }
 
@@ -569,6 +601,18 @@ export class WebhooksService {
     if (expectedIsTest !== undefined && original.isTest !== expectedIsTest) {
       throw new NotFoundException("Webhook delivery not found.");
     }
+    if (
+      original.payloadJson &&
+      typeof original.payloadJson === "object" &&
+      !Array.isArray(original.payloadJson) &&
+      (original.payloadJson as Record<string, unknown>).compacted === true
+    ) {
+      throw new GoneException({
+        code: "WEBHOOK_PAYLOAD_COMPACTED",
+        message:
+          "Webhook delivery payload has expired past the 90-day retention window and cannot be replayed.",
+      });
+    }
 
     const originalCredentialId = this.extractPayloadCredentialId(original.payloadJson);
     if (originalCredentialId) {
@@ -812,13 +856,25 @@ export class WebhooksService {
         };
       }
 
-      const secret = await this.encryptionService.decrypt(
-        endpoint.encryptedSecret,
-        buildWebhookSecretAad(endpoint.organizationId, endpoint.id),
-      );
+      const aad = buildWebhookSecretAad(endpoint.organizationId, endpoint.id);
+      const secret = await this.encryptionService.decrypt(endpoint.encryptedSecret, aad);
+      const signingSecrets = [secret];
+      if (
+        endpoint.previousEncryptedSecret &&
+        endpoint.previousSecretExpiresAt &&
+        endpoint.previousSecretExpiresAt.getTime() > Date.now()
+      ) {
+        const previousSecret = await this.encryptionService.decrypt(
+          endpoint.previousEncryptedSecret,
+          aad,
+        );
+        if (previousSecret !== secret) {
+          signingSecrets.push(previousSecret);
+        }
+      }
       const rawBody = JSON.stringify(delivery.payloadJson);
       const timestampUnix = Math.floor(Date.now() / 1000);
-      const signatureHeader = signWebhookPayload(secret, timestampUnix, rawBody);
+      const signatureHeader = signWebhookPayloadWithSecrets(signingSecrets, timestampUnix, rawBody);
       const allowPrivate = this.allowPrivateWebhookTargets();
 
       const response = await this.ssrfSafeHttpClient.requestText(endpoint.url, {

@@ -1,5 +1,6 @@
 import { ParentClosePolicy, proxyActivities, startChild } from "@temporalio/workflow";
 import { deliverWebhookWorkflowV1 } from "./deliver-webhook.v1.js";
+import { sendCredentialEmailWorkflowV1 } from "./send-credential-email.v1.js";
 
 export interface IssueCredentialWorkflowInput {
   organizationId: string;
@@ -10,6 +11,7 @@ export interface IssueCredentialWorkflowInput {
   badgeDesignId?: string | null;
   isTest: boolean;
   sendRecipientEmail: boolean;
+  validFromIso?: string | null;
 }
 
 interface RenderActivitiesProxy {
@@ -39,10 +41,14 @@ interface EmailActivitiesProxy {
     organizationId: string;
     workspaceId: string;
     credentialId: string;
+    forceResend?: boolean;
+    existingJobId?: string | null;
   }): Promise<{
     sent: boolean;
     suppressed?: boolean;
     suppressionReason?: string;
+    skipped?: boolean;
+    skipReason?: string;
     messageId?: string | null;
   }>;
 }
@@ -85,7 +91,7 @@ const webhookActivities = proxyActivities<WebhookEnqueueActivitiesProxy>({
 });
 
 /**
- * Clean v1.0 dual-artifact credential issuance workflow (F031 §4.4, Law #7).
+ * Clean v1.0 dual-artifact credential issuance workflow (F031 §4.4, F040 §4.4, Law #7).
  */
 export async function issueCredentialWorkflowV1(input: IssueCredentialWorkflowInput): Promise<{
   credentialId: string;
@@ -99,6 +105,7 @@ export async function issueCredentialWorkflowV1(input: IssueCredentialWorkflowIn
     ogImageKey: string;
   };
   emailSent: boolean;
+  emailDeferred: boolean;
   webhookDeliveryCount: number;
 }> {
   const rendered = await renderActivities.renderAndBakeCredentialV1({
@@ -110,16 +117,6 @@ export async function issueCredentialWorkflowV1(input: IssueCredentialWorkflowIn
     badgeDesignId: input.badgeDesignId ?? null,
     isTest: input.isTest,
   });
-
-  let emailSent = false;
-  if (input.sendRecipientEmail && !input.isTest) {
-    const emailRes = await emailActivities.sendCredentialEmailV1({
-      organizationId: input.organizationId,
-      workspaceId: input.workspaceId,
-      credentialId: input.credentialId,
-    });
-    emailSent = emailRes.sent;
-  }
 
   const artifactPayload = {
     credentialId: input.credentialId,
@@ -155,8 +152,47 @@ export async function issueCredentialWorkflowV1(input: IssueCredentialWorkflowIn
       taskQueue: "main",
       workflowId: `deliver-webhook:${deliveryId}`,
       args: [{ deliveryId }],
+      workflowExecutionTimeout: "36h",
       parentClosePolicy: ParentClosePolicy.ABANDON,
     });
+  }
+
+  let emailSent = false;
+  let emailDeferred = false;
+  if (input.sendRecipientEmail && !input.isTest) {
+    const validFromMs = input.validFromIso ? Date.parse(input.validFromIso) : Number.NaN;
+    const isFutureValidFrom = Number.isFinite(validFromMs) && validFromMs > Date.now();
+    if (isFutureValidFrom && input.validFromIso) {
+      try {
+        await startChild(sendCredentialEmailWorkflowV1, {
+          taskQueue: "main",
+          workflowId: `send-credential-email:${input.credentialId}:${input.validFromIso}`,
+          args: [
+            {
+              organizationId: input.organizationId,
+              workspaceId: input.workspaceId,
+              credentialId: input.credentialId,
+              validFromIso: input.validFromIso,
+            },
+          ],
+          parentClosePolicy: ParentClosePolicy.ABANDON,
+        });
+        emailDeferred = true;
+      } catch {
+        // Non-fatal: email dispatch failure must never fail issuance or increment batch.failedCount
+      }
+    } else {
+      try {
+        const emailRes = await emailActivities.sendCredentialEmailV1({
+          organizationId: input.organizationId,
+          workspaceId: input.workspaceId,
+          credentialId: input.credentialId,
+        });
+        emailSent = emailRes.sent;
+      } catch {
+        // Non-fatal: velocity-ramp/suppression/SMTP failures are tracked on AsyncJob without failing issuance
+      }
+    }
   }
 
   return {
@@ -171,6 +207,7 @@ export async function issueCredentialWorkflowV1(input: IssueCredentialWorkflowIn
       ogImageKey: rendered.ogImageKey,
     },
     emailSent,
+    emailDeferred,
     webhookDeliveryCount: allDeliveryIds.length,
   };
 }

@@ -4,7 +4,7 @@ import useSWR, { type SWRResponse } from "swr";
 import { useVariables } from "../context/variable-context.js";
 import { apiFetch, type ApiError } from "../api/api-client.js";
 import type {
-  CredentialStatusKey,
+  CredentialStatusFilter,
   IssuedCredentialDto,
   PaginatedCredentialsDto,
 } from "../api/types.js";
@@ -12,7 +12,7 @@ import type {
 export interface UseCredentialsParams {
   page?: number;
   limit?: number;
-  status?: CredentialStatusKey | "";
+  status?: CredentialStatusFilter | "";
   q?: string;
   achievementId?: string;
   isTest?: "all" | "live" | "test";

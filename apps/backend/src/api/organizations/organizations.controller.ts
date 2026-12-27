@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -137,7 +138,7 @@ export class OrganizationsController {
   @RequireOrgPermissions("org:update")
   async detachCurrentOrganizationEndorsement(
     @GetOrgId() organizationId: string,
-    @Param("attachmentId") attachmentId: string,
+    @Param("attachmentId", ParseUUIDPipe) attachmentId: string,
   ): Promise<DetachEndorsementResponseDto> {
     return this.endorsementsService.detachOrgEndorsement(organizationId, attachmentId);
   }

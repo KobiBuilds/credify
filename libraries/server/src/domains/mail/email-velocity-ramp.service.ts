@@ -77,7 +77,6 @@ function getNextUtcMidnightMs(now: Date): number {
 export class EmailVelocityRampService implements OnModuleDestroy {
   private readonly logger = new Logger(EmailVelocityRampService.name);
   private redis: Redis | null = null;
-  private redisReady = false;
   private readonly memorySets = new Map<string, { hashes: Set<string>; expiresAtMs: number }>();
 
   constructor(
@@ -99,24 +98,21 @@ export class EmailVelocityRampService implements OnModuleDestroy {
           enableOfflineQueue: false,
           maxRetriesPerRequest: 1,
           connectTimeout: 500,
-          retryStrategy: (times: number) => Math.min(times * 500, 15_000),
+          retryStrategy: (times: number) => Math.min(times * 250, 5_000),
         });
-        client.on("ready", () => {
-          this.redisReady = true;
-        });
-        client.on("close", () => {
-          this.redisReady = false;
-        });
-        client.on("error", () => {
-          this.redisReady = false;
+        client.on("error", (err: Error) => {
+          this.logger.debug(
+            `Redis velocity ramp unavailable, using memory fallback: ${err.message}`,
+          );
         });
         this.redis = client;
-        void client.connect().catch(() => {
-          this.redisReady = false;
+        void client.connect().catch((err: unknown) => {
+          this.logger.debug(
+            `Initial Redis velocity ramp connect failed (will retry): ${err instanceof Error ? err.message : String(err)}`,
+          );
         });
       } catch {
         this.redis = null;
-        this.redisReady = false;
       }
     }
   }
@@ -129,7 +125,6 @@ export class EmailVelocityRampService implements OnModuleDestroy {
         this.redis.disconnect();
       }
       this.redis = null;
-      this.redisReady = false;
     }
     this.memorySets.clear();
   }
@@ -255,7 +250,7 @@ export class EmailVelocityRampService implements OnModuleDestroy {
     ttlSeconds: number,
     nowMs: number,
   ): Promise<{ allowed: boolean; currentUsage: number }> {
-    if (this.redis && this.redisReady) {
+    if (this.redis && this.redis.status === "ready") {
       try {
         const raw = (await this.redis.eval(
           VELOCITY_RAMP_LUA,
@@ -269,8 +264,10 @@ export class EmailVelocityRampService implements OnModuleDestroy {
           allowed: Number(raw[0]) === 1,
           currentUsage: Number(raw[1]) || 0,
         };
-      } catch {
-        this.redisReady = false;
+      } catch (err) {
+        this.logger.debug(
+          `Redis velocity ramp EVAL failed, falling back to memory: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     }
 

@@ -136,7 +136,7 @@ describe("F032 Scheduled validFrom & Opt-In SUSPENDED Bitstring Status Lists E2E
     const expectedExpiresAt = new Date(Date.parse(futureValidFrom) + 30 * 86_400_000).toISOString();
 
     // 1. Dry-run reflects validFrom relative expiry and statusMode
-    const dryRes = await fetch(`${live.baseUrl}/api/v1/credentials?dry_run=true`, {
+    const dryRes = await fetch(`${live.baseUrl}/api/v1/credentials/dry-run`, {
       method: "POST",
       headers: owner.v1Headers,
       body: JSON.stringify({

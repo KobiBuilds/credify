@@ -105,6 +105,7 @@ export {
   type IssuanceBatchDto,
   type IssuanceBatchErrorItem,
   type PaginatedWebhookDeliveriesDto,
+  type RotateWebhookSecretResponseDto,
   type WebhookDeliveryDto,
   type WebhookDeliveryStatusValue,
   type WebhookEndpointDto,
