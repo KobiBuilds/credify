@@ -1192,17 +1192,6 @@ export class B2bCredentialsService {
       throw err;
     }
 
-    if (v1Reservation) {
-      if (typeof this.billingService.flushPostCommitReservationEffects === "function") {
-        await this.billingService.flushPostCommitReservationEffects(v1Reservation);
-      } else if (
-        (v1Reservation as { meterQueued?: boolean }).meterQueued &&
-        typeof this.billingService.triggerMeterFlushBestEffort === "function"
-      ) {
-        this.billingService.triggerMeterFlushBestEffort();
-      }
-    }
-
     let batchJobId: string | null = null;
     if (this.asyncJobsService) {
       try {
@@ -1291,6 +1280,17 @@ export class B2bCredentialsService {
         code: "TEMPORAL_DISPATCH_UNAVAILABLE",
         message: "Batch workflow dispatch is temporarily unavailable. Please retry shortly.",
       });
+    }
+
+    if (v1Reservation) {
+      if (typeof this.billingService.flushPostCommitReservationEffects === "function") {
+        await this.billingService.flushPostCommitReservationEffects(v1Reservation);
+      } else if (
+        (v1Reservation as { meterQueued?: boolean }).meterQueued &&
+        typeof this.billingService.triggerMeterFlushBestEffort === "function"
+      ) {
+        this.billingService.triggerMeterFlushBestEffort();
+      }
     }
 
     await this.auditLogService?.recordBestEffort({
@@ -1431,17 +1431,6 @@ export class B2bCredentialsService {
       throw err;
     }
 
-    if (v2Reservation) {
-      if (typeof this.billingService.flushPostCommitReservationEffects === "function") {
-        await this.billingService.flushPostCommitReservationEffects(v2Reservation);
-      } else if (
-        (v2Reservation as { meterQueued?: boolean }).meterQueued &&
-        typeof this.billingService.triggerMeterFlushBestEffort === "function"
-      ) {
-        this.billingService.triggerMeterFlushBestEffort();
-      }
-    }
-
     let preparedJobId: string | null = null;
     if (this.asyncJobsService) {
       try {
@@ -1531,6 +1520,17 @@ export class B2bCredentialsService {
         code: "TEMPORAL_DISPATCH_UNAVAILABLE",
         message: "Batch workflow dispatch is temporarily unavailable. Please retry shortly.",
       });
+    }
+
+    if (v2Reservation) {
+      if (typeof this.billingService.flushPostCommitReservationEffects === "function") {
+        await this.billingService.flushPostCommitReservationEffects(v2Reservation);
+      } else if (
+        (v2Reservation as { meterQueued?: boolean }).meterQueued &&
+        typeof this.billingService.triggerMeterFlushBestEffort === "function"
+      ) {
+        this.billingService.triggerMeterFlushBestEffort();
+      }
     }
 
     await this.auditLogService?.recordBestEffort({
@@ -2211,9 +2211,22 @@ export class B2bCredentialsService {
         await this.asyncJobsService.setWorkflowId(jobId, workflowId).catch(() => undefined);
       }
     } catch (err) {
-      this.logger.warn(
-        `Credential ${credential.id} email resend job ${jobId} queued, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+      const dispatchMessage = err instanceof Error ? err.message : String(err);
+      this.logger.error(
+        `Credential ${credential.id} email resend job ${jobId} Temporal dispatch failed; marking FAILED: ${dispatchMessage}`,
       );
+      if (this.asyncJobsService) {
+        await this.asyncJobsService
+          .markFailed(jobId, `Recipient email workflow dispatch failed: ${dispatchMessage}`, {
+            progressCurrent: 0,
+            failedCount: 1,
+          })
+          .catch(() => undefined);
+      }
+      throw new ServiceUnavailableException({
+        code: "TEMPORAL_DISPATCH_UNAVAILABLE",
+        message: "Recipient email dispatch is temporarily unavailable. Please retry shortly.",
+      });
     }
 
     await this.auditLogService?.recordBestEffort({
@@ -2332,6 +2345,27 @@ export class B2bCredentialsService {
       await this.asyncJobsService
         .markRunning(emailJobId, "Preparing recipient claim email notification.")
         .catch(() => undefined);
+    } else if (!emailJobId && this.asyncJobsService) {
+      const createdJob = await this.asyncJobsService
+        .createJob({
+          organizationId: input.organizationId,
+          workspaceId: input.workspaceId,
+          type: "RECIPIENT_EMAIL",
+          status: "RUNNING",
+          isTest: credential.isTest,
+          resourceType: "credential",
+          resourceId: credential.id,
+          title: `Recipient Email — ${credential.achievementName}`,
+          progressCurrent: 0,
+          progressTotal: 1,
+          initialStep: {
+            step: "queued",
+            status: "info",
+            message: "Preparing recipient claim email notification.",
+          },
+        })
+        .catch(() => null);
+      emailJobId = createdJob?.id ?? null;
     }
 
     try {
@@ -2362,29 +2396,6 @@ export class B2bCredentialsService {
               )
               .catch(() => null)
           : null;
-
-      if (!emailJobId && this.asyncJobsService) {
-        const createdJob = await this.asyncJobsService
-          .createJob({
-            organizationId: input.organizationId,
-            workspaceId: input.workspaceId,
-            type: "RECIPIENT_EMAIL",
-            status: "RUNNING",
-            isTest: credential.isTest,
-            resourceType: "credential",
-            resourceId: credential.id,
-            title: `Recipient Email — ${credential.achievementName}`,
-            progressCurrent: 0,
-            progressTotal: 1,
-            initialStep: {
-              step: "queued",
-              status: "info",
-              message: "Preparing recipient claim email notification.",
-            },
-          })
-          .catch(() => null);
-        emailJobId = createdJob?.id ?? null;
-      }
 
       const baseOrigin = this.didService.getConfiguredBaseOrigin();
       const basePortalUrl = this.portalUrlService

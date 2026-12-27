@@ -470,6 +470,7 @@ describe("F040 Runtime Resilience — Idempotency Leases, Redis Recovery, Storag
       $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb({})),
     };
 
+    const flushPostCommitReservationEffects = vi.fn().mockResolvedValue(undefined);
     const svc = new B2bCredentialsService(
       prisma as never,
       {
@@ -501,6 +502,7 @@ describe("F040 Runtime Resilience — Idempotency Leases, Redis Recovery, Storag
         assertSafetyCeiling: vi.fn().mockResolvedValue(undefined),
         reserveCredentialsQuota,
         refundCredentialsQuota,
+        flushPostCommitReservationEffects,
       } as never,
       {} as never,
       {} as never,
@@ -527,9 +529,150 @@ describe("F040 Runtime Resilience — Idempotency Leases, Redis Recovery, Storag
     expect(order.indexOf("billing.reserve")).toBeGreaterThan(order.indexOf("storage.upload"));
     expect(order).toContain("storage.delete");
     expect(order).toContain("billing.refund");
+    expect(flushPostCommitReservationEffects).not.toHaveBeenCalled();
     expect(batchUpdateProgress).toHaveBeenCalledWith(
       expect.stringMatching(/^bat_/),
       expect.objectContaining({ status: "FAILED" }),
+    );
+  });
+
+  it("creates and marks a FAILED RECIPIENT_EMAIL AsyncJob when velocity ramp rejects initial issuance email", async () => {
+    const createJob = vi.fn().mockResolvedValue({ id: "job_ramp_1" });
+    const markFailed = vi.fn().mockResolvedValue({});
+    const assertWithinVelocityRamp = vi
+      .fn()
+      .mockRejectedValue(new Error("EMAIL_VELOCITY_RAMP_EXCEEDED"));
+
+    const svc = new B2bCredentialsService(
+      {} as never,
+      {
+        findSuspensionStateById: vi.fn().mockResolvedValue(null),
+        findPortalProfileById: vi.fn().mockResolvedValue({
+          id: "org_1",
+          name: "Acme",
+          logoUrl: null,
+          brandPrimaryColor: null,
+          portalFooterText: null,
+          portalSupportEmail: null,
+          hideCredifyBranding: false,
+        }),
+      } as never,
+      {} as never,
+      {} as never,
+      {
+        findInternalForClaimEmail: vi.fn().mockResolvedValue({
+          id: "crd_1",
+          publicCode: "abc123",
+          organizationId: "org_1",
+          workspaceId: "ws_1",
+          achievementId: null,
+          recipientName: "Ada",
+          recipientEmail: "ada@example.org",
+          achievementName: "Honors",
+          identitySalt: "salt-1",
+          badgePngKey: null,
+          certificatePngKey: null,
+          isTest: false,
+          sendRecipientEmail: true,
+          status: "ACTIVE",
+          validFrom: new Date(Date.now() - 60_000),
+          expiresAt: null,
+          erasedAt: null,
+        }),
+      } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      undefined,
+      undefined,
+      { createJob, markFailed } as never,
+      undefined,
+      undefined,
+      undefined,
+      { assertWithinVelocityRamp } as never,
+    );
+
+    await expect(
+      svc.sendCredentialEmail({
+        organizationId: "org_1",
+        workspaceId: "ws_1",
+        credentialId: "crd_1",
+      }),
+    ).rejects.toThrow("EMAIL_VELOCITY_RAMP_EXCEEDED");
+
+    expect(createJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "RECIPIENT_EMAIL",
+        status: "RUNNING",
+        resourceId: "crd_1",
+      }),
+    );
+    expect(markFailed).toHaveBeenCalledWith(
+      "job_ramp_1",
+      expect.stringContaining("EMAIL_VELOCITY_RAMP_EXCEEDED"),
+      expect.objectContaining({ failedCount: 1 }),
+    );
+  });
+
+  it("marks RECIPIENT_EMAIL job FAILED and throws 503 when resendCredentialEmail Temporal dispatch fails", async () => {
+    const createJob = vi.fn().mockResolvedValue({ id: "job_resend_fail" });
+    const markFailed = vi.fn().mockResolvedValue({});
+    const startSendCredentialEmailWorkflow = vi
+      .fn()
+      .mockRejectedValue(new Error("Temporal unavailable"));
+
+    const svc = new B2bCredentialsService(
+      {} as never,
+      { findSuspensionStateById: vi.fn().mockResolvedValue(null) } as never,
+      {} as never,
+      {} as never,
+      {
+        findInternalForClaimEmail: vi.fn().mockResolvedValue({
+          id: "crd_1",
+          publicCode: "abc123",
+          organizationId: "org_1",
+          workspaceId: "ws_1",
+          achievementId: null,
+          recipientName: "Ada",
+          recipientEmail: "ada@example.org",
+          achievementName: "Honors",
+          identitySalt: "salt-1",
+          badgePngKey: null,
+          certificatePngKey: null,
+          isTest: false,
+          sendRecipientEmail: true,
+          status: "ACTIVE",
+          validFrom: new Date(Date.now() - 60_000),
+          expiresAt: null,
+          erasedAt: null,
+        }),
+      } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { startSendCredentialEmailWorkflow } as never,
+      undefined,
+      undefined,
+      { createJob, markFailed } as never,
+    );
+
+    await expect(svc.resendCredentialEmail("org_1", "ws_1", "crd_1")).rejects.toThrow(
+      ServiceUnavailableException,
+    );
+
+    expect(markFailed).toHaveBeenCalledWith(
+      expect.stringMatching(/^job_/),
+      expect.stringContaining("Temporal unavailable"),
+      expect.objectContaining({ failedCount: 1 }),
     );
   });
 });

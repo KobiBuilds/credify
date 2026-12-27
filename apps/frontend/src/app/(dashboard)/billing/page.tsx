@@ -817,7 +817,7 @@ function BillingPageContent() {
                                   <li
                                     key={key}
                                     className={`flex items-center gap-1.5 ${
-                                      enabled ? "text-fg" : "text-muted line-through opacity-65"
+                                      enabled ? "text-fg" : "text-muted line-through"
                                     }`}
                                   >
                                     <span

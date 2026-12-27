@@ -7,6 +7,7 @@ import {
   NotFoundException,
   OnModuleDestroy,
   Optional,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { Redis } from "ioredis";
 import {
@@ -1207,10 +1208,22 @@ export class AsyncJobsService implements OnModuleDestroy {
       );
       return this.setWorkflowId(retryJob.id, workflowId);
     } catch (err) {
-      this.logger.warn(
-        `Failed to start recipient email retry workflow for credential ${credential.id}: ${err instanceof Error ? err.message : String(err)}`,
+      const dispatchMessage = err instanceof Error ? err.message : String(err);
+      this.logger.error(
+        `Failed to start recipient email retry workflow for credential ${credential.id}; marking job ${retryJob.id} FAILED: ${dispatchMessage}`,
       );
-      return retryJob;
+      await this.markFailed(
+        retryJob.id,
+        `Recipient email retry workflow dispatch failed: ${dispatchMessage}`,
+        {
+          progressCurrent: 0,
+          failedCount: 1,
+        },
+      ).catch(() => undefined);
+      throw new ServiceUnavailableException({
+        code: "TEMPORAL_DISPATCH_UNAVAILABLE",
+        message: "Recipient email dispatch is temporarily unavailable. Please retry shortly.",
+      });
     }
   }
 

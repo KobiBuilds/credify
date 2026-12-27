@@ -468,14 +468,16 @@ export class PrivacyDsarService {
         return entry;
       }
       const rec = { ...(entry as Record<string, unknown>) };
+      let entryMatched = false;
       if (
         typeof rec.recipientEmail === "string" &&
         normalizeEmail(rec.recipientEmail) === normalizedEmail
       ) {
         rec.recipientEmail = "[REDACTED]";
+        entryMatched = true;
         dirty = true;
       }
-      if (typeof rec.recipientName === "string" && dirty) {
+      if (typeof rec.recipientName === "string" && entryMatched) {
         rec.recipientName = "Redacted Recipient";
       }
       if (typeof rec.reason === "string") {
@@ -771,9 +773,13 @@ export class PrivacyDsarService {
 
     try {
       // Cache signing material once per distinct (issuerDid, algorithm) strictly OUTSIDE any DB tx
+      let didFallbackWarningCount = 0;
       const signingKeyCache = new Map<
         string,
-        Awaited<ReturnType<SigningKeyService["getActiveSigningMaterial"]>>
+        {
+          material: Awaited<ReturnType<SigningKeyService["getActiveSigningMaterial"]>>;
+          didFallbackUsed: boolean;
+        }
       >();
       const getSigningKeyForCredential = async (
         issuerDid: string | null | undefined,
@@ -782,9 +788,13 @@ export class PrivacyDsarService {
         const cacheKey = `${issuerDid ?? "__active__"}::${algorithm}`;
         const cached = signingKeyCache.get(cacheKey);
         if (cached) {
-          return cached;
+          if (cached.didFallbackUsed) {
+            didFallbackWarningCount += 1;
+          }
+          return cached.material;
         }
         let resolved: Awaited<ReturnType<SigningKeyService["getActiveSigningMaterial"]>>;
+        let didFallbackUsed = false;
         if (issuerDid && typeof this.signingKeyService.getSigningMaterialForDid === "function") {
           const res = await this.signingKeyService.getSigningMaterialForDid(
             organizationId,
@@ -793,6 +803,10 @@ export class PrivacyDsarService {
             algorithm,
           );
           resolved = res.material;
+          didFallbackUsed = Boolean(res.didFallbackUsed);
+          if (didFallbackUsed) {
+            didFallbackWarningCount += 1;
+          }
         } else {
           resolved = await this.signingKeyService.getActiveSigningMaterial(
             organizationId,
@@ -800,7 +814,7 @@ export class PrivacyDsarService {
             algorithm,
           );
         }
-        signingKeyCache.set(cacheKey, resolved);
+        signingKeyCache.set(cacheKey, { material: resolved, didFallbackUsed });
         return resolved;
       };
 
@@ -1294,6 +1308,7 @@ export class PrivacyDsarService {
                 scrubbedOrgInvitesCount,
                 scrubbedBatchErrorsCount,
                 scrubbedRosterPreflightsCount,
+                ...(didFallbackWarningCount > 0 ? { didFallbackWarningCount } : {}),
               },
             },
             tx,

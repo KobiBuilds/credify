@@ -415,4 +415,61 @@ describe("PrivacyDsarService (F023)", () => {
     expect(scrubbedRoster).toContain("redactedByDsar");
     expect(events).toContain("storage.delete:rosters/org-1/rst-1/overflow.json");
   });
+
+  it("scrubBatchErrorsArray redacts only matched recipients and preserves unrelated subsequent recipientName values", () => {
+    const service = new PrivacyDsarService(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+    const scrub = (
+      service as unknown as {
+        scrubBatchErrorsArray: (
+          rawErrors: unknown,
+          normalizedEmail: string,
+          emailRegex: RegExp,
+        ) => { scrubbed: Array<Record<string, unknown>>; dirty: boolean };
+      }
+    ).scrubBatchErrorsArray.bind(service);
+
+    const result = scrub(
+      [
+        {
+          index: 0,
+          recipientEmail: "ADA@EXAMPLE.EDU",
+          recipientName: "Ada Lovelace",
+          reason: "Invalid field for ada@example.edu",
+        },
+        {
+          index: 1,
+          recipientEmail: "grace@example.edu",
+          recipientName: "Grace Hopper",
+          reason: "Missing graduation date",
+        },
+      ],
+      "ada@example.edu",
+      /ada@example\.edu/gi,
+    );
+
+    expect(result.dirty).toBe(true);
+    expect(result.scrubbed[0]).toEqual({
+      index: 0,
+      recipientEmail: "[REDACTED]",
+      recipientName: "Redacted Recipient",
+      reason: "Invalid field for [REDACTED]",
+    });
+    expect(result.scrubbed[1]).toEqual({
+      index: 1,
+      recipientEmail: "grace@example.edu",
+      recipientName: "Grace Hopper",
+      reason: "Missing graduation date",
+    });
+  });
 });

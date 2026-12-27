@@ -697,7 +697,7 @@ export function RecipientPortalClient({
               {extraActions}
             </div>
 
-            {!isContained ? (
+            {!isContained && (!isTest || (deliverables.hasBadge && deliverables.badgeEmbedHtml)) ? (
               <div className="border-t border-border pt-4">
                 <p className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-muted">
                   Share &amp; Embed
