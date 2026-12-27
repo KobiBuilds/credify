@@ -14,6 +14,7 @@ import {
   type StatusListRecord,
 } from "../../database/repositories/status-list.repository.js";
 import { signDocumentEddsaRdfc2022 } from "../../providers/credentials/data-integrity-eddsa.util.js";
+import type { SigningKeyMaterial } from "../../providers/credentials/credential-standard-provider.interface.js";
 import { W3C_VC_V2_CONTEXT_URL } from "../../providers/credentials/offline-context-loader.js";
 import { DidService } from "../keys/did.service.js";
 import type { KeyLifecyclePort } from "../keys/key-lifecycle.port.js";
@@ -24,6 +25,15 @@ import {
   getBitstringBit,
   setBitstringBit,
 } from "./bitstring.util.js";
+
+function isRecordNotFoundError(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as { code?: string }).code === "P2025"
+  );
+}
 
 export interface AllocatedStatusListSlot {
   statusListId: string;
@@ -50,89 +60,214 @@ export class StatusListService implements KeyLifecyclePort {
   }
 
   /**
-   * Concurrency-safe index allocation inside a Prisma transaction.
-   * Locks the active organization row to serialize shard rollover and index claiming.
+   * Concurrency-safe, deadlock-free index allocation (Law #4 zero raw SQL).
+   *
+   * Fast path (99.999% of issuances): executes a single auto-committed conditional UPDATE on the
+   * active `status_lists` shard row (`isFull: false` and `nextAvailableIndex < bitLength`),
+   * acquiring ZERO write lock on `organizations`. Because the fast path runs outside any outer
+   * transaction, if a concurrent worker wins the final slot and triggers PostgreSQL EvalPlanQual
+   * (`P2025`, 0 rows matched), PostgreSQL immediately releases the EPQ tuple lock at statement
+   * completion before the slow path opens a fresh transaction — mathematically preventing AB-BA
+   * deadlocks between `status_lists` and `organizations`.
+   *
+   * Slow path (first shard or rare 131,072-slot rollover): opens a fresh transaction and delegates
+   * to `allocateIndex(tx, ...)` which acquires locks in strict global DAG order
+   * (`organizations` -> `status_lists`).
+   */
+  async allocateSlot(
+    organizationId: string,
+    purpose: StatusListPurpose = "REVOCATION",
+    bitLengthOverride?: number,
+    preloadedSigningMaterial?: SigningKeyMaterial,
+  ): Promise<AllocatedStatusListSlot> {
+    const org = await this.prisma.organization.findFirst({
+      where: { id: organizationId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!org) {
+      throw new NotFoundException("Organization not found.");
+    }
+
+    const candidateShard = await this.statusListRepository.findActiveAvailableShard(
+      organizationId,
+      purpose,
+    );
+
+    if (candidateShard && candidateShard.nextAvailableIndex < candidateShard.bitLength) {
+      const fastClaim = await this.tryClaimIndexOnShard(this.prisma, org.id, candidateShard, true);
+      if (fastClaim) {
+        return fastClaim;
+      }
+    }
+
+    return this.prisma.$transaction(
+      (tx) =>
+        this.allocateIndex(
+          tx,
+          organizationId,
+          purpose,
+          bitLengthOverride,
+          preloadedSigningMaterial,
+        ),
+      { maxWait: 10_000, timeout: 15_000 },
+    );
+  }
+
+  /**
+   * Transactional index allocation inside a caller-owned Prisma transaction (Law #4 zero raw SQL).
+   * Strictly acquires locks in canonical DAG order (`organizations` -> `status_lists`) so callers
+   * that require transactional composition can never deadlock against `allocateSlot` or
+   * `OrgStorageAccountingService`.
    */
   async allocateIndex(
     tx: Prisma.TransactionClient,
     organizationId: string,
     purpose: StatusListPurpose = "REVOCATION",
     bitLengthOverride?: number,
+    preloadedSigningMaterial?: SigningKeyMaterial,
   ): Promise<AllocatedStatusListSlot> {
-    const org = await tx.organization.update({
-      where: { id: organizationId },
-      data: { updatedAt: new Date() },
-      select: { id: true, deletedAt: true },
-    });
-    if (org.deletedAt !== null) {
+    let lockedOrg: { id: string; deletedAt: Date | null };
+    try {
+      lockedOrg = await tx.organization.update({
+        where: { id: organizationId },
+        data: { updatedAt: new Date() },
+        select: { id: true, deletedAt: true },
+      });
+    } catch (err) {
+      if (isRecordNotFoundError(err)) {
+        throw new NotFoundException("Organization not found.");
+      }
+      throw err;
+    }
+    if (lockedOrg.deletedAt !== null) {
       throw new NotFoundException("Organization not found.");
     }
 
-    let shard = await this.statusListRepository.findActiveAvailableShard(
+    const shardAfterLock = await this.statusListRepository.findActiveAvailableShard(
       organizationId,
       purpose,
       tx,
     );
 
-    if (!shard || shard.nextAvailableIndex >= shard.bitLength) {
-      if (shard && !shard.isFull) {
-        await this.statusListRepository.update(shard.id, { isFull: true }, tx);
+    if (shardAfterLock && shardAfterLock.nextAvailableIndex < shardAfterLock.bitLength) {
+      const claimedAfterLock = await this.tryClaimIndexOnShard(
+        tx,
+        lockedOrg.id,
+        shardAfterLock,
+        false,
+      );
+      if (claimedAfterLock) {
+        return claimedAfterLock;
       }
-
-      const latestShard = await this.statusListRepository.findLatestShardNumber(
-        organizationId,
-        purpose,
-        tx,
-      );
-      const nextShardNumber = latestShard + 1;
-      const newListId = generatePrefixedId("stl");
-      const bitLength = bitLengthOverride ?? DEFAULT_BITSTRING_LENGTH;
-      const encodedList = createEmptyEncodedBitstring(bitLength);
-      const { signedDocument, signingKeyId } = await this.signStatusListDocumentTx(
-        tx,
-        organizationId,
-        newListId,
-        encodedList,
-        purpose,
-      );
-
-      shard = await this.statusListRepository.create(
-        {
-          id: newListId,
-          organizationId,
-          signingKeyId,
-          shardNumber: nextShardNumber,
-          purpose,
-          bitLength,
-          nextAvailableIndex: 0,
-          encodedList,
-          signedListCredentialJson: signedDocument as Prisma.InputJsonValue,
-          isFull: false,
-        },
-        tx,
-      );
     }
 
-    const claimedIndex = shard.nextAvailableIndex;
-    const nextIndex = claimedIndex + 1;
-    const isNowFull = nextIndex >= shard.bitLength;
+    if (shardAfterLock && !shardAfterLock.isFull) {
+      await this.statusListRepository.update(shardAfterLock.id, { isFull: true }, tx);
+    }
 
-    await this.statusListRepository.update(
-      shard.id,
+    const latestShard = await this.statusListRepository.findLatestShardNumber(
+      organizationId,
+      purpose,
+      tx,
+    );
+    const nextShardNumber = latestShard + 1;
+    const newListId = generatePrefixedId("stl");
+    const bitLength = bitLengthOverride ?? DEFAULT_BITSTRING_LENGTH;
+    const encodedList = createEmptyEncodedBitstring(bitLength);
+    const { signedDocument, signingKeyId } = await this.signStatusListDocumentTx(
+      tx,
+      organizationId,
+      newListId,
+      encodedList,
+      purpose,
+      preloadedSigningMaterial,
+    );
+
+    const createdShard = await this.statusListRepository.create(
       {
-        nextAvailableIndex: nextIndex,
-        isFull: isNowFull,
+        id: newListId,
+        organizationId,
+        signingKeyId,
+        shardNumber: nextShardNumber,
+        purpose,
+        bitLength,
+        nextAvailableIndex: 1,
+        encodedList,
+        signedListCredentialJson: signedDocument as Prisma.InputJsonValue,
+        isFull: 1 >= bitLength,
       },
       tx,
     );
 
     return {
-      statusListId: shard.id,
-      shardNumber: shard.shardNumber,
+      statusListId: createdShard.id,
+      shardNumber: createdShard.shardNumber,
       purpose,
-      statusListIndex: claimedIndex,
-      statusListUrl: this.buildStatusListUrl(org.id, shard.id),
+      statusListIndex: 0,
+      statusListUrl: this.buildStatusListUrl(lockedOrg.id, createdShard.id),
     };
+  }
+
+  private async tryClaimIndexOnShard(
+    db: PrismaService | Prisma.TransactionClient,
+    organizationId: string,
+    shard: StatusListRecord,
+    useAutoCommitMarkFull: boolean,
+  ): Promise<AllocatedStatusListSlot | null> {
+    try {
+      const updated = await db.statusList.update({
+        where: {
+          id: shard.id,
+          isFull: false,
+          nextAvailableIndex: { lt: shard.bitLength },
+        },
+        data: {
+          nextAvailableIndex: { increment: 1 },
+        },
+        select: {
+          id: true,
+          shardNumber: true,
+          purpose: true,
+          bitLength: true,
+          nextAvailableIndex: true,
+          isFull: true,
+        },
+      });
+
+      const claimedIndex = updated.nextAvailableIndex - 1;
+      if (updated.nextAvailableIndex >= updated.bitLength && !updated.isFull) {
+        if (useAutoCommitMarkFull) {
+          await db.statusList.updateMany({
+            where: {
+              id: updated.id,
+              isFull: false,
+              nextAvailableIndex: { gte: updated.bitLength },
+            },
+            data: { isFull: true },
+          });
+        } else {
+          await this.statusListRepository.update(
+            updated.id,
+            { isFull: true },
+            db as Prisma.TransactionClient,
+          );
+        }
+      }
+
+      return {
+        statusListId: updated.id,
+        shardNumber: updated.shardNumber,
+        purpose: updated.purpose,
+        statusListIndex: claimedIndex,
+        statusListUrl: this.buildStatusListUrl(organizationId, updated.id),
+      };
+    } catch (err) {
+      if (isRecordNotFoundError(err)) {
+        // Another concurrent worker claimed the final slot and marked this shard full.
+        return null;
+      }
+      throw err;
+    }
   }
 
   /**
@@ -146,6 +281,7 @@ export class StatusListService implements KeyLifecyclePort {
     index: number,
     value: boolean,
     organizationId?: string,
+    preloadedSigningMaterial?: SigningKeyMaterial,
   ): Promise<StatusListRecord> {
     // Law #4 zero-raw-SQL concurrency-safe row lock via Prisma update
     const locked = await tx.statusList.update({
@@ -186,6 +322,7 @@ export class StatusListService implements KeyLifecyclePort {
       locked.id,
       updatedEncodedList,
       locked.purpose,
+      preloadedSigningMaterial,
     );
 
     return this.statusListRepository.update(
@@ -259,24 +396,50 @@ export class StatusListService implements KeyLifecyclePort {
       return shard.signedListCredentialJson as Record<string, unknown>;
     }
 
-    return this.prisma.$transaction(async (tx) => {
-      const { signedDocument, signingKeyId } = await this.signStatusListDocumentTx(
-        tx,
-        org.id,
-        shard.id,
-        shard.encodedList,
-        shard.purpose,
-      );
-      await this.statusListRepository.update(
-        shard.id,
-        {
-          signingKeyId,
-          signedListCredentialJson: signedDocument as Prisma.InputJsonValue,
-        },
-        tx,
-      );
-      return signedDocument;
-    });
+    const preloadedSigningMaterial = await this.signingKeyService.getActiveSigningMaterial(org.id);
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        // Law #5 revocation integrity: acquire row lock and re-read fresh encodedList inside tx so
+        // a concurrent setBit (revoke/suspend/reinstate) during the KMS RPC is never overwritten.
+        const locked = await tx.statusList.update({
+          where: { id: shard.id },
+          data: { updatedAt: new Date() },
+          select: {
+            id: true,
+            purpose: true,
+            encodedList: true,
+            signingKeyId: true,
+            signedListCredentialJson: true,
+          },
+        });
+        if (
+          locked.signedListCredentialJson &&
+          locked.signingKeyId === preloadedSigningMaterial.keyId
+        ) {
+          return locked.signedListCredentialJson as Record<string, unknown>;
+        }
+
+        const { signedDocument, signingKeyId } = await this.signStatusListDocumentTx(
+          tx,
+          org.id,
+          locked.id,
+          locked.encodedList,
+          locked.purpose,
+          preloadedSigningMaterial,
+        );
+        await this.statusListRepository.update(
+          locked.id,
+          {
+            signingKeyId,
+            signedListCredentialJson: signedDocument as Prisma.InputJsonValue,
+          },
+          tx,
+        );
+        return signedDocument;
+      },
+      { maxWait: 10_000, timeout: 15_000 },
+    );
   }
 
   private async signStatusListDocumentTx(
@@ -285,11 +448,14 @@ export class StatusListService implements KeyLifecyclePort {
     statusListId: string,
     encodedList: string,
     purpose: StatusListPurpose = "REVOCATION",
+    preloadedSigningMaterial?: SigningKeyMaterial,
   ): Promise<{ signedDocument: Record<string, unknown>; signingKeyId: string }> {
-    const signingMaterial = await this.signingKeyService.getActiveSigningMaterial(
-      organizationId,
-      tx,
-    );
+    const signingMaterial =
+      preloadedSigningMaterial &&
+      (preloadedSigningMaterial.algorithm === "Ed25519" ||
+        preloadedSigningMaterial.algorithm === undefined)
+        ? preloadedSigningMaterial
+        : await this.signingKeyService.getActiveSigningMaterial(organizationId, tx);
     const listUrl = this.buildStatusListUrl(organizationId, statusListId);
     const nowIso = new Date().toISOString();
     const statusPurpose = purpose === "SUSPENSION" ? "suspension" : "revocation";

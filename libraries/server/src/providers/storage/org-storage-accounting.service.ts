@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import type { StorageObjectCategory } from "@credify/helpers";
+import type { Prisma } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
 import {
   BILLING_STORAGE_QUOTA_PORT,
@@ -158,7 +159,7 @@ export class OrgStorageAccountingService {
     const nextSize = BigInt(Math.max(0, Math.trunc(sizeBytes)));
 
     try {
-      await this.prisma!.$transaction(async (tx) => {
+      await this.runStorageStatTransaction(async (tx) => {
         const orgExists = await tx.organization.findFirst({
           where: { id: organizationId, deletedAt: null },
           select: { id: true },
@@ -243,7 +244,7 @@ export class OrgStorageAccountingService {
     }
 
     try {
-      await this.prisma!.$transaction(async (tx) => {
+      await this.runStorageStatTransaction(async (tx) => {
         const existing = await tx.storageObjectStat.findUnique({
           where: { storageKey },
           select: { organizationId: true, sizeBytes: true },
@@ -283,6 +284,28 @@ export class OrgStorageAccountingService {
       this.logger.warn(
         `Failed to remove storage stat for "${storageKey}" (org ${organizationId}): ${err instanceof Error ? err.message : String(err)}`,
       );
+    }
+  }
+
+  private async runStorageStatTransaction(
+    fn: (tx: Prisma.TransactionClient) => Promise<void>,
+  ): Promise<void> {
+    const txOptions = { maxWait: 10_000, timeout: 15_000 } as const;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        await this.prisma!.$transaction(fn, txOptions);
+        return;
+      } catch (err) {
+        const isTransientP2028 =
+          typeof err === "object" &&
+          err !== null &&
+          "code" in err &&
+          (err as { code?: string }).code === "P2028";
+        if (isTransientP2028 && attempt === 0) {
+          continue;
+        }
+        throw err;
+      }
     }
   }
 }

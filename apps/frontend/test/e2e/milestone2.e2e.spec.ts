@@ -51,6 +51,7 @@ test.describe("Milestone 2 (F009–F012) Full-Stack Browser E2E", () => {
     await expect(page).toHaveURL(/\/$/);
 
     // 2. F009: /domains — White-label branding (incl. LinkedIn Org ID) + Custom Domain CRUD
+    await page.getByTestId("sidebar-advanced-toggle").click();
     await page.getByRole("link", { name: "Domains", exact: true }).click();
     await expect(page).toHaveURL(/\/domains$/);
     await expect(

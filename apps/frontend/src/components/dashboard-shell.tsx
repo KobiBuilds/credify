@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useSWRConfig } from "swr";
@@ -9,6 +9,7 @@ import {
   Award,
   BarChart3,
   Blocks,
+  ChevronDown,
   CreditCard,
   FileCheck2,
   FileSpreadsheet,
@@ -24,6 +25,7 @@ import {
   Plus,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
   Users,
   Webhook,
 } from "lucide-react";
@@ -55,7 +57,7 @@ interface NavItem {
   exactMatch?: boolean;
 }
 
-const NAV_ITEMS: readonly NavItem[] = [
+const PRIMARY_NAV_ITEMS: readonly NavItem[] = [
   { href: "/", label: "Overview", icon: LayoutDashboard, exactMatch: true },
   { href: "/credentials", label: "Credentials", icon: Award },
   { href: "/designs", label: "Designs", icon: Palette },
@@ -63,6 +65,9 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: "/analytics", label: "Analytics", icon: BarChart3 },
   { href: "/batch", label: "Batch Studio", icon: FileSpreadsheet },
   { href: "/jobs", label: "Jobs", icon: Activity },
+];
+
+const ADVANCED_NAV_ITEMS: readonly NavItem[] = [
   { href: "/domains", label: "Domains", icon: Globe },
   { href: "/integrations", label: "Integrations", icon: Blocks, exactMatch: true },
   { href: "/integrations/lms", label: "LMS (LTI 1.3)", icon: GraduationCap },
@@ -73,6 +78,12 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: "/billing", label: "Billing", icon: CreditCard, adminOnly: true },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
+
+function isNavItemActive(item: NavItem, pathname: string): boolean {
+  return item.exactMatch
+    ? pathname === item.href
+    : pathname === item.href || pathname.startsWith(`${item.href}/`);
+}
 
 export function DashboardShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -92,7 +103,23 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   } = useTenant();
 
   const isOrgAdmin = activeOrg.role === "OWNER" || activeOrg.role === "ADMIN";
-  const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || isOrgAdmin);
+  const visiblePrimaryNavItems = PRIMARY_NAV_ITEMS.filter((item) => !item.adminOnly || isOrgAdmin);
+  const visibleAdvancedNavItems = ADVANCED_NAV_ITEMS.filter(
+    (item) => !item.adminOnly || isOrgAdmin,
+  );
+  const isAdvancedRouteActive = visibleAdvancedNavItems.some((item) =>
+    isNavItemActive(item, pathname),
+  );
+  const [advancedPref, setAdvancedPref] = useState<{ open: boolean; forPathname: string | null }>({
+    open: false,
+    forPathname: null,
+  });
+  const isAdvancedOpen =
+    advancedPref.forPathname === pathname
+      ? advancedPref.open
+      : advancedPref.open || isAdvancedRouteActive;
+  const desktopAdvancedNavId = useId();
+  const mobileAdvancedNavId = useId();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -217,7 +244,30 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     }
   }
 
-  const sidebarContent = (onNavigate?: () => void) => (
+  function toggleAdvancedNav() {
+    setAdvancedPref({ open: !isAdvancedOpen, forPathname: pathname });
+  }
+
+  const renderNavLink = (item: NavItem, onNavigate?: () => void) => {
+    const Icon = item.icon;
+    const active = isNavItemActive(item, pathname);
+    return (
+      <Link
+        key={item.href}
+        href={item.href}
+        onClick={onNavigate}
+        aria-current={active ? "page" : undefined}
+        className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+          active ? "bg-brand/10 text-brand" : "text-muted hover:bg-surface-elevated hover:text-fg"
+        }`}
+      >
+        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span>{item.label}</span>
+      </Link>
+    );
+  };
+
+  const sidebarContent = (advancedNavId: string, onNavigate?: () => void) => (
     <div className="flex h-full flex-col gap-5">
       {/* Brand */}
       <div className="flex items-center justify-between px-1">
@@ -294,37 +344,47 @@ export function DashboardShell({ children }: { children: ReactNode }) {
       </div>
 
       {/* Navigation */}
-      <nav aria-label="Main navigation" className="flex-1 space-y-1 overflow-y-auto">
-        {visibleNavItems.map((item) => {
-          const Icon = item.icon;
-          const active = item.exactMatch
-            ? pathname === item.href
-            : pathname === item.href || pathname.startsWith(`${item.href}/`);
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={onNavigate}
-              aria-current={active ? "page" : undefined}
-              className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                active
+      <nav aria-label="Main navigation" className="min-h-0 flex-1 space-y-1 overflow-y-auto">
+        {visiblePrimaryNavItems.map((item) => renderNavLink(item, onNavigate))}
+
+        {visibleAdvancedNavItems.length > 0 && (
+          <div className="mt-3 border-t border-border/70 pt-3">
+            <button
+              type="button"
+              onClick={toggleAdvancedNav}
+              aria-expanded={isAdvancedOpen}
+              aria-controls={isAdvancedOpen ? advancedNavId : undefined}
+              data-testid="sidebar-advanced-toggle"
+              className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors cursor-pointer ${
+                !isAdvancedOpen && isAdvancedRouteActive
                   ? "bg-brand/10 text-brand"
                   : "text-muted hover:bg-surface-elevated hover:text-fg"
               }`}
             >
-              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{item.label}</span>
-            </Link>
-          );
-        })}
+              <span className="flex items-center gap-3">
+                <SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Advanced Settings</span>
+              </span>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 transition-transform ${
+                  isAdvancedOpen ? "rotate-0" : "-rotate-90"
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+
+            {isAdvancedOpen && (
+              <div id={advancedNavId} className="mt-1 space-y-1 pl-2">
+                {visibleAdvancedNavItems.map((item) => renderNavLink(item, onNavigate))}
+              </div>
+            )}
+          </div>
+        )}
       </nav>
 
-      {/* Footer */}
-      <div className="space-y-3 border-t border-border pt-4">
-        <div className="flex justify-center">
-          <ThemeToggle />
-        </div>
-        {supportLink && (
+      {/* Support Footer (when configured) */}
+      {supportLink && (
+        <div className="border-t border-border pt-4">
           <a
             href={supportLink.href}
             {...(supportLink.kind === "url"
@@ -336,51 +396,58 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             <LifeBuoy className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{supportLink.label}</span>
           </a>
-        )}
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface-elevated/60 p-3">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-medium text-fg">{user.name}</p>
-            <p className="truncate text-xs text-muted">{user.email}</p>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            loading={signingOut}
-            onClick={handleSignOut}
-            aria-label="Sign out"
-            title="Sign out"
-          >
-            <LogOut className="h-4 w-4" aria-hidden="true" />
-            <span className="sr-only">Sign out</span>
-          </Button>
         </div>
-      </div>
+      )}
     </div>
   );
 
   return (
     <div className="flex min-h-screen bg-bg text-fg">
-      {/* Persistent Desktop Sidebar */}
-      <aside className="hidden w-72 shrink-0 border-r border-border bg-surface p-4 lg:flex lg:flex-col">
-        {sidebarContent()}
+      {/* Persistent Viewport-Sticky Desktop Sidebar */}
+      <aside className="sticky top-0 hidden h-screen w-72 shrink-0 border-r border-border bg-surface p-4 lg:flex lg:flex-col">
+        {sidebarContent(desktopAdvancedNavId)}
       </aside>
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Mobile Header */}
-        <header className="flex items-center justify-between border-b border-border bg-surface px-4 py-3 lg:hidden">
-          <div className="flex items-center gap-2">
+        {/* Sticky Top Bar (Theme Switch + Account & Sign Out always accessible on long pages) */}
+        <header
+          data-testid="dashboard-top-bar"
+          className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-xs sm:px-8"
+        >
+          <div className="flex min-w-0 items-center gap-2">
             <Button
               variant="ghost"
               size="sm"
               aria-label="Open navigation menu"
               onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden"
             >
               <Menu className="h-5 w-5" aria-hidden="true" />
             </Button>
-            <span className="font-semibold text-fg">{activeOrg.name}</span>
+            <span className="truncate font-semibold text-fg lg:hidden">{activeOrg.name}</span>
           </div>
-          <ThemeToggle />
+
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <ThemeToggle />
+            <div className="flex items-center gap-2.5 rounded-xl border border-border bg-surface-elevated/60 p-1 sm:pl-3 sm:pr-1.5">
+              <div className="hidden min-w-0 max-w-48 text-right sm:block">
+                <p className="truncate text-xs font-medium leading-tight text-fg">{user.name}</p>
+                <p className="truncate text-[11px] leading-tight text-muted">{user.email}</p>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                loading={signingOut}
+                onClick={handleSignOut}
+                aria-label="Sign out"
+                title="Sign out"
+              >
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                <span className="sr-only md:not-sr-only">Sign out</span>
+              </Button>
+            </div>
+          </div>
         </header>
 
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-8">
@@ -424,7 +491,9 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         title="Navigation"
         maxWidthClass="max-w-sm"
       >
-        {mobileMenuOpen ? sidebarContent(() => setMobileMenuOpen(false)) : null}
+        {mobileMenuOpen
+          ? sidebarContent(mobileAdvancedNavId, () => setMobileMenuOpen(false))
+          : null}
       </Dialog>
 
       {/* + New Organization Modal */}

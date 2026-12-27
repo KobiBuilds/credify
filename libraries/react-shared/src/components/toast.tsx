@@ -6,11 +6,34 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import { ErrorReferenceBadge } from "./error-reference-badge.js";
+import {
+  getTopmostActiveModalDialog,
+  isRawModalDialog,
+  registerActiveModalDialog,
+  subscribeActiveModalDialog,
+  unregisterActiveModalDialog,
+} from "./top-layer-registry.js";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+function supportsManualPopover(el: HTMLDivElement): boolean {
+  return typeof el.showPopover === "function" && typeof el.hidePopover === "function";
+}
+
+function isPopoverOpen(el: HTMLDivElement): boolean {
+  try {
+    return el.matches(":popover-open");
+  } catch {
+    return false;
+  }
+}
 
 export type ToastVariant = "success" | "error" | "info";
 
@@ -65,8 +88,20 @@ const ICON_COLORS: Record<ToastVariant, string> = {
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [portalTarget, setPortalTarget] = useState<HTMLDialogElement | null>(null);
+  const [repromoteTick, setRepromoteTick] = useState(0);
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const counterRef = useRef(0);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const lastPromotedRef = useRef<{
+    toastId: string | null;
+    portalTarget: HTMLDialogElement | null;
+    repromoteTick: number;
+  }>({
+    toastId: null,
+    portalTarget: null,
+    repromoteTick: 0,
+  });
 
   const dismissToast = useCallback((id: string) => {
     const timer = timersRef.current.get(id);
@@ -118,50 +153,191 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  useIsomorphicLayoutEffect(() => {
+    const syncPortalTarget = () => {
+      const nextTarget = getTopmostActiveModalDialog();
+      setPortalTarget((current) => (current === nextTarget ? current : nextTarget));
+    };
+    syncPortalTarget();
+    return subscribeActiveModalDialog(syncPortalTarget);
+  }, []);
+
+  useEffect(() => {
+    if (toasts.length === 0 || typeof document === "undefined") {
+      return;
+    }
+
+    const syncPortalTarget = () => {
+      const nextTarget = getTopmostActiveModalDialog();
+      setPortalTarget((current) => (current === nextTarget ? current : nextTarget));
+    };
+    syncPortalTarget();
+
+    const handlePopoverToggle = (event: Event) => {
+      const target = event.target;
+      if (
+        !(target instanceof HTMLElement) ||
+        target === viewportRef.current ||
+        !target.hasAttribute("popover")
+      ) {
+        return;
+      }
+      const toggleEvent = event as Event & { newState?: string };
+      if (toggleEvent.newState === "open") {
+        setRepromoteTick((tick) => tick + 1);
+      }
+    };
+
+    document.addEventListener("toggle", handlePopoverToggle, true);
+
+    let observer: MutationObserver | null = null;
+    if (typeof MutationObserver !== "undefined" && document.body) {
+      observer = new MutationObserver((mutations) => {
+        let dialogsChanged = false;
+        for (const mutation of mutations) {
+          if (mutation.type === "attributes" && mutation.target instanceof HTMLDialogElement) {
+            if (isRawModalDialog(mutation.target)) {
+              registerActiveModalDialog(mutation.target);
+            } else if (!mutation.target.open) {
+              unregisterActiveModalDialog(mutation.target);
+            }
+            dialogsChanged = true;
+          } else if (mutation.type === "childList") {
+            for (const node of mutation.removedNodes) {
+              if (
+                node instanceof HTMLDialogElement ||
+                (node instanceof HTMLElement && node.querySelector("dialog") !== null)
+              ) {
+                dialogsChanged = true;
+              }
+            }
+            for (const node of mutation.addedNodes) {
+              if (node instanceof HTMLDialogElement && isRawModalDialog(node)) {
+                registerActiveModalDialog(node);
+                dialogsChanged = true;
+              }
+            }
+          }
+        }
+        if (dialogsChanged) {
+          const nextTarget = getTopmostActiveModalDialog();
+          setPortalTarget((current) => (current === nextTarget ? current : nextTarget));
+        }
+      });
+      observer.observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["open"],
+      });
+    }
+
+    return () => {
+      document.removeEventListener("toggle", handlePopoverToggle, true);
+      observer?.disconnect();
+    };
+  }, [toasts.length]);
+
+  const latestToastId = toasts.length > 0 ? (toasts[toasts.length - 1]?.id ?? null) : null;
+  const activePortalTarget = portalTarget && portalTarget.isConnected ? portalTarget : null;
+
+  useIsomorphicLayoutEffect(() => {
+    const el = viewportRef.current;
+    if (!el || !supportsManualPopover(el)) {
+      return;
+    }
+
+    const openNow = isPopoverOpen(el);
+    if (toasts.length === 0) {
+      if (openNow) {
+        try {
+          el.hidePopover();
+        } catch {
+          // Ignore detached element state during transition
+        }
+      }
+      lastPromotedRef.current = {
+        toastId: null,
+        portalTarget: activePortalTarget,
+        repromoteTick,
+      };
+      return;
+    }
+
+    const needsPromotion =
+      !openNow ||
+      lastPromotedRef.current.toastId !== latestToastId ||
+      lastPromotedRef.current.portalTarget !== activePortalTarget ||
+      lastPromotedRef.current.repromoteTick !== repromoteTick;
+
+    if (!needsPromotion) {
+      return;
+    }
+
+    try {
+      if (openNow) {
+        el.hidePopover();
+      }
+      el.showPopover();
+    } catch {
+      // Fallback to z-[9999] fixed positioning if Top Layer promotion is unavailable
+    }
+
+    lastPromotedRef.current = {
+      toastId: latestToastId,
+      portalTarget: activePortalTarget,
+      repromoteTick,
+    };
+  }, [toasts.length, latestToastId, activePortalTarget, repromoteTick]);
+
+  const toastViewport = (
+    <div
+      ref={viewportRef}
+      popover="manual"
+      role="status"
+      aria-live="polite"
+      aria-atomic="false"
+      className="pointer-events-none fixed inset-auto right-4 bottom-4 z-[9999] m-0 flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2 overflow-visible border-0 bg-transparent p-0 text-fg backdrop:bg-transparent"
+    >
+      {toasts.map((item) => {
+        const style = VARIANT_STYLES[item.variant];
+        const Icon = style.icon;
+        return (
+          <div
+            key={item.id}
+            className={`pointer-events-auto flex items-start gap-3 rounded-xl border p-4 shadow-lg ${style.container}`}
+          >
+            <Icon
+              className={`mt-0.5 h-4 w-4 shrink-0 ${ICON_COLORS[item.variant]}`}
+              aria-hidden="true"
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-fg">{item.title}</p>
+              {item.description && <p className="mt-0.5 text-xs text-muted">{item.description}</p>}
+              {item.referenceId && (
+                <div className="mt-1.5">
+                  <ErrorReferenceBadge referenceId={item.referenceId} />
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => dismissToast(item.id)}
+              aria-label="Dismiss notification"
+              className="rounded-md p-0.5 text-muted hover:bg-surface-elevated hover:text-fg cursor-pointer"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
     <ToastContext.Provider value={{ toasts, toast, dismissToast }}>
       {children}
-      <div
-        role="status"
-        aria-live="polite"
-        aria-atomic="false"
-        className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-full max-w-sm flex-col gap-2 px-4 sm:px-0"
-      >
-        {toasts.map((item) => {
-          const style = VARIANT_STYLES[item.variant];
-          const Icon = style.icon;
-          return (
-            <div
-              key={item.id}
-              className={`pointer-events-auto flex items-start gap-3 rounded-xl border p-4 shadow-lg ${style.container}`}
-            >
-              <Icon
-                className={`mt-0.5 h-4 w-4 shrink-0 ${ICON_COLORS[item.variant]}`}
-                aria-hidden="true"
-              />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-fg">{item.title}</p>
-                {item.description && (
-                  <p className="mt-0.5 text-xs text-muted">{item.description}</p>
-                )}
-                {item.referenceId && (
-                  <div className="mt-1.5">
-                    <ErrorReferenceBadge referenceId={item.referenceId} />
-                  </div>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => dismissToast(item.id)}
-                aria-label="Dismiss notification"
-                className="rounded-md p-0.5 text-muted hover:bg-surface-elevated hover:text-fg cursor-pointer"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          );
-        })}
-      </div>
+      {activePortalTarget ? createPortal(toastViewport, activePortalTarget) : toastViewport}
     </ToastContext.Provider>
   );
 }

@@ -1196,7 +1196,7 @@ export function RecipientPortalClient({
                   target="_blank"
                   rel="noopener noreferrer"
                   data-testid="portal-plg-cta-link"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-brand/40 bg-brand/10 px-4 py-2 text-xs font-semibold text-brand transition-colors hover:bg-brand/15"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-brand/40 bg-surface px-4 py-2 text-xs font-semibold text-brand transition-colors hover:bg-surface-elevated"
                 >
                   <span>Issue verifiable credentials for your organization</span>
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />

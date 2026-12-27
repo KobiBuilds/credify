@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { resetFrontendE2eState, verifyFrontendE2eUserEmail } from "./helpers/db-reset";
 
@@ -76,6 +77,13 @@ test.describe("F004 Frontend App Shell Browser E2E", () => {
       page.getByRole("heading", { name: "Issued Credentials", exact: true }),
     ).toBeVisible();
 
+    // Advanced Settings menu starts collapsed on primary routes, then expands to reveal Domains/Team/Billing/etc.
+    const advancedToggle = page.getByTestId("sidebar-advanced-toggle");
+    await expect(advancedToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("link", { name: "Domains", exact: true })).toHaveCount(0);
+    await advancedToggle.click();
+    await expect(advancedToggle).toHaveAttribute("aria-expanded", "true");
+
     await page.getByRole("link", { name: "Domains", exact: true }).click();
     await expect(page).toHaveURL(/\/domains$/);
     await expect(
@@ -118,8 +126,11 @@ test.describe("F004 Frontend App Shell Browser E2E", () => {
     await expect(
       colleaguePage.getByRole("heading", { name: /Welcome back, Grace Hopper/i }),
     ).toBeVisible();
-    // MEMBER role must not see Billing in the sidebar
+    // MEMBER role must not see Billing or Audit Logs even when Advanced Settings is expanded
+    await colleaguePage.getByTestId("sidebar-advanced-toggle").click();
+    await expect(colleaguePage.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
     await expect(colleaguePage.getByRole("link", { name: "Billing" })).toHaveCount(0);
+    await expect(colleaguePage.getByRole("link", { name: "Audit Logs" })).toHaveCount(0);
     await colleagueContext.close();
 
     // 7. As Owner, visit /billing -> verify Self-Hosted · Unlimited parity + live usage + zero paywall CTAs
@@ -145,5 +156,150 @@ test.describe("F004 Frontend App Shell Browser E2E", () => {
     await expect(page).toHaveURL(/\/login/);
 
     expect(cspErrors).toEqual([]);
+  });
+
+  test("renders notification toasts in the Top Layer above open modal dialogs (unblurred, interactive, and WCAG 2.1 AA clean)", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/register");
+    await page.getByLabel("Full name").fill("Toast Tester");
+    await page.getByLabel("Email address").fill("toast-top-layer@acme.edu");
+    await page.getByLabel("Password").fill("SuperSecret123!");
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page).toHaveURL(/\/onboarding/);
+    await verifyFrontendE2eUserEmail("toast-top-layer@acme.edu");
+
+    await page.getByLabel("Organization name").fill("Top Layer Org");
+    await page.getByRole("button", { name: "Create organization" }).click();
+    await expect(page).toHaveURL(/\/$/);
+
+    // Verify ThemeToggle and Sign out stay pinned at the top of the viewport on tall pages
+    const pinnedTopBarCheck = await page.evaluate(() => {
+      const spacer = document.createElement("div");
+      spacer.style.height = "2600px";
+      document.querySelector("main")?.appendChild(spacer);
+      window.scrollTo(0, 1800);
+      const topBar = document.querySelector('header[data-testid="dashboard-top-bar"]');
+      const themeBtn = document.querySelector('button[aria-label="Use Dark theme"]');
+      const signOutBtn = document.querySelector('button[aria-label="Sign out"]');
+      const result = {
+        scrolledY: window.scrollY,
+        topBarTop: topBar ? Math.round(topBar.getBoundingClientRect().top) : -1,
+        themeInHeaderTop: Boolean(
+          themeBtn &&
+          topBar?.contains(themeBtn) &&
+          themeBtn.getBoundingClientRect().top >= 0 &&
+          themeBtn.getBoundingClientRect().bottom <= 80,
+        ),
+        signOutInHeaderTop: Boolean(
+          signOutBtn &&
+          topBar?.contains(signOutBtn) &&
+          signOutBtn.getBoundingClientRect().top >= 0 &&
+          signOutBtn.getBoundingClientRect().bottom <= 80,
+        ),
+      };
+      spacer.remove();
+      window.scrollTo(0, 0);
+      return result;
+    });
+    expect(pinnedTopBarCheck.scrolledY).toBeGreaterThanOrEqual(1500);
+    expect(pinnedTopBarCheck.topBarTop).toBe(0);
+    expect(pinnedTopBarCheck.themeInHeaderTop).toBe(true);
+    expect(pinnedTopBarCheck.signOutInHeaderTop).toBe(true);
+
+    // Reproduce error toast fired while "Create Scoped API Key" modal <dialog> is open
+    await page.getByTestId("sidebar-advanced-toggle").click();
+    await page.getByRole("link", { name: "API Keys", exact: true }).click();
+    await expect(page).toHaveURL(/\/api-keys$/);
+    await page.getByRole("button", { name: /Create API Key/i }).click();
+
+    const keyDialog = page.locator("dialog[open]");
+    await expect(keyDialog).toBeVisible();
+    await keyDialog.getByLabel("Key name").fill("test-key");
+    await keyDialog.getByLabel("Mode").selectOption("TEST");
+    await keyDialog.getByLabel("audit:read").check();
+    await keyDialog.getByRole("button", { name: "Create key" }).click();
+
+    const toastViewport = page.locator('[role="status"][popover="manual"]');
+    await expect(toastViewport).toContainText("Failed to create API key");
+    await expect(toastViewport).toContainText("audit:read");
+
+    // Verify Top Layer promotion (:popover-open) and hit-test above modal dialog & ::backdrop
+    const dismissButton = toastViewport.getByRole("button", { name: "Dismiss notification" });
+    await expect(dismissButton).toBeVisible();
+
+    const topLayerCheck = await page.evaluate(() => {
+      const viewport = document.querySelector('[role="status"][popover="manual"]');
+      const dismiss = viewport?.querySelector('button[aria-label="Dismiss notification"]');
+      if (!viewport || !dismiss) {
+        return { isPopoverOpen: false, hitInsideToast: false, insideOpenDialog: false };
+      }
+      const rect = dismiss.getBoundingClientRect();
+      const hitEl = document.elementFromPoint(
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2,
+      );
+      return {
+        isPopoverOpen: viewport.matches(":popover-open"),
+        hitInsideToast: Boolean(hitEl && viewport.contains(hitEl)),
+        insideOpenDialog: Boolean(viewport.closest("dialog[open]")),
+      };
+    });
+    expect(topLayerCheck).toEqual({
+      isPopoverOpen: true,
+      hitInsideToast: true,
+      insideOpenDialog: true,
+    });
+
+    // WCAG 2.1 AA scan with both open <dialog> and active error toast visible
+    const axeResults = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    const blocking = axeResults.violations.filter(
+      (v) => v.impact === "critical" || v.impact === "serious",
+    );
+    expect(blocking).toEqual([]);
+
+    // Clicking Dismiss on the toast dismisses the notification WITHOUT closing the open dialog
+    await dismissButton.click();
+    await expect(toastViewport).not.toContainText("Failed to create API key");
+    await expect(keyDialog).toBeVisible();
+
+    // Mobile viewport check (390x844): re-trigger error toast, confirm no overflow + Top Layer hit-test,
+    // then close dialog and verify toast remains visible in Top Layer outside the closed dialog
+    await page.setViewportSize({ width: 390, height: 844 });
+    await keyDialog.getByRole("button", { name: "Create key" }).click();
+    await expect(toastViewport).toContainText("Failed to create API key");
+
+    const mobileCheck = await page.evaluate(() => {
+      const viewport = document.querySelector('[role="status"][popover="manual"]');
+      const dismiss = viewport?.querySelector('button[aria-label="Dismiss notification"]');
+      const rect = dismiss?.getBoundingClientRect();
+      const hitEl = rect
+        ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+        : null;
+      return {
+        isPopoverOpen: Boolean(viewport?.matches(":popover-open")),
+        hitInsideToast: Boolean(hitEl && viewport?.contains(hitEl)),
+        fitsViewport: Boolean(rect && rect.left >= 0 && rect.right <= window.innerWidth),
+      };
+    });
+    expect(mobileCheck).toEqual({
+      isPopoverOpen: true,
+      hitInsideToast: true,
+      fitsViewport: true,
+    });
+
+    await keyDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(keyDialog).toBeHidden();
+    await expect(toastViewport).toContainText("Failed to create API key");
+    expect(
+      await page.evaluate(() =>
+        Boolean(
+          document.querySelector('[role="status"][popover="manual"]')?.matches(":popover-open"),
+        ),
+      ),
+    ).toBe(true);
   });
 });

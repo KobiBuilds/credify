@@ -339,6 +339,49 @@ export class EndorsementsService {
     const trimmedComment = rawDto.endorsementComment?.trim() || null;
     const trimmedExternalId = rawDto.externalId?.trim() || null;
 
+    const INTERACTIVE_TX_OPTIONS = { maxWait: 10_000, timeout: 15_000 } as const;
+
+    // Pre-flight quota check before Cloud KMS RPC & status list slot allocation so over-quota
+    // callers fail fast (402 / 429) without burning KMS calls or bitstring slots.
+    await this.billingService.preflightCredentialsQuota?.(organizationId, 1, isTest);
+
+    // Resolve signing key material and execute cryptographic signing outside DB transactions
+    // so Cloud KMS RPCs and RDFC canonicalization never hold PostgreSQL locks or pool slots.
+    const signingKey = await this.signingKeyService.getActiveSigningMaterial(organizationId);
+
+    const slot = await this.statusListService.allocateSlot(
+      organizationId,
+      "REVOCATION",
+      undefined,
+      signingKey,
+    );
+
+    const envelope = await provider.signEndorsement!({
+      endorsementId,
+      endorsementUri,
+      refreshServiceUrl: endorsementUri,
+      name: trimmedName,
+      ...(trimmedDescription ? { description: trimmedDescription } : {}),
+      endorsedTargetId: trimmedTargetId,
+      ...(trimmedComment ? { endorsementComment: trimmedComment } : {}),
+      awardedAt: issuedAt,
+      issuedAt,
+      ...(expiresAt ? { expiresAt } : {}),
+      statusListEntry: {
+        id: `${slot.statusListUrl}#${slot.statusListIndex}`,
+        statusListCredential: slot.statusListUrl,
+        statusListIndex: String(slot.statusListIndex),
+        statusPurpose: "revocation",
+      },
+      issuer: {
+        did: signingKey.issuerDid,
+        name: org.name,
+        ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
+        ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
+      },
+      signingKey,
+    });
+
     let reservation: Awaited<ReturnType<BillingService["reserveCredentialsQuota"]>> | null = null;
     const created = await this.prisma.$transaction(async (tx) => {
       if (isTest) {
@@ -353,35 +396,6 @@ export class EndorsementsService {
           `endorsement:${endorsementId}`,
         );
       }
-
-      const slot = await this.statusListService.allocateIndex(tx, organizationId);
-      const signingKey = await this.signingKeyService.getActiveSigningMaterial(organizationId, tx);
-
-      const envelope = await provider.signEndorsement!({
-        endorsementId,
-        endorsementUri,
-        refreshServiceUrl: endorsementUri,
-        name: trimmedName,
-        ...(trimmedDescription ? { description: trimmedDescription } : {}),
-        endorsedTargetId: trimmedTargetId,
-        ...(trimmedComment ? { endorsementComment: trimmedComment } : {}),
-        awardedAt: issuedAt,
-        issuedAt,
-        ...(expiresAt ? { expiresAt } : {}),
-        statusListEntry: {
-          id: `${slot.statusListUrl}#${slot.statusListIndex}`,
-          statusListCredential: slot.statusListUrl,
-          statusListIndex: String(slot.statusListIndex),
-          statusPurpose: "revocation",
-        },
-        issuer: {
-          did: signingKey.issuerDid,
-          name: org.name,
-          ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
-          ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
-        },
-        signingKey,
-      });
 
       return this.issuedEndorsementRepository.create(
         {
@@ -406,7 +420,7 @@ export class EndorsementsService {
         },
         tx,
       );
-    });
+    }, INTERACTIVE_TX_OPTIONS);
 
     if (reservation) {
       if (typeof this.billingService.flushPostCommitReservationEffects === "function") {
@@ -535,35 +549,60 @@ export class EndorsementsService {
     }
 
     const isTestFilter = this.resolveReadIsTestFilter(undefined, apiKeyMode);
-    const revoked = await this.prisma.$transaction(async (tx) => {
-      const existing = await this.issuedEndorsementRepository.findByIdInWorkspace(
-        organizationId,
-        workspaceId,
-        endorsementId,
-        tx,
-        isTestFilter,
-      );
-      if (!existing) {
-        throw new NotFoundException("Endorsement not found.");
-      }
-      if (existing.status === "REVOKED") {
-        throw new ConflictException("Endorsement is already revoked.");
-      }
+    const existingPrecheck = await this.issuedEndorsementRepository.findByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      endorsementId,
+      undefined,
+      isTestFilter,
+    );
+    if (!existingPrecheck) {
+      throw new NotFoundException("Endorsement not found.");
+    }
+    if (existingPrecheck.status === "REVOKED") {
+      throw new ConflictException("Endorsement is already revoked.");
+    }
 
-      const updated = await this.issuedEndorsementRepository.markRevoked(
-        existing.id,
-        new Date(),
-        trimmedReason,
-        tx,
-      );
-      await this.statusListService.setBit(
-        tx,
-        existing.statusListId,
-        existing.statusListIndex,
-        true,
-      );
-      return updated;
-    });
+    const statusListSigningKey = await this.signingKeyService.getActiveSigningMaterial(
+      organizationId,
+      undefined,
+      "Ed25519",
+    );
+
+    const revoked = await this.prisma.$transaction(
+      async (tx) => {
+        const existing = await this.issuedEndorsementRepository.findByIdInWorkspace(
+          organizationId,
+          workspaceId,
+          endorsementId,
+          tx,
+          isTestFilter,
+        );
+        if (!existing) {
+          throw new NotFoundException("Endorsement not found.");
+        }
+        if (existing.status === "REVOKED") {
+          throw new ConflictException("Endorsement is already revoked.");
+        }
+
+        const updated = await this.issuedEndorsementRepository.markRevoked(
+          existing.id,
+          new Date(),
+          trimmedReason,
+          tx,
+        );
+        await this.statusListService.setBit(
+          tx,
+          existing.statusListId,
+          existing.statusListIndex,
+          true,
+          organizationId,
+          statusListSigningKey,
+        );
+        return updated;
+      },
+      { maxWait: 10_000, timeout: 15_000 },
+    );
 
     await this.auditLogService?.recordBestEffort({
       organizationId,
