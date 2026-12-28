@@ -14,6 +14,7 @@ import {
 } from "../contracts/runtime.contracts.js";
 import { isPrefixedId } from "../utils/prefixed-id.util.js";
 import { EXTRA_RESERVED_SLUG_REGEX } from "../utils/reserved-slugs.util.js";
+import { parseTemporalEnabledQueues } from "./temporal-queues.util.js";
 
 export type ConfigSeverity = "error" | "warning";
 
@@ -897,6 +898,19 @@ export class ConfigurationChecker {
         );
       }
     }
+
+    const enabledQueuesRaw = this.get("TEMPORAL_ENABLED_QUEUES");
+    if (enabledQueuesRaw) {
+      try {
+        parseTemporalEnabledQueues(enabledQueuesRaw);
+      } catch (err) {
+        this.addIssue(
+          "TEMPORAL_ENABLED_QUEUES",
+          "error",
+          err instanceof Error ? err.message : "TEMPORAL_ENABLED_QUEUES is invalid.",
+        );
+      }
+    }
   }
 
   private checkTemporalAddress(address: string): void {
@@ -1256,6 +1270,11 @@ export class ConfigurationChecker {
     for (const flagKey of RUNTIME_FLAG_KEYS) {
       this.checkEnum(`CREDIFY_FLAG_${flagKey.toUpperCase()}`, VALID_BOOLEAN_STRINGS, false);
     }
+
+    this.checkEnum("VERIFIER_CACHE_ENABLED", VALID_BOOLEAN_STRINGS, false);
+    this.checkPositiveIntRange("VERIFIER_PROOF_CACHE_MAX", 1, 10_000);
+    this.checkPositiveIntRange("VERIFIER_STATUS_LIST_CACHE_MAX", 1, 4_096);
+    this.checkPositiveIntRange("VERIFIER_CACHE_TTL_MS", 1_000, 3_600_000);
   }
 
   private checkObservability(): void {

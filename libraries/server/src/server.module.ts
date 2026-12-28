@@ -1,4 +1,5 @@
 import { Global, Module } from "@nestjs/common";
+import { RedisClientService } from "./common/redis-client.service.js";
 import { DatabaseModule } from "./database/database.module.js";
 import { AsyncJobRepository } from "./database/repositories/async-job.repository.js";
 import { AsyncJobsService } from "./domains/jobs/async-jobs.service.js";
@@ -278,6 +279,7 @@ const PROVIDERS = [
 ];
 
 const SERVICES = [
+  RedisClientService,
   MetricsService,
   AsyncJobsService,
   {

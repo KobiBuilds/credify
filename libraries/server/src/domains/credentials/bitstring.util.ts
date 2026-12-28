@@ -40,11 +40,11 @@ export function getBitstringBit(encodedList: string, index: number): boolean {
 }
 
 /**
- * Reads an unsigned `statusSize`-bit integer from a W3C Bitstring Status List v1.0 `encodedList`
- * using MSB-first bit ordering (bit 7 down to bit 0 per byte) per W3C Bitstring Status List v1.0 §3.1.
+ * Reads an unsigned `statusSize`-bit integer directly from a decoded W3C Bitstring Status List v1.0
+ * byte buffer using MSB-first bit ordering (bit 7 down to bit 0 per byte) per W3C §3.1.
  */
-export function getBitstringStatusValue(
-  encodedList: string,
+export function getBitstringStatusValueFromBuffer(
+  bytes: Uint8Array,
   statusIndex: number,
   statusSize = 1,
 ): number {
@@ -55,7 +55,6 @@ export function getBitstringStatusValue(
     throw new Error(`Bitstring statusSize ${statusSize} must be one of 1, 2, 4, or 8.`);
   }
 
-  const bytes = decodeBitstringToBuffer(encodedList);
   const bitLength = bytes.length * 8;
   const startBit = statusIndex * statusSize;
   if (startBit + statusSize > bitLength) {
@@ -74,6 +73,26 @@ export function getBitstringStatusValue(
   }
 
   return value;
+}
+
+/**
+ * Reads an unsigned `statusSize`-bit integer from a W3C Bitstring Status List v1.0 `encodedList`
+ * using MSB-first bit ordering (bit 7 down to bit 0 per byte) per W3C Bitstring Status List v1.0 §3.1.
+ */
+export function getBitstringStatusValue(
+  encodedList: string,
+  statusIndex: number,
+  statusSize = 1,
+): number {
+  if (!Number.isInteger(statusIndex) || statusIndex < 0) {
+    throw new Error(`Bitstring index ${statusIndex} must be a non-negative integer.`);
+  }
+  if (!Number.isInteger(statusSize) || !VALID_BITSTRING_STATUS_SIZES.has(statusSize)) {
+    throw new Error(`Bitstring statusSize ${statusSize} must be one of 1, 2, 4, or 8.`);
+  }
+
+  const bytes = decodeBitstringToBuffer(encodedList);
+  return getBitstringStatusValueFromBuffer(bytes, statusIndex, statusSize);
 }
 
 export function setBitstringBit(

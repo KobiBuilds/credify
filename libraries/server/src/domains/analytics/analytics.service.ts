@@ -7,8 +7,8 @@ import {
   Logger,
   NotFoundException,
   OnModuleDestroy,
+  Optional,
 } from "@nestjs/common";
-import { Redis } from "ioredis";
 import {
   computeEffectiveCredentialStatus,
   type AnalyticsDailyPointDto,
@@ -19,6 +19,7 @@ import {
   type RecordAnalyticsEventResponseDto,
   type WorkspaceAnalyticsOverviewDto,
 } from "@credify/helpers";
+import { RedisClientService } from "../../common/redis-client.service.js";
 import { AnalyticsRepository } from "../../database/repositories/analytics.repository.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import type { RecordAnalyticsEventDto } from "../../dtos/analytics/analytics.dto.js";
@@ -66,7 +67,6 @@ function enumerateUtcDateKeys(fromUtc: Date, toUtc: Date): string[] {
 @Injectable()
 export class AnalyticsService implements OnModuleDestroy {
   private readonly logger = new Logger(AnalyticsService.name);
-  private redis: Redis | null = null;
 
   // Bounded TTL-evicting in-memory fallback when Redis is unavailable (max 10,000 entries)
   private readonly memorySalts = new Map<string, { salt: string; expiresAtMs: number }>();
@@ -75,44 +75,12 @@ export class AnalyticsService implements OnModuleDestroy {
   constructor(
     private readonly analyticsRepository: AnalyticsRepository,
     private readonly issuedCredentialRepository: IssuedCredentialRepository,
-  ) {
-    const redisUrl = process.env.REDIS_URL?.trim();
-    const disableRedisInTests =
-      process.env.NODE_ENV === "test" && !process.env.FORCE_REDIS_IN_TESTS;
-
-    if (redisUrl && !disableRedisInTests) {
-      try {
-        const client = new Redis(redisUrl, {
-          lazyConnect: true,
-          enableOfflineQueue: false,
-          maxRetriesPerRequest: 1,
-          connectTimeout: 500,
-          retryStrategy: (times: number) => Math.min(times * 250, 5_000),
-        });
-        client.on("error", (err: Error) => {
-          this.logger.debug(`Redis analytics unavailable, using memory fallback: ${err.message}`);
-        });
-        this.redis = client;
-        void client.connect().catch((err: unknown) => {
-          this.logger.debug(
-            `Initial Redis analytics connect failed (will retry): ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
-      } catch {
-        this.redis = null;
-      }
-    }
-  }
+    @Optional() private readonly redisClientService?: RedisClientService,
+  ) {}
 
   async onModuleDestroy(): Promise<void> {
-    if (this.redis) {
-      try {
-        await this.redis.quit();
-      } catch {
-        this.redis.disconnect();
-      }
-      this.redis = null;
-    }
+    this.memorySalts.clear();
+    this.memoryUniqueViews.clear();
   }
 
   isBotOrPrefetch(headers: { userAgent?: string; purpose?: string; secPurpose?: string }): boolean {
@@ -131,12 +99,13 @@ export class AnalyticsService implements OnModuleDestroy {
     const nowMs = Date.now();
     const redisKey = `credify:analytics:salt:${dateKey}`;
 
-    if (this.redis && this.redis.status === "ready") {
+    const redis = this.redisClientService?.getCommandClient();
+    if (redis && redis.status === "ready") {
       try {
         const candidate = randomBytes(32).toString("hex");
         // Atomic SET NX + GET read-back so concurrent workers at UTC midnight share the exact same winning salt
-        await this.redis.set(redisKey, candidate, "EX", DAILY_SALT_TTL_SECONDS, "NX");
-        const winningSalt = await this.redis.get(redisKey);
+        await redis.set(redisKey, candidate, "EX", DAILY_SALT_TTL_SECONDS, "NX");
+        const winningSalt = await redis.get(redisKey);
         if (winningSalt) {
           return winningSalt;
         }
@@ -179,10 +148,11 @@ export class AnalyticsService implements OnModuleDestroy {
       .update(`${salt}|${credentialId}|${clientIp}|${truncatedUa}`, "utf8")
       .digest("hex");
 
-    if (this.redis && this.redis.status === "ready") {
+    const redis = this.redisClientService?.getCommandClient();
+    if (redis && redis.status === "ready") {
       try {
         const uvKey = `credify:analytics:uv:${dateKey}:${visitorHash}`;
-        const setResult = await this.redis.set(uvKey, "1", "EX", DAILY_SALT_TTL_SECONDS, "NX");
+        const setResult = await redis.set(uvKey, "1", "EX", DAILY_SALT_TTL_SECONDS, "NX");
         return setResult === "OK";
       } catch (err) {
         this.logger.debug(

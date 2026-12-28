@@ -1,5 +1,6 @@
-import { Injectable, Logger, type OnModuleDestroy } from "@nestjs/common";
-import { Redis } from "ioredis";
+import { Injectable, Logger, type OnModuleDestroy, Optional } from "@nestjs/common";
+import type { Redis } from "ioredis";
+import { RedisClientService } from "../../common/redis-client.service.js";
 import { CustomDomainRepository } from "../../database/repositories/custom-domain.repository.js";
 import type { DomainResolverPort, ResolvedCustomHostOrg } from "../keys/domain-resolver.port.js";
 import { normalizeIncomingHostname } from "./hostname.util.js";
@@ -18,42 +19,15 @@ function primaryCacheKey(organizationId: string): string {
 @Injectable()
 export class DomainsResolverAdapter implements DomainResolverPort, OnModuleDestroy {
   private readonly logger = new Logger(DomainsResolverAdapter.name);
-  private redis: Redis | null = null;
-  private redisInitialized = false;
 
-  constructor(private readonly customDomainRepository: CustomDomainRepository) {}
+  constructor(
+    private readonly customDomainRepository: CustomDomainRepository,
+    @Optional() private readonly redisClientService?: RedisClientService,
+  ) {}
 
-  private getRedis(): Redis | null {
-    if (this.redisInitialized) {
-      return this.redis;
-    }
-    this.redisInitialized = true;
-
-    const url = process.env.REDIS_URL?.trim();
-    const skipRedis =
-      process.env.NODE_ENV === "test" && process.env.FORCE_REDIS_IN_TESTS !== "true";
-    if (!url || skipRedis) {
-      return null;
-    }
-
-    try {
-      const client = new Redis(url, {
-        maxRetriesPerRequest: 1,
-        enableReadyCheck: false,
-        lazyConnect: true,
-      });
-      client.on("error", (err) => {
-        this.logger.warn(`Redis domain cache error (falling back to DB): ${err.message}`);
-      });
-      this.redis = client;
-    } catch (err) {
-      this.logger.warn(
-        `Failed to initialize Redis domain cache: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      this.redis = null;
-    }
-
-    return this.redis;
+  private getReadyRedis(): Redis | null {
+    const client = this.redisClientService?.getCommandClient() ?? null;
+    return client && client.status === "ready" ? client : null;
   }
 
   async resolveOrganizationByHost(rawHost: string): Promise<ResolvedCustomHostOrg | null> {
@@ -62,7 +36,7 @@ export class DomainsResolverAdapter implements DomainResolverPort, OnModuleDestr
       return null;
     }
 
-    const redis = this.getRedis();
+    const redis = this.getReadyRedis();
     const key = hostCacheKey(normalized);
 
     if (redis) {
@@ -82,7 +56,7 @@ export class DomainsResolverAdapter implements DomainResolverPort, OnModuleDestr
     }
 
     const found = await this.customDomainRepository.findVerifiedActiveByHostname(normalized);
-    if (redis) {
+    if (redis && redis.status === "ready") {
       try {
         await redis.set(
           key,
@@ -110,7 +84,7 @@ export class DomainsResolverAdapter implements DomainResolverPort, OnModuleDestr
       return null;
     }
 
-    const redis = this.getRedis();
+    const redis = this.getReadyRedis();
     const key = primaryCacheKey(organizationId);
 
     if (redis) {
@@ -131,7 +105,7 @@ export class DomainsResolverAdapter implements DomainResolverPort, OnModuleDestr
 
     const primaryHostname =
       await this.customDomainRepository.findPrimaryActiveByOrganizationId(organizationId);
-    if (redis) {
+    if (redis && redis.status === "ready") {
       try {
         await redis.set(
           key,
@@ -150,7 +124,7 @@ export class DomainsResolverAdapter implements DomainResolverPort, OnModuleDestr
   }
 
   async invalidateDomainCache(organizationId: string, hostnames: string[] = []): Promise<void> {
-    const redis = this.getRedis();
+    const redis = this.getReadyRedis();
     if (!redis) {
       return;
     }
@@ -173,13 +147,6 @@ export class DomainsResolverAdapter implements DomainResolverPort, OnModuleDestr
   }
 
   async onModuleDestroy(): Promise<void> {
-    if (this.redis) {
-      try {
-        await this.redis.quit();
-      } catch {
-        this.redis.disconnect();
-      }
-      this.redis = null;
-    }
+    // Shared Redis lifecycle is owned by RedisClientService.
   }
 }

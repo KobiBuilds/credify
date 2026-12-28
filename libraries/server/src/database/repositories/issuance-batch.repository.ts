@@ -20,6 +20,7 @@ export class IssuanceBatchRepository {
       sourceFileName?: string | null;
       totalCount: number;
       itemsStorageKey: string;
+      temporalWorkflowId?: string | null;
       createdByUserId: string | null;
     },
     db: DbClient = this.prisma,

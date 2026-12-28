@@ -9,6 +9,7 @@ import {
   makeWorkflowExporter,
 } from "@temporalio/interceptors-opentelemetry-v2";
 import { NativeConnection, Worker, type State as WorkerState } from "@temporalio/worker";
+import { parseTemporalEnabledQueues } from "@credify/helpers";
 import {
   TEMPORAL_TASK_QUEUES,
   TemporalClientService,
@@ -29,6 +30,7 @@ export interface OrchestratorHealthSnapshot {
   status: OrchestratorHealthStatus;
   connected: boolean;
   namespace: string;
+  enabledQueues: TemporalTaskQueue[];
   queues: Record<TemporalTaskQueue, string>;
 }
 
@@ -55,6 +57,8 @@ function parsePositiveFloat(raw: string | undefined, fallback: number): number {
 @Injectable()
 export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(TemporalWorkerService.name);
+  private readonly enabledQueues: TemporalTaskQueue[];
+  private readonly enabledQueueSet: ReadonlySet<TemporalTaskQueue>;
   private connection: NativeConnection | null = null;
   private readonly workers = new Map<TemporalTaskQueue, Worker>();
   private readonly workerRunPromises: Array<Promise<void>> = [];
@@ -69,7 +73,14 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
     private readonly emailActivities: EmailQueueActivities,
     private readonly webhookActivities: WebhookQueueActivities,
     @Optional() private readonly temporalClient?: TemporalClientService,
-  ) {}
+  ) {
+    this.enabledQueues = parseTemporalEnabledQueues(process.env.TEMPORAL_ENABLED_QUEUES);
+    this.enabledQueueSet = new Set<TemporalTaskQueue>(this.enabledQueues);
+  }
+
+  getEnabledQueues(): TemporalTaskQueue[] {
+    return [...this.enabledQueues];
+  }
 
   getNamespace(): string {
     return process.env.TEMPORAL_NAMESPACE?.trim() || "default";
@@ -114,6 +125,7 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
 
   getHealthSnapshot(): OrchestratorHealthSnapshot {
     const namespace = this.getNamespace();
+    const enabledQueues = [...this.enabledQueues];
     const queues: Record<TemporalTaskQueue, string> = {
       main: this.getQueueState(TEMPORAL_TASK_QUEUES.MAIN),
       render: this.getQueueState(TEMPORAL_TASK_QUEUES.RENDER),
@@ -121,22 +133,25 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
       webhooks: this.getQueueState(TEMPORAL_TASK_QUEUES.WEBHOOKS),
     };
 
-    const states = Object.values(queues);
+    const enabledStates = this.enabledQueues.map((queue) => queues[queue]);
     const connected = this.connection !== null;
 
     if (this.shuttingDown) {
-      return { status: "stopping", connected, namespace, queues };
+      return { status: "stopping", connected, namespace, enabledQueues, queues };
     }
 
-    if (this.startupFailed || states.some((state) => state === "FAILED" || state === "STOPPED")) {
-      return { status: "degraded", connected, namespace, queues };
+    if (
+      this.startupFailed ||
+      enabledStates.some((state) => state === "FAILED" || state === "STOPPED")
+    ) {
+      return { status: "degraded", connected, namespace, enabledQueues, queues };
     }
 
-    if (connected && states.every((state) => state === "RUNNING")) {
-      return { status: "ok", connected: true, namespace, queues };
+    if (connected && enabledStates.every((state) => state === "RUNNING")) {
+      return { status: "ok", connected: true, namespace, enabledQueues, queues };
     }
 
-    return { status: "starting", connected, namespace, queues };
+    return { status: "starting", connected, namespace, enabledQueues, queues };
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -181,7 +196,10 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private getQueueState(queue: TemporalTaskQueue): WorkerState | "UNINITIALIZED" {
+  private getQueueState(queue: TemporalTaskQueue): WorkerState | "UNINITIALIZED" | "DISABLED" {
+    if (!this.enabledQueueSet.has(queue)) {
+      return "DISABLED";
+    }
     const worker = this.workers.get(queue);
     if (!worker) {
       return "UNINITIALIZED";
@@ -201,21 +219,8 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
     this.connection = connection;
 
     const namespace = this.getNamespace();
-    const workflowOptions = this.resolveWorkflowOptions();
     const otelEnabled = process.env.OTEL_ENABLED?.trim() === "true";
-    const otelHandle = getActiveObservabilityHandle();
-
-    // Always register `sinks.exporter` on main worker so pre-bundled OTel workflow interceptors
-    // never throw "Workflow referenced an unregistered external sink" when OTEL_ENABLED=false.
-    const exporterSink =
-      otelEnabled && otelHandle?.spanProcessor && otelHandle?.resource
-        ? makeWorkflowExporter(otelHandle.spanProcessor, otelHandle.resource)
-        : {
-            export: {
-              fn: () => {},
-              callDuringReplay: false,
-            },
-          };
+    const mainEnabled = this.enabledQueueSet.has(TEMPORAL_TASK_QUEUES.MAIN);
 
     const credifyContextInterceptorFactory = (ctx: ActivityContext) => ({
       inbound: new CredifyActivityContextInterceptor(ctx),
@@ -231,16 +236,6 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
         ]
       : [credifyContextInterceptorFactory];
 
-    const unbundledWorkflowModules =
-      "workflowsPath" in workflowOptions
-        ? [require.resolve("@temporalio/interceptors-opentelemetry-v2/workflow")]
-        : undefined;
-
-    const mainInterceptors = {
-      activity: activityInterceptors,
-      ...(unbundledWorkflowModules ? { workflowModules: unbundledWorkflowModules } : {}),
-    };
-
     const activityOnlyInterceptors = {
       activity: activityInterceptors,
     };
@@ -254,107 +249,143 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
       20,
     );
 
-    const [mainWorker, renderWorker, emailWorker, webhooksWorker] = await Promise.all([
-      Worker.create({
-        connection,
-        namespace,
-        taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
-        ...workflowOptions,
-        sinks: {
-          exporter: exporterSink,
-        },
-        ...(mainInterceptors ? { interceptors: mainInterceptors } : {}),
-        activities: {
-          probeMainQueue: this.mainActivities.probeMainQueue.bind(this.mainActivities),
-          markBatchProcessingV1: this.mainActivities.markBatchProcessingV1.bind(
-            this.mainActivities,
-          ),
-          loadBatchSliceV1: this.mainActivities.loadBatchSliceV1.bind(this.mainActivities),
-          signSingleBatchItemV1: this.mainActivities.signSingleBatchItemV1.bind(
-            this.mainActivities,
-          ),
-          recordBatchProgressV1: this.mainActivities.recordBatchProgressV1.bind(
-            this.mainActivities,
-          ),
-          finalizeBatchV1: this.mainActivities.finalizeBatchV1.bind(this.mainActivities),
-          markBatchCancelledV1: this.mainActivities.markBatchCancelledV1.bind(this.mainActivities),
-          appendBatchErrorsV1: this.mainActivities.appendBatchErrorsV1.bind(this.mainActivities),
-          runMaintenanceCleanupV1: this.mainActivities.runMaintenanceCleanupV1.bind(
-            this.mainActivities,
-          ),
-          snapshotActiveHostedCredentialsMeterV1:
-            this.mainActivities.snapshotActiveHostedCredentialsMeterV1.bind(this.mainActivities),
-          flushPendingBillingMeterEventsV1:
-            this.mainActivities.flushPendingBillingMeterEventsV1.bind(this.mainActivities),
-        },
-        maxConcurrentWorkflowTaskExecutions: 20,
-        maxConcurrentActivityTaskExecutions: mainMaxConcurrent,
-      }),
-      Worker.create({
-        connection,
-        namespace,
-        taskQueue: TEMPORAL_TASK_QUEUES.RENDER,
-        ...(activityOnlyInterceptors ? { interceptors: activityOnlyInterceptors } : {}),
-        activities: {
-          probeRenderQueue: this.renderActivities.probeRenderQueue.bind(this.renderActivities),
-          renderAndBakeCredentialV1: this.renderActivities.renderAndBakeCredentialV1.bind(
-            this.renderActivities,
-          ),
-        },
-        maxConcurrentActivityTaskExecutions: renderMaxConcurrent,
-      }),
-      Worker.create({
-        connection,
-        namespace,
-        taskQueue: TEMPORAL_TASK_QUEUES.EMAIL,
-        ...(activityOnlyInterceptors ? { interceptors: activityOnlyInterceptors } : {}),
-        activities: {
-          probeEmailQueue: this.emailActivities.probeEmailQueue.bind(this.emailActivities),
-          sendCredentialEmailV1: this.emailActivities.sendCredentialEmailV1.bind(
-            this.emailActivities,
-          ),
-        },
-        maxConcurrentActivityTaskExecutions: emailMaxConcurrent,
-        maxTaskQueueActivitiesPerSecond: emailRps,
-      }),
-      Worker.create({
-        connection,
-        namespace,
-        taskQueue: TEMPORAL_TASK_QUEUES.WEBHOOKS,
-        ...(activityOnlyInterceptors ? { interceptors: activityOnlyInterceptors } : {}),
-        activities: {
-          probeWebhooksQueue: this.webhookActivities.probeWebhooksQueue.bind(
-            this.webhookActivities,
-          ),
-          enqueueWebhookDeliveriesV1: this.webhookActivities.enqueueWebhookDeliveriesV1.bind(
-            this.webhookActivities,
-          ),
-          deliverWebhookAttemptV1: this.webhookActivities.deliverWebhookAttemptV1.bind(
-            this.webhookActivities,
-          ),
-        },
-        maxConcurrentActivityTaskExecutions: webhooksMaxConcurrent,
-      }),
-    ]);
+    const workerCreations: Array<Promise<[TemporalTaskQueue, Worker]>> = [];
+
+    if (mainEnabled) {
+      const workflowOptions = this.resolveWorkflowOptions();
+      const otelHandle = getActiveObservabilityHandle();
+
+      // Always register `sinks.exporter` on main worker so pre-bundled OTel workflow interceptors
+      // never throw "Workflow referenced an unregistered external sink" when OTEL_ENABLED=false.
+      const exporterSink =
+        otelEnabled && otelHandle?.spanProcessor && otelHandle?.resource
+          ? makeWorkflowExporter(otelHandle.spanProcessor, otelHandle.resource)
+          : {
+              export: {
+                fn: () => {},
+                callDuringReplay: false,
+              },
+            };
+
+      const unbundledWorkflowModules =
+        "workflowsPath" in workflowOptions
+          ? [require.resolve("@temporalio/interceptors-opentelemetry-v2/workflow")]
+          : undefined;
+
+      const mainInterceptors = {
+        activity: activityInterceptors,
+        ...(unbundledWorkflowModules ? { workflowModules: unbundledWorkflowModules } : {}),
+      };
+
+      workerCreations.push(
+        Worker.create({
+          connection,
+          namespace,
+          taskQueue: TEMPORAL_TASK_QUEUES.MAIN,
+          ...workflowOptions,
+          sinks: {
+            exporter: exporterSink,
+          },
+          interceptors: mainInterceptors,
+          activities: {
+            probeMainQueue: this.mainActivities.probeMainQueue.bind(this.mainActivities),
+            markBatchProcessingV1: this.mainActivities.markBatchProcessingV1.bind(
+              this.mainActivities,
+            ),
+            loadBatchSliceV1: this.mainActivities.loadBatchSliceV1.bind(this.mainActivities),
+            signSingleBatchItemV1: this.mainActivities.signSingleBatchItemV1.bind(
+              this.mainActivities,
+            ),
+            recordBatchProgressV1: this.mainActivities.recordBatchProgressV1.bind(
+              this.mainActivities,
+            ),
+            finalizeBatchV1: this.mainActivities.finalizeBatchV1.bind(this.mainActivities),
+            markBatchCancelledV1: this.mainActivities.markBatchCancelledV1.bind(
+              this.mainActivities,
+            ),
+            appendBatchErrorsV1: this.mainActivities.appendBatchErrorsV1.bind(this.mainActivities),
+            runMaintenanceCleanupV1: this.mainActivities.runMaintenanceCleanupV1.bind(
+              this.mainActivities,
+            ),
+            snapshotActiveHostedCredentialsMeterV1:
+              this.mainActivities.snapshotActiveHostedCredentialsMeterV1.bind(this.mainActivities),
+            flushPendingBillingMeterEventsV1:
+              this.mainActivities.flushPendingBillingMeterEventsV1.bind(this.mainActivities),
+          },
+          maxConcurrentWorkflowTaskExecutions: 20,
+          maxConcurrentActivityTaskExecutions: mainMaxConcurrent,
+        }).then((worker) => [TEMPORAL_TASK_QUEUES.MAIN, worker]),
+      );
+    }
+
+    if (this.enabledQueueSet.has(TEMPORAL_TASK_QUEUES.RENDER)) {
+      workerCreations.push(
+        Worker.create({
+          connection,
+          namespace,
+          taskQueue: TEMPORAL_TASK_QUEUES.RENDER,
+          interceptors: activityOnlyInterceptors,
+          activities: {
+            probeRenderQueue: this.renderActivities.probeRenderQueue.bind(this.renderActivities),
+            renderAndBakeCredentialV1: this.renderActivities.renderAndBakeCredentialV1.bind(
+              this.renderActivities,
+            ),
+          },
+          maxConcurrentActivityTaskExecutions: renderMaxConcurrent,
+        }).then((worker) => [TEMPORAL_TASK_QUEUES.RENDER, worker]),
+      );
+    }
+
+    if (this.enabledQueueSet.has(TEMPORAL_TASK_QUEUES.EMAIL)) {
+      workerCreations.push(
+        Worker.create({
+          connection,
+          namespace,
+          taskQueue: TEMPORAL_TASK_QUEUES.EMAIL,
+          interceptors: activityOnlyInterceptors,
+          activities: {
+            probeEmailQueue: this.emailActivities.probeEmailQueue.bind(this.emailActivities),
+            sendCredentialEmailV1: this.emailActivities.sendCredentialEmailV1.bind(
+              this.emailActivities,
+            ),
+          },
+          maxConcurrentActivityTaskExecutions: emailMaxConcurrent,
+          maxTaskQueueActivitiesPerSecond: emailRps,
+        }).then((worker) => [TEMPORAL_TASK_QUEUES.EMAIL, worker]),
+      );
+    }
+
+    if (this.enabledQueueSet.has(TEMPORAL_TASK_QUEUES.WEBHOOKS)) {
+      workerCreations.push(
+        Worker.create({
+          connection,
+          namespace,
+          taskQueue: TEMPORAL_TASK_QUEUES.WEBHOOKS,
+          interceptors: activityOnlyInterceptors,
+          activities: {
+            probeWebhooksQueue: this.webhookActivities.probeWebhooksQueue.bind(
+              this.webhookActivities,
+            ),
+            enqueueWebhookDeliveriesV1: this.webhookActivities.enqueueWebhookDeliveriesV1.bind(
+              this.webhookActivities,
+            ),
+            deliverWebhookAttemptV1: this.webhookActivities.deliverWebhookAttemptV1.bind(
+              this.webhookActivities,
+            ),
+          },
+          maxConcurrentActivityTaskExecutions: webhooksMaxConcurrent,
+        }).then((worker) => [TEMPORAL_TASK_QUEUES.WEBHOOKS, worker]),
+      );
+    }
+
+    const createdEntries = await Promise.all(workerCreations);
 
     if (this.shuttingDown) {
-      await Promise.allSettled([
-        mainWorker.shutdown(),
-        renderWorker.shutdown(),
-        emailWorker.shutdown(),
-        webhooksWorker.shutdown(),
-      ]);
+      await Promise.allSettled(createdEntries.map(([, worker]) => worker.shutdown()));
       return;
     }
 
-    const entries: Array<[TemporalTaskQueue, Worker]> = [
-      [TEMPORAL_TASK_QUEUES.MAIN, mainWorker],
-      [TEMPORAL_TASK_QUEUES.RENDER, renderWorker],
-      [TEMPORAL_TASK_QUEUES.EMAIL, emailWorker],
-      [TEMPORAL_TASK_QUEUES.WEBHOOKS, webhooksWorker],
-    ];
-
-    for (const [queue, worker] of entries) {
+    for (const [queue, worker] of createdEntries) {
       this.workers.set(queue, worker);
       const runPromise = worker.run().catch((err) => {
         if (!this.shuttingDown) {
@@ -368,38 +399,40 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
     }
 
     this.logger.log(
-      `Started 4 Temporal workers on namespace="${namespace}" (${this.getAddress()}): main, render, email, webhooks.`,
+      `Started ${createdEntries.length} Temporal worker(s) on namespace="${namespace}" (${this.getAddress()}): ${this.enabledQueues.join(", ")}.`,
     );
 
-    if (process.env.MAINTENANCE_CLEANUP_ENABLED?.trim() !== "false" && this.temporalClient) {
-      const cronExpression = process.env.MAINTENANCE_CLEANUP_CRON?.trim() || "0 3 * * *";
-      this.temporalClient
-        .ensureMaintenanceCleanupSchedule(cronExpression)
-        .then((res) => {
-          this.logger.log(
-            `Maintenance cleanup schedule "${res.scheduleId}" ${res.status} (cron="${cronExpression}").`,
-          );
-        })
-        .catch((err) => {
-          this.logger.warn(
-            `Best-effort maintenance cleanup schedule registration failed: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
-    }
+    if (mainEnabled) {
+      if (process.env.MAINTENANCE_CLEANUP_ENABLED?.trim() !== "false" && this.temporalClient) {
+        const cronExpression = process.env.MAINTENANCE_CLEANUP_CRON?.trim() || "0 3 * * *";
+        this.temporalClient
+          .ensureMaintenanceCleanupSchedule(cronExpression)
+          .then((res) => {
+            this.logger.log(
+              `Maintenance cleanup schedule "${res.scheduleId}" ${res.status} (cron="${cronExpression}").`,
+            );
+          })
+          .catch((err) => {
+            this.logger.warn(
+              `Best-effort maintenance cleanup schedule registration failed: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          });
+      }
 
-    if (process.env.BILLING_ENABLED?.trim() === "true" && this.temporalClient) {
-      this.temporalClient
-        .ensureBillingMeterSchedules()
-        .then((results) => {
-          for (const res of results) {
-            this.logger.log(`Billing meter schedule "${res.scheduleId}" ${res.status}.`);
-          }
-        })
-        .catch((err) => {
-          this.logger.warn(
-            `Best-effort billing meter schedule registration failed: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
+      if (process.env.BILLING_ENABLED?.trim() === "true" && this.temporalClient) {
+        this.temporalClient
+          .ensureBillingMeterSchedules()
+          .then((results) => {
+            for (const res of results) {
+              this.logger.log(`Billing meter schedule "${res.scheduleId}" ${res.status}.`);
+            }
+          })
+          .catch((err) => {
+            this.logger.warn(
+              `Best-effort billing meter schedule registration failed: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          });
+      }
     }
   }
 

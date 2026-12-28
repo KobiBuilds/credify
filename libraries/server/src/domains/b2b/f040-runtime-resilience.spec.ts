@@ -45,16 +45,20 @@ describe("F040 Runtime Resilience — Idempotency Leases, Redis Recovery, Storag
       complete,
     };
 
-    const service = new IdempotencyService(repo as never);
-
-    // Inject fake ready Redis client to verify 300s TTL & 16 KiB size cap
     const redisSet = vi.fn().mockResolvedValue("OK");
-    (service as unknown as { redis: unknown }).redis = {
+    const fakeIdemRedis = {
       status: "ready",
       get: vi.fn().mockResolvedValue(null),
       set: redisSet,
       quit: vi.fn().mockResolvedValue("OK"),
     };
+    const service = new IdempotencyService(
+      repo as never,
+      {
+        isEnabled: () => true,
+        getCommandClient: () => fakeIdemRedis,
+      } as never,
+    );
 
     // 1. lookupReadOnly reclaims stale lock (>120s) and returns NONE
     const lookup = await service.lookupReadOnly({
@@ -109,16 +113,19 @@ describe("F040 Runtime Resilience — Idempotency Leases, Redis Recovery, Storag
   });
 
   it("recovers automatically after transient Redis command errors without permanently latching redisReady=false", async () => {
-    const rateLimiter = new RateLimiterService();
     const rateEvalMock = vi
       .fn()
       .mockRejectedValueOnce(new Error("LOADING Redis is loading the dataset"))
       .mockResolvedValueOnce([1, 59_000]);
-    (rateLimiter as unknown as { redis: unknown }).redis = {
+    const fakeRateRedis = {
       status: "ready",
       eval: rateEvalMock,
       quit: vi.fn().mockResolvedValue("OK"),
     };
+    const rateLimiter = new RateLimiterService({
+      isEnabled: () => true,
+      getCommandClient: () => fakeRateRedis,
+    } as never);
 
     // Call 1 falls back to in-memory cleanly on transient Redis error
     const r1 = await rateLimiter.consume("k:transient", 5, 60);
@@ -130,6 +137,15 @@ describe("F040 Runtime Resilience — Idempotency Leases, Redis Recovery, Storag
     await rateLimiter.onModuleDestroy();
 
     // Same live readiness recovery for EmailVelocityRampService
+    const velEvalMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("ECONNRESET"))
+      .mockResolvedValueOnce([1, 1, 86_400]);
+    const fakeVelRedis = {
+      status: "ready",
+      eval: velEvalMock,
+      quit: vi.fn().mockResolvedValue("OK"),
+    };
     const velocity = new EmailVelocityRampService(
       {
         findEmailRampStateById: vi.fn().mockResolvedValue({
@@ -141,16 +157,12 @@ describe("F040 Runtime Resilience — Idempotency Leases, Redis Recovery, Storag
         }),
       } as never,
       { isBillingEnabled: () => true } as never,
+      undefined,
+      {
+        isEnabled: () => true,
+        getCommandClient: () => fakeVelRedis,
+      } as never,
     );
-    const velEvalMock = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("ECONNRESET"))
-      .mockResolvedValueOnce([1, 1, 86_400]);
-    (velocity as unknown as { redis: unknown }).redis = {
-      status: "ready",
-      eval: velEvalMock,
-      quit: vi.fn().mockResolvedValue("OK"),
-    };
     await velocity.assertWithinVelocityRamp("org_1", ["a@example.org"], { mode: "sync" });
     await velocity.assertWithinVelocityRamp("org_1", ["b@example.org"], { mode: "sync" });
     expect(velEvalMock).toHaveBeenCalledTimes(2);
@@ -674,5 +686,161 @@ describe("F040 Runtime Resilience — Idempotency Leases, Redis Recovery, Storag
       expect.stringContaining("Temporal unavailable"),
       expect.objectContaining({ failedCount: 1 }),
     );
+  });
+
+  it("persists deterministic temporalWorkflowId upfront without post-dispatch setWorkflowId updates and enforces deterministic preflight error precedence (F042 AC-5)", async () => {
+    const batchCreate = vi.fn().mockResolvedValue({
+      id: "bat_ok_1",
+      status: "QUEUED",
+      totalCount: 1,
+      isTest: false,
+    });
+    const batchSetWorkflowId = vi.fn();
+    const jobCreate = vi.fn().mockResolvedValue({ id: "job_ok_1" });
+    const jobSetWorkflowId = vi.fn();
+    const startIssueBatchWorkflow = vi
+      .fn()
+      .mockImplementation(async (input: { batchId: string }) => ({
+        workflowId: `issue-batch:${input.batchId}`,
+      }));
+
+    const prisma = {
+      $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb({})),
+    };
+
+    const assertBatchSizeLimit = vi.fn().mockResolvedValue(undefined);
+    const assertConcurrentBatchesLimit = vi.fn().mockResolvedValue(undefined);
+
+    const svc = new B2bCredentialsService(
+      prisma as never,
+      {
+        findActiveById: vi.fn().mockResolvedValue({ id: "org_1", suspendedAt: null }),
+        findSuspensionStateById: vi.fn().mockResolvedValue(null),
+      } as never,
+      {} as never,
+      {} as never,
+      { findExistingExternalIdsInWorkspace: vi.fn().mockResolvedValue([]) } as never,
+      {
+        create: batchCreate,
+        updateProgress: vi.fn(),
+        setWorkflowId: batchSetWorkflowId,
+      } as never,
+      {
+        parseHistoricalImportFields: vi.fn(() => ({
+          externalId: null,
+          issuedAt: new Date(),
+          validFrom: new Date(),
+          expiresAt: null,
+          revokedAt: null,
+          revocationReason: null,
+        })),
+      } as never,
+      {
+        assertPlanLimit: vi.fn().mockResolvedValue(undefined),
+        assertBatchSizeLimit,
+        assertConcurrentBatchesLimit,
+        assertSafetyCeiling: vi.fn().mockResolvedValue(undefined),
+        reserveCredentialsQuota: vi.fn().mockResolvedValue({ meterQueued: false }),
+        flushPostCommitReservationEffects: vi.fn().mockResolvedValue(undefined),
+      } as never,
+      {} as never,
+      {} as never,
+      {
+        upload: vi.fn().mockResolvedValue({ key: "k", sizeBytes: 128 }),
+        delete: vi.fn().mockResolvedValue(undefined),
+      } as never,
+      {} as never,
+      { startIssueBatchWorkflow } as never,
+      undefined,
+      undefined,
+      { createJob: jobCreate, setWorkflowId: jobSetWorkflowId, markFailed: vi.fn() } as never,
+    );
+
+    // 1. Happy path issueBatchV1 persists temporalWorkflowId upfront & skips post-dispatch setWorkflowId
+    const v1Res = await svc.issueBatchV1("org_1", "ws_1", "usr_1", {
+      items: [
+        {
+          recipientName: "Ada",
+          recipientEmail: "ada@example.org",
+          achievementName: "Batch Course",
+          achievementDescription: "Upfront workflowId test",
+        },
+      ],
+    });
+    expect(batchCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: v1Res.batchId,
+        temporalWorkflowId: `issue-batch:${v1Res.batchId}`,
+      }),
+      expect.anything(),
+    );
+    expect(jobCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resourceId: v1Res.batchId,
+        temporalWorkflowId: `issue-batch:${v1Res.batchId}`,
+      }),
+    );
+    expect(batchSetWorkflowId).not.toHaveBeenCalled();
+    expect(jobSetWorkflowId).not.toHaveBeenCalled();
+
+    // 2. Happy path enqueuePreparedBatchV2 also persists temporalWorkflowId upfront & skips setWorkflowId
+    batchCreate.mockClear();
+    jobCreate.mockClear();
+    const v2Res = await svc.enqueuePreparedBatchV2({
+      organizationId: "org_1",
+      workspaceId: "ws_1",
+      createdByUserId: "usr_1",
+      achievementId: null,
+      isTest: false,
+      sourceFileName: "roster.csv",
+      items: [
+        {
+          index: 0,
+          recipientName: "Grace",
+          recipientEmail: "grace@example.org",
+          achievementName: "Roster Course",
+          achievementDescription: "Prepared batch test",
+          statusMode: "REVOCATION_ONLY",
+          sendRecipientEmail: true,
+        },
+      ],
+    });
+    expect(batchCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: v2Res.batchId,
+        temporalWorkflowId: `issue-batch:${v2Res.batchId}`,
+      }),
+      expect.anything(),
+    );
+    expect(jobCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resourceId: v2Res.batchId,
+        temporalWorkflowId: `issue-batch:${v2Res.batchId}`,
+      }),
+    );
+    expect(batchSetWorkflowId).not.toHaveBeenCalled();
+    expect(jobSetWorkflowId).not.toHaveBeenCalled();
+
+    // 3. Deterministic preflight rejection precedence: batchSize error wins even when concurrentBatches rejects faster
+    assertBatchSizeLimit.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          setTimeout(() => reject(new Error("BATCH_SIZE_FIRST")), 10);
+        }),
+    );
+    assertConcurrentBatchesLimit.mockRejectedValueOnce(new Error("CONCURRENT_SECOND"));
+
+    await expect(
+      svc.issueBatchV1("org_1", "ws_1", "usr_1", {
+        items: [
+          {
+            recipientName: "Ada",
+            recipientEmail: "ada@example.org",
+            achievementName: "Course",
+            achievementDescription: "Desc",
+          },
+        ],
+      }),
+    ).rejects.toThrow("BATCH_SIZE_FIRST");
   });
 });

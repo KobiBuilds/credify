@@ -27,10 +27,10 @@ export const BACKEND_GLOBAL_PREFIX_EXCLUDES: string[] = [
   "/ims/ob/v3p0/{*path}",
 ];
 
-const COOKIE_FREE_CORS_ALLOWED_HEADERS =
-  "Authorization, Content-Type, Accept, Credify-Version, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID, X-Request-Id";
+export const COOKIE_FREE_CORS_ALLOWED_HEADERS =
+  "Authorization, Content-Type, Accept, Credify-Version, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID, X-Request-Id, If-None-Match";
 export const COOKIE_FREE_CORS_EXPOSED_HEADERS =
-  "Mcp-Session-Id, WWW-Authenticate, X-Total-Count, Link, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After, X-Request-Id";
+  "Mcp-Session-Id, WWW-Authenticate, X-Total-Count, Link, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After, X-Request-Id, ETag";
 
 const CREDENTIALED_CORS_ALLOWED_HEADERS = [
   "Authorization",

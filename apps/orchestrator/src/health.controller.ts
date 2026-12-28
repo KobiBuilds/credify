@@ -57,6 +57,7 @@ export class HealthController {
       temporal: {
         connected: snapshot.connected,
         namespace: snapshot.namespace,
+        enabledQueues: snapshot.enabledQueues,
         queues: snapshot.queues,
       },
     };

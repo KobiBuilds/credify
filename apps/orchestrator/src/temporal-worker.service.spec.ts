@@ -232,4 +232,150 @@ describe("TemporalWorkerService", () => {
     }
     await serviceWithOtel.onModuleDestroy();
   });
+
+  it("isolates render-only worker pool, skips workflow bundle & schedules, and reports DISABLED queues (F042 AC-3)", async () => {
+    process.env.TEMPORAL_ENABLED_QUEUES = "render";
+    process.env.MAINTENANCE_CLEANUP_ENABLED = "true";
+    process.env.BILLING_ENABLED = "true";
+
+    const fakeTemporalClient = {
+      ensureMaintenanceCleanupSchedule: vi.fn().mockResolvedValue({
+        scheduleId: "maintenance-cleanup",
+        status: "created",
+      }),
+      ensureBillingMeterSchedules: vi.fn().mockResolvedValue([]),
+    };
+
+    const service = new TemporalWorkerService(
+      mainActs,
+      renderActs,
+      emailActs,
+      webhookActs,
+      fakeTemporalClient as never,
+    );
+
+    const resolveSpy = vi.spyOn(service, "resolveWorkflowOptions");
+
+    // Pre-init snapshot already accurately reports DISABLED inactive queues
+    expect(service.getHealthSnapshot()).toMatchObject({
+      status: "starting",
+      enabledQueues: ["render"],
+      queues: {
+        main: "DISABLED",
+        render: "UNINITIALIZED",
+        email: "DISABLED",
+        webhooks: "DISABLED",
+      },
+    });
+
+    service.onModuleInit();
+    await vi.waitFor(() => {
+      expect(service.getHealthSnapshot().status).toBe("ok");
+    });
+
+    expect(workerCreateMock).toHaveBeenCalledTimes(1);
+    expect(createdWorkers.map((w) => w.taskQueue)).toEqual(["render"]);
+    expect(resolveSpy).not.toHaveBeenCalled();
+    expect(fakeTemporalClient.ensureMaintenanceCleanupSchedule).not.toHaveBeenCalled();
+    expect(fakeTemporalClient.ensureBillingMeterSchedules).not.toHaveBeenCalled();
+    expect(service.getHealthSnapshot()).toMatchObject({
+      status: "ok",
+      connected: true,
+      enabledQueues: ["render"],
+      queues: {
+        main: "DISABLED",
+        render: "RUNNING",
+        email: "DISABLED",
+        webhooks: "DISABLED",
+      },
+    });
+
+    await service.onModuleDestroy();
+    expect(createdWorkers[0]!.shutdown).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs main,email,webhooks pool, registers Temporal schedules, and skips render worker (F042 AC-3)", async () => {
+    process.env.TEMPORAL_ENABLED_QUEUES = "webhooks, main, email";
+    process.env.MAINTENANCE_CLEANUP_ENABLED = "true";
+    process.env.BILLING_ENABLED = "true";
+
+    const fakeTemporalClient = {
+      ensureMaintenanceCleanupSchedule: vi.fn().mockResolvedValue({
+        scheduleId: "maintenance-cleanup",
+        status: "created",
+      }),
+      ensureBillingMeterSchedules: vi
+        .fn()
+        .mockResolvedValue([{ scheduleId: "billing-flush", status: "created" }]),
+    };
+
+    const service = new TemporalWorkerService(
+      mainActs,
+      renderActs,
+      emailActs,
+      webhookActs,
+      fakeTemporalClient as never,
+    );
+
+    service.onModuleInit();
+    await vi.waitFor(() => {
+      expect(service.getHealthSnapshot().status).toBe("ok");
+    });
+
+    expect(workerCreateMock).toHaveBeenCalledTimes(3);
+    expect(createdWorkers.map((w) => w.taskQueue)).toEqual(["main", "email", "webhooks"]);
+    expect(service.getHealthSnapshot()).toMatchObject({
+      status: "ok",
+      enabledQueues: ["main", "email", "webhooks"],
+      queues: {
+        main: "RUNNING",
+        render: "DISABLED",
+        email: "RUNNING",
+        webhooks: "RUNNING",
+      },
+    });
+    expect(fakeTemporalClient.ensureMaintenanceCleanupSchedule).toHaveBeenCalledTimes(1);
+    expect(fakeTemporalClient.ensureBillingMeterSchedules).toHaveBeenCalledTimes(1);
+
+    await service.onModuleDestroy();
+  });
+
+  it("fails closed synchronously in constructor for invalid TEMPORAL_ENABLED_QUEUES values (F042 AC-3)", () => {
+    for (const invalid of ["bogus", "render,", ",", "main,,email"]) {
+      process.env.TEMPORAL_ENABLED_QUEUES = invalid;
+      expect(() => new TemporalWorkerService(mainActs, renderActs, emailActs, webhookActs)).toThrow(
+        /TEMPORAL_ENABLED_QUEUES/,
+      );
+    }
+  });
+
+  it("shuts down only created workers when onModuleDestroy races Worker.create on a subset pool (F042 AC-3)", async () => {
+    process.env.TEMPORAL_ENABLED_QUEUES = "render";
+    let resolveWorkerCreate!: (worker: FakeWorker) => void;
+    workerCreateMock.mockImplementationOnce(
+      (options: Record<string, unknown>) =>
+        new Promise<FakeWorker>((resolve) => {
+          resolveWorkerCreate = (w) => {
+            createdWorkers.push(w);
+            resolve(w);
+          };
+          void options;
+        }),
+    );
+
+    const service = new TemporalWorkerService(mainActs, renderActs, emailActs, webhookActs);
+    service.onModuleInit();
+
+    await vi.waitFor(() => {
+      expect(workerCreateMock).toHaveBeenCalledTimes(1);
+    });
+
+    const destroyPromise = service.onModuleDestroy();
+    const pendingRenderWorker = createFakeWorker({ taskQueue: "render" });
+    resolveWorkerCreate(pendingRenderWorker);
+
+    await destroyPromise;
+    expect(pendingRenderWorker.shutdown).toHaveBeenCalledTimes(1);
+    expect(closeConnectionMock).toHaveBeenCalledTimes(1);
+  });
 });

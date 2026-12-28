@@ -18,7 +18,9 @@ import {
 } from "../../providers/credentials/baked-credential-extractor.port.js";
 import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
 import type {
+  CredentialStandardProvider,
   CredentialVerificationCheck,
+  CredentialVerificationOutput,
   ResolvedVerificationMethod,
   VerificationKeyReference,
 } from "../../providers/credentials/credential-standard-provider.interface.js";
@@ -38,7 +40,8 @@ import {
 } from "../../providers/credentials/vc-jwt.util.js";
 import { normalizeEmail } from "../auth/auth.crypto.js";
 import {
-  getBitstringStatusValue,
+  decodeBitstringToBuffer,
+  getBitstringStatusValueFromBuffer,
   VALID_BITSTRING_STATUS_SIZES,
 } from "../credentials/bitstring.util.js";
 import { resolvePublicSignedPayloadOrThrow } from "../credentials/public-credential-redaction.util.js";
@@ -50,15 +53,26 @@ import {
   didWebToDocumentUrl,
   VerificationKeyResolverService,
 } from "./verification-key-resolver.service.js";
+import { canonicalizeForCacheKey, VerificationLruCache } from "./verification-lru-cache.util.js";
 
 export { didWebToDocumentUrl };
 
 export interface VerifyCredentialOptions {
   skipRefresh?: boolean;
+  skipCache?: boolean;
   recipientIdentifier?: string;
   recipientIdentifierType?: string;
   includeEmbeddedEndorsements?: boolean;
   fetchTimeoutMs?: number;
+}
+
+export interface VerificationCacheStats {
+  proofHits: number;
+  proofMisses: number;
+  statusListHits: number;
+  statusListMisses: number;
+  proofSize: number;
+  statusListSize: number;
 }
 
 const VALID_STATUS_PURPOSES = new Set(["revocation", "suspension", "message"]);
@@ -383,9 +397,147 @@ async function raceWithDeadline<T>(
   }
 }
 
+const DEFAULT_PROOF_CACHE_MAX = 512;
+const DEFAULT_STATUS_LIST_CACHE_MAX = 256;
+const DEFAULT_VERIFIER_CACHE_TTL_MS = 300_000;
+
+function parseBoundedIntEnv(
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const trimmed = raw?.trim();
+  if (!trimmed || !/^\d+$/.test(trimmed)) {
+    return fallback;
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
+    return fallback;
+  }
+  return parsed;
+}
+
+interface RecordedKeyResolution {
+  ref: VerificationKeyReference;
+  vm: ResolvedVerificationMethod | null;
+}
+
+interface CachedProofVerification {
+  standardType: CredentialStandardProvider["id"];
+  issuerDid: string | null;
+  cryptosuite: string | null;
+  verificationMethodId: string | null;
+  proofFormat: CredentialProofFormat;
+  checks: CredentialVerificationCheck[];
+  selectiveDisclosure: SelectiveDisclosureVerificationSummary | null;
+  recordedKeyRefs: VerificationKeyReference[];
+  keyMaterialFingerprint: string;
+}
+
+interface CachedVerifiedStatusList {
+  decodedBitstring: Uint8Array;
+  listStartMs: number | null;
+  listEndMs: number | null;
+  listStartRaw: string | null;
+  listEndRaw: string | null;
+  localStatusListId: string | null;
+  recordedKeyRefs: VerificationKeyReference[];
+  keyMaterialFingerprint: string;
+}
+
+function cloneKeyRefForCache(ref: VerificationKeyReference): VerificationKeyReference {
+  return {
+    issuerId: ref.issuerId ?? null,
+    ...(ref.verificationMethodId !== undefined
+      ? { verificationMethodId: ref.verificationMethodId }
+      : {}),
+    ...(ref.inlineJwk !== undefined ? { inlineJwk: structuredClone(ref.inlineJwk) } : {}),
+    ...(ref.expectedAlg !== undefined ? { expectedAlg: ref.expectedAlg } : {}),
+  };
+}
+
+function buildKeyRefLookupKey(ref: VerificationKeyReference): string {
+  return canonicalizeForCacheKey({
+    verificationMethodId: ref.verificationMethodId ?? null,
+    issuerId: ref.issuerId ?? null,
+    inlineJwk: ref.inlineJwk ?? null,
+    expectedAlg: ref.expectedAlg ?? null,
+  });
+}
+
+function computeKeyMaterialFingerprint(
+  resolved: ReadonlyArray<{ vm: ResolvedVerificationMethod }>,
+): string {
+  const summary = resolved.map(({ vm }) => ({
+    id: vm.id,
+    controller: vm.controller,
+    publicKeyMultibase: vm.publicKeyMultibase ?? null,
+    publicKeyJwk: vm.publicKeyJwk ?? null,
+    revoked: vm.revoked === true,
+  }));
+  return createHash("sha256").update(canonicalizeForCacheKey(summary), "utf8").digest("hex");
+}
+
+function cloneChecks(
+  checks: ReadonlyArray<CredentialVerificationCheck>,
+): CredentialVerificationCheck[] {
+  return checks.map((check) => ({ ...check }));
+}
+
+function cloneSelectiveDisclosure(
+  sd: SelectiveDisclosureVerificationSummary | null | undefined,
+): SelectiveDisclosureVerificationSummary | null {
+  return sd ? structuredClone(sd) : null;
+}
+
+function createMemoizedKeyResolver(
+  baseResolve: (ref: VerificationKeyReference) => Promise<ResolvedVerificationMethod | null>,
+): (ref: VerificationKeyReference) => Promise<ResolvedVerificationMethod | null> {
+  const memo = new Map<string, ResolvedVerificationMethod | null>();
+  return async (ref: VerificationKeyReference): Promise<ResolvedVerificationMethod | null> => {
+    const key = buildKeyRefLookupKey(ref);
+    if (memo.has(key)) {
+      return memo.get(key) ?? null;
+    }
+    const resolved = await baseResolve(ref);
+    memo.set(key, resolved);
+    return resolved;
+  };
+}
+
+async function revalidateRecordedKeys(
+  recordedKeyRefs: ReadonlyArray<VerificationKeyReference>,
+  expectedFingerprint: string,
+  memoizedResolve: (ref: VerificationKeyReference) => Promise<ResolvedVerificationMethod | null>,
+  fetchTimeoutMs: number,
+): Promise<boolean> {
+  if (recordedKeyRefs.length === 0) {
+    return false;
+  }
+  const liveResolved: Array<{ vm: ResolvedVerificationMethod }> = [];
+  for (const ref of recordedKeyRefs) {
+    const vm = await memoizedResolve({
+      ...ref,
+      timeoutMs: fetchTimeoutMs,
+    });
+    if (!vm || vm.revoked === true) {
+      return false;
+    }
+    liveResolved.push({ vm });
+  }
+  return computeKeyMaterialFingerprint(liveResolved) === expectedFingerprint;
+}
+
 @Injectable()
 export class VerifierService {
   private fallbackKeyResolver?: VerificationKeyResolverService;
+  private readonly proofCache: VerificationLruCache<CachedProofVerification>;
+  private readonly statusListCache: VerificationLruCache<CachedVerifiedStatusList>;
+  private proofCacheHits = 0;
+  private proofCacheMisses = 0;
+  private statusListCacheHits = 0;
+  private statusListCacheMisses = 0;
 
   constructor(
     private readonly credentialStandardManager: CredentialStandardManager,
@@ -405,7 +557,177 @@ export class VerifierService {
     private readonly domainResolver?: DomainResolverPort,
     @Optional()
     private readonly issuedEndorsementRepository?: IssuedEndorsementRepository,
-  ) {}
+  ) {
+    const proofMax = parseBoundedIntEnv(
+      process.env.VERIFIER_PROOF_CACHE_MAX,
+      DEFAULT_PROOF_CACHE_MAX,
+      1,
+      10_000,
+    );
+    const statusListMax = parseBoundedIntEnv(
+      process.env.VERIFIER_STATUS_LIST_CACHE_MAX,
+      DEFAULT_STATUS_LIST_CACHE_MAX,
+      1,
+      4_096,
+    );
+    const ttlMs = parseBoundedIntEnv(
+      process.env.VERIFIER_CACHE_TTL_MS,
+      DEFAULT_VERIFIER_CACHE_TTL_MS,
+      1_000,
+      3_600_000,
+    );
+    this.proofCache = new VerificationLruCache<CachedProofVerification>(proofMax, ttlMs);
+    this.statusListCache = new VerificationLruCache<CachedVerifiedStatusList>(statusListMax, ttlMs);
+  }
+
+  getVerificationCacheStats(): VerificationCacheStats {
+    return {
+      proofHits: this.proofCacheHits,
+      proofMisses: this.proofCacheMisses,
+      statusListHits: this.statusListCacheHits,
+      statusListMisses: this.statusListCacheMisses,
+      proofSize: this.proofCache.size,
+      statusListSize: this.statusListCache.size,
+    };
+  }
+
+  clearVerificationCachesForTesting(overrides?: {
+    proofMax?: number;
+    statusListMax?: number;
+    ttlMs?: number;
+  }): void {
+    const ttlMs = overrides?.ttlMs ?? DEFAULT_VERIFIER_CACHE_TTL_MS;
+    if (overrides?.proofMax !== undefined || overrides?.ttlMs !== undefined) {
+      this.proofCache.reconfigure(overrides.proofMax ?? DEFAULT_PROOF_CACHE_MAX, ttlMs);
+    } else {
+      this.proofCache.clear();
+    }
+    if (overrides?.statusListMax !== undefined || overrides?.ttlMs !== undefined) {
+      this.statusListCache.reconfigure(
+        overrides.statusListMax ?? DEFAULT_STATUS_LIST_CACHE_MAX,
+        ttlMs,
+      );
+    } else {
+      this.statusListCache.clear();
+    }
+    this.proofCacheHits = 0;
+    this.proofCacheMisses = 0;
+    this.statusListCacheHits = 0;
+    this.statusListCacheMisses = 0;
+  }
+
+  private isCacheEnabled(skipCache?: boolean): boolean {
+    if (skipCache === true) {
+      return false;
+    }
+    return process.env.VERIFIER_CACHE_ENABLED?.trim() !== "false";
+  }
+
+  private async verifyProofWithCache(input: {
+    provider: CredentialStandardProvider;
+    payload: Record<string, unknown> | string;
+    fallbackProofFormat: CredentialProofFormat;
+    issuerDid: string | null;
+    resolvePublicKey: (ref: VerificationKeyReference) => Promise<ResolvedVerificationMethod | null>;
+    fetchTimeoutMs: number;
+    skipCache?: boolean;
+  }): Promise<CredentialVerificationOutput> {
+    if (!this.isCacheEnabled(input.skipCache)) {
+      return input.provider.verifyProof({
+        payload: input.payload,
+        resolveVerificationMethod: (verificationMethodId) =>
+          input.resolvePublicKey({
+            verificationMethodId,
+            issuerId: input.issuerDid,
+            timeoutMs: input.fetchTimeoutMs,
+          }),
+        resolvePublicKey: input.resolvePublicKey,
+      });
+    }
+
+    const canonicalInput =
+      typeof input.payload === "string"
+        ? input.payload.trim()
+        : canonicalizeForCacheKey(input.payload);
+    const cacheKey = createHash("sha256")
+      .update(`proof\0${input.provider.id}\0${canonicalInput}`, "utf8")
+      .digest("hex");
+
+    const memoizedResolve = createMemoizedKeyResolver(input.resolvePublicKey);
+    const cached = this.proofCache.get(cacheKey);
+    if (cached) {
+      const stillValid = await revalidateRecordedKeys(
+        cached.recordedKeyRefs,
+        cached.keyMaterialFingerprint,
+        memoizedResolve,
+        input.fetchTimeoutMs,
+      );
+      if (stillValid) {
+        this.proofCacheHits += 1;
+        return {
+          standardType: cached.standardType,
+          signatureValid: true,
+          cryptosuite: cached.cryptosuite,
+          selectiveDisclosure: cloneSelectiveDisclosure(cached.selectiveDisclosure),
+          issuerDid: cached.issuerDid,
+          verificationMethodId: cached.verificationMethodId,
+          expired: false,
+          notYetValid: false,
+          proofFormat: cached.proofFormat,
+          checks: cloneChecks(cached.checks),
+        };
+      }
+      this.proofCache.delete(cacheKey);
+    }
+
+    this.proofCacheMisses += 1;
+    const recorded: RecordedKeyResolution[] = [];
+    const recordingResolvePublicKey = async (
+      ref: VerificationKeyReference,
+    ): Promise<ResolvedVerificationMethod | null> => {
+      const vm = await memoizedResolve(ref);
+      recorded.push({ ref: cloneKeyRefForCache(ref), vm });
+      return vm;
+    };
+
+    const proofResult = await input.provider.verifyProof({
+      payload: input.payload,
+      resolveVerificationMethod: (verificationMethodId) =>
+        recordingResolvePublicKey({
+          verificationMethodId,
+          issuerId: input.issuerDid,
+          timeoutMs: input.fetchTimeoutMs,
+        }),
+      resolvePublicKey: recordingResolvePublicKey,
+    });
+
+    if (
+      proofResult.signatureValid &&
+      recorded.length > 0 &&
+      recorded.every(
+        (entry): entry is { ref: VerificationKeyReference; vm: ResolvedVerificationMethod } =>
+          entry.vm !== null && entry.vm.revoked !== true,
+      )
+    ) {
+      const validRecorded = recorded as Array<{
+        ref: VerificationKeyReference;
+        vm: ResolvedVerificationMethod;
+      }>;
+      this.proofCache.set(cacheKey, {
+        standardType: input.provider.id,
+        issuerDid: proofResult.issuerDid ?? null,
+        cryptosuite: proofResult.cryptosuite ?? null,
+        verificationMethodId: proofResult.verificationMethodId ?? null,
+        proofFormat: proofResult.proofFormat ?? input.fallbackProofFormat,
+        checks: cloneChecks(proofResult.checks),
+        selectiveDisclosure: cloneSelectiveDisclosure(proofResult.selectiveDisclosure),
+        recordedKeyRefs: validRecorded.map((entry) => entry.ref),
+        keyMaterialFingerprint: computeKeyMaterialFingerprint(validRecorded),
+      });
+    }
+
+    return proofResult;
+  }
 
   private getKeyResolver(): VerificationKeyResolverService {
     if (this.verificationKeyResolver) {
@@ -571,17 +893,14 @@ export class VerifierService {
     }
 
     // Step 2: Cryptographic Proof Verification (OB-30 §9.1 / §9.2 Step 2)
-    const resolveVmCompat = (verificationMethodId: string) =>
-      resolvePublicKey({
-        verificationMethodId,
-        issuerId: meta.issuerDid,
-        timeoutMs: fetchTimeoutMs,
-      });
-
-    const proofResult = await provider.verifyProof({
+    const proofResult = await this.verifyProofWithCache({
+      provider,
       payload: credential,
-      resolveVerificationMethod: resolveVmCompat,
+      fallbackProofFormat: activeProofFormat,
+      issuerDid: meta.issuerDid,
       resolvePublicKey,
+      fetchTimeoutMs,
+      skipCache: options?.skipCache,
     });
     // Avoid repeating leading jwt_structure already pushed by normalizePayload
     const proofChecks =
@@ -636,6 +955,7 @@ export class VerifierService {
         originalNormalized: activePayload,
         resolvePublicKey,
         fetchTimeoutMs,
+        skipCache: options?.skipCache,
       });
       checks.push(refreshOutcome.check);
       if (refreshOutcome.refreshed && refreshOutcome.payload) {
@@ -777,6 +1097,7 @@ export class VerifierService {
             expectedPurpose: statusPurpose,
             resolvePublicKey,
             fetchTimeoutMs,
+            skipCache: options?.skipCache,
           });
           if (!resolvedList.ok) {
             checks.push({
@@ -799,7 +1120,11 @@ export class VerifierService {
             });
           }
 
-          const bitVal = getBitstringStatusValue(resolvedList.encodedList, statusIndex, statusSize);
+          const bitVal = getBitstringStatusValueFromBuffer(
+            resolvedList.decodedBitstring,
+            statusIndex,
+            statusSize,
+          );
           const decodedMsg = statusSize > 1 ? lookupBitstringStatusMessage(entry, bitVal) : null;
 
           if (bitVal !== 0) {
@@ -1107,7 +1432,7 @@ export class VerifierService {
           });
         }
         const bounded = collected.slice(0, MAX_EMBEDDED_ENDORSEMENTS);
-        endorsements = await this.verifyEmbeddedEndorsements(bounded);
+        endorsements = await this.verifyEmbeddedEndorsements(bounded, options?.skipCache);
         const validCount = endorsements.filter((e) => e.valid).length;
         checks.push({
           name: "embedded_endorsements",
@@ -1139,6 +1464,7 @@ export class VerifierService {
 
   private async verifyEmbeddedEndorsements(
     entries: CollectedEmbeddedEndorsement[],
+    skipCache?: boolean,
   ): Promise<EndorsementVerificationSummary[]> {
     const deadlineMs = Date.now() + EMBEDDED_ENDORSEMENT_TOTAL_BUDGET_MS;
     const results = new Array<EndorsementVerificationSummary>(entries.length);
@@ -1229,6 +1555,7 @@ export class VerifierService {
       const raced = await raceWithDeadline(
         this.runVerifyCredential(payloadCandidate, {
           skipRefresh: true,
+          skipCache,
           includeEmbeddedEndorsements: false,
           fetchTimeoutMs: Math.min(EMBEDDED_ENDORSEMENT_FETCH_TIMEOUT_MS, remainingMs),
         }),
@@ -1386,6 +1713,7 @@ export class VerifierService {
     originalNormalized: Record<string, unknown>;
     resolvePublicKey: (ref: VerificationKeyReference) => Promise<ResolvedVerificationMethod | null>;
     fetchTimeoutMs: number;
+    skipCache?: boolean;
   }): Promise<{
     refreshed: boolean;
     payload?: Record<string, unknown>;
@@ -1660,15 +1988,14 @@ export class VerifierService {
     }
 
     // Verify cryptographic proof of refreshed credential
-    const refreshedProof = await refreshedProvider.verifyProof({
+    const refreshedProof = await this.verifyProofWithCache({
+      provider: refreshedProvider,
       payload: candidateRaw,
-      resolveVerificationMethod: (vmId) =>
-        input.resolvePublicKey({
-          verificationMethodId: vmId,
-          issuerId: nextIssuer,
-          timeoutMs: input.fetchTimeoutMs,
-        }),
+      fallbackProofFormat: refreshedNorm.proofFormat,
+      issuerDid: nextIssuer,
       resolvePublicKey: input.resolvePublicKey,
+      fetchTimeoutMs: input.fetchTimeoutMs,
+      skipCache: input.skipCache,
     });
 
     if (!refreshedProof.signatureValid) {
@@ -1703,8 +2030,9 @@ export class VerifierService {
     expectedPurpose: string;
     resolvePublicKey: (ref: VerificationKeyReference) => Promise<ResolvedVerificationMethod | null>;
     fetchTimeoutMs: number;
+    skipCache?: boolean;
   }): Promise<
-    | { ok: true; encodedList: string; localStatusListId: string | null }
+    | { ok: true; decodedBitstring: Uint8Array; localStatusListId: string | null }
     | { ok: false; checkName: string; reason: string }
   > {
     const { rawList, localStatusListId } = await this.resolveStatusListDocument(
@@ -1712,11 +2040,73 @@ export class VerifierService {
       input.fetchTimeoutMs,
     );
 
+    const cacheEnabled = this.isCacheEnabled(input.skipCache);
+    const memoizedResolve = createMemoizedKeyResolver(input.resolvePublicKey);
+    let statusListCacheKey: string | null = null;
+
+    if (cacheEnabled) {
+      const canonicalRawList =
+        typeof rawList === "string" ? rawList.trim() : canonicalizeForCacheKey(rawList);
+      statusListCacheKey = createHash("sha256")
+        .update(
+          `stl\0${input.statusListUrl}\0${input.expectedPurpose}\0${canonicalRawList}`,
+          "utf8",
+        )
+        .digest("hex");
+
+      const cached = this.statusListCache.get(statusListCacheKey);
+      if (cached) {
+        const stillValid = await revalidateRecordedKeys(
+          cached.recordedKeyRefs,
+          cached.keyMaterialFingerprint,
+          memoizedResolve,
+          input.fetchTimeoutMs,
+        );
+        if (stillValid) {
+          this.statusListCacheHits += 1;
+          const now = Date.now();
+          if (cached.listStartMs !== null && now < cached.listStartMs) {
+            return {
+              ok: false,
+              checkName: "status_list_validity",
+              reason: `BitstringStatusListCredential is not yet valid until ${cached.listStartRaw ?? new Date(cached.listStartMs).toISOString()}.`,
+            };
+          }
+          if (cached.listEndMs !== null && now >= cached.listEndMs) {
+            return {
+              ok: false,
+              checkName: "status_list_validity",
+              reason: `BitstringStatusListCredential expired at ${cached.listEndRaw ?? new Date(cached.listEndMs).toISOString()}.`,
+            };
+          }
+          return {
+            ok: true,
+            decodedBitstring: cached.decodedBitstring,
+            localStatusListId: localStatusListId ?? cached.localStatusListId,
+          };
+        }
+        this.statusListCache.delete(statusListCacheKey);
+      }
+
+      this.statusListCacheMisses += 1;
+    }
+
+    const recorded: RecordedKeyResolution[] = [];
+    const resolveForVerification = async (
+      ref: VerificationKeyReference,
+    ): Promise<ResolvedVerificationMethod | null> => {
+      const vm = await memoizedResolve(ref);
+      if (cacheEnabled) {
+        recorded.push({ ref: cloneKeyRefForCache(ref), vm });
+      }
+      return vm;
+    };
+
     let listDocument: Record<string, unknown>;
     if (typeof rawList === "string") {
       const jwtRes = await verifyVcJwt({
         compactJws: rawList,
-        resolvePublicKey: input.resolvePublicKey,
+        resolvePublicKey: resolveForVerification,
       });
       if (!jwtRes.signatureValid || !jwtRes.normalizedPayload) {
         return {
@@ -1743,7 +2133,7 @@ export class VerifierService {
         const ecdsaProof = await verifyDocumentEcdsaRdfc2019({
           payload: rawList,
           resolveVerificationMethod: (vmId) =>
-            input.resolvePublicKey({
+            resolveForVerification({
               verificationMethodId: vmId,
               issuerId: listIssuer,
               expectedAlg: "ES256",
@@ -1755,7 +2145,7 @@ export class VerifierService {
         const eddsaProof = await verifyDocumentDataIntegrityEddsa({
           payload: rawList,
           resolveVerificationMethod: (vmId) =>
-            input.resolvePublicKey({
+            resolveForVerification({
               verificationMethodId: vmId,
               issuerId: listIssuer,
               expectedAlg: "EdDSA",
@@ -1764,10 +2154,12 @@ export class VerifierService {
         });
         listProofValid = eddsaProof.signatureValid;
         if (!listProofValid && hasEcdsaRdfc2019) {
+          // Reset recorded keys from the failed EdDSA attempt so only the winning suite's keys are cached
+          recorded.length = 0;
           const ecdsaProof = await verifyDocumentEcdsaRdfc2019({
             payload: rawList,
             resolveVerificationMethod: (vmId) =>
-              input.resolvePublicKey({
+              resolveForVerification({
                 verificationMethodId: vmId,
                 issuerId: listIssuer,
                 expectedAlg: "ES256",
@@ -1810,25 +2202,33 @@ export class VerifierService {
     // Check listDocument validity window
     const now = Date.now();
     const listStartRaw = asString(listDocument.validFrom) ?? asString(listDocument.issuanceDate);
+    let listStartMs: number | null = null;
     if (listStartRaw) {
       const startMs = Date.parse(listStartRaw);
-      if (Number.isFinite(startMs) && now < startMs) {
-        return {
-          ok: false,
-          checkName: "status_list_validity",
-          reason: `BitstringStatusListCredential is not yet valid until ${listStartRaw}.`,
-        };
+      if (Number.isFinite(startMs)) {
+        listStartMs = startMs;
+        if (now < startMs) {
+          return {
+            ok: false,
+            checkName: "status_list_validity",
+            reason: `BitstringStatusListCredential is not yet valid until ${listStartRaw}.`,
+          };
+        }
       }
     }
     const listEndRaw = asString(listDocument.validUntil) ?? asString(listDocument.expirationDate);
+    let listEndMs: number | null = null;
     if (listEndRaw) {
       const endMs = Date.parse(listEndRaw);
-      if (Number.isFinite(endMs) && now >= endMs) {
-        return {
-          ok: false,
-          checkName: "status_list_validity",
-          reason: `BitstringStatusListCredential expired at ${listEndRaw}.`,
-        };
+      if (Number.isFinite(endMs)) {
+        listEndMs = endMs;
+        if (now >= endMs) {
+          return {
+            ok: false,
+            checkName: "status_list_validity",
+            reason: `BitstringStatusListCredential expired at ${listEndRaw}.`,
+          };
+        }
       }
     }
 
@@ -1851,7 +2251,35 @@ export class VerifierService {
       };
     }
 
-    return { ok: true, encodedList, localStatusListId };
+    // Eagerly decode & enforce 1 MB gzip-bomb cap BEFORE inserting into cache (fail-closed)
+    const decodedBitstring = decodeBitstringToBuffer(encodedList);
+
+    if (
+      cacheEnabled &&
+      statusListCacheKey &&
+      recorded.length > 0 &&
+      recorded.every(
+        (entry): entry is { ref: VerificationKeyReference; vm: ResolvedVerificationMethod } =>
+          entry.vm !== null && entry.vm.revoked !== true,
+      )
+    ) {
+      const validRecorded = recorded as Array<{
+        ref: VerificationKeyReference;
+        vm: ResolvedVerificationMethod;
+      }>;
+      this.statusListCache.set(statusListCacheKey, {
+        decodedBitstring,
+        listStartMs,
+        listEndMs,
+        listStartRaw,
+        listEndRaw,
+        localStatusListId,
+        recordedKeyRefs: validRecorded.map((entry) => entry.ref),
+        keyMaterialFingerprint: computeKeyMaterialFingerprint(validRecorded),
+      });
+    }
+
+    return { ok: true, decodedBitstring, localStatusListId };
   }
 
   private async resolveStatusListDocument(

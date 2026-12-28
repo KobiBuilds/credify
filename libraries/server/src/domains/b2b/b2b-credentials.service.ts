@@ -80,6 +80,7 @@ import {
 } from "../../rendering/credential-render.service.js";
 import { RequestContextStore } from "../../observability/request-context.store.js";
 import { TemporalClientService } from "../../temporal/temporal-client.service.js";
+import { buildIssueBatchWorkflowId } from "../../temporal/temporal.contracts.js";
 import { normalizeEmail } from "../auth/auth.crypto.js";
 import {
   EmailVerificationGateService,
@@ -945,15 +946,29 @@ export class B2bCredentialsService {
         `Batch items must contain between 1 and ${surfaceCap} entries.`,
       );
     }
-    if (typeof this.billingService.assertBatchSizeLimit === "function") {
-      await this.billingService.assertBatchSizeLimit(organizationId, dto.items.length, surfaceCap);
-    } else if (dto.items.length < 1 || dto.items.length > surfaceCap) {
-      throw new BadRequestException(
-        `Batch items must contain between 1 and ${surfaceCap} entries.`,
-      );
+    const batchSizeCheck =
+      typeof this.billingService.assertBatchSizeLimit === "function"
+        ? this.billingService.assertBatchSizeLimit(organizationId, dto.items.length, surfaceCap)
+        : dto.items.length < 1 || dto.items.length > surfaceCap
+          ? Promise.reject(
+              new BadRequestException(
+                `Batch items must contain between 1 and ${surfaceCap} entries.`,
+              ),
+            )
+          : Promise.resolve();
+    const concurrentBatchesCheck =
+      typeof this.billingService.assertConcurrentBatchesLimit === "function"
+        ? this.billingService.assertConcurrentBatchesLimit(organizationId)
+        : Promise.resolve();
+    const [batchSizeOutcome, concurrentBatchesOutcome] = await Promise.allSettled([
+      batchSizeCheck,
+      concurrentBatchesCheck,
+    ]);
+    if (batchSizeOutcome.status === "rejected") {
+      throw batchSizeOutcome.reason;
     }
-    if (typeof this.billingService.assertConcurrentBatchesLimit === "function") {
-      await this.billingService.assertConcurrentBatchesLimit(organizationId);
+    if (concurrentBatchesOutcome.status === "rejected") {
+      throw concurrentBatchesOutcome.reason;
     }
 
     const [achievement, adHocDesigns] = await Promise.all([
@@ -1135,7 +1150,8 @@ export class B2bCredentialsService {
     }
 
     const batchId = generatePrefixedId("bat");
-    RequestContextStore.patch({ batchId });
+    const expectedWorkflowId = buildIssueBatchWorkflowId(batchId);
+    RequestContextStore.patch({ batchId, workflowId: expectedWorkflowId });
     const itemsStorageKey = `batches/${organizationId}/${batchId}/items.json`;
     const itemsBody = Buffer.from(JSON.stringify(normalizedItems), "utf8");
     if (typeof this.billingService.assertStorageQuota === "function") {
@@ -1182,6 +1198,7 @@ export class B2bCredentialsService {
             isTest,
             totalCount: normalizedItems.length,
             itemsStorageKey,
+            temporalWorkflowId: expectedWorkflowId,
             createdByUserId,
           },
           tx,
@@ -1206,6 +1223,7 @@ export class B2bCredentialsService {
           title: `Batch Issuance (${normalizedItems.length} credentials)`,
           progressCurrent: 0,
           progressTotal: normalizedItems.length,
+          temporalWorkflowId: expectedWorkflowId,
           createdByUserId,
           metadataJson: {
             achievementId: achievement?.id ?? null,
@@ -1232,10 +1250,6 @@ export class B2bCredentialsService {
         itemsStorageKey,
       });
       RequestContextStore.patch({ workflowId });
-      await this.batchRepository.setWorkflowId(batchId, workflowId);
-      if (batchJobId && this.asyncJobsService) {
-        await this.asyncJobsService.setWorkflowId(batchJobId, workflowId).catch(() => undefined);
-      }
     } catch (err) {
       const dispatchMessage = err instanceof Error ? err.message : String(err);
       this.logger.error(
@@ -1332,19 +1346,29 @@ export class B2bCredentialsService {
     beforeCommitTx?: (tx: Prisma.TransactionClient, batchId: string) => Promise<void>;
     afterBatchCreateTx?: (tx: Prisma.TransactionClient, batchId: string) => Promise<void>;
   }): Promise<{ batchId: string; status: "QUEUED"; totalCount: number; isTest: boolean }> {
-    if (typeof this.billingService.assertBatchSizeLimit === "function") {
-      await this.billingService.assertBatchSizeLimit(
-        input.organizationId,
-        input.items.length,
-        5000,
-      );
-    } else if (input.items.length < 1 || input.items.length > 5000) {
-      throw new BadRequestException(
-        "Prepared batch items must contain between 1 and 5000 entries.",
-      );
+    const batchSizeCheck =
+      typeof this.billingService.assertBatchSizeLimit === "function"
+        ? this.billingService.assertBatchSizeLimit(input.organizationId, input.items.length, 5000)
+        : input.items.length < 1 || input.items.length > 5000
+          ? Promise.reject(
+              new BadRequestException(
+                "Prepared batch items must contain between 1 and 5000 entries.",
+              ),
+            )
+          : Promise.resolve();
+    const concurrentBatchesCheck =
+      typeof this.billingService.assertConcurrentBatchesLimit === "function"
+        ? this.billingService.assertConcurrentBatchesLimit(input.organizationId)
+        : Promise.resolve();
+    const [batchSizeOutcome, concurrentBatchesOutcome] = await Promise.allSettled([
+      batchSizeCheck,
+      concurrentBatchesCheck,
+    ]);
+    if (batchSizeOutcome.status === "rejected") {
+      throw batchSizeOutcome.reason;
     }
-    if (typeof this.billingService.assertConcurrentBatchesLimit === "function") {
-      await this.billingService.assertConcurrentBatchesLimit(input.organizationId);
+    if (concurrentBatchesOutcome.status === "rejected") {
+      throw concurrentBatchesOutcome.reason;
     }
 
     if (input.isTest) {
@@ -1372,7 +1396,8 @@ export class B2bCredentialsService {
     }
 
     const batchId = generatePrefixedId("bat");
-    RequestContextStore.patch({ batchId });
+    const expectedWorkflowId = buildIssueBatchWorkflowId(batchId);
+    RequestContextStore.patch({ batchId, workflowId: expectedWorkflowId });
     const itemsStorageKey = `batches/${input.organizationId}/${batchId}/items.json`;
 
     await this.uploadBatchObject({
@@ -1417,6 +1442,7 @@ export class B2bCredentialsService {
             sourceFileName: input.sourceFileName,
             totalCount: input.items.length,
             itemsStorageKey,
+            temporalWorkflowId: expectedWorkflowId,
             createdByUserId: input.createdByUserId,
           },
           tx,
@@ -1447,6 +1473,7 @@ export class B2bCredentialsService {
             : `Roster Batch (${input.items.length} credentials)`,
           progressCurrent: 0,
           progressTotal: input.items.length,
+          temporalWorkflowId: expectedWorkflowId,
           createdByUserId: input.createdByUserId,
           metadataJson: {
             achievementId: input.achievementId,
@@ -1474,10 +1501,6 @@ export class B2bCredentialsService {
         itemsStorageKey,
       });
       RequestContextStore.patch({ workflowId });
-      await this.batchRepository.setWorkflowId(batchId, workflowId);
-      if (preparedJobId && this.asyncJobsService) {
-        await this.asyncJobsService.setWorkflowId(preparedJobId, workflowId).catch(() => undefined);
-      }
     } catch (err) {
       const dispatchMessage = err instanceof Error ? err.message : String(err);
       this.logger.error(
