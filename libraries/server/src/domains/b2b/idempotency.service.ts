@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { ConflictException, Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
-import { Redis } from "ioredis";
+import { ConflictException, Injectable, Logger, OnModuleDestroy, Optional } from "@nestjs/common";
+import { RedisClientService } from "../../common/redis-client.service.js";
 import { Prisma } from "../../database/generated/prisma/client.js";
 import { IdempotencyRecordRepository } from "../../database/repositories/idempotency-record.repository.js";
 
@@ -59,49 +59,14 @@ function buildRedisKey(
 @Injectable()
 export class IdempotencyService implements OnModuleDestroy {
   private readonly logger = new Logger(IdempotencyService.name);
-  private redis: Redis | null = null;
 
-  constructor(private readonly repository: IdempotencyRecordRepository) {
-    const redisUrl = process.env.REDIS_URL?.trim();
-    const disableRedisInTests =
-      process.env.NODE_ENV === "test" && !process.env.FORCE_REDIS_IN_TESTS;
-
-    if (redisUrl && !disableRedisInTests) {
-      try {
-        const client = new Redis(redisUrl, {
-          lazyConnect: true,
-          enableOfflineQueue: false,
-          maxRetriesPerRequest: 1,
-          connectTimeout: 500,
-          retryStrategy: (times: number) => Math.min(times * 250, 5_000),
-        });
-
-        client.on("error", (err: Error) => {
-          this.logger.debug(
-            `Redis idempotency cache unavailable, falling back to PostgreSQL: ${err.message}`,
-          );
-        });
-
-        this.redis = client;
-        void client.connect().catch((err: unknown) => {
-          this.logger.debug(
-            `Initial Redis idempotency connect failed (will retry): ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
-      } catch {
-        this.redis = null;
-      }
-    }
-  }
+  constructor(
+    private readonly repository: IdempotencyRecordRepository,
+    @Optional() private readonly redisClientService?: RedisClientService,
+  ) {}
 
   async onModuleDestroy(): Promise<void> {
-    if (this.redis) {
-      const client = this.redis;
-      this.redis = null;
-      await client.quit().catch(() => {
-        client.disconnect();
-      });
-    }
+    // Shared Redis lifecycle is owned by RedisClientService.
   }
 
   /**
@@ -290,18 +255,20 @@ export class IdempotencyService implements OnModuleDestroy {
   }
 
   private async readRedisCache(key: string): Promise<string | null> {
-    if (!this.redis || this.redis.status !== "ready") {
+    const redis = this.redisClientService?.getCommandClient();
+    if (!redis || redis.status !== "ready") {
       return null;
     }
     try {
-      return await this.redis.get(key);
+      return await redis.get(key);
     } catch {
       return null;
     }
   }
 
   private async writeRedisCache(key: string, entry: CachedIdempotencyEntry): Promise<void> {
-    if (!this.redis || this.redis.status !== "ready") {
+    const redis = this.redisClientService?.getCommandClient();
+    if (!redis || redis.status !== "ready") {
       return;
     }
     try {
@@ -309,7 +276,7 @@ export class IdempotencyService implements OnModuleDestroy {
       if (Buffer.byteLength(serialized, "utf8") > IDEMPOTENCY_REDIS_MAX_BYTES) {
         return;
       }
-      await this.redis.set(key, serialized, "EX", IDEMPOTENCY_REDIS_CACHE_TTL_SECONDS);
+      await redis.set(key, serialized, "EX", IDEMPOTENCY_REDIS_CACHE_TTL_SECONDS);
     } catch {
       // Non-fatal: PostgreSQL remains the authoritative idempotency store
     }

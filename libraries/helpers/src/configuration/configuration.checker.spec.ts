@@ -1173,4 +1173,67 @@ describe("ConfigurationChecker", () => {
     badJs.check();
     expect(badJs.getIssues().map((i) => i.key)).toContain("MARKETING_URL");
   });
+
+  it("validates F042 TEMPORAL_ENABLED_QUEUES and VERIFIER_CACHE_* configuration (F042 AC-1, AC-3)", async () => {
+    const { parseTemporalEnabledQueues } = await import("./temporal-queues.util.js");
+
+    expect(parseTemporalEnabledQueues(undefined)).toEqual(["main", "render", "email", "webhooks"]);
+    expect(parseTemporalEnabledQueues("")).toEqual(["main", "render", "email", "webhooks"]);
+    expect(parseTemporalEnabledQueues("   ")).toEqual(["main", "render", "email", "webhooks"]);
+    expect(parseTemporalEnabledQueues("render")).toEqual(["render"]);
+    expect(parseTemporalEnabledQueues("WEBHOOKS, main, email, main")).toEqual([
+      "main",
+      "email",
+      "webhooks",
+    ]);
+
+    for (const invalidRaw of ["bogus", "render,", ",", "main,,render", ",render"]) {
+      expect(() => parseTemporalEnabledQueues(invalidRaw)).toThrow();
+    }
+
+    const validF042 = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      TEMPORAL_ENABLED_QUEUES: "main,email,webhooks",
+      VERIFIER_CACHE_ENABLED: "true",
+      VERIFIER_PROOF_CACHE_MAX: "512",
+      VERIFIER_STATUS_LIST_CACHE_MAX: "256",
+      VERIFIER_CACHE_TTL_MS: "300000",
+    });
+    expect(validF042.check()).toEqual([]);
+
+    // Empty strings treated identically to unset defaults
+    const emptyF042 = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      TEMPORAL_ENABLED_QUEUES: "",
+      VERIFIER_CACHE_ENABLED: "",
+      VERIFIER_PROOF_CACHE_MAX: "",
+      VERIFIER_STATUS_LIST_CACHE_MAX: "",
+      VERIFIER_CACHE_TTL_MS: "",
+    });
+    expect(emptyF042.check()).toEqual([]);
+
+    const invalidF042 = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      TEMPORAL_ENABLED_QUEUES: "render,",
+      VERIFIER_CACHE_ENABLED: "yes",
+      VERIFIER_PROOF_CACHE_MAX: "0",
+      VERIFIER_STATUS_LIST_CACHE_MAX: "5000",
+      VERIFIER_CACHE_TTL_MS: "500",
+    });
+    invalidF042.check();
+    expect(invalidF042.hasErrors()).toBe(true);
+    const badKeys = invalidF042.getIssues().map((i) => i.key);
+    expect(badKeys).toContain("TEMPORAL_ENABLED_QUEUES");
+    expect(badKeys).toContain("VERIFIER_CACHE_ENABLED");
+    expect(badKeys).toContain("VERIFIER_PROOF_CACHE_MAX");
+    expect(badKeys).toContain("VERIFIER_STATUS_LIST_CACHE_MAX");
+    expect(badKeys).toContain("VERIFIER_CACHE_TTL_MS");
+
+    const commaOnly = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      TEMPORAL_ENABLED_QUEUES: ",",
+    });
+    commaOnly.check();
+    expect(commaOnly.getIssues().map((i) => i.key)).toContain("TEMPORAL_ENABLED_QUEUES");
+  });
 });

@@ -11,7 +11,6 @@ import {
   Optional,
   UnauthorizedException,
 } from "@nestjs/common";
-import { Redis } from "ioredis";
 import { SignJWT, jwtVerify } from "jose";
 import {
   AUDIT_ACTIONS,
@@ -26,6 +25,7 @@ import {
   type LtiDeepLinkSessionDto,
   type PaginatedLmsIssuanceEventsDto,
 } from "@credify/helpers";
+import { RedisClientService } from "../../common/redis-client.service.js";
 import { Prisma } from "../../database/generated/prisma/client.js";
 import { AchievementRepository } from "../../database/repositories/achievement.repository.js";
 import {
@@ -193,7 +193,6 @@ function asStringParam(value: unknown): string | undefined {
 @Injectable()
 export class LmsConnectorService implements OnModuleDestroy {
   private readonly logger = new Logger(LmsConnectorService.name);
-  private redis: Redis | null = null;
 
   // Bounded TTL-evicting in-memory fallbacks when Redis is disabled in unit tests
   private readonly memoryStates = new Map<
@@ -215,44 +214,10 @@ export class LmsConnectorService implements OnModuleDestroy {
     @Optional() private readonly billingService?: BillingService,
     @Optional() private readonly organizationRepository?: OrganizationRepository,
     @Optional() private readonly emailVerificationGate?: EmailVerificationGateService,
-  ) {
-    const redisUrl = process.env.REDIS_URL?.trim();
-    const disableRedisInTests =
-      process.env.NODE_ENV === "test" && !process.env.FORCE_REDIS_IN_TESTS;
-
-    if (redisUrl && !disableRedisInTests) {
-      try {
-        const client = new Redis(redisUrl, {
-          lazyConnect: true,
-          enableOfflineQueue: false,
-          maxRetriesPerRequest: 1,
-          connectTimeout: 500,
-          retryStrategy: (times: number) => Math.min(times * 250, 5_000),
-        });
-        client.on("error", (err: Error) => {
-          this.logger.debug(`LMS Redis unavailable, using memory fallback: ${err.message}`);
-        });
-        this.redis = client;
-        void client.connect().catch((err: unknown) => {
-          this.logger.debug(
-            `Initial LMS Redis connect failed (will retry): ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
-      } catch {
-        this.redis = null;
-      }
-    }
-  }
+    @Optional() private readonly redisClientService?: RedisClientService,
+  ) {}
 
   async onModuleDestroy(): Promise<void> {
-    if (this.redis) {
-      try {
-        await this.redis.quit();
-      } catch {
-        this.redis.disconnect();
-      }
-      this.redis = null;
-    }
     this.memoryStates.clear();
     this.memoryUsedNonces.clear();
   }
@@ -388,9 +353,10 @@ export class LmsConnectorService implements OnModuleDestroy {
 
   private async saveOidcState(state: string, data: StoredLtiOidcState): Promise<void> {
     const key = `credify:lti:state:${state}`;
-    if (this.redis && this.redis.status === "ready") {
+    const redis = this.redisClientService?.getCommandClient();
+    if (redis && redis.status === "ready") {
       try {
-        await this.redis.set(key, JSON.stringify(data), "EX", LTI_STATE_TTL_SECONDS);
+        await redis.set(key, JSON.stringify(data), "EX", LTI_STATE_TTL_SECONDS);
         return;
       } catch (err) {
         this.logger.warn(
@@ -408,9 +374,10 @@ export class LmsConnectorService implements OnModuleDestroy {
 
   private async consumeOidcState(state: string): Promise<StoredLtiOidcState | null> {
     const key = `credify:lti:state:${state}`;
-    if (this.redis && this.redis.status === "ready") {
+    const redis = this.redisClientService?.getCommandClient();
+    if (redis && redis.status === "ready") {
       try {
-        const raw = await this.redis.getdel(key);
+        const raw = await redis.getdel(key);
         if (!raw) return null;
         return JSON.parse(raw) as StoredLtiOidcState;
       } catch (err) {
@@ -433,9 +400,10 @@ export class LmsConnectorService implements OnModuleDestroy {
     ttlSeconds = LTI_NONCE_TTL_SECONDS,
   ): Promise<boolean> {
     const redisKey = `credify:lti:used-nonce:${registrationId}:${tokenKey}`;
-    if (this.redis && this.redis.status === "ready") {
+    const redis = this.redisClientService?.getCommandClient();
+    if (redis && redis.status === "ready") {
       try {
-        const ok = await this.redis.set(redisKey, "1", "EX", ttlSeconds, "NX");
+        const ok = await redis.set(redisKey, "1", "EX", ttlSeconds, "NX");
         return ok === "OK";
       } catch (err) {
         this.logger.warn(
@@ -455,9 +423,10 @@ export class LmsConnectorService implements OnModuleDestroy {
 
   private async isDeepLinkJtiConsumed(registrationId: string, jti: string): Promise<boolean> {
     const redisKey = `credify:lti:used-nonce:${registrationId}:dl-jti:${jti}`;
-    if (this.redis && this.redis.status === "ready") {
+    const redis = this.redisClientService?.getCommandClient();
+    if (redis && redis.status === "ready") {
       try {
-        const exists = await this.redis.exists(redisKey);
+        const exists = await redis.exists(redisKey);
         return exists === 1;
       } catch (err) {
         this.logger.warn(

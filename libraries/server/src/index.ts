@@ -5,6 +5,13 @@ export const SERVER_VERSION = resolveAppVersion();
 
 export { PrismaService } from "./database/prisma.service.js";
 export { DatabaseModule } from "./database/database.module.js";
+export {
+  REDIS_CLIENT_OPTIONS,
+  RedisClientService,
+  type RedisClientFactory,
+  type RedisClientServiceOptions,
+  type RedisSubscriptionHandle,
+} from "./common/redis-client.service.js";
 export { ServerModule } from "./server.module.js";
 
 // RBAC
@@ -304,6 +311,7 @@ export {
   SEND_CREDENTIAL_EMAIL_WORKFLOW_V1,
   SYSTEM_PING_WORKFLOW_V1,
   TEMPORAL_TASK_QUEUES,
+  buildIssueBatchWorkflowId,
   type DeliverWebhookWorkflowInput,
   type EnqueueWebhookDeliveriesInput,
   type IssueBatchWorkflowInput,
@@ -484,6 +492,7 @@ export {
 export {
   VerifierService,
   didWebToDocumentUrl,
+  type VerificationCacheStats,
   type VerifyCredentialOptions,
 } from "./domains/verifier/verifier.service.js";
 export {

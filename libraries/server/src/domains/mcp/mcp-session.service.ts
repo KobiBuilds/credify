@@ -1,8 +1,9 @@
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
-import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
-import { Redis } from "ioredis";
+import { Injectable, Logger, OnModuleDestroy, Optional } from "@nestjs/common";
+import type { Redis } from "ioredis";
 import type { ApiKeyModeValue } from "@credify/helpers";
+import { RedisClientService } from "../../common/redis-client.service.js";
 
 export interface McpSessionMetadata {
   sessionId: string;
@@ -21,11 +22,6 @@ const SSE_CHANNEL_PREFIX = "mcp:sse:";
 @Injectable()
 export class McpSessionService implements OnModuleDestroy {
   private readonly logger = new Logger(McpSessionService.name);
-  private pubClient: Redis | null = null;
-  private subClient: Redis | null = null;
-
-  // Multiplexed listener registry: channel -> Set of listeners
-  private readonly channelListeners = new Map<string, Set<(message: string) => void>>();
 
   // Bounded in-memory fallback when Redis is unavailable (e.g. unit tests without FORCE_REDIS_IN_TESTS)
   private readonly memorySessions = new Map<
@@ -33,103 +29,22 @@ export class McpSessionService implements OnModuleDestroy {
     { meta: McpSessionMetadata; expiresAtMs: number }
   >();
   private readonly memoryEmitter = new EventEmitter();
+  private readonly activeSessionCleanups = new Set<() => Promise<void>>();
 
-  constructor() {
+  constructor(@Optional() private readonly redisClientService?: RedisClientService) {
     this.memoryEmitter.setMaxListeners(0);
-
-    const redisUrl = process.env.REDIS_URL?.trim();
-    const disableRedisInTests =
-      process.env.NODE_ENV === "test" && !process.env.FORCE_REDIS_IN_TESTS;
-
-    if (redisUrl && !disableRedisInTests) {
-      try {
-        const pub = new Redis(redisUrl, {
-          lazyConnect: true,
-          enableOfflineQueue: false,
-          maxRetriesPerRequest: 1,
-          connectTimeout: 500,
-          retryStrategy: (times: number) => Math.min(times * 250, 5_000),
-        });
-        const sub = new Redis(redisUrl, {
-          lazyConnect: true,
-          enableOfflineQueue: true,
-          maxRetriesPerRequest: null,
-          connectTimeout: 500,
-          retryStrategy: (times: number) => Math.min(times * 250, 5_000),
-        });
-
-        pub.on("error", (err: Error) => {
-          this.logger.debug(`MCP Redis pub unavailable: ${err.message}`);
-        });
-
-        sub.on("ready", () => {
-          // Re-subscribe to any active local channels after reconnect
-          const channels = Array.from(this.channelListeners.keys());
-          if (channels.length > 0) {
-            void sub.subscribe(...channels).catch(() => undefined);
-          }
-        });
-        sub.on("error", (err: Error) => {
-          this.logger.debug(`MCP Redis sub unavailable: ${err.message}`);
-        });
-
-        sub.on("message", (channel: string, message: string) => {
-          const listeners = this.channelListeners.get(channel);
-          if (!listeners) return;
-          for (const listener of listeners) {
-            try {
-              listener(message);
-            } catch (err) {
-              this.logger.warn(
-                `MCP SSE listener threw on channel ${channel}: ${err instanceof Error ? err.message : String(err)}`,
-              );
-            }
-          }
-        });
-
-        this.pubClient = pub;
-        this.subClient = sub;
-        void pub.connect().catch((err: unknown) => {
-          this.logger.debug(
-            `Initial MCP Redis pub connect failed (will retry): ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
-        void sub.connect().catch((err: unknown) => {
-          this.logger.debug(
-            `Initial MCP Redis sub connect failed (will retry): ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
-      } catch {
-        this.pubClient = null;
-        this.subClient = null;
-      }
-    }
   }
 
-  private isPubReady(): boolean {
-    return this.pubClient !== null && this.pubClient.status === "ready";
-  }
-
-  private isSubReady(): boolean {
-    return this.subClient !== null && this.subClient.status === "ready";
+  private getReadyRedis(): Redis | null {
+    const client = this.redisClientService?.getCommandClient() ?? null;
+    return client && client.status === "ready" ? client : null;
   }
 
   async onModuleDestroy(): Promise<void> {
-    this.channelListeners.clear();
     this.memoryEmitter.removeAllListeners();
-
-    const clients = [this.subClient, this.pubClient];
-    this.subClient = null;
-    this.pubClient = null;
-
-    for (const client of clients) {
-      if (!client) continue;
-      try {
-        await client.quit();
-      } catch {
-        client.disconnect();
-      }
-    }
+    const cleanups = Array.from(this.activeSessionCleanups);
+    this.activeSessionCleanups.clear();
+    await Promise.allSettled(cleanups.map((cleanup) => cleanup()));
   }
 
   async createSession(input: {
@@ -150,11 +65,12 @@ export class McpSessionService implements OnModuleDestroy {
 
     const serialized = JSON.stringify(meta);
 
-    if (this.pubClient && this.isPubReady()) {
+    const redis = this.getReadyRedis();
+    if (redis) {
       try {
         const sessionKey = `${SESSION_KEY_PREFIX}${sessionId}`;
         const principalKey = `${PRINCIPAL_SESSIONS_PREFIX}${input.principalKey}`;
-        await this.pubClient
+        await redis
           .multi()
           .set(sessionKey, serialized, "EX", SESSION_TTL_SECONDS)
           .sadd(principalKey, sessionId)
@@ -181,15 +97,16 @@ export class McpSessionService implements OnModuleDestroy {
       return null;
     }
 
-    if (this.pubClient && this.isPubReady()) {
+    const redis = this.getReadyRedis();
+    if (redis) {
       try {
         const sessionKey = `${SESSION_KEY_PREFIX}${sessionId}`;
-        const raw = await this.pubClient.get(sessionKey);
+        const raw = await redis.get(sessionKey);
         if (!raw) {
           return null;
         }
         if (refreshTtl) {
-          await this.pubClient.expire(sessionKey, SESSION_TTL_SECONDS).catch(() => undefined);
+          await redis.expire(sessionKey, SESSION_TTL_SECONDS).catch(() => undefined);
         }
         return JSON.parse(raw) as McpSessionMetadata;
       } catch (err) {
@@ -214,14 +131,15 @@ export class McpSessionService implements OnModuleDestroy {
   async deleteSession(sessionId: string): Promise<void> {
     if (!sessionId) return;
 
-    if (this.pubClient && this.isPubReady()) {
+    const redis = this.getReadyRedis();
+    if (redis) {
       try {
         const sessionKey = `${SESSION_KEY_PREFIX}${sessionId}`;
-        const raw = await this.pubClient.get(sessionKey);
-        await this.pubClient.del(sessionKey);
+        const raw = await redis.get(sessionKey);
+        await redis.del(sessionKey);
         if (raw) {
           const meta = JSON.parse(raw) as McpSessionMetadata;
-          await this.pubClient
+          await redis
             .srem(`${PRINCIPAL_SESSIONS_PREFIX}${meta.principalKey}`, sessionId)
             .catch(() => undefined);
         }
@@ -239,15 +157,16 @@ export class McpSessionService implements OnModuleDestroy {
   async revokePrincipalSessions(principalKey: string): Promise<void> {
     if (!principalKey) return;
 
-    if (this.pubClient && this.isPubReady()) {
+    const redis = this.getReadyRedis();
+    if (redis) {
       try {
         const setKey = `${PRINCIPAL_SESSIONS_PREFIX}${principalKey}`;
-        const sessionIds = await this.pubClient.smembers(setKey);
+        const sessionIds = await redis.smembers(setKey);
         if (sessionIds.length > 0) {
           const keys = sessionIds.map((id) => `${SESSION_KEY_PREFIX}${id}`);
-          await this.pubClient.del(...keys, setKey);
+          await redis.del(...keys, setKey);
         } else {
-          await this.pubClient.del(setKey);
+          await redis.del(setKey);
         }
         return;
       } catch (err) {
@@ -269,50 +188,33 @@ export class McpSessionService implements OnModuleDestroy {
     onMessage: (payload: string) => void,
   ): Promise<() => Promise<void>> {
     const channel = `${SSE_CHANNEL_PREFIX}${sessionId}`;
-    let listeners = this.channelListeners.get(channel);
-    const isFirstListener = !listeners;
-    if (!listeners) {
-      listeners = new Set();
-      this.channelListeners.set(channel, listeners);
-    }
-    listeners.add(onMessage);
+    this.memoryEmitter.on(channel, onMessage);
 
-    if (this.subClient && this.isSubReady()) {
-      if (isFirstListener) {
-        await this.subClient.subscribe(channel).catch(() => undefined);
-      }
-    } else {
-      this.memoryEmitter.on(channel, onMessage);
-    }
+    const redisHandle = this.redisClientService?.isEnabled()
+      ? await this.redisClientService.subscribe(channel, onMessage)
+      : null;
 
-    return async () => {
-      const current = this.channelListeners.get(channel);
-      if (current) {
-        current.delete(onMessage);
-        if (current.size === 0) {
-          this.channelListeners.delete(channel);
-          if (this.subClient && this.isSubReady()) {
-            await this.subClient.unsubscribe(channel).catch(() => undefined);
-          }
-        }
-      }
+    let cleanedUp = false;
+    const cleanup = async () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      this.activeSessionCleanups.delete(cleanup);
       this.memoryEmitter.off(channel, onMessage);
+      if (redisHandle) {
+        await redisHandle.unsubscribe().catch(() => undefined);
+      }
     };
+    this.activeSessionCleanups.add(cleanup);
+    return cleanup;
   }
 
   async publishSessionMessage(sessionId: string, payload: unknown): Promise<void> {
     const channel = `${SSE_CHANNEL_PREFIX}${sessionId}`;
     const serialized = typeof payload === "string" ? payload : JSON.stringify(payload);
 
-    if (this.pubClient && this.isPubReady()) {
-      try {
-        await this.pubClient.publish(channel, serialized);
-        return;
-      } catch (err) {
-        this.logger.debug(
-          `MCP Redis publishSessionMessage failed, using memory emitter: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
+    const published = await this.redisClientService?.publish(channel, serialized);
+    if (published) {
+      return;
     }
 
     this.memoryEmitter.emit(channel, serialized);

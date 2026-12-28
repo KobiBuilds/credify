@@ -5,6 +5,11 @@ export {
   type ConfigurationCheckerOptions,
   type ConfigurationServiceRole,
 } from "./configuration/configuration.checker.js";
+export {
+  ALL_TEMPORAL_QUEUE_NAMES,
+  parseTemporalEnabledQueues,
+  type TemporalQueueName,
+} from "./configuration/temporal-queues.util.js";
 
 export {
   trimTrailingChar,

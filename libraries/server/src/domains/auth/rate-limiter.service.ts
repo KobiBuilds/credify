@@ -1,6 +1,7 @@
-import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
-import { Redis } from "ioredis";
+import { Injectable, Logger, OnModuleDestroy, Optional } from "@nestjs/common";
+import type { Redis } from "ioredis";
 import type { HealthComponentStatus } from "@credify/helpers";
+import { RedisClientService } from "../../common/redis-client.service.js";
 
 export interface RateLimitResult {
   allowed: boolean;
@@ -40,53 +41,31 @@ export class RateLimiterService implements OnModuleDestroy {
   private readonly logger = new Logger(RateLimiterService.name);
   private readonly memoryBuckets = new Map<string, MemoryBucket>();
   private maxMemoryBuckets = DEFAULT_MAX_MEMORY_BUCKETS;
-  private redis: Redis | null = null;
-  private readonly redisConfigured: boolean;
+  private testRedisOverride: Redis | null | undefined = undefined;
 
-  constructor() {
-    const redisUrl = process.env.REDIS_URL?.trim();
-    const disableRedisInTests =
-      process.env.NODE_ENV === "test" && !process.env.FORCE_REDIS_IN_TESTS;
-    this.redisConfigured = Boolean(redisUrl && !disableRedisInTests);
+  constructor(@Optional() private readonly redisClientService?: RedisClientService) {}
 
-    if (redisUrl && !disableRedisInTests) {
-      try {
-        const client = new Redis(redisUrl, {
-          lazyConnect: true,
-          enableOfflineQueue: false,
-          maxRetriesPerRequest: 1,
-          connectTimeout: 500,
-          retryStrategy: (times: number) => Math.min(times * 250, 5_000),
-        });
-
-        client.on("error", (err: Error) => {
-          this.logger.debug(
-            `Redis rate limiter unavailable, using memory fallback: ${err.message}`,
-          );
-        });
-
-        this.redis = client;
-        void client.connect().catch((err: unknown) => {
-          this.logger.debug(
-            `Initial Redis rate limiter connect failed (will retry): ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
-      } catch {
-        this.redis = null;
-      }
+  private isRedisConfigured(): boolean {
+    if (this.testRedisOverride !== undefined) {
+      return this.testRedisOverride !== null;
     }
+    return this.redisClientService?.isEnabled() ?? false;
   }
 
-  private isRedisReady(): boolean {
-    return this.redis !== null && this.redis.status === "ready";
+  private getRedisClient(): Redis | null {
+    if (this.testRedisOverride !== undefined) {
+      return this.testRedisOverride;
+    }
+    return this.redisClientService?.getCommandClient() ?? null;
   }
 
   async checkHealth(): Promise<RedisHealthCheckResult> {
-    if (!this.redisConfigured) {
+    if (!this.isRedisConfigured()) {
       return { status: "ok", mode: "memory" };
     }
 
-    if (!this.redis || this.redis.status !== "ready") {
+    const redis = this.getRedisClient();
+    if (!redis || redis.status !== "ready") {
       return {
         status: "error",
         mode: "redis",
@@ -97,7 +76,7 @@ export class RateLimiterService implements OnModuleDestroy {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const pong = await Promise.race([
-        this.redis.ping(),
+        redis.ping(),
         new Promise<string>((_resolve, reject) => {
           timer = setTimeout(
             () => reject(new Error("Redis ping timed out")),
@@ -138,9 +117,10 @@ export class RateLimiterService implements OnModuleDestroy {
   }
 
   async getCurrentCount(key: string): Promise<number> {
-    if (this.redis && this.isRedisReady()) {
+    const redis = this.getRedisClient();
+    if (redis && redis.status === "ready") {
       try {
-        const raw = await this.redis.get(`credify:rl:${key}`);
+        const raw = await redis.get(`credify:rl:${key}`);
         if (raw === null) {
           return 0;
         }
@@ -172,10 +152,11 @@ export class RateLimiterService implements OnModuleDestroy {
       throw new RangeError("Rate limit cost must be a positive integer.");
     }
 
-    if (this.redis && this.isRedisReady()) {
+    const redis = this.getRedisClient();
+    if (redis && redis.status === "ready") {
       try {
         const redisKey = `credify:rl:${key}`;
-        const rawResult = await this.redis.eval(
+        const rawResult = await redis.eval(
           CONSUME_RATE_LIMIT_LUA,
           1,
           redisKey,
@@ -267,7 +248,7 @@ export class RateLimiterService implements OnModuleDestroy {
   }
 
   setRedisClientForTesting(client: Redis | null, ready = Boolean(client)): void {
-    this.redis = ready ? client : null;
+    this.testRedisOverride = ready ? client : null;
   }
 
   getMemoryBucketCountForTesting(): number {
@@ -279,13 +260,7 @@ export class RateLimiterService implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    if (this.redis) {
-      try {
-        await this.redis.quit();
-      } catch {
-        this.redis.disconnect();
-      }
-      this.redis = null;
-    }
+    this.testRedisOverride = undefined;
+    this.memoryBuckets.clear();
   }
 }

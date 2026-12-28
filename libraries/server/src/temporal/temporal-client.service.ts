@@ -23,6 +23,7 @@ import {
   SEND_CREDENTIAL_EMAIL_WORKFLOW_V1,
   SYSTEM_PING_WORKFLOW_V1,
   TEMPORAL_TASK_QUEUES,
+  buildIssueBatchWorkflowId,
   type DeliverWebhookWorkflowInput,
   type FlushBillingMetersWorkflowInput,
   type FlushBillingMetersWorkflowResult,
@@ -249,7 +250,7 @@ export class TemporalClientService implements OnModuleDestroy {
   }
 
   async startIssueBatchWorkflow(input: IssueBatchWorkflowInput): Promise<{ workflowId: string }> {
-    const workflowId = `issue-batch:${input.batchId}`;
+    const workflowId = buildIssueBatchWorkflowId(input.batchId);
     await this.startWorkflow<[IssueBatchWorkflowInput]>({
       workflowType: ISSUE_BATCH_WORKFLOW_V1,
       taskQueue: TEMPORAL_TASK_QUEUES.MAIN,

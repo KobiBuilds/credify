@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Inject, Injectable, Logger, type OnModuleDestroy, Optional } from "@nestjs/common";
-import { Redis } from "ioredis";
 import { resolveNewOrgEmailRampDay1, resolveNewOrgEmailRampDay7 } from "@credify/helpers";
+import { RedisClientService } from "../../common/redis-client.service.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { MetricsService } from "../../observability/metrics.service.js";
 import { BILLING_EMAIL_PORT, type BillingEmailPort } from "../billing/billing.tokens.js";
@@ -76,7 +76,6 @@ function getNextUtcMidnightMs(now: Date): number {
 @Injectable()
 export class EmailVelocityRampService implements OnModuleDestroy {
   private readonly logger = new Logger(EmailVelocityRampService.name);
-  private redis: Redis | null = null;
   private readonly memorySets = new Map<string, { hashes: Set<string>; expiresAtMs: number }>();
 
   constructor(
@@ -86,46 +85,11 @@ export class EmailVelocityRampService implements OnModuleDestroy {
     private readonly billingEmailPort?: BillingEmailPort,
     @Optional()
     private readonly metricsService?: MetricsService,
-  ) {
-    const redisUrl = process.env.REDIS_URL?.trim();
-    const disableRedisInTests =
-      process.env.NODE_ENV === "test" && !process.env.FORCE_REDIS_IN_TESTS;
-
-    if (redisUrl && !disableRedisInTests) {
-      try {
-        const client = new Redis(redisUrl, {
-          lazyConnect: true,
-          enableOfflineQueue: false,
-          maxRetriesPerRequest: 1,
-          connectTimeout: 500,
-          retryStrategy: (times: number) => Math.min(times * 250, 5_000),
-        });
-        client.on("error", (err: Error) => {
-          this.logger.debug(
-            `Redis velocity ramp unavailable, using memory fallback: ${err.message}`,
-          );
-        });
-        this.redis = client;
-        void client.connect().catch((err: unknown) => {
-          this.logger.debug(
-            `Initial Redis velocity ramp connect failed (will retry): ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
-      } catch {
-        this.redis = null;
-      }
-    }
-  }
+    @Optional()
+    private readonly redisClientService?: RedisClientService,
+  ) {}
 
   async onModuleDestroy(): Promise<void> {
-    if (this.redis) {
-      try {
-        await this.redis.quit();
-      } catch {
-        this.redis.disconnect();
-      }
-      this.redis = null;
-    }
     this.memorySets.clear();
   }
 
@@ -250,9 +214,10 @@ export class EmailVelocityRampService implements OnModuleDestroy {
     ttlSeconds: number,
     nowMs: number,
   ): Promise<{ allowed: boolean; currentUsage: number }> {
-    if (this.redis && this.redis.status === "ready") {
+    const redis = this.redisClientService?.getCommandClient();
+    if (redis && redis.status === "ready") {
       try {
-        const raw = (await this.redis.eval(
+        const raw = (await redis.eval(
           VELOCITY_RAMP_LUA,
           1,
           key,

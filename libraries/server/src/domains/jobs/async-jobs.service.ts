@@ -9,7 +9,6 @@ import {
   Optional,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import { Redis } from "ioredis";
 import {
   AUDIT_ACTIONS,
   generatePrefixedId,
@@ -32,6 +31,7 @@ import {
   normalizeCursorLimit,
   parseKeysetCursorOrThrow,
 } from "../../common/cursor-pagination.util.js";
+import { RedisClientService } from "../../common/redis-client.service.js";
 import type {
   AsyncJobStatus,
   AsyncJobType,
@@ -103,11 +103,7 @@ export class AsyncJobsService implements OnModuleDestroy {
   private readonly logger = new Logger(AsyncJobsService.name);
   private readonly localEmitter = new EventEmitter();
   private readonly activeWorkspaceStreams = new Map<string, number>();
-
-  private redisPub: Redis | null = null;
-  private redisSub: Redis | null = null;
-  private redisSubInitialized = false;
-  private readonly channelSubscribers = new Map<string, Set<(payload: string) => void>>();
+  private readonly activeStreamCleanups = new Set<() => Promise<void>>();
 
   constructor(
     private readonly asyncJobRepository: AsyncJobRepository,
@@ -119,82 +115,16 @@ export class AsyncJobsService implements OnModuleDestroy {
     @Optional() private readonly auditLogService?: AuditLogService,
     @Optional() private readonly billingService?: BillingService,
     @Optional() private readonly orgStorageAccounting?: OrgStorageAccountingService,
+    @Optional() private readonly redisClientService?: RedisClientService,
   ) {
     this.localEmitter.setMaxListeners(500);
   }
 
-  private shouldUseRedisPubSub(): boolean {
-    const redisUrl = process.env.REDIS_URL?.trim();
-    if (!redisUrl) return false;
-    if (process.env.NODE_ENV === "test" && process.env.FORCE_REDIS_IN_TESTS !== "true") {
-      return false;
-    }
-    return true;
-  }
-
-  private getRedisPublisher(): Redis | null {
-    if (!this.shouldUseRedisPubSub()) return null;
-    if (!this.redisPub) {
-      this.redisPub = new Redis(process.env.REDIS_URL!.trim(), {
-        lazyConnect: true,
-        maxRetriesPerRequest: 1,
-        enableOfflineQueue: false,
-      });
-      this.redisPub.on("error", () => {
-        // Non-fatal fallback to local emitter
-      });
-    }
-    return this.redisPub;
-  }
-
-  private async ensureRedisSubscriber(): Promise<Redis | null> {
-    if (!this.shouldUseRedisPubSub()) return null;
-    if (!this.redisSub) {
-      this.redisSub = new Redis(process.env.REDIS_URL!.trim(), {
-        lazyConnect: true,
-        maxRetriesPerRequest: null,
-      });
-      this.redisSub.on("error", () => {
-        // Keep listener resilient
-      });
-      this.redisSub.on("message", (channel: string, message: string) => {
-        const listeners = this.channelSubscribers.get(channel);
-        if (!listeners) return;
-        for (const fn of listeners) {
-          try {
-            fn(message);
-          } catch {
-            // Isolate individual SSE listeners
-          }
-        }
-      });
-    }
-    if (!this.redisSubInitialized) {
-      this.redisSubInitialized = true;
-      try {
-        if (this.redisSub.status === "wait") {
-          await this.redisSub.connect();
-        }
-      } catch {
-        this.redisSubInitialized = false;
-        return null;
-      }
-    }
-    return this.redisSub;
-  }
-
   async onModuleDestroy(): Promise<void> {
-    this.channelSubscribers.clear();
     this.localEmitter.removeAllListeners();
-    const pub = this.redisPub;
-    const sub = this.redisSub;
-    this.redisPub = null;
-    this.redisSub = null;
-    this.redisSubInitialized = false;
-    await Promise.allSettled([
-      pub ? pub.quit().catch(() => pub.disconnect()) : Promise.resolve(),
-      sub ? sub.quit().catch(() => sub.disconnect()) : Promise.resolve(),
-    ]);
+    const cleanups = Array.from(this.activeStreamCleanups);
+    this.activeStreamCleanups.clear();
+    await Promise.allSettled(cleanups.map((cleanup) => cleanup()));
   }
 
   toDto(row: AsyncJobRecord): AsyncJobDto {
@@ -253,17 +183,9 @@ export class AsyncJobsService implements OnModuleDestroy {
       : orgAdminChannel(job.organizationId);
     const serialized = JSON.stringify(payload);
 
-    const pub = this.getRedisPublisher();
-    if (pub) {
-      try {
-        if (pub.status === "wait") {
-          await pub.connect();
-        }
-        await pub.publish(channel, serialized);
-        return;
-      } catch {
-        // Fallback cleanly to local emitter
-      }
+    const published = await this.redisClientService?.publish(channel, serialized);
+    if (published) {
+      return;
     }
 
     this.localEmitter.emit(channel, serialized);
@@ -308,16 +230,11 @@ export class AsyncJobsService implements OnModuleDestroy {
       }
     };
 
-    const sub = await this.ensureRedisSubscriber();
-    if (sub) {
+    const redisUnsubscribers: Array<() => Promise<void>> = [];
+    if (this.redisClientService?.isEnabled()) {
       for (const ch of channels) {
-        let set = this.channelSubscribers.get(ch);
-        if (!set) {
-          set = new Set();
-          this.channelSubscribers.set(ch, set);
-          await sub.subscribe(ch).catch(() => undefined);
-        }
-        set.add(rawHandler);
+        const handle = await this.redisClientService.subscribe(ch, rawHandler);
+        redisUnsubscribers.push(handle.unsubscribe);
       }
     }
     for (const ch of channels) {
@@ -325,9 +242,10 @@ export class AsyncJobsService implements OnModuleDestroy {
     }
 
     let cleanedUp = false;
-    return async () => {
+    const cleanup = async () => {
       if (cleanedUp) return;
       cleanedUp = true;
+      this.activeStreamCleanups.delete(cleanup);
       const cur = this.activeWorkspaceStreams.get(ctx.workspaceId) ?? 1;
       if (cur <= 1) {
         this.activeWorkspaceStreams.delete(ctx.workspaceId);
@@ -337,18 +255,13 @@ export class AsyncJobsService implements OnModuleDestroy {
 
       for (const ch of channels) {
         this.localEmitter.off(ch, rawHandler);
-        const set = this.channelSubscribers.get(ch);
-        if (set) {
-          set.delete(rawHandler);
-          if (set.size === 0) {
-            this.channelSubscribers.delete(ch);
-            if (this.redisSub) {
-              await this.redisSub.unsubscribe(ch).catch(() => undefined);
-            }
-          }
-        }
+      }
+      if (redisUnsubscribers.length > 0) {
+        await Promise.allSettled(redisUnsubscribers.map((unsub) => unsub()));
       }
     };
+    this.activeStreamCleanups.add(cleanup);
+    return cleanup;
   }
 
   // --- Lifecycle Creation & Progress Tracking (called by domain services / activities) ---

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  COOKIE_FREE_CORS_ALLOWED_HEADERS,
   COOKIE_FREE_CORS_EXPOSED_HEADERS,
   CREDENTIALED_CORS_EXPOSED_HEADERS,
   isCookieFreePublicCorsPath,
@@ -39,5 +40,14 @@ describe("app.bootstrap security helpers (SEC-M1, SEC-M7)", () => {
     expect(CREDENTIALED_CORS_EXPOSED_HEADERS.split(",").map((h) => h.trim())).toContain(
       "X-Request-Id",
     );
+  });
+
+  it("allows If-None-Match and exposes ETag for cookie-free public portal 304 revalidation (F042 AC-2)", () => {
+    expect(COOKIE_FREE_CORS_ALLOWED_HEADERS.split(",").map((h) => h.trim())).toContain(
+      "If-None-Match",
+    );
+    expect(COOKIE_FREE_CORS_EXPOSED_HEADERS.split(",").map((h) => h.trim())).toContain("ETag");
+    expect(isCookieFreePublicCorsPath("/api/public/portal/credentials/abc123")).toBe(true);
+    expect(isCookieFreePublicCorsPath("/api/public/portal/host-context")).toBe(false);
   });
 });

@@ -26,6 +26,10 @@ export const BILLING_ACTIVE_HOSTED_SNAPSHOT_SCHEDULE_ID =
 
 export const MAX_TEMPORAL_PAYLOAD_BYTES = 65_536;
 
+export function buildIssueBatchWorkflowId(batchId: string): string {
+  return `issue-batch:${batchId}`;
+}
+
 export interface SystemPingInput {
   correlationId?: string;
 }

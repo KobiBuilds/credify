@@ -15,6 +15,7 @@ describe("Orchestrator HealthController", () => {
         status: "ok" as const,
         connected: true,
         namespace: "default",
+        enabledQueues: ["main", "render", "email", "webhooks"] as const,
         queues: {
           main: "RUNNING",
           render: "RUNNING",
@@ -35,11 +36,49 @@ describe("Orchestrator HealthController", () => {
       temporal: {
         connected: true,
         namespace: "default",
+        enabledQueues: ["main", "render", "email", "webhooks"],
         queues: {
           main: "RUNNING",
           render: "RUNNING",
           email: "RUNNING",
           webhooks: "RUNNING",
+        },
+      },
+    });
+  });
+
+  it("returns 200 OK with enabledQueues and DISABLED inactive queues for isolated render pool (F042 AC-3)", () => {
+    const workerService = {
+      getHealthSnapshot: () => ({
+        status: "ok" as const,
+        connected: true,
+        namespace: "default",
+        enabledQueues: ["render"] as const,
+        queues: {
+          main: "DISABLED",
+          render: "RUNNING",
+          email: "DISABLED",
+          webhooks: "DISABLED",
+        },
+      }),
+    } as unknown as TemporalWorkerService;
+
+    const controller = new HealthController(workerService);
+    const res = createMockResponse();
+
+    const body = controller.getReadiness(res);
+    expect(res.status).toHaveBeenCalledWith(HttpStatus.OK);
+    expect(body).toMatchObject({
+      status: "ok",
+      temporal: {
+        connected: true,
+        namespace: "default",
+        enabledQueues: ["render"],
+        queues: {
+          main: "DISABLED",
+          render: "RUNNING",
+          email: "DISABLED",
+          webhooks: "DISABLED",
         },
       },
     });
@@ -52,6 +91,7 @@ describe("Orchestrator HealthController", () => {
           status,
           connected: status !== "starting",
           namespace: "default",
+          enabledQueues: ["main", "render", "email", "webhooks"] as const,
           queues: {
             main: "RUNNING",
             render: status === "degraded" ? "FAILED" : "INITIALIZED",
@@ -77,6 +117,7 @@ describe("Orchestrator HealthController", () => {
           status,
           connected: status === "ok",
           namespace: "default",
+          enabledQueues: ["main", "render", "email", "webhooks"] as const,
           queues: {
             main: status === "ok" ? "RUNNING" : "INITIALIZED",
             render: status === "ok" ? "RUNNING" : "INITIALIZED",
