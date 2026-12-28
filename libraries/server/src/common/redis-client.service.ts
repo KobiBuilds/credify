@@ -370,7 +370,8 @@ export class RedisClientService implements OnModuleDestroy {
 
     try {
       await this.subConnectPromise;
-      return this.destroyed ? null : sub;
+      const currentStatus: string = sub.status;
+      return this.destroyed || currentStatus !== "ready" ? null : sub;
     } catch {
       return null;
     }

@@ -9,6 +9,9 @@ export function canonicalizeForCacheKey(value: unknown): string {
   if (typeof value !== "object") {
     return JSON.stringify(value);
   }
+  if (value instanceof Date) {
+    return JSON.stringify(value.toISOString());
+  }
   if (Array.isArray(value)) {
     return `[${value.map((item) => canonicalizeForCacheKey(item)).join(",")}]`;
   }

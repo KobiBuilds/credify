@@ -1,5 +1,7 @@
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { SignJWT } from "jose";
+import jsonld from "jsonld";
+import * as rdfCanonize from "rdf-canonize";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
@@ -9,7 +11,10 @@ import {
   signDocumentEcdsaSd2023Base,
 } from "../../providers/credentials/data-integrity-ecdsa-sd.util.js";
 import { signDocumentEddsaRdfc2022 } from "../../providers/credentials/data-integrity-eddsa.util.js";
-import { extractEd25519PublicMaterial } from "../../providers/credentials/ed25519-multikey.util.js";
+import {
+  encodeBase58Btc,
+  extractEd25519PublicMaterial,
+} from "../../providers/credentials/ed25519-multikey.util.js";
 import { createLocalPemSigningMaterial } from "../../providers/credentials/local-credential-signer.js";
 import { extractP256PublicMaterial } from "../../providers/credentials/p256-multikey.util.js";
 import { OBV3_ACHIEVEMENT_SCHEMA_URL } from "../../providers/credentials/obv3-schema-validator.util.js";
@@ -17,6 +22,7 @@ import {
   OBV3_CONTEXT_3_0_3_URL,
   OBV3_EXTENSIONS_CONTEXT_URL,
   W3C_VC_V2_CONTEXT_URL,
+  offlineDocumentLoader,
 } from "../../providers/credentials/offline-context-loader.js";
 import { OpenBadgesV3Provider } from "../../providers/credentials/open-badges-v3.provider.js";
 import { createEmptyEncodedBitstring, setBitstringBit } from "../credentials/bitstring.util.js";
@@ -614,5 +620,172 @@ describe("VerifierService Content-Addressed L1 Cache (F042 AC-1)", () => {
     expect(corruptRes.valid).toBe(false);
     expect(corruptRes.status).toBe("UNTRUSTED_ISSUER");
     expect(verifier.getVerificationCacheStats().statusListSize).toBe(0);
+  });
+
+  it("resets recorded keys on dual-proof status-list fallback (failed EdDSA -> valid ecdsa-rdfc-2019) and expires cached entries past TTL", async () => {
+    vi.useFakeTimers();
+    const baseMs = Date.parse("2026-06-01T12:00:00.000Z");
+    vi.setSystemTime(baseMs);
+
+    const did = "did:web:api.credify.test:orgs:org_dual_1";
+    const edIssuer = makeEd25519Issuer(did, "ed-1");
+    const p256Issuer = makeP256Issuer(did, "p256-1");
+    let edRevoked = false;
+    let p256Revoked = false;
+    const buildCombinedDidDoc = () => ({
+      "@context": ["https://www.w3.org/ns/did/v1", "https://w3id.org/security/multikey/v1"],
+      id: did,
+      verificationMethod: [
+        {
+          id: edIssuer.vmId,
+          type: "Multikey",
+          controller: did,
+          publicKeyMultibase: edIssuer.publicKeyMultibase,
+          ...(edRevoked ? { revoked: "2026-06-01T00:00:00.000Z" } : {}),
+        },
+        {
+          id: p256Issuer.vmId,
+          type: "Multikey",
+          controller: did,
+          publicKeyMultibase: p256Issuer.publicKeyMultibase,
+          ...(p256Revoked ? { revoked: "2026-06-01T00:00:00.000Z" } : {}),
+        },
+      ],
+      assertionMethod: [edIssuer.vmId, p256Issuer.vmId],
+    });
+
+    const revListUrl = "https://api.credify.test/orgs/org_dual_1/status-lists/sl_dual_1";
+    const unsignedList: Record<string, unknown> = {
+      "@context": [W3C_VC_V2_CONTEXT_URL],
+      id: revListUrl,
+      type: ["VerifiableCredential", "BitstringStatusListCredential"],
+      issuer: did,
+      validFrom: "2026-01-01T00:00:00.000Z",
+      credentialSubject: {
+        id: `${revListUrl}#list`,
+        type: "BitstringStatusList",
+        statusPurpose: "revocation",
+        encodedList: createEmptyEncodedBitstring(),
+      },
+    };
+
+    // First proof: tampered EdDSA proof (fails verification, triggers fallback)
+    const { signedDocument: edSignedList } = await signDocumentEddsaRdfc2022({
+      document: unsignedList,
+      verificationMethodId: edIssuer.vmId,
+      signer: edIssuer.signer,
+    });
+    const invalidEdProof = {
+      ...(edSignedList.proof as Record<string, unknown>),
+      proofValue: `z${encodeBase58Btc(Buffer.alloc(64, 0xaa))}`,
+    };
+
+    // Second proof: genuine ecdsa-rdfc-2019 proof signed with p256Issuer
+    const proofOptions: Record<string, unknown> = {
+      "@context": unsignedList["@context"],
+      type: "DataIntegrityProof",
+      cryptosuite: "ecdsa-rdfc-2019",
+      created: "2026-06-01T12:00:00Z",
+      verificationMethod: p256Issuer.vmId,
+      proofPurpose: "assertionMethod",
+    };
+    const rdfCanonizeRuntime = ("default" in rdfCanonize && rdfCanonize.default
+      ? rdfCanonize.default
+      : rdfCanonize) as unknown as {
+      canonize: (
+        input: string,
+        options: { algorithm: "RDFC-1.0"; inputFormat: string; format: string },
+      ) => Promise<string>;
+    };
+    const canonize = async (doc: Record<string, unknown>): Promise<string> => {
+      const nquads = await jsonld.toRDF(doc, {
+        documentLoader: offlineDocumentLoader,
+        format: "application/n-quads",
+      });
+      return rdfCanonizeRuntime.canonize(nquads, {
+        algorithm: "RDFC-1.0",
+        inputFormat: "application/n-quads",
+        format: "application/n-quads",
+      });
+    };
+    const canonicalProofOpts = await canonize(proofOptions);
+    const canonicalDoc = await canonize(unsignedList);
+    const hashPayload = Buffer.concat([
+      createHash("sha256").update(canonicalProofOpts, "utf8").digest(),
+      createHash("sha256").update(canonicalDoc, "utf8").digest(),
+    ]);
+    const sigBytes = sign("sha256", hashPayload, {
+      key: p256Issuer.privateKey,
+      dsaEncoding: "ieee-p1363",
+    });
+    const validEcdsaProof = {
+      type: "DataIntegrityProof",
+      cryptosuite: "ecdsa-rdfc-2019",
+      created: "2026-06-01T12:00:00Z",
+      verificationMethod: p256Issuer.vmId,
+      proofPurpose: "assertionMethod",
+      proofValue: `z${encodeBase58Btc(sigBytes)}`,
+    };
+
+    const dualProofList: Record<string, unknown> = {
+      ...unsignedList,
+      proof: [invalidEdProof, validEcdsaProof],
+    };
+
+    // Sign the credential itself with an independent active EdDSA issuer so revoking edIssuer only affects the status list's failed proof
+    const credIssuer = makeEd25519Issuer("did:web:api.credify.test:orgs:org_cred_dual");
+    const didDocs = new Map<string, Record<string, unknown>>([
+      [did, buildCombinedDidDoc()],
+      [credIssuer.did, credIssuer.didDocument()],
+    ]);
+    const statusLists = new Map<string, Record<string, unknown>>([["sl_dual_1", dualProofList]]);
+    const { verifier, verifyProofSpy } = createHarness({ didDocs, statusLists });
+
+    verifier.clearVerificationCachesForTesting({ ttlMs: 1_000 });
+
+    const { signedDocument: signedCred } = await signDocumentEddsaRdfc2022({
+      document: createObv3CredentialPayload(credIssuer.did, {
+        credentialStatus: {
+          id: `${revListUrl}#2`,
+          type: "BitstringStatusListEntry",
+          statusPurpose: "revocation",
+          statusListIndex: "2",
+          statusListCredential: revListUrl,
+        },
+      }),
+      verificationMethodId: credIssuer.vmId,
+      signer: credIssuer.signer,
+    });
+
+    // 1. Cold verify: falls back from failed EdDSA to valid ecdsa-rdfc-2019 and caches status list
+    const r1 = await verifier.verifyCredential(signedCred);
+    expect(r1.valid).toBe(true);
+    expect(verifier.getVerificationCacheStats()).toMatchObject({
+      statusListHits: 0,
+      statusListMisses: 1,
+      statusListSize: 1,
+    });
+
+    // 2. Revoking the FAILED EdDSA key does NOT invalidate the cached status list (recorded key refs were reset)
+    edRevoked = true;
+    didDocs.set(did, buildCombinedDidDoc());
+    const r2 = await verifier.verifyCredential(signedCred);
+    expect(r2.valid).toBe(true);
+    expect(verifier.getVerificationCacheStats().statusListHits).toBe(1);
+
+    // 3. Advance time past ttlMs (1_000 ms) -> both proof & status-list entries expire and recompute
+    vi.setSystemTime(baseMs + 1_500);
+    const callsBeforeExpiry = verifyProofSpy.mock.calls.length;
+    const r3 = await verifier.verifyCredential(signedCred);
+    expect(r3.valid).toBe(true);
+    expect(verifyProofSpy).toHaveBeenCalledTimes(callsBeforeExpiry + 1);
+    expect(verifier.getVerificationCacheStats().statusListMisses).toBe(2);
+
+    // 4. Revoking the WINNING P-256 key immediately invalidates the cached status list
+    p256Revoked = true;
+    didDocs.set(did, buildCombinedDidDoc());
+    const r4 = await verifier.verifyCredential(signedCred);
+    expect(r4.valid).toBe(false);
+    expect(r4.status).toBe("UNTRUSTED_ISSUER");
   });
 });

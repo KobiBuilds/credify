@@ -91,8 +91,16 @@ describe("F042 Live E2E: Verifier L1 Cache, Public Portal CDN Headers/ETag/304/C
   it("AC-1, AC-2 & AC-4: serves portal Cache-Control/ETag/304/CORS, hits L1 verifier cache, invalidates on revocation with 0ms lag, enforces no-store on 404/451, and uses shared RedisClientService", async () => {
     // 1. Shared RedisClientService & /api/health/ready are healthy
     expect(redisClientService).toBeDefined();
+    if (process.env.FORCE_REDIS_IN_TESTS === "true") {
+      expect(redisClientService.isCommandReady()).toBe(true);
+    }
     const readyRes = await request(live.app.getHttpServer()).get("/api/health/ready").expect(200);
-    expect(readyRes.body).toMatchObject({ status: "ok" });
+    expect(readyRes.body).toMatchObject({
+      status: "ok",
+      checks: {
+        redis: { status: "ok" },
+      },
+    });
 
     // 2. Host-context emits private cache header and Vary: Origin, Host, X-Credify-Portal-Host
     const hostCtxRes = await request(live.app.getHttpServer())

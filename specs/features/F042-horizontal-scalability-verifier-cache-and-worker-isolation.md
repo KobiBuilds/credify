@@ -4,7 +4,7 @@ title: Horizontal Scalability Readiness — Verifier Content-Addressed Cache, Po
 milestone: M11
 wedge: Core / Cloud
 license_zone: AGPL-3.0
-status: approved
+status: verified
 depends_on: [F008, F011, F013, F019, F022, F026, F031, F032, F035, F039, F040]
 ---
 

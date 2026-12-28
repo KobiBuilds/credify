@@ -222,4 +222,43 @@ describe("RedisClientService (F042 AC-4)", () => {
     expect(created[0]!.disconnect).toHaveBeenCalledTimes(1);
     expect(created[1]!.disconnect).toHaveBeenCalledTimes(1);
   });
+
+  it("returns subscribed=false without blocking when subscriber is in transient close status and re-subscribes on ready", async () => {
+    const created: FakeRedisClient[] = [];
+    const factory = vi.fn((_url: string, opts: RedisOptions) => {
+      const client = new FakeRedisClient(opts);
+      created.push(client);
+      return client as unknown as Redis;
+    });
+
+    const svc = new RedisClientService({
+      env: { NODE_ENV: "production", REDIS_URL: "redis://localhost:6379" },
+      clientFactory: factory,
+    });
+
+    const first = await svc.subscribe("ch:initial", () => {});
+    expect(first.subscribed).toBe(true);
+    const subClient = created[1]!;
+
+    // Simulate transient closed socket before reconnect
+    subClient.status = "close";
+    subClient.emit("close");
+    subClient.subscribe.mockClear();
+
+    const duringOutage = await svc.subscribe("ch:outage", () => {});
+    expect(duringOutage.subscribed).toBe(false);
+    expect(subClient.subscribe).not.toHaveBeenCalled();
+
+    // When subscriber reconnects, both active channels are auto-subscribed
+    subClient.status = "ready";
+    subClient.emit("ready");
+    await vi.waitFor(() => {
+      expect(subClient.subscribe).toHaveBeenCalledWith("ch:initial");
+      expect(subClient.subscribe).toHaveBeenCalledWith("ch:outage");
+    });
+
+    await first.unsubscribe();
+    await duringOutage.unsubscribe();
+    await svc.onModuleDestroy();
+  });
 });

@@ -102,4 +102,4 @@
 
 | Spec | Title | Wedge | License Zone | Depends On | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [F042](./features/F042-horizontal-scalability-verifier-cache-and-worker-isolation.md) | Horizontal Scalability Readiness: Verifier Content-Addressed Cache, Portal Edge Caching, Shared Redis Pooling, Orchestrator Task-Queue Isolation & Batch Enqueue Streamlining | Core / Cloud | `AGPL-3.0` | `F008`, `F011`, `F013`, `F019`, `F022`, `F026`, `F031`, `F032`, `F035`, `F039`, `F040` | `approved` |
+| [F042](./features/F042-horizontal-scalability-verifier-cache-and-worker-isolation.md) | Horizontal Scalability Readiness: Verifier Content-Addressed Cache, Portal Edge Caching, Shared Redis Pooling, Orchestrator Task-Queue Isolation & Batch Enqueue Streamlining | Core / Cloud | `AGPL-3.0` | `F008`, `F011`, `F013`, `F019`, `F022`, `F026`, `F031`, `F032`, `F035`, `F039`, `F040` | `verified` |
