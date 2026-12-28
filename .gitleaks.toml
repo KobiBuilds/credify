@@ -3,7 +3,7 @@ title = "Credify Gitleaks Configuration"
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "Public W3C did:key identifiers (public verification keys, never secrets), HTTP Idempotency-Key test headers, unsigned .sig mock JWT fixtures, and the sequential 0123456789abcdef*4 unit-test fixture"
 regexTarget = "line"
 regexes = [
@@ -11,4 +11,11 @@ regexes = [
   '''"Idempotency-Key":\s*"[a-z0-9-]{8,40}"''',
   '''eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.sig''',
   '''0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef''',
+]
+
+[[allowlists]]
+description = "Public W3C DID verification-method keyFragment slugs (e.g. did:web:example.com#<keyFragment>, never secrets)"
+regexTarget = "match"
+regexes = [
+  '''"?keyFragment"?:\s*"[a-z0-9-]{3,40}"''',
 ]
