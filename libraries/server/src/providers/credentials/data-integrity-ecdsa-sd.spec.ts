@@ -18,6 +18,7 @@ import {
   verifyDocumentEcdsaSd2023,
   type JsonLdDocumentLoader,
 } from "./data-integrity-ecdsa-sd.util.js";
+import { createLocalPemCredentialSigner } from "./local-credential-signer.js";
 import {
   OBV3_CONTEXT_3_0_3_URL,
   OBV3_EXTENSIONS_CONTEXT_URL,
@@ -377,7 +378,14 @@ describe("P-256 Multikey & W3C Data Integrity ECDSA v1.0 (ecdsa-rdfc-2019 & ecds
     const signed = await signDocumentEcdsaSd2023Base({
       document: obv3Doc,
       verificationMethodId: vmId,
-      privateKeyPkcs8Pem: pem,
+      signer: createLocalPemCredentialSigner({
+        keyId: "k-p256-1",
+        issuerDid,
+        verificationMethodId: vmId,
+        algorithm: "P-256",
+        publicKeyMultibase: material.publicKeyMultibase,
+        privateKeyPkcs8Pem: pem,
+      }),
       mandatoryPointers,
     });
 
@@ -512,7 +520,14 @@ describe("P-256 Multikey & W3C Data Integrity ECDSA v1.0 (ecdsa-rdfc-2019 & ecds
     const signed = await signDocumentEcdsaSd2023Base({
       document: trickyDoc,
       verificationMethodId: vmId,
-      privateKeyPkcs8Pem: pem,
+      signer: createLocalPemCredentialSigner({
+        keyId: "k-p256-edge-1",
+        issuerDid,
+        verificationMethodId: vmId,
+        algorithm: "P-256",
+        publicKeyMultibase: material.publicKeyMultibase,
+        privateKeyPkcs8Pem: pem,
+      }),
       mandatoryPointers,
     });
 

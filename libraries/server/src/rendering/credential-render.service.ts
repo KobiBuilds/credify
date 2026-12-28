@@ -48,11 +48,14 @@ export interface RenderOrgBranding {
 
 export interface CredentialRenderData {
   credentialId: string;
+  publicCode?: string | null;
   recipientName: string;
   achievementName: string;
   achievementDescription: string;
   issuerName: string;
   issuedAt: Date;
+  validFrom?: Date | string | null;
+  expiresAt?: Date | string | null;
   verificationUrl: string;
   customFields?: Record<string, string | number | boolean> | null;
 }
@@ -438,6 +441,17 @@ export function buildDefaultDesignConfig(
   };
 }
 
+function formatRenderDateYmd(value: Date | string | null | undefined): string {
+  if (value === null || value === undefined) {
+    return "";
+  }
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  return date.toISOString().slice(0, 10);
+}
+
 export function resolveTemplateBinding(binding: string, data: CredentialRenderData): string {
   const trimmed = binding.trim();
   if (!trimmed.includes("{{")) {
@@ -456,8 +470,14 @@ export function resolveTemplateBinding(binding: string, data: CredentialRenderDa
         return data.issuerName;
       case "credential_id":
         return data.credentialId;
+      case "public_code":
+        return data.publicCode ?? "";
       case "issued_at":
-        return data.issuedAt.toISOString().slice(0, 10);
+        return formatRenderDateYmd(data.issuedAt);
+      case "valid_from":
+        return formatRenderDateYmd(data.validFrom ?? data.issuedAt);
+      case "expires_at":
+        return formatRenderDateYmd(data.expiresAt);
       default: {
         if (key.startsWith("custom.") && data.customFields) {
           const customKey = key.slice("custom.".length);

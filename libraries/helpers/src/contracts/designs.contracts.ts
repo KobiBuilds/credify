@@ -61,7 +61,22 @@ export const DESIGN_PRESET_DIMENSIONS: Record<
 
 export type DesignElementAlign = "left" | "center" | "right";
 
-export type DesignFontFamily = "NotoSans" | "NotoSansGeorgian" | "NotoSansArabic" | "NotoSansCJK";
+export type DesignFontFamily =
+  | "NotoSans"
+  | "NotoSerif"
+  | "DancingScript"
+  | "NotoSansGeorgian"
+  | "NotoSansArabic"
+  | "NotoSansCJK";
+
+export const ALL_DESIGN_FONT_FAMILIES: readonly DesignFontFamily[] = [
+  "NotoSans",
+  "NotoSerif",
+  "DancingScript",
+  "NotoSansGeorgian",
+  "NotoSansArabic",
+  "NotoSansCJK",
+] as const;
 
 export interface DesignTextElement {
   id: string;
@@ -175,4 +190,22 @@ export interface DesignPreviewResponseDto {
   contentType: string;
   dataUrlOrSvg: string;
   warnings: RenderWarningDto[];
+}
+
+export interface UploadDesignAssetResponseDto {
+  storageKey: string;
+  contentType: string;
+  sizeBytes: number;
+  url: string;
+}
+
+export interface PreviewDesignDraftInput {
+  name?: string;
+  widthPx?: number;
+  heightPx?: number;
+  transparentBg?: boolean;
+  starterKey?: DesignStarterKey | null;
+  tintMode?: DesignTintModeValue;
+  accentColorHex?: string | null;
+  elements?: DesignOverlayElement[];
 }

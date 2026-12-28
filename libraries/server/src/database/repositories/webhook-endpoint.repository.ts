@@ -22,6 +22,8 @@ export const WEBHOOK_ENDPOINT_PUBLIC_SELECT = {
 const WEBHOOK_ENDPOINT_DELIVERY_SELECT = {
   ...WEBHOOK_ENDPOINT_PUBLIC_SELECT,
   encryptedSecret: true,
+  previousEncryptedSecret: true,
+  previousSecretExpiresAt: true,
 } as const;
 
 export interface WebhookEndpointPublicRecord {
@@ -39,6 +41,8 @@ export interface WebhookEndpointPublicRecord {
 
 export interface WebhookEndpointDeliveryRecord extends WebhookEndpointPublicRecord {
   encryptedSecret: string;
+  previousEncryptedSecret: string | null;
+  previousSecretExpiresAt: Date | null;
 }
 
 type DbClient = PrismaService | Prisma.TransactionClient;
@@ -150,6 +154,38 @@ export class WebhookEndpointRepository {
     });
   }
 
+  async rotateSecretAtomic(input: {
+    organizationId: string;
+    workspaceId: string;
+    id: string;
+    newEncryptedSecret: string;
+    previousSecretExpiresAt: Date | null;
+  }): Promise<WebhookEndpointPublicRecord | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.webhookEndpoint.findFirst({
+        where: {
+          id: input.id,
+          organizationId: input.organizationId,
+          workspaceId: input.workspaceId,
+          deletedAt: null,
+        },
+        select: { id: true, encryptedSecret: true },
+      });
+      if (!existing) {
+        return null;
+      }
+      return tx.webhookEndpoint.update({
+        where: { id: existing.id },
+        data: {
+          encryptedSecret: input.newEncryptedSecret,
+          previousEncryptedSecret: input.previousSecretExpiresAt ? existing.encryptedSecret : null,
+          previousSecretExpiresAt: input.previousSecretExpiresAt,
+        },
+        select: WEBHOOK_ENDPOINT_PUBLIC_SELECT,
+      });
+    });
+  }
+
   async update(
     id: string,
     data: {
@@ -158,6 +194,8 @@ export class WebhookEndpointRepository {
       events?: string[];
       isActive?: boolean;
       encryptedSecret?: string;
+      previousEncryptedSecret?: string | null;
+      previousSecretExpiresAt?: Date | null;
     },
     db: DbClient = this.prisma,
   ): Promise<WebhookEndpointPublicRecord> {

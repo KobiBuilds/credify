@@ -27,6 +27,7 @@ import {
   PortalQuarantinedException,
 } from "../domains/billing/suspension.exceptions.js";
 import { DidService } from "../domains/keys/did.service.js";
+import { resolvePublicSignedPayloadOrThrow } from "../domains/credentials/public-credential-redaction.util.js";
 import { PortalUrlService } from "../domains/portal/portal-url.service.js";
 import { PublicPortalService } from "../domains/portal/public-portal.service.js";
 import { AsyncJobsService } from "../domains/jobs/async-jobs.service.js";
@@ -298,18 +299,23 @@ export class CredentialArtifactService {
 
       const renderData = {
         credentialId: credential.id,
+        publicCode: credential.publicCode,
         recipientName: credential.recipientName,
         achievementName: credential.achievementName,
         achievementDescription: credential.achievementDescription,
         issuerName: org.name,
         issuedAt: credential.issuedAt,
+        validFrom: credential.validFrom,
+        expiresAt: credential.expiresAt,
         verificationUrl,
         customFields:
           (credential.customFieldsJson as Record<string, string | number | boolean> | null) ?? null,
       };
 
-      const signedPayloadJson = (credential.publicSignedPayloadJson ??
-        credential.signedPayloadJson) as Record<string, unknown>;
+      const signedPayloadJson = resolvePublicSignedPayloadOrThrow(credential) as Record<
+        string,
+        unknown
+      >;
 
       const warnings: RenderWarningDto[] = [];
       let certRendered: { svg: string; png: Buffer; pdf: Buffer } | null = null;
@@ -362,56 +368,86 @@ export class CredentialArtifactService {
       const badgeSvgKey = badgeRendered ? `${revPrefix}/badge.svg` : null;
       const ogImageKey = `${revPrefix}/og.png`;
 
-      const uploads: Array<Promise<unknown>> = [
-        this.uploadArtifactObject({
-          organizationId: input.organizationId,
+      const uploadItems: Array<{
+        key: string;
+        body: Buffer;
+        contentType: string;
+      }> = [
+        {
           key: ogImageKey,
           body: ogPng,
           contentType: "image/png",
-        }),
+        },
       ];
 
       if (certRendered && certificatePdfKey && certificatePngKey && certificateSvgKey) {
-        uploads.push(
-          this.uploadArtifactObject({
-            organizationId: input.organizationId,
+        uploadItems.push(
+          {
             key: certificatePdfKey,
             body: certRendered.pdf,
             contentType: "application/pdf",
-          }),
-          this.uploadArtifactObject({
-            organizationId: input.organizationId,
+          },
+          {
             key: certificatePngKey,
             body: certRendered.png,
             contentType: "image/png",
-          }),
-          this.uploadArtifactObject({
-            organizationId: input.organizationId,
+          },
+          {
             key: certificateSvgKey,
             body: Buffer.from(certRendered.svg, "utf8"),
             contentType: "image/svg+xml",
-          }),
+          },
         );
       }
 
       if (badgeRendered && badgePngKey && badgeSvgKey) {
-        uploads.push(
-          this.uploadArtifactObject({
-            organizationId: input.organizationId,
+        uploadItems.push(
+          {
             key: badgePngKey,
             body: badgeRendered.png,
             contentType: "image/png",
-          }),
-          this.uploadArtifactObject({
-            organizationId: input.organizationId,
+          },
+          {
             key: badgeSvgKey,
             body: Buffer.from(badgeRendered.svg, "utf8"),
             contentType: "image/svg+xml",
-          }),
+          },
         );
       }
 
-      await Promise.all(uploads);
+      if (
+        this.orgStorageAccounting &&
+        typeof this.orgStorageAccounting.recordBatchUploadsForOrg === "function"
+      ) {
+        const uploadedMetas = await Promise.all(
+          uploadItems.map((item) =>
+            this.storageService.upload({
+              key: item.key,
+              body: item.body,
+              contentType: item.contentType,
+            }),
+          ),
+        );
+        await this.orgStorageAccounting.recordBatchUploadsForOrg(
+          input.organizationId,
+          uploadedMetas.map((meta, idx) => ({
+            key: meta?.key ?? uploadItems[idx]!.key,
+            sizeBytes: meta?.sizeBytes ?? Buffer.byteLength(uploadItems[idx]!.body),
+            category: "artifact" as const,
+          })),
+        );
+      } else {
+        await Promise.all(
+          uploadItems.map((item) =>
+            this.uploadArtifactObject({
+              organizationId: input.organizationId,
+              key: item.key,
+              body: item.body,
+              contentType: item.contentType,
+            }),
+          ),
+        );
+      }
 
       await this.issuedCredentialRepository.updateArtifactKeys(credential.id, {
         certificatePdfKey,

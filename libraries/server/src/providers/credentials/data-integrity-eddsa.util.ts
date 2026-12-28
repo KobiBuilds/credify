@@ -1,4 +1,4 @@
-import { createHash, createPrivateKey, sign, verify, type KeyObject } from "node:crypto";
+import { createHash, verify, type KeyObject } from "node:crypto";
 import jsonld from "jsonld";
 import * as rdfCanonize from "rdf-canonize";
 import {
@@ -9,7 +9,10 @@ import {
   publicKeyObjectFromMultibase,
 } from "./ed25519-multikey.util.js";
 import { offlineDocumentLoader } from "./offline-context-loader.js";
-import type { ResolvedVerificationMethod } from "./credential-standard-provider.interface.js";
+import type {
+  CredentialSigner,
+  ResolvedVerificationMethod,
+} from "./credential-standard-provider.interface.js";
 
 export interface DataIntegrityProofObject {
   type: "DataIntegrityProof";
@@ -73,10 +76,22 @@ function formatCreatedTimestamp(created?: Date | string): string {
   return (created ?? new Date()).toISOString();
 }
 
+async function signEddsaPayload(
+  hashPayload: Uint8Array,
+  signer: CredentialSigner,
+): Promise<Uint8Array> {
+  if (signer.algorithm !== "Ed25519") {
+    throw new Error(
+      `EdDSA Data Integrity requires an "Ed25519" signer, received "${signer.algorithm}".`,
+    );
+  }
+  return signer.sign(hashPayload);
+}
+
 export async function signDocumentEddsaRdfc2022(input: {
   document: Record<string, unknown>;
   verificationMethodId: string;
-  privateKeyPkcs8Pem: string;
+  signer: CredentialSigner;
   created?: Date | string;
 }): Promise<{
   signedDocument: Record<string, unknown>;
@@ -101,18 +116,7 @@ export async function signDocumentEddsaRdfc2022(input: {
   ]);
 
   const hashPayload = Buffer.concat([sha256(canonicalProofOptions), sha256(canonicalDocument)]);
-
-  const privateKeyBuf = Buffer.from(input.privateKeyPkcs8Pem, "utf8");
-  let signatureBytes: Buffer;
-  try {
-    const privateKey: KeyObject = createPrivateKey({
-      key: privateKeyBuf,
-      format: "pem",
-    });
-    signatureBytes = sign(null, hashPayload, privateKey);
-  } finally {
-    privateKeyBuf.fill(0);
-  }
+  const signatureBytes = await signEddsaPayload(hashPayload, input.signer);
 
   const proof: DataIntegrityProofObject = {
     type: "DataIntegrityProof",
@@ -135,7 +139,7 @@ export async function signDocumentEddsaRdfc2022(input: {
 export async function signDocumentEddsaJcs2022(input: {
   document: Record<string, unknown>;
   verificationMethodId: string;
-  privateKeyPkcs8Pem: string;
+  signer: CredentialSigner;
   created?: Date | string;
 }): Promise<{
   signedDocument: Record<string, unknown>;
@@ -157,18 +161,7 @@ export async function signDocumentEddsaJcs2022(input: {
   const canonicalProofOptions = canonicalizeJsonJcs(proofOptions);
   const canonicalDocument = canonicalizeJsonJcs(unsecuredDocument);
   const hashPayload = Buffer.concat([sha256(canonicalProofOptions), sha256(canonicalDocument)]);
-
-  const privateKeyBuf = Buffer.from(input.privateKeyPkcs8Pem, "utf8");
-  let signatureBytes: Buffer;
-  try {
-    const privateKey: KeyObject = createPrivateKey({
-      key: privateKeyBuf,
-      format: "pem",
-    });
-    signatureBytes = sign(null, hashPayload, privateKey);
-  } finally {
-    privateKeyBuf.fill(0);
-  }
+  const signatureBytes = await signEddsaPayload(hashPayload, input.signer);
 
   const proof: DataIntegrityProofObject = {
     type: "DataIntegrityProof",

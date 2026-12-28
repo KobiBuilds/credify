@@ -255,7 +255,10 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
   readonly id = "OBV3" as const;
   readonly displayName = "1EdTech Open Badges 3.0";
 
-  supportsPayload(payload: Record<string, unknown> | string): boolean {
+  supportsPayload(payload: Record<string, unknown> | string | Uint8Array): boolean {
+    if (payload instanceof Uint8Array) {
+      return false;
+    }
     if (typeof payload === "string") {
       if (!isCompactJws(payload)) {
         return false;
@@ -266,7 +269,23 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
     return isObv3Object(payload);
   }
 
-  normalizePayload(payload: Record<string, unknown> | string): NormalizedCredentialPayload {
+  normalizePayload(
+    payload: Record<string, unknown> | string | Uint8Array,
+  ): NormalizedCredentialPayload {
+    if (payload instanceof Uint8Array) {
+      return {
+        normalizedPayload: {},
+        proofFormat: "MDOC_CBOR",
+        checks: [
+          {
+            name: "payload_format",
+            passed: false,
+            detail: "Open Badges 3.0 does not support binary CBOR/mDoc payloads.",
+          },
+        ],
+        malformedReason: "Open Badges 3.0 does not support binary CBOR/mDoc payloads.",
+      };
+    }
     if (typeof payload === "string") {
       const parsed = parseVcJwtUnverified(payload);
       if (!parsed.ok) {
@@ -643,7 +662,7 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
       const { signedDocument, proof } = await signDocumentEcdsaSd2023Base({
         document,
         verificationMethodId: request.signingKey.verificationMethodId,
-        privateKeyPkcs8Pem: request.signingKey.privateKeyPkcs8Pem,
+        signer: request.signingKey.signer,
         mandatoryPointers,
       });
 
@@ -655,9 +674,11 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
 
       return {
         standardType: this.id,
+        proofFormat: "DATA_INTEGRITY",
         cryptosuite: "ecdsa-sd-2023",
         mandatoryPointers,
         signedPayloadJson: signedDocument,
+        signedPayloadCompact: null,
         publicSignedPayloadJson: publicDerived.derivedDocument,
         proofSummaryJson: {
           type: proof.type,
@@ -681,14 +702,16 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
     const { signedDocument, proof } = await signDocumentEddsaRdfc2022({
       document,
       verificationMethodId: request.signingKey.verificationMethodId,
-      privateKeyPkcs8Pem: request.signingKey.privateKeyPkcs8Pem,
+      signer: request.signingKey.signer,
     });
 
     return {
       standardType: this.id,
+      proofFormat: "DATA_INTEGRITY",
       cryptosuite: "eddsa-rdfc-2022",
       mandatoryPointers: null,
       signedPayloadJson: signedDocument,
+      signedPayloadCompact: null,
       publicSignedPayloadJson: null,
       proofSummaryJson: {
         type: proof.type,
@@ -794,7 +817,7 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
     const { signedDocument, proof } = await signDocumentEddsaRdfc2022({
       document,
       verificationMethodId: request.signingKey.verificationMethodId,
-      privateKeyPkcs8Pem: request.signingKey.privateKeyPkcs8Pem,
+      signer: request.signingKey.signer,
     });
 
     return {
@@ -812,6 +835,27 @@ export class OpenBadgesV3Provider implements CredentialStandardProvider {
   }
 
   async verifyProof(input: CredentialVerificationInput): Promise<CredentialVerificationOutput> {
+    if (input.payload instanceof Uint8Array) {
+      return {
+        standardType: this.id,
+        signatureValid: false,
+        cryptosuite: null,
+        selectiveDisclosure: null,
+        issuerDid: null,
+        verificationMethodId: null,
+        expired: false,
+        notYetValid: false,
+        proofFormat: "MDOC_CBOR",
+        checks: [
+          {
+            name: "payload_format",
+            passed: false,
+            detail: "Open Badges 3.0 does not support binary CBOR/mDoc payloads.",
+          },
+        ],
+      };
+    }
+
     if (typeof input.payload === "string") {
       const resolvePublicKey =
         input.resolvePublicKey ??

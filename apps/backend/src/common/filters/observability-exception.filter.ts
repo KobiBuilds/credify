@@ -14,6 +14,7 @@ const QUOTA_REJECTION_CODES = new Set([
   "SAFETY_LIMIT_EXCEEDED",
   "RATE_LIMIT_EXCEEDED",
   "EMAIL_VELOCITY_RAMP_EXCEEDED",
+  "PLAYGROUND_GLOBAL_RATE_LIMIT",
 ]);
 
 /**
@@ -86,6 +87,27 @@ export class ObservabilityExceptionFilter extends BaseExceptionFilter {
         }
         if (!res.getHeader?.("X-RateLimit-Reset")) {
           res.setHeader("X-RateLimit-Reset", String(resetAtUnix));
+        }
+      }
+    } else if (isHttp && status === 503) {
+      const response = exception.getResponse();
+      const rawRetryAfter =
+        response && typeof response === "object" && !Array.isArray(response)
+          ? (response as Record<string, unknown>).retryAfterSeconds
+          : undefined;
+      if (
+        typeof rawRetryAfter === "number" &&
+        Number.isFinite(rawRetryAfter) &&
+        rawRetryAfter > 0
+      ) {
+        const res = httpCtx.getResponse<Response | undefined>();
+        if (
+          res &&
+          typeof res.setHeader === "function" &&
+          !res.headersSent &&
+          !res.getHeader?.("Retry-After")
+        ) {
+          res.setHeader("Retry-After", String(Math.ceil(rawRetryAfter)));
         }
       }
     }

@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { Prisma, StatusListPurpose } from "../generated/prisma/client.js";
+import { Prisma, type StatusListPurpose } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
 export const STATUS_LIST_SELECT = {
@@ -119,7 +119,7 @@ export class StatusListRepository {
       signingKeyId?: string | null;
       nextAvailableIndex?: number;
       encodedList?: string;
-      signedListCredentialJson?: Prisma.InputJsonValue;
+      signedListCredentialJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       isFull?: boolean;
     },
     db: DbClient = this.prisma,
@@ -129,5 +129,19 @@ export class StatusListRepository {
       data,
       select: STATUS_LIST_SELECT,
     });
+  }
+
+  async invalidateCachesForOrganization(
+    organizationId: string,
+    db: DbClient = this.prisma,
+  ): Promise<number> {
+    const res = await db.statusList.updateMany({
+      where: { organizationId },
+      data: {
+        signingKeyId: null,
+        signedListCredentialJson: Prisma.DbNull,
+      },
+    });
+    return res.count;
   }
 }

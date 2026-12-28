@@ -113,7 +113,14 @@ const DESIGN_TEXT_ELEMENT_SCHEMA: SchemaObject = {
     height: { type: "number", minimum: 1, maximum: 4096 },
     fontFamily: {
       type: "string",
-      enum: ["NotoSans", "NotoSansGeorgian", "NotoSansArabic", "NotoSansCJK"],
+      enum: [
+        "NotoSans",
+        "NotoSerif",
+        "DancingScript",
+        "NotoSansGeorgian",
+        "NotoSansArabic",
+        "NotoSansCJK",
+      ],
     },
     minFontSize: { type: "number", minimum: 4, maximum: 400 },
     maxFontSize: { type: "number", minimum: 6, maximum: 400 },
@@ -243,7 +250,26 @@ const ACHIEVEMENT_SUBJECT_METADATA_SCHEMA: SchemaObject = {
   },
 };
 
-const CREDENTIAL_CRYPTOSUITES = ["eddsa-rdfc-2022", "ecdsa-sd-2023"];
+const EXTENSIBLE_STANDARD_TYPE_SCHEMA: SchemaObject = {
+  type: "string",
+  description:
+    "Credential standard identifier (known values: OBV3; extensible for future standards).",
+  examples: ["OBV3"],
+};
+
+const EXTENSIBLE_PROOF_FORMAT_SCHEMA: SchemaObject = {
+  type: "string",
+  description:
+    "Cryptographic proof envelope format (known values: DATA_INTEGRITY, VC_JWT; extensible for future formats such as SD_JWT_VC).",
+  examples: ["DATA_INTEGRITY", "VC_JWT"],
+};
+
+const EXTENSIBLE_CRYPTOSUITE_SCHEMA: SchemaObject = {
+  type: "string",
+  description:
+    "Cryptographic signing suite (known values: eddsa-rdfc-2022, ecdsa-sd-2023; extensible for future suites).",
+  examples: ["eddsa-rdfc-2022", "ecdsa-sd-2023"],
+};
 
 const MANDATORY_POINTERS_SCHEMA: SchemaObject = {
   type: "array",
@@ -276,7 +302,7 @@ const BATCH_CREDENTIAL_ITEM_SCHEMA: SchemaObject = {
     revocationReason: { type: "string", minLength: 1, maxLength: 500 },
     customFields: CUSTOM_FIELDS_SCHEMA,
     evidence: { type: "array", items: CREDENTIAL_EVIDENCE_ITEM_SCHEMA },
-    cryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+    cryptosuite: EXTENSIBLE_CRYPTOSUITE_SCHEMA,
     mandatoryPointers: MANDATORY_POINTERS_SCHEMA,
     sendRecipientEmail: { type: "boolean" },
   },
@@ -515,6 +541,23 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       },
     },
   },
+  PreviewDesignDraftDto: {
+    type: "object",
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: 160 },
+      widthPx: { type: "integer", minimum: 256, maximum: 4096 },
+      heightPx: { type: "integer", minimum: 256, maximum: 4096 },
+      transparentBg: { type: "boolean" },
+      starterKey: { type: ["string", "null"], enum: [...DESIGN_STARTER_KEYS, null] },
+      tintMode: { type: "string", enum: DESIGN_TINT_MODES },
+      accentColorHex: { type: ["string", "null"], pattern: "^#[0-9a-fA-F]{6}$" },
+      elements: {
+        type: "array",
+        maxItems: 50,
+        items: { $ref: "#/components/schemas/DesignOverlayElementDto" },
+      },
+    },
+  },
   PreviewDesignDto: {
     type: "object",
     properties: {
@@ -524,6 +567,29 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       },
       format: { type: "string", enum: ["png", "svg", "pdf"] },
       isTest: { type: "boolean" },
+      draft: { $ref: "#/components/schemas/PreviewDesignDraftDto" },
+    },
+  },
+  UploadDesignAssetDto: {
+    type: "object",
+    required: ["mimeType", "dataBase64"],
+    properties: {
+      fileName: { type: "string", maxLength: 200 },
+      mimeType: {
+        type: "string",
+        enum: ["image/png", "image/jpeg", "image/webp", "image/svg+xml"],
+      },
+      dataBase64: { type: "string", minLength: 1, maxLength: 4500000 },
+    },
+  },
+  UploadDesignAssetResponseDto: {
+    type: "object",
+    required: ["storageKey", "contentType", "sizeBytes", "url"],
+    properties: {
+      storageKey: { type: "string" },
+      contentType: { type: "string" },
+      sizeBytes: { type: "integer", minimum: 1 },
+      url: { type: "string" },
     },
   },
   DesignTemplateDto: {
@@ -636,7 +702,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       badgeDesignId: { type: "string", nullable: true },
       achievementType: { type: "string", maxLength: 100 },
       achievementMetadata: ACHIEVEMENT_METADATA_SCHEMA,
-      defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      defaultCryptosuite: EXTENSIBLE_CRYPTOSUITE_SCHEMA,
       defaultMandatoryPointers: MANDATORY_POINTERS_SCHEMA,
       defaultExpiresInDays: { type: "integer", minimum: 1, maximum: 36500, nullable: true },
       defaultStatusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
@@ -654,7 +720,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       badgeDesignId: { type: "string", nullable: true },
       achievementType: { type: "string", maxLength: 100, nullable: true },
       achievementMetadata: { ...ACHIEVEMENT_METADATA_SCHEMA, nullable: true },
-      defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      defaultCryptosuite: EXTENSIBLE_CRYPTOSUITE_SCHEMA,
       defaultMandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
       defaultExpiresInDays: { type: "integer", minimum: 1, maximum: 36500, nullable: true },
       defaultStatusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
@@ -703,7 +769,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       badgeDesign: { $ref: "#/components/schemas/DesignSummaryDto", nullable: true },
       achievementType: { type: "string", nullable: true },
       achievementMetadata: { ...ACHIEVEMENT_METADATA_SCHEMA, nullable: true },
-      defaultCryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      defaultCryptosuite: EXTENSIBLE_CRYPTOSUITE_SCHEMA,
       defaultMandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
       defaultExpiresInDays: { type: "integer", nullable: true },
       defaultStatusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
@@ -744,7 +810,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
     type: "object",
     required: ["recipientName", "recipientEmail"],
     properties: {
-      standardType: { type: "string", enum: ["OBV3"] },
+      standardType: EXTENSIBLE_STANDARD_TYPE_SCHEMA,
       achievementId: { type: "string" },
       certificateDesignId: { type: "string" },
       badgeDesignId: { type: "string" },
@@ -766,7 +832,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       revocationReason: { type: "string", minLength: 1, maxLength: 500 },
       customFields: CUSTOM_FIELDS_SCHEMA,
       evidence: { type: "array", items: CREDENTIAL_EVIDENCE_ITEM_SCHEMA },
-      cryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      cryptosuite: EXTENSIBLE_CRYPTOSUITE_SCHEMA,
       mandatoryPointers: MANDATORY_POINTERS_SCHEMA,
       isTest: { type: "boolean" },
       sendRecipientEmail: { type: "boolean" },
@@ -779,7 +845,9 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "publicCode",
       "organizationId",
       "workspaceId",
+      "issuerDid",
       "standardType",
+      "proofFormat",
       "cryptosuite",
       "statusMode",
       "status",
@@ -821,8 +889,10 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       publicCode: { type: "string" },
       organizationId: { type: "string" },
       workspaceId: { type: "string" },
-      standardType: { type: "string", enum: ["OBV3"] },
-      cryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      issuerDid: { type: "string" },
+      standardType: EXTENSIBLE_STANDARD_TYPE_SCHEMA,
+      proofFormat: EXTENSIBLE_PROOF_FORMAT_SCHEMA,
+      cryptosuite: EXTENSIBLE_CRYPTOSUITE_SCHEMA,
       mandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
       statusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
       status: { type: "string", enum: CREDENTIAL_STATUSES },
@@ -839,7 +909,8 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       subjectMetadata: { ...ACHIEVEMENT_SUBJECT_METADATA_SCHEMA, nullable: true },
       evidence: { type: "array", items: CREDENTIAL_EVIDENCE_ITEM_SCHEMA, nullable: true },
       customFields: { ...CUSTOM_FIELDS_SCHEMA, nullable: true },
-      signedPayloadJson: { type: "object", additionalProperties: true },
+      signedPayloadJson: { type: "object", additionalProperties: true, nullable: true },
+      signedPayloadCompact: { type: "string", nullable: true },
       proofSummaryJson: { type: "object", additionalProperties: true },
       publicCredentialUrl: { type: "string", format: "uri" },
       portalUrl: { type: "string", format: "uri" },
@@ -898,8 +969,8 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       dryRun: { type: "boolean", enum: [true] },
       valid: { type: "boolean", enum: [true] },
       isTest: { type: "boolean" },
-      standardType: { type: "string", enum: ["OBV3"] },
-      cryptosuite: { type: "string", enum: CREDENTIAL_CRYPTOSUITES },
+      standardType: EXTENSIBLE_STANDARD_TYPE_SCHEMA,
+      cryptosuite: EXTENSIBLE_CRYPTOSUITE_SCHEMA,
       statusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
       issuerDid: { type: "string" },
       achievementId: { type: "string", nullable: true },
@@ -1031,6 +1102,15 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       status: { type: "string", enum: ["QUEUED"] },
     },
   },
+  ResendCredentialEmailResponseDto: {
+    type: "object",
+    required: ["credentialId", "jobId", "status"],
+    properties: {
+      credentialId: { type: "string" },
+      jobId: { type: "string" },
+      status: { type: "string", enum: ["QUEUED"] },
+    },
+  },
   RevokeCredentialDto: {
     type: "object",
     required: ["reason"],
@@ -1113,6 +1193,27 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       secret: { type: "string" },
     },
   },
+  RotateWebhookSecretDto: {
+    type: "object",
+    properties: {
+      gracePeriodHours: {
+        type: "integer",
+        minimum: 0,
+        maximum: 168,
+        description:
+          "Dual-key signing grace window in hours (0 for immediate cutover; defaults to 24).",
+      },
+    },
+  },
+  RotateWebhookSecretResponseDto: {
+    type: "object",
+    required: ["endpoint", "secret", "previousSecretExpiresAt"],
+    properties: {
+      endpoint: { $ref: "#/components/schemas/WebhookEndpointDto" },
+      secret: { type: "string" },
+      previousSecretExpiresAt: { type: "string", format: "date-time", nullable: true },
+    },
+  },
   WebhookDeliveryDto: {
     type: "object",
     required: [
@@ -1156,7 +1257,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       updatedAt: { type: "string", format: "date-time" },
     },
   },
-  PaginatedWebhookDeliveriesDto: {
+  CursorPaginatedWebhookDeliveriesDto: {
     type: "object",
     required: ["data", "nextCursor", "hasMore"],
     properties: {
@@ -1615,7 +1716,7 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
         name: "status",
         in: "query",
         required: false,
-        schema: { type: "string", enum: CREDENTIAL_STATUSES },
+        schema: { type: "string", enum: EFFECTIVE_CREDENTIAL_STATUSES },
       },
       { name: "q", in: "query", required: false, schema: { type: "string" } },
       {
@@ -1640,14 +1741,22 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
       },
     },
   },
-  V1CredentialsController_issue: {
+  V1CredentialsController_dryRun: {
     responses: {
       "200": {
         description: "Dry-run credential preflight result.",
         schema: { $ref: "#/components/schemas/DryRunCredentialResponseDto" },
       },
+    },
+  },
+  V1CredentialsController_issue: {
+    responses: {
+      "200": {
+        description: "Deduplicated existing issued credential returned via externalId.",
+        schema: { $ref: "#/components/schemas/IssuedCredentialDto" },
+      },
       "201": {
-        description: "Issued signed OBv3 credential.",
+        description: "Issued signed credential.",
         schema: { $ref: "#/components/schemas/IssuedCredentialDto" },
       },
     },
@@ -1684,6 +1793,14 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
       },
     },
   },
+  V1CredentialsController_resendEmail: {
+    responses: {
+      "202": {
+        description: "Recipient claim email resend queued asynchronously.",
+        schema: { $ref: "#/components/schemas/ResendCredentialEmailResponseDto" },
+      },
+    },
+  },
   V1CredentialsController_revoke: {
     responses: {
       "200": {
@@ -1716,7 +1833,7 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
         name: "isTest",
         in: "query",
         required: false,
-        schema: { type: "boolean" },
+        schema: { type: "string", enum: ["true", "false"] },
       },
     ],
     responses: {
@@ -1735,6 +1852,14 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     },
   },
   V1DesignsController_listStarters: {
+    queryParams: [
+      {
+        name: "kind",
+        in: "query",
+        required: false,
+        schema: { type: "string", enum: DESIGN_KINDS },
+      },
+    ],
     responses: {
       "200": {
         description: "Built-in curated Certificate & Digital Badge starter designs.",
@@ -1748,6 +1873,14 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
         description: "Live brand-tinted PNG thumbnail of a starter design.",
         contentType: "image/png",
         schema: { type: "string", format: "binary" },
+      },
+    },
+  },
+  V1DesignsController_uploadAsset: {
+    responses: {
+      "201": {
+        description: "Uploaded design overlay image or signature asset.",
+        schema: { $ref: "#/components/schemas/UploadDesignAssetResponseDto" },
       },
     },
   },
@@ -1950,6 +2083,14 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
       },
     },
   },
+  V1WebhooksController_rotateSecret: {
+    responses: {
+      "200": {
+        description: "Rotated webhook signing secret with optional dual-key grace window.",
+        schema: { $ref: "#/components/schemas/RotateWebhookSecretResponseDto" },
+      },
+    },
+  },
   V1WebhooksController_remove: {
     responses: {
       "200": {
@@ -1963,7 +2104,7 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
     responses: {
       "200": {
         description: "Cursor-paginated webhook delivery attempts.",
-        schema: { $ref: "#/components/schemas/PaginatedWebhookDeliveriesDto" },
+        schema: { $ref: "#/components/schemas/CursorPaginatedWebhookDeliveriesDto" },
       },
     },
   },
@@ -1972,6 +2113,10 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
       "202": {
         description: "Replayed webhook delivery attempt.",
         schema: { $ref: "#/components/schemas/WebhookDeliveryDto" },
+      },
+      "410": {
+        description:
+          "Webhook delivery payload has expired past the 90-day retention window and cannot be replayed.",
       },
     },
   },
@@ -2108,6 +2253,65 @@ const V1_OPERATION_ENRICHMENTS: Record<string, OperationEnrichment> = {
 
 let cachedDocument: CredifyOpenApiDocument | null = null;
 
+function convertNodeToOpenApi31(node: unknown): unknown {
+  if (Array.isArray(node)) {
+    return node.map((item) => convertNodeToOpenApi31(item));
+  }
+  if (!node || typeof node !== "object") {
+    return node;
+  }
+
+  const input = node as Record<string, unknown>;
+  const isNullable = input.nullable === true;
+  const out: Record<string, unknown> = {};
+
+  for (const [k, v] of Object.entries(input)) {
+    if (k === "nullable" && typeof v === "boolean") {
+      continue;
+    }
+    out[k] = convertNodeToOpenApi31(v);
+  }
+
+  if (!isNullable) {
+    return out;
+  }
+
+  if (typeof out.$ref === "string") {
+    const { $ref, ...rest } = out;
+    return {
+      ...rest,
+      anyOf: [{ $ref }, { type: "null" }],
+    };
+  }
+
+  if (Array.isArray(out.enum) || out.oneOf || out.anyOf || out.allOf) {
+    const { description, ...schemaRest } = out;
+    return {
+      ...(description !== undefined ? { description } : {}),
+      anyOf: [schemaRest, { type: "null" }],
+    };
+  }
+
+  if (typeof out.type === "string") {
+    return {
+      ...out,
+      type: out.type === "null" ? "null" : [out.type, "null"],
+    };
+  }
+
+  if (Array.isArray(out.type)) {
+    const types = out.type.includes("null") ? out.type : [...out.type, "null"];
+    return {
+      ...out,
+      type: types,
+    };
+  }
+
+  return {
+    anyOf: [out, { type: "null" }],
+  };
+}
+
 function collectSchemaRefs(node: unknown, out: Set<string>): void {
   if (!node || typeof node !== "object") return;
   if (Array.isArray(node)) {
@@ -2131,12 +2335,20 @@ function enrichOperation(op: Record<string, unknown>): void {
   if (!spec) return;
 
   if (spec.queryParams && spec.queryParams.length > 0) {
-    const existing = Array.isArray(op.parameters) ? (op.parameters as ParameterObject[]) : [];
-    const seen = new Set(existing.map((p) => `${p.in}:${p.name}`));
+    const existing = Array.isArray(op.parameters) ? [...(op.parameters as ParameterObject[])] : [];
+    const indexByKey = new Map<string, number>();
+    for (let i = 0; i < existing.length; i += 1) {
+      const p = existing[i]!;
+      indexByKey.set(`${p.in}:${p.name}`, i);
+    }
     for (const qp of spec.queryParams) {
-      if (!seen.has(`${qp.in}:${qp.name}`)) {
+      const key = `${qp.in}:${qp.name}`;
+      const existingIdx = indexByKey.get(key);
+      if (existingIdx !== undefined) {
+        existing[existingIdx] = qp;
+      } else {
+        indexByKey.set(key, existing.length);
         existing.push(qp);
-        seen.add(`${qp.in}:${qp.name}`);
       }
     }
     op.parameters = existing;
@@ -2193,7 +2405,7 @@ export function buildV1OpenApiDocument(app: INestApplication): CredifyOpenApiDoc
           enrichOperation(pathItem[method] as Record<string, unknown>);
         }
       }
-      filteredPaths[pathKey] = pathItem as OpenAPIObject["paths"][string];
+      filteredPaths[pathKey] = convertNodeToOpenApi31(pathItem) as OpenAPIObject["paths"][string];
     }
   }
 
@@ -2220,7 +2432,7 @@ export function buildV1OpenApiDocument(app: INestApplication): CredifyOpenApiDoc
   for (const key of Array.from(needed).sort()) {
     const schema = V1_DTO_SCHEMA_OVERRIDES[key] ?? allSchemas[key];
     if (schema) {
-      filteredSchemas[key] = schema;
+      filteredSchemas[key] = convertNodeToOpenApi31(schema) as SchemaObject;
     }
   }
 

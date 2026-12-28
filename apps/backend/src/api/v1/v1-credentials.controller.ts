@@ -23,6 +23,7 @@ import type {
   EnqueueBatchResponseDto,
   IssuedCredentialDto,
   ReRenderCredentialResponseDto,
+  ResendCredentialEmailResponseDto,
 } from "@credify/helpers";
 import {
   B2bCredentialsService,
@@ -135,40 +136,48 @@ export class V1CredentialsController {
     return page;
   }
 
+  @Post("dry-run")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard)
+  @RequireScopes("credentials:write")
+  @ApiOperation({
+    summary:
+      "Validate and preview an OBv3 credential payload without persisting or consuming quota",
+  })
+  async dryRun(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Body() dto: IssueV1CredentialDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<DryRunCredentialResponseDto> {
+    if (dto.revokedAt !== undefined || dto.revocationReason !== undefined) {
+      assertCanImportPreRevoked(req);
+    }
+    return this.b2bCredentialsService.dryRunCredential(orgId, workspaceId, dto, req.apiKeyMode);
+  }
+
   @Post()
   @UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard, IdempotencyGuard, PlanGateGuard)
   @UseInterceptors(IdempotencyInterceptor)
   @RequireScopes("credentials:write")
-  @RequiresPlanLimit(
-    "credentials",
-    () => 1,
-    (req) => req.query?.["dry_run"] === "true" || hasSingleExternalId(req),
-  )
+  @RequiresPlanLimit("credentials", () => 1, (req) => hasSingleExternalId(req))
   @ApiOperation({
-    summary: "Issue a signed OBv3 credential (or preflight with ?dry_run=true)",
+    summary: "Issue a signed OBv3 credential",
   })
   @ApiHeader({
     name: "Idempotency-Key",
     required: false,
     description: "24-hour idempotency key (1–128 URL-safe chars).",
   })
-  @ApiQuery({ name: "dry_run", required: false, enum: ["true", "false"] })
   async issue(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
-    @Query("dry_run") dryRun: string | undefined,
     @Body() dto: IssueV1CredentialDto,
     @Req() req: AuthenticatedRequest,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<IssuedCredentialDto | DryRunCredentialResponseDto> {
+  ): Promise<IssuedCredentialDto> {
     if (dto.revokedAt !== undefined || dto.revocationReason !== undefined) {
       assertCanImportPreRevoked(req);
-    }
-
-    if (dryRun === "true") {
-      res.status(HttpStatus.OK);
-      (res.locals as { credifyStatusCode?: number }).credifyStatusCode = HttpStatus.OK;
-      return this.b2bCredentialsService.dryRunCredential(orgId, workspaceId, dto, req.apiKeyMode);
     }
 
     const result = await this.b2bCredentialsService.issueCredentialV1WithMeta(
@@ -222,7 +231,7 @@ export class V1CredentialsController {
   ): Promise<EnqueueBatchResponseDto> {
     if (dryRun === "true") {
       throw new BadRequestException(
-        "?dry_run=true is not supported on batch issuance; use POST /api/v1/credentials?dry_run=true.",
+        "?dry_run=true is not supported on batch issuance; use POST /api/v1/credentials/dry-run.",
       );
     }
 
@@ -308,6 +317,37 @@ export class V1CredentialsController {
       dto,
       req.apiKeyMode,
       req.user?.id ?? null,
+    );
+  }
+
+  @Post(":id/resend-email")
+  @HttpCode(HttpStatus.ACCEPTED)
+  @UseGuards(CombinedAuthGuard, OrgRateLimitGuard, ScopesGuard, IdempotencyGuard)
+  @UseInterceptors(IdempotencyInterceptor)
+  @RequireScopes("credentials:write")
+  @ApiOperation({
+    summary: "Re-enqueue a recipient claim email for an active, non-expired live credential",
+  })
+  @ApiHeader({
+    name: "Idempotency-Key",
+    required: false,
+    description: "24-hour idempotency key (1–128 URL-safe chars).",
+  })
+  async resendEmail(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", new ParseEntityIdPipe("crd")) id: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ResendCredentialEmailResponseDto> {
+    return this.b2bCredentialsService.resendCredentialEmail(
+      orgId,
+      workspaceId,
+      id,
+      req.apiKeyMode,
+      {
+        actorUser: req.user ?? null,
+        authKind: req.authKind === "api-key" ? "api_key" : "jwt",
+      },
     );
   }
 

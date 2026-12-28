@@ -7,6 +7,7 @@ import {
   NotFoundException,
   OnModuleDestroy,
   Optional,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { Redis } from "ioredis";
 import {
@@ -856,6 +857,10 @@ export class AsyncJobsService implements OnModuleDestroy {
       return this.retryFailedWebhookJob(ctx, job);
     }
 
+    if (job.type === "RECIPIENT_EMAIL") {
+      return this.retryFailedRecipientEmailJob(ctx, job);
+    }
+
     throw new ConflictException(`Job type "${job.type}" cannot be retried via this endpoint.`);
   }
 
@@ -1134,6 +1139,92 @@ export class AsyncJobsService implements OnModuleDestroy {
         webhookEndpointId: replayed.webhookEndpointId,
       },
     });
+  }
+
+  private async retryFailedRecipientEmailJob(
+    ctx: AsyncJobScopeContext,
+    job: AsyncJobRecord,
+  ): Promise<AsyncJobDto> {
+    if (!this.issuedCredentialRepository || !this.temporalClient) {
+      throw new ConflictException("Recipient email retry dependencies are unavailable.");
+    }
+    const credential = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+      ctx.organizationId,
+      ctx.workspaceId,
+      job.resourceId,
+    );
+    if (!credential) {
+      throw new NotFoundException("Linked credential not found.");
+    }
+    const nowMs = Date.now();
+    if (
+      credential.isTest ||
+      credential.erasedAt !== null ||
+      credential.status !== "ACTIVE" ||
+      credential.validFrom.getTime() > nowMs ||
+      (credential.expiresAt !== null && credential.expiresAt.getTime() <= nowMs)
+    ) {
+      throw new ConflictException({
+        code: "CREDENTIAL_NOT_ELIGIBLE_FOR_EMAIL",
+        message: "Only active, non-expired, non-erased live credentials can retry claim emails.",
+      });
+    }
+
+    const retryJobId = generatePrefixedId("job");
+    const retryJob = await this.createJob({
+      id: retryJobId,
+      organizationId: ctx.organizationId,
+      workspaceId: ctx.workspaceId,
+      type: "RECIPIENT_EMAIL",
+      status: "QUEUED",
+      isTest: false,
+      resourceType: "credential",
+      resourceId: credential.id,
+      title: `Retry Recipient Email — ${credential.achievementName}`,
+      progressCurrent: 0,
+      progressTotal: 1,
+      attemptCount: job.attemptCount + 1,
+      createdByUserId: ctx.actorUserId ?? job.createdByUserId,
+      metadataJson: {
+        retriedFromJobId: job.id,
+      },
+      initialStep: {
+        step: "queued",
+        status: "info",
+        message: "Queued recipient claim email retry.",
+      },
+    });
+
+    try {
+      const { workflowId } = await this.temporalClient.startSendCredentialEmailWorkflow(
+        {
+          organizationId: ctx.organizationId,
+          workspaceId: ctx.workspaceId,
+          credentialId: credential.id,
+          forceResend: true,
+          existingJobId: retryJobId,
+        },
+        { workflowIdSuffix: `retry-${retryJobId}` },
+      );
+      return this.setWorkflowId(retryJob.id, workflowId);
+    } catch (err) {
+      const dispatchMessage = err instanceof Error ? err.message : String(err);
+      this.logger.error(
+        `Failed to start recipient email retry workflow for credential ${credential.id}; marking job ${retryJob.id} FAILED: ${dispatchMessage}`,
+      );
+      await this.markFailed(
+        retryJob.id,
+        `Recipient email retry workflow dispatch failed: ${dispatchMessage}`,
+        {
+          progressCurrent: 0,
+          failedCount: 1,
+        },
+      ).catch(() => undefined);
+      throw new ServiceUnavailableException({
+        code: "TEMPORAL_DISPATCH_UNAVAILABLE",
+        message: "Recipient email dispatch is temporarily unavailable. Please retry shortly.",
+      });
+    }
   }
 
   async exportFailedRowsCsv(

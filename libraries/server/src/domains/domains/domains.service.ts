@@ -18,6 +18,8 @@ import {
   CustomDomainRepository,
   type CustomDomainRecord,
 } from "../../database/repositories/custom-domain.repository.js";
+import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
+import { IssuedEndorsementRepository } from "../../database/repositories/issued-endorsement.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import type { CreateCustomDomainDto } from "../../dtos/domains/create-custom-domain.dto.js";
 import { DomainProviderManager } from "../../providers/domains/domain-provider.manager.js";
@@ -74,6 +76,8 @@ export class DomainsService {
     @Optional() private readonly prisma?: PrismaService,
     @Optional() private readonly billingService?: BillingService,
     @Optional() private readonly organizationRepository?: OrganizationRepository,
+    @Optional() private readonly issuedCredentialRepository?: IssuedCredentialRepository,
+    @Optional() private readonly issuedEndorsementRepository?: IssuedEndorsementRepository,
   ) {}
 
   async listDomains(organizationId: string): Promise<ListOrgDomainsResponseDto> {
@@ -252,10 +256,44 @@ export class DomainsService {
     return { domain: toDomainDto(updated) };
   }
 
-  async deleteDomain(organizationId: string, domainId: string): Promise<{ deleted: true }> {
+  async deleteDomain(
+    organizationId: string,
+    domainId: string,
+    options?: { force?: boolean },
+  ): Promise<{ deleted: true }> {
     const domain = await this.customDomainRepository.findActiveByIdInOrg(organizationId, domainId);
     if (!domain) {
       throw new NotFoundException("Custom domain not found.");
+    }
+
+    const domainDid = `did:web:${encodeURIComponent(domain.hostname.toLowerCase())}`;
+    const [activeCredentialCount, activeEndorsementCount] = await Promise.all([
+      this.issuedCredentialRepository
+        ? this.issuedCredentialRepository.countActiveByIssuerDid(organizationId, domainDid)
+        : this.prisma?.issuedCredential?.count
+          ? this.prisma.issuedCredential.count({
+              where: { organizationId, issuerDid: domainDid, deletedAt: null },
+            })
+          : Promise.resolve(0),
+      this.issuedEndorsementRepository
+        ? this.issuedEndorsementRepository.countActiveByIssuerDid(organizationId, domainDid)
+        : this.prisma?.issuedEndorsement?.count
+          ? this.prisma.issuedEndorsement.count({
+              where: { organizationId, issuerDid: domainDid, deletedAt: null },
+            })
+          : Promise.resolve(0),
+    ]);
+
+    const totalActive = activeCredentialCount + activeEndorsementCount;
+    const force = options?.force === true;
+    if (totalActive > 0 && !force) {
+      throw new ConflictException({
+        code: "DOMAIN_HAS_ACTIVE_CREDENTIALS",
+        hostname: domain.hostname,
+        activeCredentialCount,
+        activeEndorsementCount,
+        message: `Cannot delete custom domain "${domain.hostname}" because ${activeCredentialCount} credential(s) and ${activeEndorsementCount} endorsement(s) were issued under "${domainDid}". Deleting this domain permanently breaks verification of those records. Pass ?force=true only for intentional break-glass removal.`,
+      });
     }
 
     const provider = this.domainProviderManager.getProvider(domain.provider);
@@ -282,6 +320,9 @@ export class DomainsService {
       resourceId: domain.id,
       metadata: {
         hostname: domain.hostname,
+        force,
+        activeCredentialCount,
+        activeEndorsementCount,
       },
     });
 

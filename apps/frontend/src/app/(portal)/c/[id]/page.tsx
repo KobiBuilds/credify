@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
-import { BRAND_HEX_COLOR_REGEX } from "@credify/helpers";
+import { BRAND_HEX_COLOR_REGEX, getContrastingTextColor } from "@credify/helpers";
 import { RecipientPortalClient } from "../../../../components/recipient-portal-client";
 import {
   computeBrandHoverHex,
@@ -135,8 +135,10 @@ export default async function CredentialPortalPage({
   const brandHoverColor = computeBrandHoverHex(brandColor);
 
   if (brandColor) {
+    const brandFgColor = getContrastingTextColor(brandColor);
     const brandStyle = {
       "--credify-brand": brandColor,
+      "--credify-brand-fg": brandFgColor,
       ...(brandHoverColor ? { "--credify-brand-hover": brandHoverColor } : {}),
     } as CSSProperties;
     return (

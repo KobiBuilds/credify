@@ -120,7 +120,7 @@ describe("GcpKmsProvider (F020 Cloud KMS Envelope Encryption)", () => {
     await expect(service.verifyHealth()).resolves.toBeUndefined();
 
     const envelope = await service.encrypt("ed25519-privkey-secret", "org:org-1:signing-key:k1");
-    expect(envelope.startsWith("enc:v1:gcp-main:")).toBe(true);
+    expect(envelope.startsWith("enc:v2:gcp-kms:gcp-main:")).toBe(true);
 
     const decrypted = await service.decrypt(envelope, "org:org-1:signing-key:k1");
     expect(decrypted).toBe("ed25519-privkey-secret");

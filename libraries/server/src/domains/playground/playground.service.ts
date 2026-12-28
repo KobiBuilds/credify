@@ -1,4 +1,4 @@
-import { Injectable, ServiceUnavailableException } from "@nestjs/common";
+import { Injectable, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { trimTrailingSlashes, type PublicPlaygroundStarterItemDto } from "@credify/helpers";
 import type { PlaygroundPreviewDto } from "../../dtos/playground/playground-preview.dto.js";
 import {
@@ -6,10 +6,21 @@ import {
   type RenderDesignConfig,
 } from "../../rendering/credential-render.service.js";
 import { StarterAssetService } from "../../rendering/starter-asset.service.js";
+import { RateLimiterService } from "../auth/rate-limiter.service.js";
+import { SafetyLimitExceededException } from "../billing/safety-limit-exceeded.exception.js";
 
 export const MAX_CONCURRENT_PLAYGROUND_RENDERS = 3;
+export const DEFAULT_PLAYGROUND_GLOBAL_RENDERS_PER_MIN = 60;
 export const PLAYGROUND_PREVIEW_MAX_WIDTH_PX = 800;
 export const PLAYGROUND_WATERMARK_TEXT = "SAMPLE PREVIEW";
+
+function resolvePositiveEnvInt(name: string, fallback: number, maxCap: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 1) return fallback;
+  return Math.min(maxCap, parsed);
+}
 
 @Injectable()
 export class PlaygroundService {
@@ -18,6 +29,7 @@ export class PlaygroundService {
   constructor(
     private readonly starterAssetService: StarterAssetService,
     private readonly credentialRenderService: CredentialRenderService,
+    @Optional() private readonly rateLimiterService?: RateLimiterService,
   ) {}
 
   listStarters(): PublicPlaygroundStarterItemDto[] {
@@ -37,11 +49,41 @@ export class PlaygroundService {
   }
 
   async renderPreviewPng(dto: PlaygroundPreviewDto): Promise<Buffer> {
-    if (this.activeRenders >= MAX_CONCURRENT_PLAYGROUND_RENDERS) {
+    const maxConcurrent = resolvePositiveEnvInt(
+      "TRY_PLAYGROUND_MAX_CONCURRENT",
+      MAX_CONCURRENT_PLAYGROUND_RENDERS,
+      32,
+    );
+    if (this.activeRenders >= maxConcurrent) {
       throw new ServiceUnavailableException({
         code: "PLAYGROUND_BUSY",
+        retryAfterSeconds: 5,
         message: "Playground preview renderer is momentarily at capacity. Please retry shortly.",
       });
+    }
+
+    if (this.rateLimiterService) {
+      const globalCap = resolvePositiveEnvInt(
+        "TRY_PLAYGROUND_GLOBAL_RENDERS_PER_MIN",
+        DEFAULT_PLAYGROUND_GLOBAL_RENDERS_PER_MIN,
+        10_000,
+      );
+      const rate = await this.rateLimiterService.consume(
+        "playground:preview:global",
+        globalCap,
+        60,
+      );
+      if (!rate.allowed) {
+        throw new SafetyLimitExceededException({
+          code: "PLAYGROUND_GLOBAL_RATE_LIMIT",
+          metric: "playgroundGlobalRendersPerMin",
+          currentUsage: rate.currentCount ?? globalCap,
+          effectiveLimit: globalCap,
+          retryAfterSeconds: rate.retryAfterSeconds,
+          resetAtUnix: rate.resetAtUnix,
+          message: "Playground preview is experiencing high demand. Please retry shortly.",
+        });
+      }
     }
 
     const validKey = this.starterAssetService.assertValidStarterKey(dto.starterKey);
@@ -76,11 +118,14 @@ export class PlaygroundService {
         design,
         data: {
           credentialId: "crd_sample_preview",
+          publicCode: "SAMPLE2027",
           issuerName: dto.issuerName.trim(),
           achievementName: dto.achievementName.trim(),
           achievementDescription: (dto.achievementDescription ?? "").trim(),
           recipientName: dto.recipientName.trim(),
           issuedAt: new Date("2027-01-01T00:00:00.000Z"),
+          validFrom: new Date("2027-01-01T00:00:00.000Z"),
+          expiresAt: new Date("2029-01-01T00:00:00.000Z"),
           verificationUrl: `${frontendBase}/try`,
         },
         format: "png",

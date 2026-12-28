@@ -13,6 +13,10 @@ import {
   encodeBase58Btc,
   extractEd25519PublicMaterial,
 } from "../../providers/credentials/ed25519-multikey.util.js";
+import {
+  createLocalPemCredentialSigner,
+  createLocalPemSigningMaterial,
+} from "../../providers/credentials/local-credential-signer.js";
 import { extractP256PublicMaterial } from "../../providers/credentials/p256-multikey.util.js";
 import {
   OBV3_ACHIEVEMENT_SCHEMA_URL,
@@ -93,13 +97,24 @@ function makeDidKeyEd25519() {
   const { publicKeyMultibase } = extractEd25519PublicMaterial(publicKey);
   const did = `did:key:${publicKeyMultibase}`;
   const vmId = `${did}#${publicKeyMultibase}`;
+  const privateKeyPkcs8Pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+  const signingKey = createLocalPemSigningMaterial({
+    keyId: "k1",
+    issuerDid: did,
+    verificationMethodId: vmId,
+    algorithm: "Ed25519",
+    publicKeyMultibase,
+    privateKeyPkcs8Pem,
+  });
   return {
     did,
     vmId,
     publicKey,
     privateKey,
-    privateKeyPkcs8Pem: privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+    privateKeyPkcs8Pem,
     publicKeyMultibase,
+    signingKey,
+    signer: signingKey.signer,
   };
 }
 
@@ -216,31 +231,26 @@ describe("F026 — OB 3.0 Lifecycle Refresh, Schema Validator, VC-JWT, Key Bindi
         awardedAt: new Date("2026-01-01T00:00:00.000Z"),
         issuedAt: new Date("2026-02-01T00:00:00.000Z"),
       },
-      signingKey: {
-        keyId: "k1",
-        issuerDid: ed.did,
-        verificationMethodId: ed.vmId,
-        publicKeyMultibase: ed.publicKeyMultibase,
-        privateKeyPkcs8Pem: ed.privateKeyPkcs8Pem,
-      },
+      signingKey: ed.signingKey,
     });
 
-    expect(env.signedPayloadJson["@context"]).toEqual([
+    const signedPayload = env.signedPayloadJson!;
+    expect(signedPayload["@context"]).toEqual([
       W3C_VC_V2_CONTEXT_URL,
       OBV3_CONTEXT_3_0_3_URL,
       OBV3_EXTENSIONS_CONTEXT_URL,
     ]);
-    expect(env.signedPayloadJson.awardedDate).toBe("2026-01-01T00:00:00.000Z");
-    expect(env.signedPayloadJson.validFrom).toBe("2026-02-01T00:00:00.000Z");
-    expect(env.signedPayloadJson.credentialSchema).toEqual([
+    expect(signedPayload.awardedDate).toBe("2026-01-01T00:00:00.000Z");
+    expect(signedPayload.validFrom).toBe("2026-02-01T00:00:00.000Z");
+    expect(signedPayload.credentialSchema).toEqual([
       { id: OBV3_ACHIEVEMENT_SCHEMA_URL, type: "1EdTechJsonSchemaValidator2019" },
     ]);
-    expect(env.signedPayloadJson.refreshService).toEqual({
+    expect(signedPayload.refreshService).toEqual({
       id: "https://api.credify.test/api/public/credentials/cred-f026-1",
       type: "1EdTechCredentialRefresh",
     });
 
-    const strict = validateStrictIssuanceSchema(env.signedPayloadJson);
+    const strict = validateStrictIssuanceSchema(signedPayload);
     expect(strict.valid).toBe(true);
     expect(strict.errors).toEqual([]);
   }, 15_000);
@@ -483,7 +493,7 @@ describe("F026 — OB 3.0 Lifecycle Refresh, Schema Validator, VC-JWT, Key Bindi
         },
       },
       verificationMethodId: ed.vmId,
-      privateKeyPkcs8Pem: ed.privateKeyPkcs8Pem,
+      signer: ed.signer,
     });
 
     const { signedDocument: revListDoc } = await signDocumentEddsaRdfc2022({
@@ -501,7 +511,7 @@ describe("F026 — OB 3.0 Lifecycle Refresh, Schema Validator, VC-JWT, Key Bindi
         },
       },
       verificationMethodId: ed.vmId,
-      privateKeyPkcs8Pem: ed.privateKeyPkcs8Pem,
+      signer: ed.signer,
     });
 
     const { verifier } = createVerifierHarness({
@@ -531,7 +541,7 @@ describe("F026 — OB 3.0 Lifecycle Refresh, Schema Validator, VC-JWT, Key Bindi
         },
       }),
       verificationMethodId: ed.vmId,
-      privateKeyPkcs8Pem: ed.privateKeyPkcs8Pem,
+      signer: ed.signer,
     });
     const suspRes = await verifier.verifyCredential(suspendedCred);
     expect(suspRes.valid).toBe(false);
@@ -553,7 +563,7 @@ describe("F026 — OB 3.0 Lifecycle Refresh, Schema Validator, VC-JWT, Key Bindi
         },
       }),
       verificationMethodId: ed.vmId,
-      privateKeyPkcs8Pem: ed.privateKeyPkcs8Pem,
+      signer: ed.signer,
     });
     const msgRes = await verifier.verifyCredential(msgCred);
     expect(msgRes.valid).toBe(true);
@@ -583,7 +593,7 @@ describe("F026 — OB 3.0 Lifecycle Refresh, Schema Validator, VC-JWT, Key Bindi
         ],
       }),
       verificationMethodId: ed.vmId,
-      privateKeyPkcs8Pem: ed.privateKeyPkcs8Pem,
+      signer: ed.signer,
     });
     expect(validateAchievementForVerifier(multiCred, OBV3_ACHIEVEMENT_SCHEMA_URL).valid).toBe(true);
     const multiRes = await verifier.verifyCredential(multiCred);
@@ -616,7 +626,7 @@ describe("F026 — OB 3.0 Lifecycle Refresh, Schema Validator, VC-JWT, Key Bindi
         validFrom: "2099-01-01T00:00:00.000Z",
       }),
       verificationMethodId: ed.vmId,
-      privateKeyPkcs8Pem: ed.privateKeyPkcs8Pem,
+      signer: ed.signer,
     });
     const futureRes = await verifier.verifyCredential(futureCred);
     expect(futureRes.valid).toBe(false);
@@ -650,7 +660,7 @@ describe("F026 — OB 3.0 Lifecycle Refresh, Schema Validator, VC-JWT, Key Bindi
         },
       },
       verificationMethodId: ed.vmId,
-      privateKeyPkcs8Pem: ed.privateKeyPkcs8Pem,
+      signer: ed.signer,
     });
     const vc11Res = await verifier.verifyCredential(vc11Cred);
     expect(vc11Res.valid).toBe(false);
@@ -669,7 +679,7 @@ describe("F026 — OB 3.0 Lifecycle Refresh, Schema Validator, VC-JWT, Key Bindi
         refreshService: { id: refreshUrl, type: "1EdTechCredentialRefresh" },
       }),
       verificationMethodId: ed.vmId,
-      privateKeyPkcs8Pem: ed.privateKeyPkcs8Pem,
+      signer: ed.signer,
     });
 
     const { signedDocument: olderDowngrade } = await signDocumentEddsaRdfc2022({
@@ -684,7 +694,7 @@ describe("F026 — OB 3.0 Lifecycle Refresh, Schema Validator, VC-JWT, Key Bindi
         refreshService: { id: refreshUrl, type: "1EdTechCredentialRefresh" },
       }),
       verificationMethodId: ed.vmId,
-      privateKeyPkcs8Pem: ed.privateKeyPkcs8Pem,
+      signer: ed.signer,
     });
 
     const fetchSpy = vi.fn(async () => ({
@@ -769,7 +779,7 @@ describe("F026 — OB 3.0 Lifecycle Refresh, Schema Validator, VC-JWT, Key Bindi
         issuer: { id: victimDid, type: ["Profile"], name: "Victim University" },
       }),
       verificationMethodId: attackerKeyUrl,
-      privateKeyPkcs8Pem: attackerEd.privateKeyPkcs8Pem,
+      signer: attackerEd.signer,
     });
     const forgedRes = await verifier.verifyCredential(forgedDoc);
     expect(forgedRes.valid).toBe(false);
@@ -840,10 +850,18 @@ describe("F026 — OB 3.0 Lifecycle Refresh, Schema Validator, VC-JWT, Key Bindi
       refreshService: { id: refreshUrl, type: "1EdTechCredentialRefresh" },
     });
     const mandatoryPointers = resolveEffectiveMandatoryPointers({ document: rawDoc });
+    const p256Signer = createLocalPemCredentialSigner({
+      keyId: "p256-1",
+      issuerDid,
+      verificationMethodId: vmId,
+      algorithm: "P-256",
+      publicKeyMultibase: p256Material.publicKeyMultibase,
+      privateKeyPkcs8Pem: p256Pem,
+    });
     const baseSigned = await signDocumentEcdsaSd2023Base({
       document: rawDoc,
       verificationMethodId: vmId,
-      privateKeyPkcs8Pem: p256Pem,
+      signer: p256Signer,
       mandatoryPointers,
     });
     const publicDerived = await deriveDocumentEcdsaSd2023({
@@ -894,6 +912,69 @@ describe("F026 — OB 3.0 Lifecycle Refresh, Schema Validator, VC-JWT, Key Bindi
     expect(res.subjectName).toBe("Ada Lovelace");
     expect(res.selectiveDisclosure?.isBaseProof).toBe(true);
     expect(res.selectiveDisclosure?.isDerivedProof).toBe(false);
+
+    // F039: Even when a NEWER revision (nextMs > origMs) is hosted as a redacted derived proof,
+    // VerifierService MUST NOT downgrade the holder's base proof to the redacted derived proof.
+    const newerDoc = createMinimalValidObv3V2({
+      id: refreshUrl,
+      issuer: { id: issuerDid, type: ["Profile"], name: "Credify SD Academy" },
+      validFrom: "2026-07-01T00:00:00.000Z",
+      refreshService: { id: refreshUrl, type: "1EdTechCredentialRefresh" },
+    });
+    const newerBase = await signDocumentEcdsaSd2023Base({
+      document: newerDoc,
+      verificationMethodId: vmId,
+      signer: p256Signer,
+      mandatoryPointers: resolveEffectiveMandatoryPointers({ document: newerDoc }),
+    });
+    const newerPublicDerived = await deriveDocumentEcdsaSd2023({
+      baseDocument: newerBase.signedDocument,
+      selectivePointers: [],
+    });
+
+    const { verifier: newerVerifier } = createVerifierHarness({
+      localDidDocs: new Map([
+        [
+          issuerDid,
+          {
+            "@context": ["https://www.w3.org/ns/did/v1", "https://w3id.org/security/multikey/v1"],
+            id: issuerDid,
+            verificationMethod: [
+              {
+                id: vmId,
+                type: "Multikey",
+                controller: issuerDid,
+                publicKeyMultibase: p256Material.publicKeyMultibase,
+              },
+            ],
+            assertionMethod: [vmId],
+          },
+        ],
+      ]),
+      publicCreds: new Map([
+        [
+          credId,
+          {
+            id: credId,
+            organizationId: "org-sd-1",
+            signedPayloadJson: newerBase.signedDocument,
+            publicSignedPayloadJson: newerPublicDerived.derivedDocument,
+            status: "ACTIVE",
+          },
+        ],
+      ]),
+    });
+
+    const newerRes = await newerVerifier.verifyCredential(baseSigned.signedDocument, {
+      recipientIdentifier: "ada@example.org",
+    });
+    expect(newerRes.valid).toBe(true);
+    expect(newerRes.status).toBe("VALID");
+    expect(newerRes.refreshed).toBe(false);
+    expect(newerRes.recipientVerified).toBe(true);
+    expect(newerRes.subjectName).toBe("Ada Lovelace");
+    expect(newerRes.selectiveDisclosure?.isBaseProof).toBe(true);
+    expect(newerRes.selectiveDisclosure?.isDerivedProof).toBe(false);
   });
 
   it("enforces strict did:web authority/path parsing, loopback-only HTTP, doc.id binding, and malformed-% DidService guards (SEC-H3)", async () => {
@@ -951,7 +1032,7 @@ describe("F026 — OB 3.0 Lifecycle Refresh, Schema Validator, VC-JWT, Key Bindi
         issuer: { id: claimedDid, type: ["Profile"], name: "Victim" },
       }),
       verificationMethodId: vmId,
-      privateKeyPkcs8Pem: ed.privateKeyPkcs8Pem,
+      signer: ed.signer,
     });
 
     const { verifier: mismatchVerifier } = createVerifierHarness({

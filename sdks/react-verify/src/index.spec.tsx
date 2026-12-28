@@ -237,14 +237,16 @@ describe("@credify/react-verify", () => {
     );
     await v4.unmount();
 
-    // 5. F026: Compact JWS string passed directly via credentialJson
+    // 5. F026/F040: Compact JWS string passed directly via credentialJson + SUSPENDED banner
     fetchMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           valid: false,
           status: "SUSPENDED",
+          suspendedAt: "2026-11-12T00:00:00.000Z",
+          suspensionReason: "Pending verification audit",
           statusMessage: "Under audit",
-          proofFormat: "VC_JWT",
+          proofFormat: "SD_JWT_VC",
           checks: [],
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
@@ -255,6 +257,10 @@ describe("@credify/react-verify", () => {
       apiBaseUrl: "https://api.acme.edu/api",
     });
     expect(v5.container.querySelector("[data-credify-status='SUSPENDED']")).not.toBeNull();
+    expect(v5.container.querySelector("[data-credify-suspended-banner='true']")).not.toBeNull();
+    expect(v5.container.textContent).toContain("Credential Suspended");
+    expect(v5.container.textContent).toContain("2026-11-12");
+    expect(v5.container.textContent).toContain("Pending verification audit");
     expect(v5.container.textContent).toContain("Under audit");
     await v5.unmount();
 

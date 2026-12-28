@@ -136,7 +136,7 @@ describe("F032 Scheduled validFrom & Opt-In SUSPENDED Bitstring Status Lists E2E
     const expectedExpiresAt = new Date(Date.parse(futureValidFrom) + 30 * 86_400_000).toISOString();
 
     // 1. Dry-run reflects validFrom relative expiry and statusMode
-    const dryRes = await fetch(`${live.baseUrl}/api/v1/credentials?dry_run=true`, {
+    const dryRes = await fetch(`${live.baseUrl}/api/v1/credentials/dry-run`, {
       method: "POST",
       headers: owner.v1Headers,
       body: JSON.stringify({
@@ -241,7 +241,8 @@ describe("F032 Scheduled validFrom & Opt-In SUSPENDED Bitstring Status Lists E2E
       expect(await res.json()).toMatchObject({ code: "CREDENTIAL_NOT_YET_VALID" });
     }
 
-    // 7. PATCH on not-yet-valid bumps validFrom monotonically (+1ms) without prematurely activating
+    // 7. F039: Metadata-only PATCH on NOT_YET_VALID preserves future validFrom without advancing it,
+    //    and explicitly moving validFrom earlier (while >= issuedAt) succeeds cleanly
     const patchRes = await fetch(`${live.baseUrl}/api/credentials/${issued.id}`, {
       method: "PATCH",
       headers: owner.jwtHeaders,
@@ -253,9 +254,25 @@ describe("F032 Scheduled validFrom & Opt-In SUSPENDED Bitstring Status Lists E2E
       effectiveStatus: string;
       signedPayloadJson: Record<string, unknown>;
     };
-    expect(Date.parse(patched.validFrom)).toBe(Date.parse(futureValidFrom) + 1);
+    expect(Date.parse(patched.validFrom)).toBe(Date.parse(futureValidFrom));
     expect(patched.signedPayloadJson.validFrom).toBe(patched.validFrom);
     expect(patched.effectiveStatus).toBe("NOT_YET_VALID");
+
+    const earlierFutureValidFrom = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
+    const rescheduleRes = await fetch(`${live.baseUrl}/api/credentials/${issued.id}`, {
+      method: "PATCH",
+      headers: owner.jwtHeaders,
+      body: JSON.stringify({ validFrom: earlierFutureValidFrom }),
+    });
+    expect(rescheduleRes.status).toBe(200);
+    const rescheduled = (await rescheduleRes.json()) as {
+      validFrom: string;
+      effectiveStatus: string;
+      signedPayloadJson: Record<string, unknown>;
+    };
+    expect(Date.parse(rescheduled.validFrom)).toBe(Date.parse(earlierFutureValidFrom));
+    expect(rescheduled.signedPayloadJson.validFrom).toBe(rescheduled.validFrom);
+    expect(rescheduled.effectiveStatus).toBe("NOT_YET_VALID");
 
     // 8. AC-2: Calling /suspend on REVOCATION_ONLY returns 400 CREDENTIAL_SUSPENSION_UNSUPPORTED
     const suspRes = await fetch(`${live.baseUrl}/api/credentials/${issued.id}/suspend`, {

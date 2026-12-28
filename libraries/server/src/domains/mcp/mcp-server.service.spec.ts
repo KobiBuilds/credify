@@ -372,12 +372,24 @@ describe("McpServerService (F013)", () => {
     expect(crashTool.content[0]?.text).toContain("Internal server error.");
     expect(crashTool.content[0]?.text).not.toContain("Prisma");
 
-    // 4. Non-HttpException resource read error is sanitized in JSON-RPC error
+    // 4. Non-HttpException resource read error is sanitized in JSON-RPC error (prefixed dsn_* ID)
+    const legacyUuidRes = await svc.handleJsonRpcPayload(makePrincipal(), {
+      jsonrpc: "2.0",
+      id: 119,
+      method: "resources/read",
+      params: { uri: "credify://designs/11111111-1111-4111-8111-111111111111" },
+    });
+    expect(legacyUuidRes.response).toMatchObject({
+      jsonrpc: "2.0",
+      id: 119,
+      error: { code: -32004 },
+    });
+
     const resCrash = await svc.handleJsonRpcPayload(makePrincipal(), {
       jsonrpc: "2.0",
       id: 12,
       method: "resources/read",
-      params: { uri: "credify://designs/11111111-1111-4111-8111-111111111111" },
+      params: { uri: "credify://designs/dsn_0196f8a2b3c47abc8def012345" },
     });
     expect(resCrash.response).toMatchObject({
       jsonrpc: "2.0",

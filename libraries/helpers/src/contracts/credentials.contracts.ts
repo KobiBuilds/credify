@@ -7,15 +7,22 @@ import type { SelectiveDisclosureVerificationSummary } from "./obv3-host.contrac
 
 export const SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$/;
 
-export type CredentialStandardKey = "OBV3";
+export type CredentialStandardKey = "OBV3" | (string & {});
+
+export type CredentialProofFormat =
+  "DATA_INTEGRITY" | "VC_JWT" | "SD_JWT" | "MDOC_CBOR" | (string & {});
 
 export type SigningKeyAlgorithm = "Ed25519" | "P-256";
 
-export type CredentialCryptosuiteKey = "eddsa-rdfc-2022" | "ecdsa-sd-2023";
+export type CredentialCryptosuiteKey = "eddsa-rdfc-2022" | "ecdsa-sd-2023" | (string & {});
 
 export type OrgKeyStatusKey = "ACTIVE" | "RETIRED" | "REVOKED";
 
 export type OrgKeyOriginKey = "GENERATED" | "BYOK";
+
+export type OrgKeySignerProvider = "LOCAL_ENCRYPTED" | "GCP_KMS_ASYMMETRIC" | "AWS_KMS_ASYMMETRIC";
+
+export type OrgKeyUsage = "ASSERTION" | "MDOC_DS" | "AUTH";
 
 export interface Ed25519PublicJwk {
   kty: "OKP";
@@ -37,6 +44,8 @@ export interface PublicOrganizationKeyDto {
   algorithm: string;
   origin: OrgKeyOriginKey;
   status: OrgKeyStatusKey;
+  signerProvider?: OrgKeySignerProvider | string;
+  keyUsage?: OrgKeyUsage | string;
   publicKeyMultibase: string;
   publicKeyJwk: Ed25519PublicJwk | P256PublicJwk;
   fingerprint: string;
@@ -59,10 +68,12 @@ export interface OrganizationDidSummaryDto {
   keys: PublicOrganizationKeyDto[];
 }
 
-export type CredentialStatusMode =
+export type Obv3CredentialStatusMode =
   "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
 
-export const ALL_CREDENTIAL_STATUS_MODES: readonly CredentialStatusMode[] = [
+export type CredentialStatusMode = Obv3CredentialStatusMode | "NONE";
+
+export const ALL_CREDENTIAL_STATUS_MODES: readonly Obv3CredentialStatusMode[] = [
   "REVOCATION_ONLY",
   "SUSPENSION_ONLY",
   "REVOCATION_AND_SUSPENSION",
@@ -72,6 +83,19 @@ export type CredentialStatusKey =
   "PENDING" | "PROCESSING" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "FAILED";
 
 export type EffectiveCredentialStatusKey = CredentialStatusKey | "NOT_YET_VALID";
+
+export type CredentialStatusFilter = EffectiveCredentialStatusKey;
+
+export const ALL_CREDENTIAL_STATUS_FILTERS: readonly CredentialStatusFilter[] = [
+  "PENDING",
+  "PROCESSING",
+  "ACTIVE",
+  "NOT_YET_VALID",
+  "SUSPENDED",
+  "REVOKED",
+  "EXPIRED",
+  "FAILED",
+];
 
 export interface EffectiveCredentialStatusInput {
   status: CredentialStatusKey;
@@ -136,7 +160,9 @@ export interface IssuedCredentialDto {
   publicCode: string;
   organizationId: string;
   workspaceId: string;
+  issuerDid: string;
   standardType: CredentialStandardKey;
+  proofFormat: CredentialProofFormat;
   cryptosuite?: CredentialCryptosuiteKey;
   mandatoryPointers?: string[] | null;
   status: CredentialStatusKey;
@@ -154,7 +180,8 @@ export interface IssuedCredentialDto {
   subjectMetadata?: AchievementSubjectMetadataDto | null;
   evidence: CredentialEvidenceItem[] | null;
   customFields: Record<string, string | number | boolean> | null;
-  signedPayloadJson: Record<string, unknown>;
+  signedPayloadJson: Record<string, unknown> | null;
+  signedPayloadCompact?: string | null;
   proofSummaryJson: Record<string, unknown>;
   publicCredentialUrl: string;
   portalUrl: string;
@@ -198,7 +225,9 @@ export interface PublicCredentialResponseDto {
   publicCode: string;
   organizationId: string;
   workspaceId: string;
+  issuerDid: string;
   standardType: CredentialStandardKey;
+  proofFormat: CredentialProofFormat;
   cryptosuite?: CredentialCryptosuiteKey;
   status: CredentialStatusKey;
   statusMode: CredentialStatusMode;
@@ -213,7 +242,8 @@ export interface PublicCredentialResponseDto {
   achievementMetadata?: AchievementMetadataDto | null;
   subjectMetadata?: AchievementSubjectMetadataDto | null;
   evidence: CredentialEvidenceItem[] | null;
-  signedPayloadJson: Record<string, unknown>;
+  signedPayloadJson: Record<string, unknown> | null;
+  signedPayloadCompact?: string | null;
   proofSummaryJson: Record<string, unknown>;
   publicCredentialUrl: string;
   portalUrl: string;
@@ -272,8 +302,14 @@ export interface VerificationResultDto {
   refreshed?: boolean;
   originalValidFrom?: string | null;
   recipientVerified?: boolean | null;
-  proofFormat?: "DATA_INTEGRITY" | "VC_JWT" | null;
+  proofFormat?: CredentialProofFormat | null;
   cryptosuite?: string | null;
   selectiveDisclosure?: SelectiveDisclosureVerificationSummary | null;
   checks: Array<{ name: string; passed: boolean; detail: string }>;
+}
+
+export interface ResendCredentialEmailResponseDto {
+  credentialId: string;
+  jobId: string;
+  status: "QUEUED";
 }

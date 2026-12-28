@@ -24,7 +24,7 @@ export interface EndorsementVerificationSummary {
   endorserDid: string | null;
   endorserName: string | null;
   endorsementComment: string | null;
-  proofFormat: "DATA_INTEGRITY" | "VC_JWT" | null;
+  proofFormat: string | null;
   valid: boolean;
   status: VerificationStatus;
   issuedAt: string | null;
@@ -55,11 +55,13 @@ export interface VerifiedCredentialData {
   expiresAt: string | null;
   revokedAt: string | null;
   revocationReason: string | null;
+  suspendedAt?: string | null;
+  suspensionReason?: string | null;
   statusMessage?: string | null;
   refreshed?: boolean;
   originalValidFrom?: string | null;
   recipientVerified?: boolean | null;
-  proofFormat?: "DATA_INTEGRITY" | "VC_JWT" | null;
+  proofFormat?: string | null;
   cryptosuite?: string | null;
   selectiveDisclosure?: SelectiveDisclosureVerificationSummary | null;
   credentialType?: "AchievementCredential" | "EndorsementCredential" | null;
@@ -277,11 +279,13 @@ interface RawVerifyApiResponse {
   expiresAt?: string | null;
   revokedAt?: string | null;
   revocationReason?: string | null;
+  suspendedAt?: string | null;
+  suspensionReason?: string | null;
   statusMessage?: string | null;
   refreshed?: boolean;
   originalValidFrom?: string | null;
   recipientVerified?: boolean | null;
-  proofFormat?: "DATA_INTEGRITY" | "VC_JWT" | null;
+  proofFormat?: string | null;
   cryptosuite?: string | null;
   selectiveDisclosure?: SelectiveDisclosureVerificationSummary | null;
   credentialType?: "AchievementCredential" | "EndorsementCredential" | null;
@@ -354,6 +358,8 @@ export function useCredentialVerification({
               expiresAt?: string | null;
               revokedAt?: string | null;
               revocationReason?: string | null;
+              suspendedAt?: string | null;
+              suspensionReason?: string | null;
               portalUrl?: string | null;
             };
             issuer?: {
@@ -383,6 +389,8 @@ export function useCredentialVerification({
             expiresAt: v?.expiresAt ?? c?.expiresAt ?? null,
             revokedAt: v?.revokedAt ?? c?.revokedAt ?? null,
             revocationReason: v?.revocationReason ?? c?.revocationReason ?? null,
+            suspendedAt: v?.suspendedAt ?? c?.suspendedAt ?? null,
+            suspensionReason: v?.suspensionReason ?? c?.suspensionReason ?? null,
             statusMessage: v?.statusMessage ?? null,
             refreshed: v?.refreshed ?? false,
             originalValidFrom: v?.originalValidFrom ?? null,
@@ -473,6 +481,8 @@ export function useCredentialVerification({
           expiresAt: v.expiresAt ?? null,
           revokedAt: v.revokedAt ?? null,
           revocationReason: v.revocationReason ?? null,
+          suspendedAt: v.suspendedAt ?? null,
+          suspensionReason: v.suspensionReason ?? null,
           statusMessage: v.statusMessage ?? null,
           refreshed: v.refreshed ?? false,
           originalValidFrom: v.originalValidFrom ?? null,
@@ -803,6 +813,25 @@ export function CredentialVerifier({
               <strong>Credential Revoked</strong>
               {result.data.revokedAt ? ` on ${formatIsoDate(result.data.revokedAt)}` : ""}
               {result.data.revocationReason ? ` — ${result.data.revocationReason}` : ""}
+            </div>
+          ) : null}
+
+          {result.data.status === "SUSPENDED" ? (
+            <div
+              role="status"
+              data-credify-suspended-banner="true"
+              style={{
+                marginTop: "10px",
+                padding: "8px 10px",
+                borderRadius: "8px",
+                backgroundColor: isLight ? "#fffbeb" : "#451a03",
+                color: isLight ? "#92400e" : "#fde68a",
+                fontSize: "12px",
+              }}
+            >
+              <strong>Credential Suspended</strong>
+              {result.data.suspendedAt ? ` on ${formatIsoDate(result.data.suspendedAt)}` : ""}
+              {result.data.suspensionReason ? ` — ${result.data.suspensionReason}` : ""}
             </div>
           ) : null}
 

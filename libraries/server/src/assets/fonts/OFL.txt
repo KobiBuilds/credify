@@ -1,4 +1,6 @@
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
+Copyright 2010, 2012-2020 Google Inc. / Google LLC (Noto Serif, https://github.com/googlei18n/noto-fonts)
+Copyright (c) 2010 Pablo Impallari (www.impallari.com) & Igino Marini (www.ikern.com), with Reserved Font Name Dancing Script.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

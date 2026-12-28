@@ -195,7 +195,7 @@ test.describe("Milestone 5 (F025–F028) OB 3.0 Host OAuth & ecdsa-sd-2023 Brows
     await learnerPage.getByTestId(`share-redacted-${issuedCred.id}`).click();
     const deriveDialog = learnerPage.locator("dialog[open]");
     await expect(deriveDialog).toBeVisible();
-    await deriveDialog.getByLabel("/credentialSubject/role").check();
+    await deriveDialog.getByLabel("Role", { exact: true }).check();
     await deriveDialog.getByRole("button", { name: /Derive Redacted Copy/i }).click();
     const derivedPre = deriveDialog.getByTestId("derived-credential-json");
     await expect(derivedPre).toBeVisible();

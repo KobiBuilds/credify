@@ -348,12 +348,21 @@ export class EndorsementsService {
     // Resolve signing key material and execute cryptographic signing outside DB transactions
     // so Cloud KMS RPCs and RDFC canonicalization never hold PostgreSQL locks or pool slots.
     const signingKey = await this.signingKeyService.getActiveSigningMaterial(organizationId);
+    const platformDid = await this.didService.resolvePlatformIssuerDid(organizationId);
+    const statusListSigningKey =
+      signingKey.algorithm === "Ed25519" && signingKey.issuerDid === platformDid
+        ? signingKey
+        : await this.signingKeyService.getPlatformSigningMaterial(
+            organizationId,
+            undefined,
+            "Ed25519",
+          );
 
     const slot = await this.statusListService.allocateSlot(
       organizationId,
       "REVOCATION",
       undefined,
-      signingKey,
+      statusListSigningKey,
     );
 
     const envelope = await provider.signEndorsement!({
@@ -403,6 +412,7 @@ export class EndorsementsService {
           organizationId,
           workspaceId,
           signingKeyId: signingKey.keyId,
+          issuerDid: signingKey.issuerDid,
           status: "ACTIVE",
           name: trimmedName,
           description: trimmedDescription,
@@ -563,7 +573,7 @@ export class EndorsementsService {
       throw new ConflictException("Endorsement is already revoked.");
     }
 
-    const statusListSigningKey = await this.signingKeyService.getActiveSigningMaterial(
+    const statusListSigningKey = await this.signingKeyService.getPlatformSigningMaterial(
       organizationId,
       undefined,
       "Ed25519",

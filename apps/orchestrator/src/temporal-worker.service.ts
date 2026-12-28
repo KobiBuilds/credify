@@ -386,6 +386,21 @@ export class TemporalWorkerService implements OnModuleInit, OnModuleDestroy {
           );
         });
     }
+
+    if (process.env.BILLING_ENABLED?.trim() === "true" && this.temporalClient) {
+      this.temporalClient
+        .ensureBillingMeterSchedules()
+        .then((results) => {
+          for (const res of results) {
+            this.logger.log(`Billing meter schedule "${res.scheduleId}" ${res.status}.`);
+          }
+        })
+        .catch((err) => {
+          this.logger.warn(
+            `Best-effort billing meter schedule registration failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+    }
   }
 
   private async connectWithRetry(): Promise<NativeConnection | null> {

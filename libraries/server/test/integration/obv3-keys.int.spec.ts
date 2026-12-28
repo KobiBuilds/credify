@@ -100,12 +100,12 @@ describe("F005 OBv3 Keys, Encryption Custody & did:web Integration (live PG 18.7
     expect(k1.status).toBe("ACTIVE");
     expect(k1.publicKeyMultibase).toMatch(/^z6Mk/);
 
-    // Verify encrypted_private_key uses enc:v1 envelope and is omitted from public projection
+    // Verify encrypted_private_key uses enc:v2 envelope and is omitted from public projection
     const rawRow = await prisma.organizationKey.findFirst({
       where: { id: k1.id },
       select: { encryptedPrivateKey: true },
     });
-    expect(rawRow?.encryptedPrivateKey).toMatch(/^enc:v1:/);
+    expect(rawRow?.encryptedPrivateKey).toMatch(/^enc:v2:local:/);
     const publicRow = await keyRepo.findPublicByIdInOrg(org.id, k1.id);
     expect("encryptedPrivateKey" in (publicRow ?? {})).toBe(false);
 
@@ -137,7 +137,7 @@ describe("F005 OBv3 Keys, Encryption Custody & did:web Integration (live PG 18.7
 
     // Credential signed with retired k1 STILL verifies via /orgs/:orgId/did.json!
     const verifiedAfterRotate = await provider.verifyProof({
-      payload: signedWithK1.signedPayloadJson,
+      payload: signedWithK1.signedPayloadJson!,
       resolveVerificationMethod: async (vmId) => {
         const vm = didDocAfterRotate.verificationMethod.find((entry) => entry.id === vmId);
         if (!vm) return null;

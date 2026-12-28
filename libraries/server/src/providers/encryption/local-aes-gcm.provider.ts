@@ -35,12 +35,17 @@ export class LocalAesGcmProvider implements EncryptionProvider {
 
   async decrypt(ciphertext: string, aad?: string): Promise<string> {
     const keyring = this.loadKeyring();
-    const { keyId, payload } = parseEncryptionEnvelope(ciphertext);
-    const key = keyring.keys.get(keyId);
-    if (!key) {
-      throw new Error(`Unknown encryption keyId "${keyId}".`);
+    const parsed = parseEncryptionEnvelope(ciphertext);
+    if (parsed.version === 2 && parsed.provider !== this.id) {
+      throw new Error(
+        `Encrypted envelope provider "${parsed.provider}" does not match "${this.id}".`,
+      );
     }
-    return this.decryptWithKey(keyId, key, payload, aad);
+    const key = keyring.keys.get(parsed.keyId);
+    if (!key) {
+      throw new Error(`Unknown encryption keyId "${parsed.keyId}".`);
+    }
+    return this.decryptWithKey(parsed.keyId, key, parsed.payload, aad, parsed.provider);
   }
 
   async verifyHealth(): Promise<void> {
@@ -61,7 +66,11 @@ export class LocalAesGcmProvider implements EncryptionProvider {
     const parsed = parseEncryptionEnvelope(encrypted);
     const tamperedPayload = Buffer.from(parsed.payload);
     tamperedPayload[tamperedPayload.length - 1] ^= 0xff;
-    const tampered = formatEncryptionEnvelope(parsed.keyId, tamperedPayload);
+    const tampered = formatEncryptionEnvelope(
+      parsed.keyId,
+      tamperedPayload,
+      parsed.provider ?? undefined,
+    );
 
     let tamperRejected = false;
     try {
@@ -78,7 +87,7 @@ export class LocalAesGcmProvider implements EncryptionProvider {
   private encryptWithKey(keyId: string, key: Buffer, plaintext: string, aad?: string): string {
     const iv = randomBytes(AES_GCM_IV_BYTES);
     const cipher = createCipheriv("aes-256-gcm", key, iv);
-    cipher.setAAD(buildEnvelopeAad(keyId, aad));
+    cipher.setAAD(buildEnvelopeAad(keyId, aad, this.id));
 
     const ciphertextBuf = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
     const authTag = cipher.getAuthTag();
@@ -89,10 +98,16 @@ export class LocalAesGcmProvider implements EncryptionProvider {
       ciphertextBuf,
     ]);
 
-    return formatEncryptionEnvelope(keyId, payload);
+    return formatEncryptionEnvelope(keyId, payload, this.id);
   }
 
-  private decryptWithKey(keyId: string, key: Buffer, payload: Buffer, aad?: string): string {
+  private decryptWithKey(
+    keyId: string,
+    key: Buffer,
+    payload: Buffer,
+    aad?: string,
+    provider?: "local" | "aws-kms" | "gcp-kms" | null,
+  ): string {
     const minBytes = 1 + AES_GCM_IV_BYTES + AES_GCM_AUTH_TAG_BYTES;
     if (payload.length < minBytes) {
       throw new Error("Encrypted payload is truncated.");
@@ -114,7 +129,7 @@ export class LocalAesGcmProvider implements EncryptionProvider {
     const decipher = createDecipheriv("aes-256-gcm", key, iv, {
       authTagLength: AES_GCM_AUTH_TAG_BYTES,
     });
-    decipher.setAAD(buildEnvelopeAad(keyId, aad));
+    decipher.setAAD(buildEnvelopeAad(keyId, aad, provider));
     decipher.setAuthTag(authTag);
 
     return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");

@@ -12,6 +12,7 @@ import type { OrganizationRepository } from "../../database/repositories/organiz
 import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
 import { signDocumentEddsaRdfc2022 } from "../../providers/credentials/data-integrity-eddsa.util.js";
 import { extractEd25519PublicMaterial } from "../../providers/credentials/ed25519-multikey.util.js";
+import { createLocalPemSigningMaterial } from "../../providers/credentials/local-credential-signer.js";
 import {
   OBV3_ENDORSEMENT_SCHEMA_URL,
   validateEndorsementForVerifier,
@@ -47,13 +48,24 @@ function makeDidKeyEd25519() {
   const { publicKeyMultibase } = extractEd25519PublicMaterial(publicKey);
   const did = `did:key:${publicKeyMultibase}`;
   const vmId = `${did}#${publicKeyMultibase}`;
+  const privateKeyPkcs8Pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+  const signingKey = createLocalPemSigningMaterial({
+    keyId: `key-${publicKeyMultibase.slice(0, 8)}`,
+    issuerDid: did,
+    verificationMethodId: vmId,
+    publicKeyMultibase,
+    privateKeyPkcs8Pem,
+    algorithm: "Ed25519",
+  });
   return {
     did,
     vmId,
     publicKey,
     privateKey,
-    privateKeyPkcs8Pem: privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+    privateKeyPkcs8Pem,
     publicKeyMultibase,
+    signingKey,
+    signer: signingKey.signer,
   };
 }
 
@@ -138,13 +150,7 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
           name: "Engineering Accreditation Board",
           url: "https://endorser.example.org",
         },
-        signingKey: {
-          keyId: "key-end",
-          issuerDid: endorserKey.did,
-          publicKeyMultibase: endorserKey.publicKeyMultibase,
-          verificationMethodId: endorserKey.vmId,
-          privateKeyPkcs8Pem: endorserKey.privateKeyPkcs8Pem,
-        },
+        signingKey: endorserKey.signingKey,
       });
 
       const strictEndorsement = validateStrictEndorsementSchema(
@@ -280,21 +286,16 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
             },
           ],
         },
-        signingKey: {
-          keyId: "key-issuer",
-          issuerDid: issuerKey.did,
-          publicKeyMultibase: issuerKey.publicKeyMultibase,
-          verificationMethodId: issuerKey.vmId,
-          privateKeyPkcs8Pem: issuerKey.privateKeyPkcs8Pem,
-        },
+        signingKey: issuerKey.signingKey,
       });
 
-      const strictAchievement = validateStrictIssuanceSchema(signedCredential.signedPayloadJson);
+      const signedCredDoc = signedCredential.signedPayloadJson!;
+      const strictAchievement = validateStrictIssuanceSchema(signedCredDoc);
       expect(strictAchievement.valid).toBe(true);
 
       // 4. Verify with VerifierService Step 7 (embedded JSON-LD + VC-JWT endorsements)
       const { verifier } = makeVerifier();
-      const verification = await verifier.verifyCredential(signedCredential.signedPayloadJson, {
+      const verification = await verifier.verifyCredential(signedCredDoc, {
         skipRefresh: true,
       });
       expect(verification.valid).toBe(true);
@@ -329,13 +330,7 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
         did: endorserKey.did,
         name: "Accrediting Council",
       },
-      signingKey: {
-        keyId: "k1",
-        issuerDid: endorserKey.did,
-        publicKeyMultibase: endorserKey.publicKeyMultibase,
-        verificationMethodId: endorserKey.vmId,
-        privateKeyPkcs8Pem: endorserKey.privateKeyPkcs8Pem,
-      },
+      signingKey: endorserKey.signingKey,
     });
 
     const v2Res = await verifier.verifyCredential(signedV2.signedPayloadJson, {
@@ -383,7 +378,7 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
     const signedV11 = await signDocumentEddsaRdfc2022({
       document: unsignedV11,
       verificationMethodId: endorserKey.vmId,
-      privateKeyPkcs8Pem: endorserKey.privateKeyPkcs8Pem,
+      signer: endorserKey.signer,
       created: new Date("2026-01-01T00:00:00.000Z"),
     });
     expect(validateEndorsementForVerifier(signedV11.signedDocument).valid).toBe(true);
@@ -408,13 +403,7 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
       endorsedTargetId: "https://other.example.org/achievements/unrelated",
       issuedAt: new Date("2026-06-01T00:00:00.000Z"),
       issuer: { did: endorserKey.did, name: "Endorser" },
-      signingKey: {
-        keyId: "k1",
-        issuerDid: endorserKey.did,
-        publicKeyMultibase: endorserKey.publicKeyMultibase,
-        verificationMethodId: endorserKey.vmId,
-        privateKeyPkcs8Pem: endorserKey.privateKeyPkcs8Pem,
-      },
+      signingKey: endorserKey.signingKey,
     });
 
     // Build 11 embedded endorsements (10 + 1 overflow) to test truncation
@@ -441,16 +430,10 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
         achievementDescription: "Desc",
         achievementEndorsements: many,
       },
-      signingKey: {
-        keyId: "k2",
-        issuerDid: issuerKey.did,
-        publicKeyMultibase: issuerKey.publicKeyMultibase,
-        verificationMethodId: issuerKey.vmId,
-        privateKeyPkcs8Pem: issuerKey.privateKeyPkcs8Pem,
-      },
+      signingKey: issuerKey.signingKey,
     });
 
-    const result = await verifier.verifyCredential(cred.signedPayloadJson, { skipRefresh: true });
+    const result = await verifier.verifyCredential(cred.signedPayloadJson!, { skipRefresh: true });
     // Parent stays VALID even when embedded endorsements fail target-ID binding or truncate
     expect(result.valid).toBe(true);
     expect(result.status).toBe("VALID");
@@ -485,7 +468,7 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
     const signedV11 = await signDocumentEddsaRdfc2022({
       document: unsignedV11,
       verificationMethodId: endorserKey.vmId,
-      privateKeyPkcs8Pem: endorserKey.privateKeyPkcs8Pem,
+      signer: endorserKey.signer,
       created: new Date("2026-01-01T00:00:00.000Z"),
     });
 
@@ -545,13 +528,7 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
       endorsementComment: "Approved!",
       issuedAt: new Date("2026-06-01T00:00:00.000Z"),
       issuer: { did: endorserKey.did, name: "Accreditor" },
-      signingKey: {
-        keyId: "k1",
-        issuerDid: endorserKey.did,
-        publicKeyMultibase: endorserKey.publicKeyMultibase,
-        verificationMethodId: endorserKey.vmId,
-        privateKeyPkcs8Pem: endorserKey.privateKeyPkcs8Pem,
-      },
+      signingKey: endorserKey.signingKey,
     });
     expect(validEnd.signedPayloadJson.credentialSchema).toEqual([
       { id: OBV3_ENDORSEMENT_SCHEMA_URL, type: "1EdTechJsonSchemaValidator2019" },
@@ -586,9 +563,11 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
 
     const credentialRow = {
       id: "cred-gdpr-1",
+      issuerDid: issuerKey.did,
       workspaceId: "ws-1",
       achievementId: "tpl-gdpr",
       standardType: "OBV3",
+      proofFormat: "DATA_INTEGRITY",
       status: "ACTIVE",
       revision: 1,
       recipientName: "Ada Lovelace",
@@ -635,10 +614,11 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
     const tx = {
       issuedCredential: {
         findMany: vi.fn(async () => [credentialRow]),
-        update: vi.fn(async (args: { data: Record<string, unknown> }) => {
+        updateMany: vi.fn(async (args: { data: Record<string, unknown> }) => {
           updatedArgs.push(args.data);
-          return args.data;
+          return { count: 1 };
         }),
+        findUnique: vi.fn(async () => credentialRow),
       },
       learnerCredentialVisibility: { deleteMany: vi.fn(async () => ({ count: 0 })) },
       appleWalletDeviceRegistration: { deleteMany: vi.fn(async () => ({ count: 0 })) },
@@ -651,6 +631,7 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
       issuedCredential: tx.issuedCredential,
       lmsIssuanceEvent: { findMany: vi.fn(async () => []) },
       orgInvite: { findMany: vi.fn(async () => []) },
+      issuanceBatch: tx.issuanceBatch,
       $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
     } as unknown as PrismaService;
 
@@ -695,11 +676,10 @@ describe("F027 OB 3.0 Rich Data Model, HTTPS Achievements & §9.2 Endorsements",
       })),
     } as unknown as OrganizationRepository;
     const signingKeyService = {
-      getActiveSigningMaterial: vi.fn(async () => ({
-        keyId: "k-active",
-        verificationMethodId: issuerKey.vmId,
-        privateKeyPkcs8Pem: issuerKey.privateKeyPkcs8Pem,
-        issuerDid: issuerKey.did,
+      getActiveSigningMaterial: vi.fn(async () => issuerKey.signingKey),
+      getSigningMaterialForDid: vi.fn(async () => ({
+        material: issuerKey.signingKey,
+        didFallbackUsed: false,
       })),
     } as unknown as SigningKeyService;
     const encryption = {

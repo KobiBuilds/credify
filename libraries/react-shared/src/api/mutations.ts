@@ -510,6 +510,43 @@ export function patchCredential(
   );
 }
 
+export function reRenderCredential(
+  orgId: string,
+  workspaceId: string,
+  credentialId: string,
+  input: { designSource?: "live" | "snapshot" } = {},
+  baseUrl?: string,
+): Promise<import("./types.js").ReRenderCredentialResponseDto> {
+  return apiFetch<import("./types.js").ReRenderCredentialResponseDto>(
+    `/credentials/${encodeURIComponent(credentialId)}/re-render`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: input,
+      baseUrl,
+    },
+  );
+}
+
+export function resendCredentialEmail(
+  orgId: string,
+  workspaceId: string,
+  credentialId: string,
+  baseUrl?: string,
+): Promise<import("./types.js").ResendCredentialEmailResponseDto> {
+  return apiFetch<import("./types.js").ResendCredentialEmailResponseDto>(
+    `/credentials/${encodeURIComponent(credentialId)}/resend-email`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: {},
+      baseUrl,
+    },
+  );
+}
+
 export function revokeCredential(
   orgId: string,
   workspaceId: string,
@@ -720,6 +757,7 @@ export function previewDesign(
     sampleData?: Record<string, unknown>;
     format?: "png" | "svg" | "pdf";
     isTest?: boolean;
+    draft?: import("./types.js").PreviewDesignDraftInput;
   } = {},
   baseUrl?: string,
 ): Promise<import("./types.js").DesignPreviewResponseDto> {
@@ -733,6 +771,25 @@ export function previewDesign(
       baseUrl,
     },
   );
+}
+
+export function uploadDesignAsset(
+  orgId: string,
+  workspaceId: string,
+  input: {
+    fileName?: string;
+    mimeType: "image/png" | "image/jpeg" | "image/webp" | "image/svg+xml";
+    dataBase64: string;
+  },
+  baseUrl?: string,
+): Promise<import("./types.js").UploadDesignAssetResponseDto> {
+  return apiFetch<import("./types.js").UploadDesignAssetResponseDto>("/designs/assets", {
+    method: "POST",
+    orgId,
+    workspaceId,
+    body: input,
+    baseUrl,
+  });
 }
 
 export async function fetchStarterPreviewBlobUrl(
@@ -939,8 +996,8 @@ export function rotateWebhookSecret(
   workspaceId: string,
   endpointId: string,
   baseUrl?: string,
-): Promise<import("./types.js").CreateWebhookEndpointResponseDto> {
-  return apiFetch<import("./types.js").CreateWebhookEndpointResponseDto>(
+): Promise<import("./types.js").RotateWebhookSecretResponseDto> {
+  return apiFetch<import("./types.js").RotateWebhookSecretResponseDto>(
     `/webhooks/${encodeURIComponent(endpointId)}/rotate-secret`,
     {
       method: "POST",
@@ -1043,16 +1100,13 @@ export function dryRunV1Credential(
   },
   baseUrl?: string,
 ): Promise<import("./types.js").DryRunCredentialResponseDto> {
-  return apiFetch<import("./types.js").DryRunCredentialResponseDto>(
-    "/v1/credentials?dry_run=true",
-    {
-      method: "POST",
-      orgId,
-      workspaceId,
-      body: input,
-      baseUrl,
-    },
-  );
+  return apiFetch<import("./types.js").DryRunCredentialResponseDto>("/v1/credentials/dry-run", {
+    method: "POST",
+    orgId,
+    workspaceId,
+    body: input,
+    baseUrl,
+  });
 }
 
 // --- F009: Custom Domains, Org Branding & Per-Org Email ---

@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -131,7 +132,14 @@ export class V1AchievementsController {
 
   @Post(":id/endorsements")
   @HttpCode(HttpStatus.CREATED)
+  @UseGuards(IdempotencyGuard)
+  @UseInterceptors(IdempotencyInterceptor)
   @RequireScopes("achievements:manage")
+  @ApiHeader({
+    name: "Idempotency-Key",
+    required: false,
+    description: "24-hour idempotency key (1–128 URL-safe chars).",
+  })
   @ApiOperation({
     summary: "Verify and attach a signed OB 3.0 EndorsementCredential to an Achievement",
   })
@@ -157,7 +165,7 @@ export class V1AchievementsController {
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
     @Param("id", new ParseEntityIdPipe("ach")) id: string,
-    @Param("attachmentId") attachmentId: string,
+    @Param("attachmentId", ParseUUIDPipe) attachmentId: string,
   ): Promise<DetachEndorsementResponseDto> {
     return this.endorsementsService.detachAchievementEndorsement(
       orgId,

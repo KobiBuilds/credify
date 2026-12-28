@@ -17,6 +17,7 @@ import {
   type InspectOrgInviteResultDto,
 } from "@credify/react-shared";
 import { persistActiveTenantSelection } from "../../../context/tenant-context";
+import { buildOAuthStartUrl, sanitizeClientReturnTo } from "../../../lib/navigation";
 
 function RegisterForm() {
   const router = useRouter();
@@ -27,6 +28,9 @@ function RegisterForm() {
 
   const inviteToken = searchParams.get("inviteToken");
   const fromTry = searchParams.get("from") === "try";
+  const returnToParam = searchParams.get("returnTo");
+  const defaultTarget = fromTry ? "/designs?from=try" : "/";
+  const oauthProviders = (providersData?.providers ?? []).filter((p) => p.kind === "oauth");
   const registrationEnabled = providersData?.registrationEnabled ?? !disableRegistration;
   const loginHref = (() => {
     const qs = new URLSearchParams();
@@ -34,6 +38,8 @@ function RegisterForm() {
     if (fromTry) {
       qs.set("from", "try");
       qs.set("returnTo", "/designs?from=try");
+    } else if (returnToParam) {
+      qs.set("returnTo", returnToParam);
     }
     const query = qs.toString();
     return query ? `/login?${query}` : "/login";
@@ -113,7 +119,7 @@ function RegisterForm() {
       }
       await globalMutate(["/auth/me", apiBaseUrl]);
       if (result.organizationId) {
-        router.replace(fromTry ? "/designs?from=try" : "/");
+        router.replace(sanitizeClientReturnTo(returnToParam, defaultTarget));
       } else {
         router.replace(fromTry ? "/onboarding?from=try" : "/onboarding");
       }
@@ -253,6 +259,36 @@ function RegisterForm() {
           {inviteInfo ? "Create account & join organization" : "Create account"}
         </Button>
       </form>
+
+      {oauthProviders.length > 0 && (
+        <div className="space-y-3" data-testid="register-oauth-providers">
+          <div className="relative flex items-center py-1">
+            <div className="flex-1 border-t border-border" />
+            <span className="px-3 text-xs uppercase tracking-wider text-muted">
+              Or continue with
+            </span>
+            <div className="flex-1 border-t border-border" />
+          </div>
+
+          <div className="flex flex-col gap-2">
+            {oauthProviders.map((provider) => {
+              const href = buildOAuthStartUrl(apiBaseUrl, provider.id, {
+                inviteToken,
+                returnTo: inviteToken ? "/" : sanitizeClientReturnTo(returnToParam, defaultTarget),
+              });
+              return (
+                <a
+                  key={provider.id}
+                  href={href}
+                  className="inline-flex w-full items-center justify-center rounded-lg border border-border bg-surface-elevated px-4 py-2 text-sm font-medium text-fg transition-colors hover:bg-surface"
+                >
+                  Continue with {provider.displayName}
+                </a>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="border-t border-border pt-4 text-center text-sm text-muted">
         Already have an account?{" "}

@@ -83,6 +83,18 @@ export class EmailSuppressionRepository {
     }));
   }
 
+  async isSuppressed(
+    email: string,
+    now: Date = new Date(),
+  ): Promise<EmailSuppressionRecord | null> {
+    const trimmed = email.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const matches = await this.findActiveByEmailHashes([hashSuppressedEmail(trimmed)], now);
+    return matches[0] ?? null;
+  }
+
   async upsertSuppression(input: {
     email: string;
     reason: EmailSuppressionReasonValue;

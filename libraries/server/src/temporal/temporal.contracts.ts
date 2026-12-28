@@ -14,11 +14,15 @@ export const ISSUE_CREDENTIAL_WORKFLOW_V1 = "issueCredentialWorkflowV1" as const
 export const RE_RENDER_CREDENTIAL_WORKFLOW_V1 = "reRenderCredentialWorkflowV1" as const;
 export const ISSUE_BATCH_WORKFLOW_V1 = "issueBatchWorkflowV1" as const;
 export const DELIVER_WEBHOOK_WORKFLOW_V1 = "deliverWebhookWorkflowV1" as const;
+export const SEND_CREDENTIAL_EMAIL_WORKFLOW_V1 = "sendCredentialEmailWorkflowV1" as const;
 export const FLUSH_BILLING_METERS_WORKFLOW_V1 = "flushBillingMetersWorkflowV1" as const;
 export const MAINTENANCE_CLEANUP_WORKFLOW_V1 = "maintenanceCleanupWorkflowV1" as const;
 
 export const CANCEL_BATCH_SIGNAL = "cancelBatch" as const;
 export const MAINTENANCE_CLEANUP_SCHEDULE_ID = "credify-maintenance-cleanup-v1" as const;
+export const BILLING_METER_FLUSH_SCHEDULE_ID = "credify-billing-meter-flush" as const;
+export const BILLING_ACTIVE_HOSTED_SNAPSHOT_SCHEDULE_ID =
+  "credify-billing-active-hosted-snapshot" as const;
 
 export const MAX_TEMPORAL_PAYLOAD_BYTES = 65_536;
 
@@ -52,6 +56,16 @@ export interface IssueCredentialWorkflowInput {
   badgeDesignId?: string | null;
   isTest: boolean;
   sendRecipientEmail: boolean;
+  validFromIso?: string | null;
+}
+
+export interface SendCredentialEmailWorkflowInput {
+  organizationId: string;
+  workspaceId: string;
+  credentialId: string;
+  validFromIso?: string | null;
+  forceResend?: boolean;
+  existingJobId?: string | null;
 }
 
 export interface ReRenderCredentialWorkflowInput {

@@ -403,12 +403,341 @@ export class PrivacyDsarService {
     };
   }
 
+  private escapeRegex(raw: string): string {
+    return raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  private scrubStringEmail(
+    raw: string,
+    normalizedEmail: string,
+    emailRegex: RegExp,
+  ): {
+    value: string;
+    dirty: boolean;
+  } {
+    if (!raw.toLowerCase().includes(normalizedEmail)) {
+      return { value: raw, dirty: false };
+    }
+    return { value: raw.replace(emailRegex, "[REDACTED]"), dirty: true };
+  }
+
+  private async overwriteOrgStorageObject(input: {
+    organizationId: string;
+    category: "batch" | "roster";
+    key: string;
+    body: Buffer;
+    contentType: string;
+  }): Promise<void> {
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.uploadForOrg({
+        organizationId: input.organizationId,
+        category: input.category,
+        enforceQuota: false,
+        key: input.key,
+        body: input.body,
+        contentType: input.contentType,
+      });
+    } else {
+      await this.storageService.upload({
+        key: input.key,
+        body: input.body,
+        contentType: input.contentType,
+      });
+    }
+  }
+
+  private async deleteOrgStorageObject(organizationId: string, key: string): Promise<void> {
+    if (this.orgStorageAccounting) {
+      await this.orgStorageAccounting.deleteForOrg(organizationId, key);
+    } else {
+      await this.storageService.delete(key);
+    }
+  }
+
+  private scrubBatchErrorsArray(
+    rawErrors: unknown,
+    normalizedEmail: string,
+    emailRegex: RegExp,
+  ): { scrubbed: unknown[]; dirty: boolean } {
+    if (!Array.isArray(rawErrors)) {
+      return { scrubbed: [], dirty: false };
+    }
+    let dirty = false;
+    const scrubbed = rawErrors.map((entry) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        return entry;
+      }
+      const rec = { ...(entry as Record<string, unknown>) };
+      let entryMatched = false;
+      if (
+        typeof rec.recipientEmail === "string" &&
+        normalizeEmail(rec.recipientEmail) === normalizedEmail
+      ) {
+        rec.recipientEmail = "[REDACTED]";
+        entryMatched = true;
+        dirty = true;
+      }
+      if (typeof rec.recipientName === "string" && entryMatched) {
+        rec.recipientName = "Redacted Recipient";
+      }
+      if (typeof rec.reason === "string") {
+        const res = this.scrubStringEmail(rec.reason, normalizedEmail, emailRegex);
+        if (res.dirty) {
+          rec.reason = res.value;
+          dirty = true;
+        }
+      }
+      return rec;
+    });
+    return { scrubbed, dirty };
+  }
+
+  private async scrubBatchStorageFiles(
+    organizationId: string,
+    batch: { id: string; itemsStorageKey: string; errorsStorageKey: string | null },
+    normalizedEmail: string,
+    emailRegex: RegExp,
+  ): Promise<boolean> {
+    let anyScrubbed = false;
+
+    if (typeof this.storageService?.get !== "function") {
+      return false;
+    }
+
+    // 1. Scrub IssuanceBatch.itemsStorageKey JSON array in place (preserving NOT NULL storage key)
+    try {
+      const obj = await this.storageService.get(batch.itemsStorageKey);
+      const rawText = obj.body.toString("utf8");
+      if (rawText.toLowerCase().includes(normalizedEmail)) {
+        const parsed = JSON.parse(rawText) as unknown;
+        if (Array.isArray(parsed)) {
+          let dirty = false;
+          const scrubbedItems = parsed.map((entry) => {
+            if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+              return entry;
+            }
+            const rec = { ...(entry as Record<string, unknown>) };
+            const emailMatches =
+              typeof rec.recipientEmail === "string" &&
+              normalizeEmail(rec.recipientEmail) === normalizedEmail;
+            if (emailMatches) {
+              rec.recipientEmail = "[REDACTED]";
+              if (typeof rec.recipientName === "string") {
+                rec.recipientName = "Redacted Recipient";
+              }
+              delete rec.customFields;
+              delete rec.evidence;
+              delete rec.subjectMetadata;
+              dirty = true;
+            }
+            return rec;
+          });
+          if (dirty) {
+            await this.overwriteOrgStorageObject({
+              organizationId,
+              category: "batch",
+              key: batch.itemsStorageKey,
+              body: Buffer.from(JSON.stringify(scrubbedItems), "utf8"),
+              contentType: "application/json",
+            });
+            anyScrubbed = true;
+          }
+        }
+      }
+    } catch (err) {
+      this.logger.warn(
+        `DSAR batch itemsStorageKey scrub skipped for "${batch.itemsStorageKey}": ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    // 2. Scrub IssuanceBatch.errorsStorageKey JSON array in place if present
+    if (batch.errorsStorageKey) {
+      try {
+        const obj = await this.storageService.get(batch.errorsStorageKey);
+        const rawText = obj.body.toString("utf8");
+        if (rawText.toLowerCase().includes(normalizedEmail)) {
+          const parsed = JSON.parse(rawText) as unknown;
+          const { scrubbed, dirty } = this.scrubBatchErrorsArray(
+            parsed,
+            normalizedEmail,
+            emailRegex,
+          );
+          if (dirty) {
+            await this.overwriteOrgStorageObject({
+              organizationId,
+              category: "batch",
+              key: batch.errorsStorageKey,
+              body: Buffer.from(JSON.stringify(scrubbed), "utf8"),
+              contentType: "application/json",
+            });
+            anyScrubbed = true;
+          }
+        }
+      } catch (err) {
+        this.logger.warn(
+          `DSAR batch errorsStorageKey scrub skipped for "${batch.errorsStorageKey}": ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    return anyScrubbed;
+  }
+
+  private async scrubRosterPreflights(
+    organizationId: string,
+    normalizedEmail: string,
+    emailRegex: RegExp,
+    now: Date,
+  ): Promise<number> {
+    if (
+      !this.prisma.rosterPreflight ||
+      typeof this.prisma.rosterPreflight.findMany !== "function"
+    ) {
+      return 0;
+    }
+
+    const PAGE_SIZE = 50;
+    let cursorId: string | undefined;
+    let scrubbedPreflightsCount = 0;
+
+    while (true) {
+      const preflights = await this.prisma.rosterPreflight.findMany({
+        where: {
+          organizationId,
+          ...(cursorId ? { id: { gt: cursorId } } : {}),
+        },
+        orderBy: { id: "asc" },
+        take: PAGE_SIZE,
+        select: {
+          id: true,
+          status: true,
+          rawStorageKey: true,
+          overflowPreviewsStorageKey: true,
+          rowOverridesJson: true,
+        },
+      });
+      if (preflights.length === 0) {
+        break;
+      }
+
+      for (const preflight of preflights) {
+        let overridesDirty = false;
+        let nextOverrides: Record<string, unknown> | null = null;
+        if (
+          preflight.rowOverridesJson &&
+          typeof preflight.rowOverridesJson === "object" &&
+          !Array.isArray(preflight.rowOverridesJson)
+        ) {
+          const rawOverrides = preflight.rowOverridesJson as Record<string, unknown>;
+          const updatedOverrides: Record<string, unknown> = {};
+          for (const [rowKey, rawEntry] of Object.entries(rawOverrides)) {
+            if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) {
+              updatedOverrides[rowKey] = rawEntry;
+              continue;
+            }
+            const rec = { ...(rawEntry as Record<string, unknown>) };
+            let entryMatched = false;
+            for (const [field, val] of Object.entries(rec)) {
+              if (typeof val === "string" && val.toLowerCase().includes(normalizedEmail)) {
+                rec[field] =
+                  normalizeEmail(val) === normalizedEmail
+                    ? "[REDACTED]"
+                    : val.replace(emailRegex, "[REDACTED]");
+                entryMatched = true;
+              }
+            }
+            if (entryMatched) {
+              if (typeof rec.recipientName === "string") {
+                rec.recipientName = "Redacted Recipient";
+              }
+              overridesDirty = true;
+            }
+            updatedOverrides[rowKey] = rec;
+          }
+          nextOverrides = updatedOverrides;
+        }
+
+        let rawBlobContainsPii = false;
+        if (typeof this.storageService?.get === "function") {
+          try {
+            const rawObj = await this.storageService.get(preflight.rawStorageKey);
+            if (rawObj.body.toString("utf8").toLowerCase().includes(normalizedEmail)) {
+              rawBlobContainsPii = true;
+            }
+          } catch {
+            // Ignore missing/already-expired raw staging objects
+          }
+        }
+
+        if (overridesDirty || rawBlobContainsPii) {
+          const tombstone = Buffer.from(
+            JSON.stringify({
+              headers: [],
+              rows: [],
+              redactedByDsar: true,
+              redactedAt: now.toISOString(),
+            }),
+            "utf8",
+          );
+          try {
+            await this.overwriteOrgStorageObject({
+              organizationId,
+              category: "roster",
+              key: preflight.rawStorageKey,
+              body: tombstone,
+              contentType: "application/json",
+            });
+          } catch (err) {
+            this.logger.warn(
+              `DSAR roster tombstone upload failed for "${preflight.rawStorageKey}": ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+
+          if (preflight.overflowPreviewsStorageKey) {
+            try {
+              await this.deleteOrgStorageObject(
+                organizationId,
+                preflight.overflowPreviewsStorageKey,
+              );
+            } catch (err) {
+              this.logger.warn(
+                `DSAR roster overflow preview delete failed for "${preflight.overflowPreviewsStorageKey}": ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+          }
+
+          await this.prisma.rosterPreflight.update({
+            where: { id: preflight.id },
+            data: {
+              ...(overridesDirty && nextOverrides
+                ? { rowOverridesJson: nextOverrides as unknown as Prisma.InputJsonValue }
+                : {}),
+              overflowPreviewsStorageKey: null,
+              ...(preflight.status === "STAGED" ? { status: "EXPIRED" } : {}),
+            },
+            select: { id: true },
+          });
+          scrubbedPreflightsCount += 1;
+        }
+      }
+
+      cursorId = preflights[preflights.length - 1]!.id;
+      if (preflights.length < PAGE_SIZE) {
+        break;
+      }
+    }
+
+    return scrubbedPreflightsCount;
+  }
+
   /**
-   * GDPR Article 17 OBv3-Safe Right-to-Erasure (F023 §4.3, AC-6, Law #5).
-   * Irreversibly scrubs plaintext recipient PII across IssuedCredential, LmsIssuanceEvent,
-   * OrgInvite, IssuanceBatch.errorsJson, LearnerCredentialVisibility, and AppleWalletDeviceRegistration,
-   * cryptographically re-signs OBv3 envelopes preserving revocation/status lists (deletedAt remains null),
-   * and deletes rendered binary artifacts strictly after DB commit.
+   * GDPR Article 17 OBv3-Safe Right-to-Erasure (F023 §4.3, F039 §4.5, AC-6, Law #5).
+   * Irreversibly scrubs plaintext recipient PII across IssuedCredential (in bounded chunks of 10
+   * with out-of-tx cryptographic re-signing + optimistic CAS), LmsIssuanceEvent, OrgInvite,
+   * IssuanceBatch (DB errorsJson + StorageService items/errors JSON), RosterPreflight (overrides +
+   * StorageService staging blobs), LearnerCredentialVisibility, and AppleWalletDeviceRegistration,
+   * preserving original issuerDid and revocation/status lists (deletedAt remains null), and deletes
+   * rendered binary artifacts strictly post-commit.
    */
   async eraseRecipientData(
     organizationId: string,
@@ -440,28 +769,54 @@ export class PrivacyDsarService {
     let scrubbedLmsEventsCount = 0;
     let scrubbedOrgInvitesCount = 0;
     let scrubbedBatchErrorsCount = 0;
+    let scrubbedRosterPreflightsCount = 0;
 
     try {
-      // Resolve issuer profile URLs before transaction; lazily cache signing keys per algorithm
+      // Cache signing material once per distinct (issuerDid, algorithm) strictly OUTSIDE any DB tx
+      let didFallbackWarningCount = 0;
       const signingKeyCache = new Map<
-        "Ed25519" | "P-256",
-        Awaited<ReturnType<SigningKeyService["getActiveSigningMaterial"]>>
-      >();
-      const getSigningKeyForAlg = async (algorithm: "Ed25519" | "P-256") => {
-        const cached = signingKeyCache.get(algorithm);
-        if (cached) {
-          return cached;
+        string,
+        {
+          material: Awaited<ReturnType<SigningKeyService["getActiveSigningMaterial"]>>;
+          didFallbackUsed: boolean;
         }
-        const resolved = await this.signingKeyService.getActiveSigningMaterial(
-          organizationId,
-          undefined,
-          algorithm,
-        );
-        signingKeyCache.set(algorithm, resolved);
+      >();
+      const getSigningKeyForCredential = async (
+        issuerDid: string | null | undefined,
+        algorithm: "Ed25519" | "P-256",
+      ) => {
+        const cacheKey = `${issuerDid ?? "__active__"}::${algorithm}`;
+        const cached = signingKeyCache.get(cacheKey);
+        if (cached) {
+          if (cached.didFallbackUsed) {
+            didFallbackWarningCount += 1;
+          }
+          return cached.material;
+        }
+        let resolved: Awaited<ReturnType<SigningKeyService["getActiveSigningMaterial"]>>;
+        let didFallbackUsed = false;
+        if (issuerDid && typeof this.signingKeyService.getSigningMaterialForDid === "function") {
+          const res = await this.signingKeyService.getSigningMaterialForDid(
+            organizationId,
+            issuerDid,
+            undefined,
+            algorithm,
+          );
+          resolved = res.material;
+          didFallbackUsed = Boolean(res.didFallbackUsed);
+          if (didFallbackUsed) {
+            didFallbackWarningCount += 1;
+          }
+        } else {
+          resolved = await this.signingKeyService.getActiveSigningMaterial(
+            organizationId,
+            undefined,
+            algorithm,
+          );
+        }
+        signingKeyCache.set(cacheKey, { material: resolved, didFallbackUsed });
         return resolved;
       };
-      // Preserve pre-transaction check for default Ed25519 signing material
-      await getSigningKeyForAlg("Ed25519");
 
       const baseOrigin = this.didService.getConfiguredBaseOrigin();
       const issuerProfileUrl = this.portalUrlService
@@ -473,379 +828,502 @@ export class PrivacyDsarService {
       const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin);
       const now = new Date();
       const emailPlaceholder = `erased-${subjectEmailHash.slice(0, 16)}@erased.invalid`;
+      const emailRegex = new RegExp(this.escapeRegex(normalizedEmail), "gi");
 
-      const completedReq = await this.prisma.$transaction(async (tx) => {
-        const credentials = await tx.issuedCredential.findMany({
+      const CREDENTIAL_SELECT = {
+        id: true,
+        issuerDid: true,
+        standardType: true,
+        proofFormat: true,
+        cryptosuite: true,
+        mandatoryPointersJson: true,
+        revision: true,
+        achievementId: true,
+        statusMode: true,
+        statusListId: true,
+        statusListIndex: true,
+        suspensionStatusListId: true,
+        suspensionStatusListIndex: true,
+        suspendedAt: true,
+        suspensionReason: true,
+        achievementName: true,
+        achievementDescription: true,
+        achievementCriteriaNarrative: true,
+        achievementImageUrl: true,
+        achievementType: true,
+        achievementMetadataJson: true,
+        signedPayloadJson: true,
+        issuedAt: true,
+        validFrom: true,
+        expiresAt: true,
+        erasedAt: true,
+        certificatePdfKey: true,
+        certificatePngKey: true,
+        certificateSvgKey: true,
+        badgePngKey: true,
+        badgeSvgKey: true,
+        ogImageKey: true,
+      } as const;
+
+      const buildRedactedUpdate = async (cred: {
+        id: string;
+        issuerDid?: string | null;
+        standardType: string;
+        proofFormat?: string | null;
+        cryptosuite?: string | null;
+        mandatoryPointersJson?: unknown;
+        revision: number;
+        achievementId?: string | null;
+        statusListId: string | null;
+        statusListIndex: number | null;
+        suspensionStatusListId?: string | null;
+        suspensionStatusListIndex?: number | null;
+        achievementName: string;
+        achievementDescription: string;
+        achievementCriteriaNarrative: string | null;
+        achievementImageUrl: string | null;
+        achievementType?: string | null;
+        achievementMetadataJson?: unknown;
+        signedPayloadJson: unknown;
+        issuedAt: Date;
+        validFrom?: Date | null;
+        expiresAt: Date | null;
+      }) => {
+        const nextIdentitySalt = randomBytes(16).toString("hex");
+        const anonymizedEmail = `erased-${sha256Hex(cred.id).slice(0, 16)}@erased.invalid`;
+        const anonymizedName = "Redacted Recipient";
+        const normalizedAchievementImageUrl = resolveAbsoluteCredentialAssetUrl(
+          cred.achievementImageUrl,
+          baseOrigin,
+        );
+
+        const credCryptosuite =
+          cred.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
+        const signingKey = await getSigningKeyForCredential(
+          cred.issuerDid,
+          credCryptosuite === "ecdsa-sd-2023" ? "P-256" : "Ed25519",
+        );
+        const storedMandatoryPointers = Array.isArray(cred.mandatoryPointersJson)
+          ? cred.mandatoryPointersJson.filter((p): p is string => typeof p === "string")
+          : undefined;
+
+        const provider = this.credentialStandardManager.getProvider(
+          cred.standardType as CredentialStandardKey,
+        );
+        const statusEntries: CredentialStatusEntryInput[] = [];
+        if (cred.statusListId !== null && cred.statusListIndex !== null) {
+          const revocationListUrl = this.statusListService.buildStatusListUrl(
+            org.id,
+            cred.statusListId,
+          );
+          statusEntries.push({
+            id: `${revocationListUrl}#${cred.statusListIndex}`,
+            statusListCredential: revocationListUrl,
+            statusListIndex: String(cred.statusListIndex),
+            statusPurpose: "revocation",
+          });
+        }
+        if (cred.suspensionStatusListId != null && cred.suspensionStatusListIndex != null) {
+          const suspensionListUrl = this.statusListService.buildStatusListUrl(
+            org.id,
+            cred.suspensionStatusListId,
+          );
+          statusEntries.push({
+            id: `${suspensionListUrl}#${cred.suspensionStatusListIndex}`,
+            statusListCredential: suspensionListUrl,
+            statusListIndex: String(cred.suspensionStatusListIndex),
+            statusPurpose: "suspension",
+          });
+        }
+        const credentialUri = this.buildPublicCredentialUrl(cred.id);
+        const prevValidFrom = extractStoredValidFrom(
+          cred.signedPayloadJson,
+          cred.validFrom ?? cred.issuedAt,
+        );
+        let nextValidFrom: Date;
+        if (prevValidFrom.getTime() > now.getTime()) {
+          const bumpedMs = prevValidFrom.getTime() + 1;
+          if (cred.expiresAt !== null && bumpedMs >= cred.expiresAt.getTime()) {
+            nextValidFrom =
+              prevValidFrom.getTime() < cred.expiresAt.getTime() - 1
+                ? new Date(cred.expiresAt.getTime() - 1)
+                : prevValidFrom;
+          } else {
+            nextValidFrom = new Date(bumpedMs);
+          }
+        } else {
+          nextValidFrom = await computeNextMonotonicValidFrom({
+            previousValidFrom: prevValidFrom,
+            expiresAt: cred.expiresAt,
+          });
+        }
+
+        const achievementMetadata =
+          cred.achievementMetadataJson &&
+          typeof cred.achievementMetadataJson === "object" &&
+          !Array.isArray(cred.achievementMetadataJson)
+            ? (cred.achievementMetadataJson as Record<string, unknown>)
+            : null;
+
+        // Preserve non-PII achievement.id from signedPayloadJson (falling back to canonical HTTPS URI)
+        const signedDoc =
+          cred.signedPayloadJson &&
+          typeof cred.signedPayloadJson === "object" &&
+          !Array.isArray(cred.signedPayloadJson)
+            ? (cred.signedPayloadJson as Record<string, unknown>)
+            : null;
+        const signedSubject =
+          signedDoc?.credentialSubject &&
+          typeof signedDoc.credentialSubject === "object" &&
+          !Array.isArray(signedDoc.credentialSubject)
+            ? (signedDoc.credentialSubject as Record<string, unknown>)
+            : null;
+        const signedAchievement =
+          signedSubject?.achievement &&
+          typeof signedSubject.achievement === "object" &&
+          !Array.isArray(signedSubject.achievement)
+            ? (signedSubject.achievement as Record<string, unknown>)
+            : null;
+        const preservedAchievementId =
+          typeof signedAchievement?.id === "string" && signedAchievement.id.trim().length > 0
+            ? signedAchievement.id.trim()
+            : typeof achievementMetadata?.externalAchievementId === "string" &&
+                achievementMetadata.externalAchievementId.trim().length > 0
+              ? achievementMetadata.externalAchievementId.trim()
+              : cred.achievementId
+                ? `${baseOrigin}/api/public/achievements/${encodeURIComponent(cred.achievementId)}`
+                : `${baseOrigin}/api/public/credentials/${encodeURIComponent(cred.id)}/achievement`;
+
+        const envelope = await provider.sign({
+          credentialId: cred.id,
+          credentialUri,
+          refreshServiceUrl: credentialUri,
+          cryptosuite: credCryptosuite,
+          ...(storedMandatoryPointers
+            ? {
+                mandatoryPointers: storedMandatoryPointers,
+                ignoreMissingMandatoryPointers: true,
+              }
+            : {}),
+          issuer: {
+            did: signingKey.issuerDid,
+            name: org.name,
+            ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
+            ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
+          },
+          subject: {
+            recipientName: anonymizedName,
+            recipientEmail: anonymizedEmail,
+            identitySalt: nextIdentitySalt,
+            achievementId: preservedAchievementId,
+            achievementName: cred.achievementName,
+            achievementDescription: cred.achievementDescription,
+            ...(cred.achievementCriteriaNarrative
+              ? { achievementCriteriaNarrative: cred.achievementCriteriaNarrative }
+              : {}),
+            ...(normalizedAchievementImageUrl
+              ? { achievementImageUrl: normalizedAchievementImageUrl }
+              : {}),
+            ...(cred.achievementType ? { achievementType: cred.achievementType } : {}),
+            ...(achievementMetadata
+              ? {
+                  achievementMetadata:
+                    achievementMetadata as DsarExportPayloadDto["credentials"][number]["achievementMetadata"] &
+                      object,
+                }
+              : {}),
+            awardedAt: cred.issuedAt,
+            issuedAt: cred.issuedAt,
+            validFrom: nextValidFrom,
+            ...(cred.expiresAt ? { expiresAt: cred.expiresAt } : {}),
+            statusEntries,
+          },
+          signingKey,
+        });
+
+        // Law #5: NEVER touch status, statusMode, statusListId, statusListIndex, suspensionStatusListId,
+        // suspensionStatusListIndex, suspendedAt, suspensionReason, revokedAt, revocationReason, or deletedAt!
+        return {
+          signingKeyId: signingKey.keyId,
+          issuerDid: signingKey.issuerDid,
+          proofFormat: envelope.proofFormat ?? cred.proofFormat ?? "DATA_INTEGRITY",
+          recipientName: anonymizedName,
+          recipientEmail: anonymizedEmail,
+          recipientEmailHash: sha256Hex(`erased:${cred.id}`),
+          identitySalt: envelope.identitySalt,
+          customFieldsJson: Prisma.JsonNull,
+          evidenceJson: Prisma.JsonNull,
+          subjectMetadataJson: Prisma.JsonNull,
+          claimedAt: null,
+          mandatoryPointersJson:
+            envelope.mandatoryPointers && envelope.mandatoryPointers.length > 0
+              ? (envelope.mandatoryPointers as unknown as Prisma.InputJsonValue)
+              : Prisma.JsonNull,
+          signedPayloadJson: envelope.signedPayloadJson
+            ? (envelope.signedPayloadJson as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
+          signedPayloadCompact: envelope.signedPayloadCompact ?? null,
+          publicSignedPayloadJson: envelope.publicSignedPayloadJson
+            ? (envelope.publicSignedPayloadJson as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
+          proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
+          validFrom: nextValidFrom,
+          revision: cred.revision + 1,
+          erasedAt: now,
+          certificatePdfKey: null,
+          certificatePngKey: null,
+          certificateSvgKey: null,
+          badgePngKey: null,
+          badgeSvgKey: null,
+          ogImageKey: null,
+        };
+      };
+
+      // Step 1: Process matching credentials in bounded chunks of 10 with signing OUTSIDE DB tx
+      // and optimistic CAS commits (retrying up to 2x on concurrent patchCredential races).
+      const CHUNK_SIZE = 10;
+      const MAX_CAS_RETRIES = 2;
+      let credCursorId: string | undefined;
+
+      while (true) {
+        const chunk = await this.prisma.issuedCredential.findMany({
           where: {
             organizationId,
             recipientEmailHash: subjectEmailHash,
             recipientEmail: { equals: normalizedEmail, mode: "insensitive" },
             erasedAt: null,
+            ...(credCursorId ? { id: { gt: credCursorId } } : {}),
           },
-          select: {
-            id: true,
-            standardType: true,
-            cryptosuite: true,
-            mandatoryPointersJson: true,
-            revision: true,
-            achievementId: true,
-            statusMode: true,
-            statusListId: true,
-            statusListIndex: true,
-            suspensionStatusListId: true,
-            suspensionStatusListIndex: true,
-            suspendedAt: true,
-            suspensionReason: true,
-            achievementName: true,
-            achievementDescription: true,
-            achievementCriteriaNarrative: true,
-            achievementImageUrl: true,
-            achievementType: true,
-            achievementMetadataJson: true,
-            signedPayloadJson: true,
-            issuedAt: true,
-            validFrom: true,
-            expiresAt: true,
-            certificatePdfKey: true,
-            certificatePngKey: true,
-            certificateSvgKey: true,
-            badgePngKey: true,
-            badgeSvgKey: true,
-            ogImageKey: true,
-          },
+          orderBy: { id: "asc" },
+          take: CHUNK_SIZE,
+          select: CREDENTIAL_SELECT,
         });
+        if (chunk.length === 0) {
+          break;
+        }
 
-        const erasedCredIds: string[] = [];
+        // Pre-warm distinct (issuerDid, algorithm) signing keys once per chunk
+        for (const cred of chunk) {
+          const alg = cred.cryptosuite === "ecdsa-sd-2023" ? "P-256" : "Ed25519";
+          await getSigningKeyForCredential(cred.issuerDid, alg);
+        }
 
-        for (const cred of credentials) {
-          if (cred.certificatePdfKey) oldArtifactKeys.push(cred.certificatePdfKey);
-          if (cred.certificatePngKey) oldArtifactKeys.push(cred.certificatePngKey);
-          if (cred.certificateSvgKey) oldArtifactKeys.push(cred.certificateSvgKey);
-          if (cred.badgePngKey) oldArtifactKeys.push(cred.badgePngKey);
-          if (cred.badgeSvgKey) oldArtifactKeys.push(cred.badgeSvgKey);
-          if (cred.ogImageKey) oldArtifactKeys.push(cred.ogImageKey);
+        const chunkErasedIds: string[] = [];
+        for (const initialCred of chunk) {
+          let current = initialCred;
+          let committed = false;
 
-          const nextIdentitySalt = randomBytes(16).toString("hex");
-          const anonymizedEmail = `erased-${sha256Hex(cred.id).slice(0, 16)}@erased.invalid`;
-          const anonymizedName = "Redacted Recipient";
-          const normalizedAchievementImageUrl = resolveAbsoluteCredentialAssetUrl(
-            cred.achievementImageUrl,
-            baseOrigin,
-          );
-
-          const credCryptosuite =
-            cred.cryptosuite === "ecdsa-sd-2023" ? "ecdsa-sd-2023" : "eddsa-rdfc-2022";
-          const signingKey = await getSigningKeyForAlg(
-            credCryptosuite === "ecdsa-sd-2023" ? "P-256" : "Ed25519",
-          );
-          const storedMandatoryPointers = Array.isArray(cred.mandatoryPointersJson)
-            ? cred.mandatoryPointersJson.filter((p): p is string => typeof p === "string")
-            : undefined;
-
-          const provider = this.credentialStandardManager.getProvider(
-            cred.standardType as CredentialStandardKey,
-          );
-          const statusEntries: CredentialStatusEntryInput[] = [];
-          if (cred.statusListId !== null && cred.statusListIndex !== null) {
-            const revocationListUrl = this.statusListService.buildStatusListUrl(
-              org.id,
-              cred.statusListId,
-            );
-            statusEntries.push({
-              id: `${revocationListUrl}#${cred.statusListIndex}`,
-              statusListCredential: revocationListUrl,
-              statusListIndex: String(cred.statusListIndex),
-              statusPurpose: "revocation",
+          for (let attempt = 0; attempt <= MAX_CAS_RETRIES; attempt += 1) {
+            const updateData = await buildRedactedUpdate(current);
+            const casRes = await this.prisma.issuedCredential.updateMany({
+              where: {
+                id: current.id,
+                organizationId,
+                revision: current.revision,
+                erasedAt: null,
+              },
+              data: updateData,
             });
-          }
-          if (cred.suspensionStatusListId !== null && cred.suspensionStatusListIndex !== null) {
-            const suspensionListUrl = this.statusListService.buildStatusListUrl(
-              org.id,
-              cred.suspensionStatusListId,
-            );
-            statusEntries.push({
-              id: `${suspensionListUrl}#${cred.suspensionStatusListIndex}`,
-              statusListCredential: suspensionListUrl,
-              statusListIndex: String(cred.suspensionStatusListIndex),
-              statusPurpose: "suspension",
-            });
-          }
-          const credentialUri = this.buildPublicCredentialUrl(cred.id);
-          const prevValidFrom = extractStoredValidFrom(
-            cred.signedPayloadJson,
-            cred.validFrom ?? cred.issuedAt,
-          );
-          let nextValidFrom: Date;
-          if (prevValidFrom.getTime() > now.getTime()) {
-            const bumpedMs = prevValidFrom.getTime() + 1;
-            if (cred.expiresAt !== null && bumpedMs >= cred.expiresAt.getTime()) {
-              nextValidFrom =
-                prevValidFrom.getTime() < cred.expiresAt.getTime() - 1
-                  ? new Date(cred.expiresAt.getTime() - 1)
-                  : prevValidFrom;
-            } else {
-              nextValidFrom = new Date(bumpedMs);
+            if (casRes.count > 0) {
+              committed = true;
+              chunkErasedIds.push(current.id);
+              if (current.certificatePdfKey) oldArtifactKeys.push(current.certificatePdfKey);
+              if (current.certificatePngKey) oldArtifactKeys.push(current.certificatePngKey);
+              if (current.certificateSvgKey) oldArtifactKeys.push(current.certificateSvgKey);
+              if (current.badgePngKey) oldArtifactKeys.push(current.badgePngKey);
+              if (current.badgeSvgKey) oldArtifactKeys.push(current.badgeSvgKey);
+              if (current.ogImageKey) oldArtifactKeys.push(current.ogImageKey);
+              break;
             }
-          } else {
-            nextValidFrom = await computeNextMonotonicValidFrom({
-              previousValidFrom: prevValidFrom,
-              expiresAt: cred.expiresAt,
+
+            // Re-read latest credential state if concurrent PATCH bumped revision
+            const refreshed = await this.prisma.issuedCredential.findUnique({
+              where: { id: current.id },
+              select: CREDENTIAL_SELECT,
             });
+            if (!refreshed || refreshed.erasedAt !== null) {
+              committed = true;
+              break;
+            }
+            current = refreshed;
           }
 
-          const achievementMetadata =
-            cred.achievementMetadataJson &&
-            typeof cred.achievementMetadataJson === "object" &&
-            !Array.isArray(cred.achievementMetadataJson)
-              ? (cred.achievementMetadataJson as Record<string, unknown>)
-              : null;
-
-          // Preserve non-PII achievement.id from signedPayloadJson (falling back to canonical HTTPS URI)
-          const signedDoc =
-            cred.signedPayloadJson &&
-            typeof cred.signedPayloadJson === "object" &&
-            !Array.isArray(cred.signedPayloadJson)
-              ? (cred.signedPayloadJson as Record<string, unknown>)
-              : null;
-          const signedSubject =
-            signedDoc?.credentialSubject &&
-            typeof signedDoc.credentialSubject === "object" &&
-            !Array.isArray(signedDoc.credentialSubject)
-              ? (signedDoc.credentialSubject as Record<string, unknown>)
-              : null;
-          const signedAchievement =
-            signedSubject?.achievement &&
-            typeof signedSubject.achievement === "object" &&
-            !Array.isArray(signedSubject.achievement)
-              ? (signedSubject.achievement as Record<string, unknown>)
-              : null;
-          const preservedAchievementId =
-            typeof signedAchievement?.id === "string" && signedAchievement.id.trim().length > 0
-              ? signedAchievement.id.trim()
-              : typeof achievementMetadata?.externalAchievementId === "string" &&
-                  achievementMetadata.externalAchievementId.trim().length > 0
-                ? achievementMetadata.externalAchievementId.trim()
-                : cred.achievementId
-                  ? `${baseOrigin}/api/public/achievements/${encodeURIComponent(cred.achievementId)}`
-                  : `${baseOrigin}/api/public/credentials/${encodeURIComponent(cred.id)}/achievement`;
-
-          const envelope = await provider.sign({
-            credentialId: cred.id,
-            credentialUri,
-            refreshServiceUrl: credentialUri,
-            cryptosuite: credCryptosuite,
-            ...(storedMandatoryPointers
-              ? {
-                  mandatoryPointers: storedMandatoryPointers,
-                  ignoreMissingMandatoryPointers: true,
-                }
-              : {}),
-            issuer: {
-              did: signingKey.issuerDid,
-              name: org.name,
-              ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
-              ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
-            },
-            subject: {
-              recipientName: anonymizedName,
-              recipientEmail: anonymizedEmail,
-              identitySalt: nextIdentitySalt,
-              achievementId: preservedAchievementId,
-              achievementName: cred.achievementName,
-              achievementDescription: cred.achievementDescription,
-              ...(cred.achievementCriteriaNarrative
-                ? { achievementCriteriaNarrative: cred.achievementCriteriaNarrative }
-                : {}),
-              ...(normalizedAchievementImageUrl
-                ? { achievementImageUrl: normalizedAchievementImageUrl }
-                : {}),
-              ...(cred.achievementType ? { achievementType: cred.achievementType } : {}),
-              ...(achievementMetadata
-                ? {
-                    achievementMetadata:
-                      achievementMetadata as DsarExportPayloadDto["credentials"][number]["achievementMetadata"] &
-                        object,
-                  }
-                : {}),
-              awardedAt: cred.issuedAt,
-              issuedAt: cred.issuedAt,
-              validFrom: nextValidFrom,
-              ...(cred.expiresAt ? { expiresAt: cred.expiresAt } : {}),
-              statusEntries,
-            },
-            signingKey,
-          });
-
-          // Law #5: NEVER touch status, statusMode, statusListId, statusListIndex, suspensionStatusListId,
-          // suspensionStatusListIndex, suspendedAt, suspensionReason, revokedAt, revocationReason, or deletedAt!
-          // F027 §4.2 / F028 §4.2 / F030 §5 / F031 §3.2 / F032 §4.2: Scrub recipient PII, sync validFrom & null all 6 artifact keys.
-          await tx.issuedCredential.update({
-            where: { id: cred.id },
-            data: {
-              signingKeyId: signingKey.keyId,
-              recipientName: anonymizedName,
-              recipientEmail: anonymizedEmail,
-              recipientEmailHash: sha256Hex(`erased:${cred.id}`),
-              identitySalt: envelope.identitySalt,
-              customFieldsJson: Prisma.JsonNull,
-              evidenceJson: Prisma.JsonNull,
-              subjectMetadataJson: Prisma.JsonNull,
-              claimedAt: null,
-              mandatoryPointersJson:
-                envelope.mandatoryPointers && envelope.mandatoryPointers.length > 0
-                  ? (envelope.mandatoryPointers as unknown as Prisma.InputJsonValue)
-                  : Prisma.JsonNull,
-              signedPayloadJson: envelope.signedPayloadJson as Prisma.InputJsonValue,
-              publicSignedPayloadJson: envelope.publicSignedPayloadJson
-                ? (envelope.publicSignedPayloadJson as Prisma.InputJsonValue)
-                : Prisma.JsonNull,
-              proofSummaryJson: envelope.proofSummaryJson as Prisma.InputJsonValue,
-              validFrom: nextValidFrom,
-              revision: cred.revision + 1,
-              erasedAt: now,
-              certificatePdfKey: null,
-              certificatePngKey: null,
-              certificateSvgKey: null,
-              badgePngKey: null,
-              badgeSvgKey: null,
-              ogImageKey: null,
-            },
-            select: { id: true },
-          });
-
-          erasedCredIds.push(cred.id);
+          if (!committed) {
+            throw new Error(
+              `Concurrent modification prevented GDPR erasure of credential "${initialCred.id}" after ${MAX_CAS_RETRIES + 1} attempts.`,
+            );
+          }
         }
 
-        erasedCredentialsCount = erasedCredIds.length;
-
-        if (erasedCredIds.length > 0) {
-          await tx.learnerCredentialVisibility.deleteMany({
-            where: { credentialId: { in: erasedCredIds } },
-          });
-          await tx.appleWalletDeviceRegistration.deleteMany({
-            where: { credentialId: { in: erasedCredIds } },
-          });
-        }
-
-        // Scrub org-scoped LMS issuance events
-        const lmsRes = await tx.lmsIssuanceEvent.updateMany({
-          where: {
-            organizationId,
-            recipientEmail: { equals: normalizedEmail, mode: "insensitive" },
-          },
-          data: {
-            recipientEmail: emailPlaceholder,
-            recipientName: "Redacted Recipient",
-          },
-        });
-        scrubbedLmsEventsCount = lmsRes.count;
-
-        // Revoke & redact matching org invites
-        const matchingInvites = await tx.orgInvite.findMany({
-          where: {
-            organizationId,
-            email: { equals: normalizedEmail, mode: "insensitive" },
-          },
-          select: { id: true, revokedAt: true },
-        });
-        for (const invite of matchingInvites) {
-          await tx.orgInvite.update({
-            where: { id: invite.id },
-            data: {
-              email: `erased-${invite.id.slice(0, 16)}@erased.invalid`,
-              revokedAt: invite.revokedAt ?? now,
+        if (chunkErasedIds.length > 0) {
+          erasedCredentialsCount += chunkErasedIds.length;
+          await this.prisma.$transaction(
+            async (tx) => {
+              await tx.learnerCredentialVisibility.deleteMany({
+                where: { credentialId: { in: chunkErasedIds } },
+              });
+              await tx.appleWalletDeviceRegistration.deleteMany({
+                where: { credentialId: { in: chunkErasedIds } },
+              });
             },
-            select: { id: true },
-          });
-          scrubbedOrgInvitesCount += 1;
+            { maxWait: 10_000, timeout: 15_000 },
+          );
         }
 
-        // Scrub matching email strings in org-scoped IssuanceBatch.errorsJson
-        const batchesWithErrors = await tx.issuanceBatch.findMany({
-          where: {
-            organizationId,
-            errorsJson: { not: Prisma.JsonNull },
-          },
-          select: { id: true, errorsJson: true },
-        });
-        for (const batch of batchesWithErrors) {
-          if (!Array.isArray(batch.errorsJson)) continue;
-          let dirty = false;
-          const scrubbedErrors = batch.errorsJson.map((entry) => {
-            if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
-            const rec = { ...(entry as Record<string, unknown>) };
-            if (
-              typeof rec.recipientEmail === "string" &&
-              normalizeEmail(rec.recipientEmail) === normalizedEmail
-            ) {
-              rec.recipientEmail = "[REDACTED]";
-              dirty = true;
-            }
-            if (
-              typeof rec.reason === "string" &&
-              rec.reason.toLowerCase().includes(normalizedEmail)
-            ) {
-              rec.reason = rec.reason.replace(
-                new RegExp(normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"),
-                "[REDACTED]",
+        credCursorId = chunk[chunk.length - 1]!.id;
+        if (chunk.length < CHUNK_SIZE) {
+          break;
+        }
+      }
+
+      // Step 2: Paginate IssuanceBatch rows outside DB tx — scrub DB errorsJson + StorageService files
+      if (this.prisma.issuanceBatch && typeof this.prisma.issuanceBatch.findMany === "function") {
+        const BATCH_PAGE_SIZE = 50;
+        let batchCursorId: string | undefined;
+
+        while (true) {
+          const batches = await this.prisma.issuanceBatch.findMany({
+            where: {
+              organizationId,
+              ...(batchCursorId ? { id: { gt: batchCursorId } } : {}),
+            },
+            orderBy: { id: "asc" },
+            take: BATCH_PAGE_SIZE,
+            select: {
+              id: true,
+              errorsJson: true,
+              itemsStorageKey: true,
+              errorsStorageKey: true,
+            },
+          });
+          if (batches.length === 0) {
+            break;
+          }
+
+          for (const batch of batches) {
+            let batchDirty = false;
+            if (Array.isArray(batch.errorsJson)) {
+              const { scrubbed, dirty } = this.scrubBatchErrorsArray(
+                batch.errorsJson,
+                normalizedEmail,
+                emailRegex,
               );
-              dirty = true;
+              if (dirty) {
+                await this.prisma.issuanceBatch.update({
+                  where: { id: batch.id },
+                  data: { errorsJson: scrubbed as unknown as Prisma.InputJsonValue },
+                  select: { id: true },
+                });
+                batchDirty = true;
+              }
             }
-            return rec;
+
+            const storageDirty = await this.scrubBatchStorageFiles(
+              organizationId,
+              batch,
+              normalizedEmail,
+              emailRegex,
+            );
+            if (batchDirty || storageDirty) {
+              scrubbedBatchErrorsCount += 1;
+            }
+          }
+
+          batchCursorId = batches[batches.length - 1]!.id;
+          if (batches.length < BATCH_PAGE_SIZE) {
+            break;
+          }
+        }
+      }
+
+      // Step 3: Scrub RosterPreflight overrides & staging storage blobs outside DB tx
+      scrubbedRosterPreflightsCount = await this.scrubRosterPreflights(
+        organizationId,
+        normalizedEmail,
+        emailRegex,
+        now,
+      );
+
+      // Step 4: Fast atomic DB transaction for LMS events, OrgInvites, DSAR completion, and AuditLog
+      const completedReq = await this.prisma.$transaction(
+        async (tx) => {
+          const lmsRes = await tx.lmsIssuanceEvent.updateMany({
+            where: {
+              organizationId,
+              recipientEmail: { equals: normalizedEmail, mode: "insensitive" },
+            },
+            data: {
+              recipientEmail: emailPlaceholder,
+              recipientName: "Redacted Recipient",
+            },
           });
-          if (dirty) {
-            await tx.issuanceBatch.update({
-              where: { id: batch.id },
-              data: { errorsJson: scrubbedErrors as unknown as Prisma.InputJsonValue },
+          scrubbedLmsEventsCount = lmsRes.count;
+
+          const matchingInvites = await tx.orgInvite.findMany({
+            where: {
+              organizationId,
+              email: { equals: normalizedEmail, mode: "insensitive" },
+            },
+            select: { id: true, revokedAt: true },
+          });
+          for (const invite of matchingInvites) {
+            await tx.orgInvite.update({
+              where: { id: invite.id },
+              data: {
+                email: `erased-${invite.id.slice(0, 16)}@erased.invalid`,
+                revokedAt: invite.revokedAt ?? now,
+              },
               select: { id: true },
             });
-            scrubbedBatchErrorsCount += 1;
+            scrubbedOrgInvitesCount += 1;
           }
-        }
 
-        const totalEventsScrubbed =
-          scrubbedLmsEventsCount + scrubbedOrgInvitesCount + scrubbedBatchErrorsCount;
+          const totalEventsScrubbed =
+            scrubbedLmsEventsCount +
+            scrubbedOrgInvitesCount +
+            scrubbedBatchErrorsCount +
+            scrubbedRosterPreflightsCount;
 
-        const finalized = await this.dsarRepository.markCompleted(
-          dsarReq.id,
-          {
-            affectedCredentialsCount: erasedCredentialsCount,
-            affectedEventsCount: totalEventsScrubbed,
-          },
-          tx,
-        );
-
-        await this.auditLogService?.record(
-          {
-            organizationId,
-            workspaceId: null,
-            action: AUDIT_ACTIONS.PRIVACY_DSAR_ERASED,
-            resourceType: "dsar_request",
-            resourceId: dsarReq.id,
-            metadata: {
-              subjectEmailHash,
-              reason: dto.reason?.trim() || null,
-              erasedCredentialsCount,
-              scrubbedLmsEventsCount,
-              scrubbedOrgInvitesCount,
-              scrubbedBatchErrorsCount,
+          const finalized = await this.dsarRepository.markCompleted(
+            dsarReq.id,
+            {
+              affectedCredentialsCount: erasedCredentialsCount,
+              affectedEventsCount: totalEventsScrubbed,
             },
-          },
-          tx,
-        );
+            tx,
+          );
 
-        return finalized;
-      });
+          await this.auditLogService?.record(
+            {
+              organizationId,
+              workspaceId: null,
+              action: AUDIT_ACTIONS.PRIVACY_DSAR_ERASED,
+              resourceType: "dsar_request",
+              resourceId: dsarReq.id,
+              metadata: {
+                subjectEmailHash,
+                reason: dto.reason?.trim() || null,
+                erasedCredentialsCount,
+                scrubbedLmsEventsCount,
+                scrubbedOrgInvitesCount,
+                scrubbedBatchErrorsCount,
+                scrubbedRosterPreflightsCount,
+                ...(didFallbackWarningCount > 0 ? { didFallbackWarningCount } : {}),
+              },
+            },
+            tx,
+          );
+
+          return finalized;
+        },
+        { maxWait: 10_000, timeout: 15_000 },
+      );
 
       // Strictly post-commit deletion of old rendered artifact blobs
       let deletedArtifactsCount = 0;
       for (const key of oldArtifactKeys) {
         try {
-          if (this.orgStorageAccounting) {
-            await this.orgStorageAccounting.deleteForOrg(organizationId, key);
-          } else {
-            await this.storageService.delete(key);
-          }
+          await this.deleteOrgStorageObject(organizationId, key);
           deletedArtifactsCount += 1;
         } catch (delErr) {
           this.logger.warn(

@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -116,7 +117,7 @@ export class AchievementsController {
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
     @Param("id", new ParseEntityIdPipe("ach")) id: string,
-    @Param("attachmentId") attachmentId: string,
+    @Param("attachmentId", ParseUUIDPipe) attachmentId: string,
   ): Promise<DetachEndorsementResponseDto> {
     return this.endorsementsService.detachAchievementEndorsement(
       orgId,

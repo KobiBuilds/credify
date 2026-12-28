@@ -58,11 +58,47 @@ function formatUtcDate(iso: string | null): string {
 }
 
 function shortenScopeLabel(scope: string): string {
-  if (scope.endsWith("/credential.readonly")) return "credential.readonly";
-  if (scope.endsWith("/credential.upsert")) return "credential.upsert";
-  if (scope.endsWith("/profile.readonly")) return "profile.readonly";
-  if (scope.endsWith("/profile.update")) return "profile.update";
+  if (scope.endsWith("/credential.readonly")) return "View credentials";
+  if (scope.endsWith("/credential.upsert")) return "Import credentials";
+  if (scope.endsWith("/profile.readonly")) return "View profile";
+  if (scope.endsWith("/profile.update")) return "Update profile";
   return scope;
+}
+
+function formatDisclosableFieldLabel(pointer: string): string {
+  const knownLabels: Record<string, string> = {
+    "/credentialSubject/achievement/description": "Achievement Description",
+    "/credentialSubject/achievement/criteria": "Earning Criteria",
+    "/credentialSubject/achievement/criteria/narrative": "Earning Criteria Narrative",
+    "/credentialSubject/achievement/fieldOfStudy": "Field of Study",
+    "/credentialSubject/achievement/specialization": "Specialization",
+    "/credentialSubject/achievement/humanCode": "Course / Program Code",
+    "/credentialSubject/achievement/creditsAvailable": "Credits Available",
+    "/credentialSubject/creditsEarned": "Credits Earned",
+    "/credentialSubject/activityStartDate": "Activity Start Date",
+    "/credentialSubject/activityEndDate": "Activity End Date",
+    "/credentialSubject/result": "Grades & Results",
+    "/evidence": "Supporting Evidence",
+    "/validUntil": "Expiration Date",
+  };
+  if (knownLabels[pointer]) {
+    return knownLabels[pointer]!;
+  }
+  const segments = pointer
+    .split("/")
+    .filter(Boolean)
+    .filter((seg) => seg !== "credentialSubject" && !/^\d+$/.test(seg));
+  if (segments.length === 0) {
+    return "Optional Detail";
+  }
+  return segments
+    .map((seg) =>
+      seg
+        .replace(/([a-z])([A-Z])/g, "$1 $2")
+        .replace(/[_-]+/g, " ")
+        .replace(/\b\w/g, (c) => c.toUpperCase()),
+    )
+    .join(" — ");
 }
 
 interface DeriveModalTarget {
@@ -604,7 +640,7 @@ function BackpackInner() {
               value={learnerDid}
               onChange={(e) => setLearnerDid(e.target.value)}
               placeholder="did:key:z6Mk... or did:web:example.com"
-              hint="Optional did:key, did:web, or did:jwk emitted on GET /ims/ob/v3p0/profile and matched on external imports."
+              hint="Optional Decentralized Identifier (DID) used to link credentials imported from compatible external platforms."
             />
 
             <label className="flex items-start gap-2.5 rounded-xl border border-border bg-surface-elevated/60 p-3 text-sm cursor-pointer">
@@ -767,7 +803,7 @@ function BackpackInner() {
                               {statusLabel}
                             </Badge>
                             {cred.cryptosuite === "ecdsa-sd-2023" && (
-                              <Badge variant="neutral">ecdsa-sd-2023</Badge>
+                              <Badge variant="neutral">Privacy-Preserving</Badge>
                             )}
                           </div>
                           <p className="text-xs text-muted">
@@ -811,7 +847,7 @@ function BackpackInner() {
                                 : isSuspended
                                   ? "Suspended credentials are excluded from public portfolios"
                                   : isNotYetValid
-                                    ? "Scheduled credentials are excluded from public portfolios until validFrom"
+                                    ? "Scheduled credentials are excluded from public portfolios until they become active"
                                     : cred.isVisible
                                       ? "Hide from public portfolio"
                                       : "Show on public portfolio"
@@ -867,14 +903,13 @@ function BackpackInner() {
                   Imported External Credentials ({externalCredentials.length})
                 </h2>
               </div>
-              <Badge variant="neutral">OB 3.0 Wallet API</Badge>
+              <Badge variant="neutral">Open Badges 3.0</Badge>
             </div>
 
             {externalCredentials.length === 0 ? (
               <p className="text-xs text-muted">
-                Verified Open Badges 3.0 credentials pushed by external issuers via{" "}
-                <code className="font-mono text-fg">POST /ims/ob/v3p0/credentials</code> will appear
-                here.
+                Verified Open Badges 3.0 credentials imported from external organizations or
+                connected learning platforms will appear here.
               </p>
             ) : (
               <ul className="space-y-3">
@@ -894,7 +929,7 @@ function BackpackInner() {
                             {ext.recipientVerified ? "Verified email" : "External email"}
                           </Badge>
                           {ext.cryptosuite === "ecdsa-sd-2023" && (
-                            <Badge variant="neutral">ecdsa-sd-2023</Badge>
+                            <Badge variant="neutral">Privacy-Preserving</Badge>
                           )}
                         </div>
                         <p className="text-xs text-muted">
@@ -953,14 +988,14 @@ function BackpackInner() {
         open={Boolean(deriveTarget)}
         onClose={closeDeriveModal}
         title={`Share Redacted Copy — ${deriveTarget?.title ?? ""}`}
-        description="Select optional credential fields to reveal in a derived W3C ecdsa-sd-2023 proof. Core identity, achievement title, and revocation status remain mandatory; unselected fields and your base proof key are completely excluded."
+        description="Choose which optional details to share in your privacy-preserving copy. Core identity, credential title, and verification status stay included while unselected fields remain hidden."
         maxWidthClass="max-w-2xl"
       >
         <div className="space-y-4">
           {deriveTarget && deriveTarget.disclosablePointers.length > 0 ? (
             <div className="space-y-2">
               <p className="text-xs font-semibold uppercase tracking-wider text-muted">
-                Optional Disclosable Fields ({selectedPointers.length}/
+                Optional Details to Include ({selectedPointers.length}/
                 {deriveTarget.disclosablePointers.length} selected)
               </p>
               <div className="max-h-48 overflow-y-auto rounded-xl border border-border bg-bg p-3 space-y-2">
@@ -975,15 +1010,15 @@ function BackpackInner() {
                       onChange={() => togglePointer(pointer)}
                       className="h-4 w-4 rounded border-border accent-brand"
                     />
-                    <code className="font-mono">{pointer}</code>
+                    <span>{formatDisclosableFieldLabel(pointer)}</span>
                   </label>
                 ))}
               </div>
             </div>
           ) : (
             <p className="text-xs text-muted">
-              Only mandatory claims are present on this credential. You can still generate a
-              holder-derived proof without exposing the base hmacKey.
+              Only core details are present on this credential. You can still generate a verifiable
+              privacy-preserving copy without exposing your private verification key.
             </p>
           )}
 

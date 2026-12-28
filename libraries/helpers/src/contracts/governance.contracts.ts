@@ -20,6 +20,7 @@ export const AUDIT_ACTIONS = {
   CREDENTIAL_SUSPENDED: "credential.suspended",
   CREDENTIAL_REINSTATED: "credential.reinstated",
   CREDENTIAL_REVOKED: "credential.revoked",
+  CREDENTIAL_EMAIL_RESENT: "credential.email_resent",
   DESIGN_CREATED: "design.created",
   DESIGN_UPDATED: "design.updated",
   DESIGN_DELETED: "design.deleted",

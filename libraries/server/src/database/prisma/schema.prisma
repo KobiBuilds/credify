@@ -392,9 +392,12 @@ model OrganizationKey {
   algorithm           String       @default("Ed25519")
   origin              OrgKeyOrigin @default(GENERATED)
   status              OrgKeyStatus @default(ACTIVE)
+  signerProvider      String       @default("LOCAL_ENCRYPTED") @map("signer_provider")
+  externalKeyRef      String?      @map("external_key_ref")
+  keyUsage            String       @default("ASSERTION") @map("key_usage")
   publicKeyMultibase  String       @map("public_key_multibase")
   publicKeyJwkJson    Json         @map("public_key_jwk_json")
-  encryptedPrivateKey String       @map("encrypted_private_key")
+  encryptedPrivateKey String?      @map("encrypted_private_key")
   fingerprint         String
   rotatedAt           DateTime?    @map("rotated_at")
   revokedAt           DateTime?    @map("revoked_at")
@@ -410,7 +413,7 @@ model OrganizationKey {
 
   @@unique([organizationId, keyFragment])
   @@index([organizationId, status, deletedAt])
-  @@index([organizationId, algorithm, status, deletedAt])
+  @@index([organizationId, algorithm, keyUsage, status, deletedAt])
   @@map("organization_keys")
 }
 
@@ -437,6 +440,7 @@ enum CredentialStatusMode {
   REVOCATION_ONLY
   SUSPENSION_ONLY
   REVOCATION_AND_SUSPENSION
+  NONE
 
   @@map("credential_status_mode")
 }
@@ -472,7 +476,9 @@ model IssuedCredential {
   organizationId               String               @map("organization_id")
   workspaceId                  String               @map("workspace_id")
   signingKeyId                 String?              @map("signing_key_id")
+  issuerDid                    String               @map("issuer_did")
   standardType                 CredentialStandard   @default(OBV3) @map("standard_type")
+  proofFormat                  String               @default("DATA_INTEGRITY") @map("proof_format")
   status                       CredentialStatus     @default(ACTIVE)
   statusMode                   CredentialStatusMode @default(REVOCATION_ONLY) @map("status_mode")
   revision                     Int                  @default(1)
@@ -491,7 +497,8 @@ model IssuedCredential {
   customFieldsJson             Json?                @map("custom_fields_json")
   cryptosuite                  String               @default("eddsa-rdfc-2022")
   mandatoryPointersJson        Json?                @map("mandatory_pointers_json")
-  signedPayloadJson            Json                 @map("signed_payload_json")
+  signedPayloadJson            Json?                @map("signed_payload_json")
+  signedPayloadCompact         String?              @map("signed_payload_compact")
   publicSignedPayloadJson      Json?                @map("public_signed_payload_json")
   proofSummaryJson             Json                 @map("proof_summary_json")
   statusListId                 String?              @map("status_list_id")
@@ -546,6 +553,7 @@ model IssuedCredential {
   @@index([organizationId, workspaceId, deletedAt, createdAt, id])
   @@index([organizationId, workspaceId, status, validFrom])
   @@index([organizationId, workspaceId, achievementType])
+  @@index([organizationId, issuerDid, deletedAt])
   @@index([achievementId, deletedAt])
   @@index([certificateDesignId])
   @@index([badgeDesignId])
@@ -674,6 +682,7 @@ model IssuedEndorsement {
   organizationId     String             @map("organization_id")
   workspaceId        String             @map("workspace_id")
   signingKeyId       String?            @map("signing_key_id")
+  issuerDid          String             @map("issuer_did")
   status             CredentialStatus   @default(ACTIVE)
   name               String
   description        String?
@@ -701,6 +710,7 @@ model IssuedEndorsement {
 
   @@unique([statusListId, statusListIndex])
   @@index([organizationId, workspaceId, deletedAt, createdAt, id])
+  @@index([organizationId, issuerDid, deletedAt])
   @@index([organizationId, status, deletedAt])
   @@index([workspaceId, isTest, deletedAt])
   @@index([workspaceId, externalId])
@@ -794,17 +804,19 @@ model ApiKey {
 }
 
 model WebhookEndpoint {
-  id              String    @id
-  organizationId  String    @map("organization_id")
-  workspaceId     String    @map("workspace_id")
-  url             String
-  description     String?
-  events          String[]
-  encryptedSecret String    @map("encrypted_secret")
-  isActive        Boolean   @default(true) @map("is_active")
-  deletedAt       DateTime? @map("deleted_at")
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime  @updatedAt @map("updated_at")
+  id                      String    @id
+  organizationId          String    @map("organization_id")
+  workspaceId             String    @map("workspace_id")
+  url                     String
+  description             String?
+  events                  String[]
+  encryptedSecret         String    @map("encrypted_secret")
+  previousEncryptedSecret String?   @map("previous_encrypted_secret")
+  previousSecretExpiresAt DateTime? @map("previous_secret_expires_at")
+  isActive                Boolean   @default(true) @map("is_active")
+  deletedAt               DateTime? @map("deleted_at")
+  createdAt               DateTime  @default(now()) @map("created_at")
+  updatedAt               DateTime  @updatedAt @map("updated_at")
 
   organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   workspace    Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)

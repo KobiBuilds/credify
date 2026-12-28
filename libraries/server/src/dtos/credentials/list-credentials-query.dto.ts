@@ -1,6 +1,6 @@
 import { Type } from "class-transformer";
 import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from "class-validator";
-import type { CredentialStatusKey } from "@credify/helpers";
+import { ALL_CREDENTIAL_STATUS_FILTERS, type CredentialStatusFilter } from "@credify/helpers";
 import { IsEntityId } from "../common/is-entity-id.decorator.js";
 
 export class ListCredentialsQueryDto {
@@ -18,8 +18,8 @@ export class ListCredentialsQueryDto {
   limit?: number;
 
   @IsOptional()
-  @IsIn(["PENDING", "PROCESSING", "ACTIVE", "SUSPENDED", "REVOKED", "EXPIRED", "FAILED"])
-  status?: CredentialStatusKey;
+  @IsIn(ALL_CREDENTIAL_STATUS_FILTERS)
+  status?: CredentialStatusFilter;
 
   @IsOptional()
   @IsString()

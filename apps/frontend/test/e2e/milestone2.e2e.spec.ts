@@ -50,9 +50,8 @@ test.describe("Milestone 2 (F009–F012) Full-Stack Browser E2E", () => {
     await page.getByRole("button", { name: "Create organization" }).click();
     await expect(page).toHaveURL(/\/$/);
 
-    // 2. F009: /domains — White-label branding (incl. LinkedIn Org ID) + Custom Domain CRUD
-    await page.getByTestId("sidebar-advanced-toggle").click();
-    await page.getByRole("link", { name: "Domains", exact: true }).click();
+    // 2. F009 + F041: /domains (Custom Domain CRUD + pointer to /settings#brand) & /settings#brand (Unified Brand Kit incl. LinkedIn Org ID)
+    await page.getByRole("link", { name: "Domains & Email", exact: true }).click();
     await expect(page).toHaveURL(/\/domains$/);
     await expect(
       page.getByRole("heading", { name: "Domains & White-Label Delivery", exact: true }),
@@ -62,13 +61,22 @@ test.describe("Milestone 2 (F009–F012) Full-Stack Browser E2E", () => {
     await page.getByRole("button", { name: "Add Domain" }).click();
     await expect(page.getByText("certs.acme.test").first()).toBeVisible();
 
+    const brandKitPointer = page.locator('a[href="/settings#brand"]').first();
+    await expect(brandKitPointer).toBeVisible();
+    await brandKitPointer.click();
+    await expect(page).toHaveURL(/\/settings#brand$/);
+
     await page.getByLabel("Issuer Website URL").fill("https://acme.example");
     await page.getByLabel("Portal Support Email").fill("support@acme.example");
-    await page.getByLabel("Brand primary hex color").fill("#0f766e");
+    await page.getByLabel("Hex", { exact: true }).fill("#0f766e");
     await page.getByLabel("Portal Footer Text").fill("Verified by Acme Academy");
     await page.getByLabel("LinkedIn Organization ID (Optional)").fill("1441");
-    await page.getByRole("button", { name: "Save Branding" }).click();
-    await expect(page.getByText(/Branding saved|Branding updated/i).first()).toBeVisible();
+    await page.getByRole("button", { name: "Save organization & brand kit" }).click();
+    await expect(
+      page
+        .getByText(/Organization profile & brand kit saved|Branding saved|Branding updated/i)
+        .first(),
+    ).toBeVisible();
 
     // Mark certs.acme.test ACTIVE + primary in DB so live Chromium host-resolver tests white-label SSR
     await withTestDb(async (client) => {

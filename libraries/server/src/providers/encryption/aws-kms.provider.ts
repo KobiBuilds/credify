@@ -62,7 +62,7 @@ export class AwsKmsProvider implements EncryptionProvider {
 
       const iv = randomBytes(AES_GCM_IV_BYTES);
       const cipher = createCipheriv("aes-256-gcm", plaintextKey, iv);
-      cipher.setAAD(buildEnvelopeAad(keyId, aad));
+      cipher.setAAD(buildEnvelopeAad(keyId, aad, this.id));
 
       const ciphertextBuf = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
       const authTag = cipher.getAuthTag();
@@ -72,7 +72,7 @@ export class AwsKmsProvider implements EncryptionProvider {
       header.writeUInt16BE(encryptedDataKey.byteLength, 1);
 
       const payload = Buffer.concat([header, encryptedDataKey, iv, authTag, ciphertextBuf]);
-      return formatEncryptionEnvelope(keyId, payload);
+      return formatEncryptionEnvelope(keyId, payload, this.id);
     } finally {
       plaintextKey.fill(0);
       rawPlaintext.fill(0);
@@ -81,7 +81,13 @@ export class AwsKmsProvider implements EncryptionProvider {
 
   async decrypt(ciphertext: string, aad?: string): Promise<string> {
     const { kmsKeyId, client } = this.resolveConfig(false);
-    const { keyId, payload } = parseEncryptionEnvelope(ciphertext);
+    const parsed = parseEncryptionEnvelope(ciphertext);
+    if (parsed.version === 2 && parsed.provider !== this.id) {
+      throw new Error(
+        `Encrypted envelope provider "${parsed.provider}" does not match "${this.id}".`,
+      );
+    }
+    const { keyId, payload } = parsed;
 
     if (payload.length < 3) {
       throw new Error("Encrypted KMS envelope payload is truncated.");
@@ -131,7 +137,7 @@ export class AwsKmsProvider implements EncryptionProvider {
       }
 
       const decipher = createDecipheriv("aes-256-gcm", plaintextKey, iv, { authTagLength: 16 });
-      decipher.setAAD(buildEnvelopeAad(keyId, aad));
+      decipher.setAAD(buildEnvelopeAad(keyId, aad, parsed.provider));
       decipher.setAuthTag(authTag);
 
       return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");

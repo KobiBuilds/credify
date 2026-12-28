@@ -10,7 +10,6 @@ import {
   Dialog,
   EmptyState,
   Input,
-  useOrgBranding,
   useOrgDomainVerification,
   useOrgDomains,
   useOrgEmailConfig,
@@ -22,7 +21,6 @@ import {
   deleteOrgDomain,
   initOrgDomainVerification,
   verifyOrgDomainVerification,
-  updateOrgBranding,
   upsertOrgSmtpConfig,
   testOrgSmtpConfig,
   initOrgSesDkim,
@@ -95,9 +93,7 @@ export default function DomainsPage() {
 
   const domainsQuery = useOrgDomains(orgId, Boolean(orgId));
   const domainVerificationQuery = useOrgDomainVerification(orgId, Boolean(orgId));
-  const brandingQuery = useOrgBranding(orgId, Boolean(orgId));
   const emailQuery = useOrgEmailConfig(orgId, Boolean(orgId && canReadEmail));
-  const canHideCredifyBranding = brandingQuery.data?.branding?.canHideCredifyBranding ?? true;
 
   // --- Standalone Organization Domain Verification (Trust Badge) State ---
   const [trustDomainInput, setTrustDomainInput] = useState("");
@@ -112,18 +108,6 @@ export default function DomainsPage() {
   const [expandedDomainId, setExpandedDomainId] = useState<string | null>(null);
   const [domainToDelete, setDomainToDelete] = useState<CustomDomainDto | null>(null);
   const [deletingDomain, setDeletingDomain] = useState(false);
-
-  // --- Branding State ---
-  const [logoUrl, setLogoUrl] = useState("");
-  const [brandPrimaryColor, setBrandPrimaryColor] = useState("#4f46e5");
-  const [useCustomColor, setUseCustomColor] = useState(false);
-  const [faviconUrl, setFaviconUrl] = useState("");
-  const [issuerWebsiteUrl, setIssuerWebsiteUrl] = useState("");
-  const [portalSupportEmail, setPortalSupportEmail] = useState("");
-  const [portalFooterText, setPortalFooterText] = useState("");
-  const [linkedinOrganizationId, setLinkedinOrganizationId] = useState("");
-  const [hideCredifyBranding, setHideCredifyBranding] = useState(false);
-  const [savingBranding, setSavingBranding] = useState(false);
 
   // --- Email Wizard State ---
   const [emailTab, setEmailTab] = useState<"smtp" | "ses">("smtp");
@@ -147,25 +131,6 @@ export default function DomainsPage() {
   const [initializingSes, setInitializingSes] = useState(false);
   const [verifyingSes, setVerifyingSes] = useState(false);
   const [revertingEmail, setRevertingEmail] = useState(false);
-
-  useEffect(() => {
-    const b = brandingQuery.data?.branding;
-    if (!b) return;
-    setLogoUrl(b.logoUrl ?? "");
-    if (b.brandPrimaryColor) {
-      setBrandPrimaryColor(b.brandPrimaryColor);
-      setUseCustomColor(true);
-    } else {
-      setBrandPrimaryColor("#4f46e5");
-      setUseCustomColor(false);
-    }
-    setFaviconUrl(b.faviconUrl ?? "");
-    setIssuerWebsiteUrl(b.issuerWebsiteUrl ?? "");
-    setPortalSupportEmail(b.portalSupportEmail ?? "");
-    setPortalFooterText(b.portalFooterText ?? "");
-    setLinkedinOrganizationId(b.linkedinOrganizationId ?? "");
-    setHideCredifyBranding(b.hideCredifyBranding);
-  }, [brandingQuery.data]);
 
   useEffect(() => {
     const cfg = emailQuery.data?.config;
@@ -348,39 +313,6 @@ export default function DomainsPage() {
       });
     } finally {
       setDeletingDomain(false);
-    }
-  }
-
-  async function handleSaveBranding(e: FormEvent) {
-    e.preventDefault();
-    if (!orgId) return;
-    setSavingBranding(true);
-    try {
-      await updateOrgBranding(
-        orgId,
-        {
-          logoUrl: logoUrl.trim() || null,
-          brandPrimaryColor: useCustomColor ? brandPrimaryColor.trim() : null,
-          faviconUrl: faviconUrl.trim() || null,
-          issuerWebsiteUrl: issuerWebsiteUrl.trim() || null,
-          portalSupportEmail: portalSupportEmail.trim() || null,
-          portalFooterText: portalFooterText.trim() || null,
-          linkedinOrganizationId: linkedinOrganizationId.trim() || null,
-          ...(canHideCredifyBranding ? { hideCredifyBranding } : {}),
-        },
-        apiBaseUrl,
-      );
-      await brandingQuery.mutate();
-      toast({ title: "White-label branding saved", variant: "success" });
-    } catch (err) {
-      toast({
-        title: "Could not save branding",
-        description: err instanceof Error ? err.message : "Validation failed.",
-        variant: "error",
-        referenceId: err instanceof ApiError ? err.requestId : undefined,
-      });
-    } finally {
-      setSavingBranding(false);
     }
   }
 
@@ -864,140 +796,28 @@ export default function DomainsPage() {
         ) : null}
       </section>
 
-      {/* Section 2: White-Label Branding */}
-      <section className="rounded-xl border border-border bg-surface p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <Palette className="h-5 w-5 text-brand" aria-hidden="true" />
-          <h2 className="text-lg font-semibold text-fg">White-Label Branding</h2>
+      {/* Section 2: White-Label Brand Kit pointer (canonical location: /settings#brand) */}
+      <section className="rounded-xl border border-border bg-surface p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Palette className="h-5 w-5 text-brand" aria-hidden="true" />
+              <h2 className="text-lg font-semibold text-fg">White-Label Brand Kit</h2>
+            </div>
+            <p className="text-sm text-muted">
+              Manage your organization logo, favicon, brand primary color, issuer website, support
+              email, portal footer, LinkedIn Organization ID, and Credify attribution settings in
+              one unified place.
+            </p>
+          </div>
+          <Link
+            href="/settings#brand"
+            className="inline-flex items-center gap-2 rounded-lg border border-border bg-surface-elevated px-3.5 py-2 text-sm font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+          >
+            <Palette className="h-4 w-4" aria-hidden="true" />
+            <span>Manage Brand Kit in Settings</span>
+          </Link>
         </div>
-
-        <form onSubmit={handleSaveBranding} className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-2">
-            <Input
-              label="Logo URL"
-              placeholder="https://cdn.acme.edu/logo.png"
-              value={logoUrl}
-              onChange={(e) => setLogoUrl(e.target.value)}
-              disabled={!isOrgAdmin}
-            />
-            <Input
-              label="Favicon URL"
-              placeholder="https://cdn.acme.edu/favicon.ico"
-              value={faviconUrl}
-              onChange={(e) => setFaviconUrl(e.target.value)}
-              disabled={!isOrgAdmin}
-            />
-            <Input
-              label="Issuer Website URL"
-              placeholder="https://acme.edu"
-              value={issuerWebsiteUrl}
-              onChange={(e) => setIssuerWebsiteUrl(e.target.value)}
-              disabled={!isOrgAdmin}
-            />
-            <Input
-              label="Portal Support Email"
-              type="email"
-              placeholder="credentials@acme.edu"
-              value={portalSupportEmail}
-              onChange={(e) => setPortalSupportEmail(e.target.value)}
-              disabled={!isOrgAdmin}
-            />
-          </div>
-
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-1.5">
-              <label className="flex items-center gap-2 text-xs font-medium text-fg">
-                <input
-                  type="checkbox"
-                  checked={useCustomColor}
-                  onChange={(e) => setUseCustomColor(e.target.checked)}
-                  disabled={!isOrgAdmin}
-                  className="h-4 w-4 rounded border-border"
-                />
-                Use custom brand primary color
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="color"
-                  aria-label="Brand color picker"
-                  value={
-                    /^#[0-9a-fA-F]{6}$/.test(brandPrimaryColor) ? brandPrimaryColor : "#4f46e5"
-                  }
-                  onChange={(e) => {
-                    setBrandPrimaryColor(e.target.value);
-                    setUseCustomColor(true);
-                  }}
-                  disabled={!isOrgAdmin}
-                  className="h-9 w-12 cursor-pointer rounded border border-border bg-bg p-1"
-                />
-                <div className="flex-1">
-                  <Input
-                    aria-label="Brand primary hex color"
-                    placeholder="#4f46e5"
-                    value={useCustomColor ? brandPrimaryColor : ""}
-                    onChange={(e) => {
-                      setBrandPrimaryColor(e.target.value);
-                      setUseCustomColor(e.target.value.trim().length > 0);
-                    }}
-                    disabled={!isOrgAdmin}
-                  />
-                </div>
-              </div>
-            </div>
-            <Input
-              label="Portal Footer Text"
-              placeholder="© 2026 Acme University. All rights reserved."
-              maxLength={280}
-              value={portalFooterText}
-              onChange={(e) => setPortalFooterText(e.target.value)}
-              disabled={!isOrgAdmin}
-            />
-            <Input
-              label="LinkedIn Organization ID (Optional)"
-              placeholder="1441"
-              hint="Numeric LinkedIn Company ID so 1-click Add to Profile links your official company page and logo."
-              maxLength={20}
-              value={linkedinOrganizationId}
-              onChange={(e) => setLinkedinOrganizationId(e.target.value)}
-              disabled={!isOrgAdmin}
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label
-              className={`flex items-center gap-2 text-sm ${
-                canHideCredifyBranding ? "text-fg" : "text-muted"
-              }`}
-            >
-              <input
-                type="checkbox"
-                checked={canHideCredifyBranding ? hideCredifyBranding : false}
-                onChange={(e) => setHideCredifyBranding(e.target.checked)}
-                disabled={!isOrgAdmin || !canHideCredifyBranding}
-                className="h-4 w-4 rounded border-border"
-              />
-              <span>Hide &ldquo;Powered by Credify&rdquo; badge on recipient portals</span>
-              {!canHideCredifyBranding ? <Badge variant="neutral">Upgrade Required</Badge> : null}
-            </label>
-            {!canHideCredifyBranding ? (
-              <p className="pl-6 text-xs text-muted">
-                Your current Cloud plan includes Credify attribution on portals and emails.{" "}
-                <Link href="/billing" className="font-medium text-brand underline">
-                  Upgrade on Billing
-                </Link>{" "}
-                to remove Credify branding.
-              </p>
-            ) : null}
-          </div>
-
-          {isOrgAdmin ? (
-            <div>
-              <Button type="submit" loading={savingBranding}>
-                Save Branding
-              </Button>
-            </div>
-          ) : null}
-        </form>
       </section>
 
       {/* Section 3: Custom Email Delivery Wizard */}

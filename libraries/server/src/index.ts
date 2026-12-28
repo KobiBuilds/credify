@@ -122,10 +122,12 @@ export { EmailProviderManager } from "./providers/mail/email-provider.manager.js
 export { EmailService } from "./providers/mail/email.service.js";
 
 // Pluggable Encryption, Storage & Billing Providers
-export type {
-  EncryptionProvider,
-  EncryptionProviderId,
-  ParsedEncryptionEnvelope,
+export {
+  hasEncryptionEnvelopePrefix,
+  parseEncryptionEnvelope,
+  type EncryptionProvider,
+  type EncryptionProviderId,
+  type ParsedEncryptionEnvelope,
 } from "./providers/encryption/encryption-provider.interface.js";
 export { LocalAesGcmProvider } from "./providers/encryption/local-aes-gcm.provider.js";
 export { AwsKmsProvider } from "./providers/encryption/aws-kms.provider.js";
@@ -292,11 +294,14 @@ export { CreateBillingPortalDto } from "./dtos/billing/create-billing-portal.dto
 
 // Temporal Client (client-only, zero worker threads)
 export {
+  BILLING_ACTIVE_HOSTED_SNAPSHOT_SCHEDULE_ID,
+  BILLING_METER_FLUSH_SCHEDULE_ID,
   DELIVER_WEBHOOK_WORKFLOW_V1,
   ISSUE_BATCH_WORKFLOW_V1,
   ISSUE_CREDENTIAL_WORKFLOW_V1,
   MAX_TEMPORAL_PAYLOAD_BYTES,
   RE_RENDER_CREDENTIAL_WORKFLOW_V1,
+  SEND_CREDENTIAL_EMAIL_WORKFLOW_V1,
   SYSTEM_PING_WORKFLOW_V1,
   TEMPORAL_TASK_QUEUES,
   type DeliverWebhookWorkflowInput,
@@ -305,6 +310,7 @@ export {
   type IssueCredentialWorkflowInput,
   type QueueProbeReport,
   type ReRenderCredentialWorkflowInput,
+  type SendCredentialEmailWorkflowInput,
   type SystemPingInput,
   type SystemPingResult,
   type TemporalTaskQueue,
@@ -326,6 +332,8 @@ export {
 } from "./database/repositories/organization-key.repository.js";
 export type {
   CredentialSignRequest,
+  CredentialSignatureEncoding,
+  CredentialSigner,
   CredentialStandardProvider,
   CredentialSubjectInput,
   CredentialVerificationCheck,
@@ -337,6 +345,10 @@ export type {
   SigningKeyMaterial,
   VerificationKeyReference,
 } from "./providers/credentials/credential-standard-provider.interface.js";
+export {
+  createLocalPemCredentialSigner,
+  createLocalPemSigningMaterial,
+} from "./providers/credentials/local-credential-signer.js";
 export {
   canonicalizeJsonJcs,
   decodeBase58Btc,
@@ -447,6 +459,14 @@ export {
   type AllocatedStatusListSlot,
 } from "./domains/credentials/status-list.service.js";
 export {
+  SELECTIVE_DISCLOSURE_REDACTED_RECIPIENT_NAME,
+  isJsonPointerCoveredByMandatory,
+  redactPublicCredentialFields,
+  resolveEffectiveMandatoryPointerList,
+  resolvePublicSignedPayloadOrThrow,
+  type RedactedPublicCredentialFields,
+} from "./domains/credentials/public-credential-redaction.util.js";
+export {
   CredentialsService,
   computeEffectiveCredentialStatus,
 } from "./domains/credentials/credentials.service.js";
@@ -541,7 +561,12 @@ export { DesignsService } from "./domains/designs/designs.service.js";
 export { AchievementsService } from "./domains/achievements/achievements.service.js";
 export { CreateDesignDto } from "./dtos/designs/create-design.dto.js";
 export { UpdateDesignDto } from "./dtos/designs/update-design.dto.js";
-export { PreviewDesignDto } from "./dtos/designs/preview-design.dto.js";
+export { PreviewDesignDraftDto, PreviewDesignDto } from "./dtos/designs/preview-design.dto.js";
+export {
+  ALLOWED_DESIGN_ASSET_MIMES,
+  UploadDesignAssetDto,
+  type DesignAssetMimeType,
+} from "./dtos/designs/upload-design-asset.dto.js";
 export { CreateAchievementDto } from "./dtos/achievements/create-achievement.dto.js";
 export { UpdateAchievementDto } from "./dtos/achievements/update-achievement.dto.js";
 
@@ -586,6 +611,7 @@ export {
 export { TemporalCredentialAssetLifecycleAdapter } from "./domains/b2b/temporal-credential-asset-lifecycle.adapter.js";
 export { CreateApiKeyDto } from "./dtos/b2b/create-api-key.dto.js";
 export { CreateWebhookEndpointDto } from "./dtos/b2b/create-webhook-endpoint.dto.js";
+export { RotateWebhookSecretDto } from "./dtos/b2b/rotate-webhook-secret.dto.js";
 export { UpdateWebhookEndpointDto } from "./dtos/b2b/update-webhook-endpoint.dto.js";
 export { ListWebhookDeliveriesQueryDto } from "./dtos/b2b/list-webhook-deliveries-query.dto.js";
 export { IssueV1CredentialDto } from "./dtos/b2b/issue-v1-credential.dto.js";

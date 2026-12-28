@@ -9,6 +9,8 @@ export const ORGANIZATION_KEY_PUBLIC_SELECT = {
   algorithm: true,
   origin: true,
   status: true,
+  signerProvider: true,
+  keyUsage: true,
   publicKeyMultibase: true,
   publicKeyJwkJson: true,
   fingerprint: true,
@@ -25,6 +27,9 @@ const ORGANIZATION_KEY_SIGNING_SELECT = {
   keyFragment: true,
   algorithm: true,
   status: true,
+  signerProvider: true,
+  externalKeyRef: true,
+  keyUsage: true,
   publicKeyMultibase: true,
   encryptedPrivateKey: true,
 } as const;
@@ -36,6 +41,8 @@ export interface OrganizationKeyPublicRecord {
   algorithm: string;
   origin: OrgKeyOrigin;
   status: OrgKeyStatus;
+  signerProvider: string;
+  keyUsage: string;
   publicKeyMultibase: string;
   publicKeyJwkJson: Prisma.JsonValue;
   fingerprint: string;
@@ -52,8 +59,11 @@ export interface OrganizationKeySigningRecord {
   keyFragment: string;
   algorithm: string;
   status: OrgKeyStatus;
+  signerProvider: string;
+  externalKeyRef: string | null;
+  keyUsage: string;
   publicKeyMultibase: string;
-  encryptedPrivateKey: string;
+  encryptedPrivateKey: string | null;
 }
 
 type DbClient = PrismaService | Prisma.TransactionClient;
@@ -65,9 +75,14 @@ export class OrganizationKeyRepository {
   async listByOrganization(
     organizationId: string,
     db: DbClient = this.prisma,
+    keyUsage?: string,
   ): Promise<OrganizationKeyPublicRecord[]> {
     return db.organizationKey.findMany({
-      where: { organizationId, deletedAt: null },
+      where: {
+        organizationId,
+        deletedAt: null,
+        ...(keyUsage ? { keyUsage } : {}),
+      },
       select: ORGANIZATION_KEY_PUBLIC_SELECT,
       orderBy: { createdAt: "asc" },
     });
@@ -88,24 +103,26 @@ export class OrganizationKeyRepository {
     organizationId: string,
     db: DbClient = this.prisma,
     algorithm = "Ed25519",
+    keyUsage = "ASSERTION",
   ): Promise<OrganizationKeyPublicRecord | null> {
     return db.organizationKey.findFirst({
-      where: { organizationId, algorithm, status: "ACTIVE", deletedAt: null },
+      where: { organizationId, algorithm, keyUsage, status: "ACTIVE", deletedAt: null },
       select: ORGANIZATION_KEY_PUBLIC_SELECT,
     });
   }
 
   /**
-   * Internal signing projection containing encryptedPrivateKey.
+   * Internal signing projection containing encryptedPrivateKey / externalKeyRef.
    * Consumed strictly inside SigningKeyService — never returned to controllers or HTTP DTOs.
    */
   async findActiveSigningKey(
     organizationId: string,
     db: DbClient = this.prisma,
     algorithm = "Ed25519",
+    keyUsage = "ASSERTION",
   ): Promise<OrganizationKeySigningRecord | null> {
     return db.organizationKey.findFirst({
-      where: { organizationId, algorithm, status: "ACTIVE", deletedAt: null },
+      where: { organizationId, algorithm, keyUsage, status: "ACTIVE", deletedAt: null },
       select: ORGANIZATION_KEY_SIGNING_SELECT,
     });
   }
@@ -140,15 +157,23 @@ export class OrganizationKeyRepository {
       algorithm: string;
       origin: OrgKeyOrigin;
       status: OrgKeyStatus;
+      signerProvider?: string;
+      externalKeyRef?: string | null;
+      keyUsage?: string;
       publicKeyMultibase: string;
       publicKeyJwkJson: Prisma.InputJsonValue;
-      encryptedPrivateKey: string;
+      encryptedPrivateKey: string | null;
       fingerprint: string;
     },
     db: DbClient = this.prisma,
   ): Promise<OrganizationKeyPublicRecord> {
     return db.organizationKey.create({
-      data,
+      data: {
+        ...data,
+        signerProvider: data.signerProvider ?? "LOCAL_ENCRYPTED",
+        externalKeyRef: data.externalKeyRef ?? null,
+        keyUsage: data.keyUsage ?? "ASSERTION",
+      },
       select: ORGANIZATION_KEY_PUBLIC_SELECT,
     });
   }
@@ -158,9 +183,10 @@ export class OrganizationKeyRepository {
     rotatedAt: Date,
     db: DbClient = this.prisma,
     algorithm = "Ed25519",
+    keyUsage = "ASSERTION",
   ): Promise<number> {
     const res = await db.organizationKey.updateMany({
-      where: { organizationId, algorithm, status: "ACTIVE", deletedAt: null },
+      where: { organizationId, algorithm, keyUsage, status: "ACTIVE", deletedAt: null },
       data: { status: "RETIRED", rotatedAt },
     });
     return res.count;

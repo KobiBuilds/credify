@@ -35,7 +35,7 @@ const STRING_SECRET_PATTERNS: Array<{ regex: RegExp; replacement: string }> = [
     replacement: "[REDACTED_WEBHOOK_SECRET]",
   },
   {
-    regex: /\benc:v1:[^\s"'`]+/g,
+    regex: /\benc:v[12]:[^\s"'`]+/g,
     replacement: "[REDACTED_ENVELOPE]",
   },
   {

@@ -180,9 +180,9 @@ describe("F008 Idempotent B2B API (/api/v1/*), Scoped Keys, Batch Quota Guard, W
     const testKey = (await testKeyRes.json()) as { apiKey: { id: string }; rawKey: string };
     expect(testKey.rawKey.startsWith("cred_test_")).toBe(true);
 
-    // 3. ?dry_run=true preflight writes zero DB rows and consumes zero quota
+    // 3. POST /api/v1/credentials/dry-run preflight writes zero DB rows and consumes zero quota
     process.env.BILLING_ENABLED = "true";
-    const dryRunRes = await fetch(`${live.baseUrl}/api/v1/credentials?dry_run=true`, {
+    const dryRunRes = await fetch(`${live.baseUrl}/api/v1/credentials/dry-run`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

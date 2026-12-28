@@ -70,6 +70,42 @@ export class IdempotencyRecordRepository {
     });
   }
 
+  async deleteStaleInFlightById(
+    id: string,
+    staleBefore: Date,
+    db: DbClient = this.prisma,
+  ): Promise<number> {
+    const res = await db.idempotencyRecord.deleteMany({
+      where: {
+        id,
+        statusCode: null,
+        createdAt: { lte: staleBefore },
+      },
+    });
+    return res.count;
+  }
+
+  async deleteStaleInFlightByCompositeKey(
+    workspaceId: string,
+    method: string,
+    path: string,
+    idempotencyKey: string,
+    staleBefore: Date,
+    db: DbClient = this.prisma,
+  ): Promise<number> {
+    const res = await db.idempotencyRecord.deleteMany({
+      where: {
+        workspaceId,
+        method,
+        path,
+        idempotencyKey,
+        statusCode: null,
+        createdAt: { lte: staleBefore },
+      },
+    });
+    return res.count;
+  }
+
   async deleteExpired(now = new Date(), db: DbClient = this.prisma): Promise<number> {
     const res = await db.idempotencyRecord.deleteMany({
       where: { expiresAt: { lte: now } },

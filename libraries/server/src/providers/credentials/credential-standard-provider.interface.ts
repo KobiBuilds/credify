@@ -3,17 +3,42 @@ import type {
   AchievementSubjectMetadataDto,
   AttachedEndorsementRecord,
   CredentialCryptosuiteKey,
+  CredentialProofFormat,
   CredentialStandardKey,
   SigningKeyAlgorithm,
 } from "@credify/helpers";
+
+export type CredentialSignatureEncoding = "ieee-p1363" | "der";
+
+export interface CredentialSigner {
+  readonly keyId: string;
+  readonly verificationMethodId: string;
+  readonly issuerDid: string;
+  readonly algorithm: SigningKeyAlgorithm;
+  readonly publicKeyMultibase: string;
+  /**
+   * Signs raw message bytes.
+   * - `Ed25519`: ignores `hashAlgorithm`/`signatureEncoding`; returns raw 64-byte Ed25519 signature.
+   * - `P-256`: defaults to `hashAlgorithm = "sha256"` and `signatureEncoding = "ieee-p1363"`
+   *   (64-byte raw `r || s`, matching W3C `ecdsa-sd-2023` / `ES256` JWS). Future KMS/HSM signers
+   *   convert ASN.1 DER -> IEEE P1363 internally unless `signatureEncoding === "der"`.
+   */
+  sign(
+    payload: Uint8Array,
+    options?: {
+      hashAlgorithm?: "sha256";
+      signatureEncoding?: CredentialSignatureEncoding;
+    },
+  ): Promise<Uint8Array>;
+}
 
 export interface SigningKeyMaterial {
   keyId: string;
   verificationMethodId: string;
   issuerDid: string;
   publicKeyMultibase: string;
-  privateKeyPkcs8Pem: string;
   algorithm?: SigningKeyAlgorithm;
+  signer: CredentialSigner;
 }
 
 export interface CredentialStatusEntryInput {
@@ -99,16 +124,18 @@ export interface EndorsementSignRequest {
 
 export interface SignedCredentialEnvelope {
   standardType: CredentialStandardKey;
+  proofFormat: CredentialProofFormat;
   cryptosuite?: CredentialCryptosuiteKey;
   mandatoryPointers?: string[] | null;
-  signedPayloadJson: Record<string, unknown>;
+  signedPayloadJson: Record<string, unknown> | null;
+  signedPayloadCompact?: string | null;
   publicSignedPayloadJson?: Record<string, unknown> | null;
   proofSummaryJson: {
-    type: "DataIntegrityProof";
+    type: string;
     cryptosuite: string;
     verificationMethod: string;
     created: string;
-    proofPurpose: "assertionMethod";
+    proofPurpose: string;
     issuerDid: string;
   };
   identitySalt: string;
@@ -119,11 +146,11 @@ export interface SignedEndorsementEnvelope {
   standardType: CredentialStandardKey;
   signedPayloadJson: Record<string, unknown>;
   proofSummaryJson: {
-    type: "DataIntegrityProof";
+    type: string;
     cryptosuite: string;
     verificationMethod: string;
     created: string;
-    proofPurpose: "assertionMethod";
+    proofPurpose: string;
     issuerDid: string;
   };
 }
@@ -152,13 +179,15 @@ export interface VerificationKeyReference {
 
 export interface NormalizedCredentialPayload {
   normalizedPayload: Record<string, unknown>;
-  proofFormat: "DATA_INTEGRITY" | "VC_JWT";
+  proofFormat: CredentialProofFormat;
   checks: CredentialVerificationCheck[];
   malformedReason?: string;
 }
 
+export type CredentialPayloadInput = Record<string, unknown> | string | Uint8Array;
+
 export interface CredentialVerificationInput {
-  payload: Record<string, unknown> | string;
+  payload: CredentialPayloadInput;
   resolveVerificationMethod: (
     verificationMethodId: string,
   ) => Promise<ResolvedVerificationMethod | null>;
@@ -182,7 +211,7 @@ export interface CredentialVerificationOutput {
   verificationMethodId: string | null;
   expired: boolean;
   notYetValid: boolean;
-  proofFormat: "DATA_INTEGRITY" | "VC_JWT" | null;
+  proofFormat: CredentialProofFormat | null;
   normalizedPayload?: Record<string, unknown>;
   checks: CredentialVerificationCheck[];
 }
@@ -197,8 +226,8 @@ export interface DerivedSelectiveDisclosureResult {
 export interface CredentialStandardProvider {
   readonly id: CredentialStandardKey;
   readonly displayName: string;
-  supportsPayload(payload: Record<string, unknown> | string): boolean;
-  normalizePayload?(payload: Record<string, unknown> | string): NormalizedCredentialPayload;
+  supportsPayload(payload: CredentialPayloadInput): boolean;
+  normalizePayload?(payload: CredentialPayloadInput): NormalizedCredentialPayload;
   validateConformance?(payload: Record<string, unknown>): {
     valid: boolean;
     checks: CredentialVerificationCheck[];

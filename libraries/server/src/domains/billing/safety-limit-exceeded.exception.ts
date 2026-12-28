@@ -2,7 +2,10 @@ import { HttpException, HttpStatus } from "@nestjs/common";
 import type { PlanQuotaKey } from "@credify/helpers";
 
 export type SafetyLimitErrorCode =
-  "RATE_LIMIT_EXCEEDED" | "SAFETY_LIMIT_EXCEEDED" | "EMAIL_VELOCITY_RAMP_EXCEEDED";
+  | "RATE_LIMIT_EXCEEDED"
+  | "SAFETY_LIMIT_EXCEEDED"
+  | "EMAIL_VELOCITY_RAMP_EXCEEDED"
+  | "PLAYGROUND_GLOBAL_RATE_LIMIT";
 
 export interface SafetyLimitExceededDetails {
   code: SafetyLimitErrorCode;

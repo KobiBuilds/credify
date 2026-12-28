@@ -20,12 +20,14 @@ import type {
   DesignPreviewResponseDto,
   DesignStarterCatalogItemDto,
   DesignTemplateDto,
+  UploadDesignAssetResponseDto,
 } from "@credify/helpers";
 import {
   CreateDesignDto,
   DesignsService,
   PreviewDesignDto,
   UpdateDesignDto,
+  UploadDesignAssetDto,
   V1ListDesignsQueryDto,
 } from "@credify/server";
 import { GetOrgId, GetWorkspaceId } from "../../common/decorators/auth.decorators.js";
@@ -57,8 +59,9 @@ export class V1DesignsController {
   @Get("starters")
   @RequireScopes("designs:read")
   @ApiOperation({ summary: "List built-in curated Certificate & Digital Badge starter designs" })
-  listStarters(): { items: DesignStarterCatalogItemDto[] } {
-    return this.designsService.listStarters();
+  @ApiQuery({ name: "kind", required: false, enum: ["CERTIFICATE", "BADGE"] })
+  listStarters(@Query("kind") kind?: string): { items: DesignStarterCatalogItemDto[] } {
+    return this.designsService.listStarters(kind);
   }
 
   @Get("starters/:key/preview")
@@ -85,6 +88,20 @@ export class V1DesignsController {
       .setHeader("Cache-Control", "private, max-age=300")
       .setHeader("X-Content-Type-Options", "nosniff")
       .send(result.body);
+  }
+
+  @Post("assets")
+  @HttpCode(HttpStatus.CREATED)
+  @RequireScopes("designs:manage")
+  @ApiOperation({
+    summary:
+      "Upload a validated overlay image or signature asset (PNG, JPEG, WebP, or sanitized SVG <= 3 MiB)",
+  })
+  async uploadAsset(
+    @GetOrgId() orgId: string,
+    @Body() dto: UploadDesignAssetDto,
+  ): Promise<UploadDesignAssetResponseDto> {
+    return this.designsService.uploadDesignAsset(orgId, dto);
   }
 
   @Get()

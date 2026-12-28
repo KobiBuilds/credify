@@ -20,6 +20,7 @@ import type { WalletPassRenderInput } from "../../providers/wallets/wallet-provi
 import { AnalyticsService } from "../analytics/analytics.service.js";
 import { BillingService } from "../billing/billing.service.js";
 import { PortalQuarantinedException } from "../billing/suspension.exceptions.js";
+import { redactPublicCredentialFields } from "../credentials/public-credential-redaction.util.js";
 import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
 import { PortalUrlService } from "./portal-url.service.js";
 import { PublicPortalService } from "./public-portal.service.js";
@@ -229,14 +230,15 @@ export class WalletPassService {
       : null;
     const badgeImageBuffer = await this.loadOptionalBadgeBuffer(row.badgePngKey);
 
+    const redacted = redactPublicCredentialFields(row);
     return {
       updatedAt: row.updatedAt,
       renderInput: {
         organizationId: org.id,
         credentialId: row.id,
-        recipientName: row.recipientName,
+        recipientName: redacted.recipientName,
         achievementName: row.achievementName,
-        achievementDescription: row.achievementDescription,
+        achievementDescription: redacted.achievementDescription,
         issuerName: org.name,
         brandPrimaryColor: org.brandPrimaryColor,
         issuerLogoUrl: org.logoUrl,
@@ -463,12 +465,13 @@ export class WalletPassService {
       ? await this.loadOptionalBadgeBuffer(row.badgePngKey)
       : null;
 
+    const redacted = redactPublicCredentialFields(row);
     const buffer = await this.applePassKitProvider.generatePkpassBuffer({
       organizationId: org.id,
       credentialId: row.id,
-      recipientName: row.recipientName,
+      recipientName: redacted.recipientName,
       achievementName: row.achievementName,
-      achievementDescription: row.achievementDescription,
+      achievementDescription: redacted.achievementDescription,
       issuerName: org.name,
       brandPrimaryColor: org.brandPrimaryColor,
       issuerLogoUrl: org.logoUrl,

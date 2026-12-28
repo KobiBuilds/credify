@@ -427,7 +427,7 @@ export default function IntegrationsHubPage() {
               data-testid="run-dry-run-button"
             >
               <Play className="h-4 w-4" aria-hidden="true" />
-              Run Signed-In Dry Run (?dry_run=true)
+              Run Signed-In Dry Run (/v1/credentials/dry-run)
             </Button>
           ) : (
             <div
@@ -436,7 +436,7 @@ export default function IntegrationsHubPage() {
             >
               <Button type="button" disabled>
                 <Play className="h-4 w-4" aria-hidden="true" />
-                Run Signed-In Dry Run (?dry_run=true)
+                Run Signed-In Dry Run (/v1/credentials/dry-run)
               </Button>
               <span>Requires Member or Admin role (workspace:credentials:write).</span>
             </div>

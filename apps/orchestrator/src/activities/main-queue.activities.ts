@@ -64,6 +64,7 @@ export class MainQueueActivities {
     certificateDesignId: string | null;
     badgeDesignId: string | null;
     sendRecipientEmail: boolean;
+    validFromIso: string | null;
     skipChildWorkflow: boolean;
     deduplicated: boolean;
   }> {

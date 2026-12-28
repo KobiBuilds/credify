@@ -14,6 +14,10 @@ import {
   verifyDocumentDataIntegrityEddsa,
 } from "./data-integrity-eddsa.util.js";
 import { extractEd25519PublicMaterial } from "./ed25519-multikey.util.js";
+import {
+  createLocalPemCredentialSigner,
+  createLocalPemSigningMaterial,
+} from "./local-credential-signer.js";
 import { OpenBadgesV3Provider } from "./open-badges-v3.provider.js";
 
 const addFormats = ("default" in addFormatsMod ? addFormatsMod.default : addFormatsMod) as (
@@ -44,13 +48,14 @@ function createEphemeralKey(issuerDid = "did:web:certs.example.org") {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const { publicKeyMultibase } = extractEd25519PublicMaterial(publicKey);
   const privateKeyPkcs8Pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
-  return {
+  return createLocalPemSigningMaterial({
     keyId: "key-1",
     issuerDid,
     verificationMethodId: `${issuerDid}#key-1`,
     publicKeyMultibase,
     privateKeyPkcs8Pem,
-  };
+    algorithm: "Ed25519",
+  });
 }
 
 describe("F025 Open Badges 3.0 Core Conformance (Ajv2019, OB-IMPL-30 §9 & safe: true)", () => {
@@ -93,14 +98,12 @@ describe("F025 Open Badges 3.0 Core Conformance (Ajv2019, OB-IMPL-30 §9 & safe:
       },
       signingKey: key,
     });
+    const minimalDoc = minimal.signedPayloadJson!;
     expect(
-      validateAchievementCredential(minimal.signedPayloadJson),
+      validateAchievementCredential(minimalDoc),
       JSON.stringify(validateAchievementCredential.errors),
     ).toBe(true);
-    expect(
-      validateProfile(minimal.signedPayloadJson.issuer),
-      JSON.stringify(validateProfile.errors),
-    ).toBe(true);
+    expect(validateProfile(minimalDoc.issuer), JSON.stringify(validateProfile.errors)).toBe(true);
 
     // 2. Full credential including self-hosted relative /api/storage/public/... URLs normalized to absolute URLs
     const normalizedLogo = resolveAbsoluteCredentialAssetUrl(
@@ -151,14 +154,12 @@ describe("F025 Open Badges 3.0 Core Conformance (Ajv2019, OB-IMPL-30 §9 & safe:
       },
       signingKey: key,
     });
+    const fullDoc = full.signedPayloadJson!;
     expect(
-      validateAchievementCredential(full.signedPayloadJson),
+      validateAchievementCredential(fullDoc),
       JSON.stringify(validateAchievementCredential.errors),
     ).toBe(true);
-    expect(
-      validateProfile(full.signedPayloadJson.issuer),
-      JSON.stringify(validateProfile.errors),
-    ).toBe(true);
+    expect(validateProfile(fullDoc.issuer), JSON.stringify(validateProfile.errors)).toBe(true);
 
     // 3. GDPR-erased credential (redacted recipient name & placeholder email, preserved status list)
     const erased = await provider.sign({
@@ -237,10 +238,18 @@ describe("F025 Open Badges 3.0 Core Conformance (Ajv2019, OB-IMPL-30 §9 & safe:
       },
     };
 
+    const vectorSigner = createLocalPemCredentialSigner({
+      keyId: "key-vector",
+      verificationMethodId,
+      issuerDid: "https://example.edu/issuers/565049",
+      algorithm: "Ed25519",
+      publicKeyMultibase: extracted.publicKeyMultibase,
+      privateKeyPkcs8Pem: privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+    });
     const { signedDocument, proof } = await signDocumentEddsaRdfc2022({
       document,
       verificationMethodId,
-      privateKeyPkcs8Pem: privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+      signer: vectorSigner,
       created: "2010-01-01T19:23:24Z",
     });
 
@@ -296,7 +305,7 @@ describe("F025 Open Badges 3.0 Core Conformance (Ajv2019, OB-IMPL-30 §9 & safe:
       signDocumentEddsaRdfc2022({
         document: { ...validBaseDoc, unmappedSneakyField: "dropped-if-unsafe" },
         verificationMethodId: key.verificationMethodId,
-        privateKeyPkcs8Pem: key.privateKeyPkcs8Pem,
+        signer: key.signer,
       }),
     ).rejects.toThrow();
 
@@ -313,7 +322,7 @@ describe("F025 Open Badges 3.0 Core Conformance (Ajv2019, OB-IMPL-30 §9 & safe:
           },
         },
         verificationMethodId: key.verificationMethodId,
-        privateKeyPkcs8Pem: key.privateKeyPkcs8Pem,
+        signer: key.signer,
       }),
     ).rejects.toThrow();
 
@@ -321,7 +330,7 @@ describe("F025 Open Badges 3.0 Core Conformance (Ajv2019, OB-IMPL-30 §9 & safe:
     const { signedDocument } = await signDocumentEddsaRdfc2022({
       document: validBaseDoc,
       verificationMethodId: key.verificationMethodId,
-      privateKeyPkcs8Pem: key.privateKeyPkcs8Pem,
+      signer: key.signer,
     });
     const verified = await verifyDocumentDataIntegrityEddsa({
       payload: { ...signedDocument, unmappedAfterSign: "tamper" },

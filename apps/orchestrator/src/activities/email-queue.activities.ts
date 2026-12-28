@@ -31,10 +31,14 @@ export class EmailQueueActivities {
     organizationId: string;
     workspaceId: string;
     credentialId: string;
+    forceResend?: boolean;
+    existingJobId?: string | null;
   }): Promise<{
     sent: boolean;
     suppressed?: boolean;
     suppressionReason?: EmailSuppressionReasonValue;
+    skipped?: boolean;
+    skipReason?: string;
     messageId?: string | null;
   }> {
     try {

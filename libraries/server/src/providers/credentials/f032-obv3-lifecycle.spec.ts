@@ -17,6 +17,7 @@ import {
   validateAchievementForVerifier,
   validateStrictIssuanceSchema,
 } from "./obv3-schema-validator.util.js";
+import { createLocalPemSigningMaterial } from "./local-credential-signer.js";
 import { OpenBadgesV3Provider } from "./open-badges-v3.provider.js";
 import { extractP256PublicMaterial } from "./p256-multikey.util.js";
 
@@ -25,13 +26,14 @@ function createEd25519Key(
 ) {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const { publicKeyMultibase } = extractEd25519PublicMaterial(publicKey);
-  return {
+  return createLocalPemSigningMaterial({
     keyId: "key_0196f8a2b3c47abc8def012345",
     issuerDid,
     verificationMethodId: `${issuerDid}#key-1`,
     publicKeyMultibase,
     privateKeyPkcs8Pem: privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
-  };
+    algorithm: "Ed25519",
+  });
 }
 
 function createP256Key(
@@ -39,14 +41,14 @@ function createP256Key(
 ) {
   const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const { publicKeyMultibase } = extractP256PublicMaterial(publicKey);
-  return {
+  return createLocalPemSigningMaterial({
     keyId: "key_0196f8a2b3c47abc8def012346",
     issuerDid,
     verificationMethodId: `${issuerDid}#p256-1`,
-    algorithm: "P-256" as const,
+    algorithm: "P-256",
     publicKeyMultibase,
     privateKeyPkcs8Pem: privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
-  };
+  });
 }
 
 describe("F032 OBv3 Scheduled validFrom, Status Modes & Bitstring StatusList Conformance", () => {
@@ -85,14 +87,15 @@ describe("F032 OBv3 Scheduled validFrom, Status Modes & Bitstring StatusList Con
       signingKey: key,
     });
 
-    expect(revOnly.signedPayloadJson.validFrom).toBe(futureValidFrom.toISOString());
-    expect(revOnly.signedPayloadJson.awardedDate).toBe(issuedAt.toISOString());
-    expect(revOnly.signedPayloadJson.validUntil).toBe(expiresAt.toISOString());
-    expect(Array.isArray(revOnly.signedPayloadJson.credentialStatus)).toBe(false);
-    expect(
-      (revOnly.signedPayloadJson.credentialStatus as Record<string, unknown>).statusPurpose,
-    ).toBe("revocation");
-    const strictRev = validateStrictIssuanceSchema(revOnly.signedPayloadJson);
+    const revOnlyDoc = revOnly.signedPayloadJson!;
+    expect(revOnlyDoc.validFrom).toBe(futureValidFrom.toISOString());
+    expect(revOnlyDoc.awardedDate).toBe(issuedAt.toISOString());
+    expect(revOnlyDoc.validUntil).toBe(expiresAt.toISOString());
+    expect(Array.isArray(revOnlyDoc.credentialStatus)).toBe(false);
+    expect((revOnlyDoc.credentialStatus as Record<string, unknown>).statusPurpose).toBe(
+      "revocation",
+    );
+    const strictRev = validateStrictIssuanceSchema(revOnlyDoc);
     expect(strictRev.valid, JSON.stringify(strictRev.errors)).toBe(true);
 
     // 2. SUSPENSION_ONLY (single object with statusPurpose: "suspension")
@@ -118,11 +121,12 @@ describe("F032 OBv3 Scheduled validFrom, Status Modes & Bitstring StatusList Con
       signingKey: key,
     });
 
-    expect(Array.isArray(suspOnly.signedPayloadJson.credentialStatus)).toBe(false);
-    expect(
-      (suspOnly.signedPayloadJson.credentialStatus as Record<string, unknown>).statusPurpose,
-    ).toBe("suspension");
-    const strictSusp = validateStrictIssuanceSchema(suspOnly.signedPayloadJson);
+    const suspOnlyDoc = suspOnly.signedPayloadJson!;
+    expect(Array.isArray(suspOnlyDoc.credentialStatus)).toBe(false);
+    expect((suspOnlyDoc.credentialStatus as Record<string, unknown>).statusPurpose).toBe(
+      "suspension",
+    );
+    const strictSusp = validateStrictIssuanceSchema(suspOnlyDoc);
     expect(strictSusp.valid, JSON.stringify(strictSusp.errors)).toBe(true);
 
     // 3. validFrom >= expiresAt rejected at provider boundary
@@ -179,21 +183,19 @@ describe("F032 OBv3 Scheduled validFrom, Status Modes & Bitstring StatusList Con
       signingKey: p256Key,
     });
 
-    const statusList = dual.signedPayloadJson.credentialStatus as Array<Record<string, unknown>>;
+    const dualDoc = dual.signedPayloadJson!;
+    const statusList = dualDoc.credentialStatus as Array<Record<string, unknown>>;
     expect(Array.isArray(statusList)).toBe(true);
     expect(statusList).toHaveLength(2);
     expect(statusList.map((entry) => entry.statusPurpose)).toEqual(["revocation", "suspension"]);
 
     // Verifier-mode widened OBv3 schema accepts 2-element credentialStatus array
-    const verifierValidation = validateAchievementForVerifier(
-      dual.signedPayloadJson,
-      OBV3_ACHIEVEMENT_SCHEMA_URL,
-    );
+    const verifierValidation = validateAchievementForVerifier(dualDoc, OBV3_ACHIEVEMENT_SCHEMA_URL);
     expect(verifierValidation.valid, JSON.stringify(verifierValidation.errors)).toBe(true);
 
     // Derive mandatory-only ecdsa-sd-2023 proof (no optional pointers selected)
     const { derivedDocument } = await deriveDocumentEcdsaSd2023({
-      baseDocument: dual.signedPayloadJson,
+      baseDocument: dualDoc,
       selectivePointers: [],
     });
 
@@ -247,16 +249,12 @@ describe("F032 OBv3 Scheduled validFrom, Status Modes & Bitstring StatusList Con
     const didService = {
       getConfiguredBaseOrigin: () => baseOrigin,
       getOrganizationDidUri: () => key.issuerDid,
+      resolvePlatformIssuerDid: vi.fn(async () => key.issuerDid),
     };
 
     const signingKeyService = {
-      getActiveSigningMaterial: vi.fn(async () => ({
-        keyId: key.keyId,
-        verificationMethodId: key.verificationMethodId,
-        issuerDid: key.issuerDid,
-        publicKeyMultibase: key.publicKeyMultibase,
-        privateKeyPkcs8Pem: key.privateKeyPkcs8Pem,
-      })),
+      getActiveSigningMaterial: vi.fn(async () => key),
+      getPlatformSigningMaterial: vi.fn(async () => key),
     };
 
     const service = new StatusListService(

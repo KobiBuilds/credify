@@ -17,6 +17,7 @@ import {
   FileImage,
   FileText,
   FlaskConical,
+  Mail,
   RefreshCw,
   Share2,
   ShieldAlert,
@@ -276,7 +277,7 @@ export function RecipientPortalClient({
       trackShare("embed_badge");
       toast({
         title: "Badge embed HTML copied",
-        description: "Paste into your email signature, resume site, or personal webpage.",
+        description: "Paste into your website, portfolio, or HTML email editor.",
         variant: "success",
       });
     } catch {
@@ -288,10 +289,47 @@ export function RecipientPortalClient({
     }
   }
 
+  async function handleCopyRichBadgeEmbed() {
+    if (!deliverables.badgeEmbedHtml) return;
+    try {
+      if (
+        typeof window !== "undefined" &&
+        typeof ClipboardItem !== "undefined" &&
+        typeof navigator.clipboard?.write === "function"
+      ) {
+        const htmlBlob = new Blob([deliverables.badgeEmbedHtml], { type: "text/html" });
+        const textBlob = new Blob(
+          [`${credential.achievementName} — Verified by ${issuer.name}: ${canonicalPortalUrl}`],
+          { type: "text/plain" },
+        );
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            "text/html": htmlBlob,
+            "text/plain": textBlob,
+          }),
+        ]);
+      } else {
+        await navigator.clipboard.writeText(deliverables.badgeEmbedHtml);
+      }
+      trackShare("embed_badge");
+      toast({
+        title: "Rich badge copied",
+        description: "Paste directly into Gmail, Outlook, or Apple Mail signatures.",
+        variant: "success",
+      });
+    } catch {
+      await handleCopyBadgeEmbed();
+    }
+  }
+
   async function handleLiveReverify() {
     setReVerifying(true);
     try {
-      const liveResult = await verifyCredentialJson(credential.signedPayloadJson, apiBaseUrl);
+      const verifiablePayload = credential.signedPayloadJson ?? credential.signedPayloadCompact;
+      if (!verifiablePayload) {
+        throw new Error("Verifiable credential payload is unavailable.");
+      }
+      const liveResult = await verifyCredentialJson(verifiablePayload, apiBaseUrl);
       setVerification(liveResult);
       onVerify?.();
       void recordPublicAnalyticsEvent(
@@ -335,7 +373,7 @@ export function RecipientPortalClient({
             href={safeCanonicalPortalUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-medium text-white transition-colors hover:bg-brand-hover"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-medium text-brand-fg transition-colors hover:bg-brand-hover"
           >
             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
             Open Full Credential in New Tab
@@ -406,7 +444,7 @@ export function RecipientPortalClient({
         <div
           role="status"
           data-testid="portal-not-yet-valid-banner"
-          className="flex items-start gap-3 rounded-xl border border-brand/40 bg-brand/10 p-4 text-brand"
+          className="flex items-start gap-3 rounded-xl border border-brand/40 bg-brand/10 p-4 text-fg"
         >
           <Clock className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
           <div className="space-y-1 text-sm">
@@ -471,7 +509,7 @@ export function RecipientPortalClient({
                 onClick={() => setActiveArtifact("certificate")}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   effectiveView === "certificate"
-                    ? "bg-brand text-white"
+                    ? "bg-brand text-brand-fg"
                     : "text-muted hover:text-fg"
                 }`}
               >
@@ -485,7 +523,7 @@ export function RecipientPortalClient({
                 data-testid="portal-tab-badge"
                 onClick={() => setActiveArtifact("badge")}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                  effectiveView === "badge" ? "bg-brand text-white" : "text-muted hover:text-fg"
+                  effectiveView === "badge" ? "bg-brand text-brand-fg" : "text-muted hover:text-fg"
                 }`}
               >
                 <Award className="h-3.5 w-3.5" aria-hidden="true" />
@@ -563,7 +601,7 @@ export function RecipientPortalClient({
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => trackShare("linkedin")}
-                    className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-sm font-medium text-white transition-colors hover:bg-brand-hover"
+                    className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-sm font-medium text-brand-fg transition-colors hover:bg-brand-hover"
                   >
                     <Share2 className="h-4 w-4" aria-hidden="true" />
                     {linkedInAction.label}
@@ -584,17 +622,6 @@ export function RecipientPortalClient({
                 <Copy className="h-4 w-4" aria-hidden="true" />
                 Copy Link
               </Button>
-
-              {!isContained && deliverables.hasBadge && deliverables.badgeEmbedHtml ? (
-                <Button
-                  variant="secondary"
-                  data-testid="copy-badge-embed-button"
-                  onClick={() => setEmbedDialogOpen(true)}
-                >
-                  <Code2 className="h-4 w-4" aria-hidden="true" />
-                  Copy Email Signature / HTML Embed
-                </Button>
-              ) : null}
 
               <Button variant="secondary" onClick={() => setProofDrawerOpen(true)}>
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
@@ -669,6 +696,63 @@ export function RecipientPortalClient({
 
               {extraActions}
             </div>
+
+            {!isContained && (!isTest || (deliverables.hasBadge && deliverables.badgeEmbedHtml)) ? (
+              <div className="border-t border-border pt-4">
+                <p className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-muted">
+                  Share &amp; Embed
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {!isTest ? (
+                    <>
+                      <a
+                        href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(canonicalPortalUrl)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="portal-share-linkedin-feed"
+                        onClick={() => trackShare("linkedin")}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                      >
+                        <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Share to LinkedIn Feed
+                      </a>
+                      <a
+                        href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(`I earned "${credential.achievementName}" from ${issuer.name}!`)}&url=${encodeURIComponent(canonicalPortalUrl)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="portal-share-x"
+                        onClick={() => trackShare("x")}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        Share on X
+                      </a>
+                      <a
+                        href={`mailto:?subject=${encodeURIComponent(`${credential.achievementName} — ${issuer.name}`)}&body=${encodeURIComponent(`View and verify my ${credential.achievementName} credential from ${issuer.name}:\n${canonicalPortalUrl}`)}`}
+                        data-testid="portal-share-email"
+                        onClick={() => trackShare("email")}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                      >
+                        <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                        Share via Email
+                      </a>
+                    </>
+                  ) : null}
+
+                  {deliverables.hasBadge && deliverables.badgeEmbedHtml ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      data-testid="copy-badge-embed-button"
+                      onClick={() => setEmbedDialogOpen(true)}
+                    >
+                      <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Copy Email Signature / HTML Embed
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
 
             <div className="border-t border-border pt-4">
               <p className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-muted">
@@ -890,7 +974,7 @@ export function RecipientPortalClient({
                     href={safeCriteriaUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-fg underline decoration-brand decoration-2 underline-offset-2 hover:opacity-80"
                   >
                     View official criteria
                     <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -991,7 +1075,7 @@ export function RecipientPortalClient({
                               href={safeAlignmentHref}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex shrink-0 items-center gap-1 font-medium text-brand hover:underline"
+                              className="inline-flex shrink-0 items-center gap-1 font-medium text-fg underline decoration-brand decoration-2 underline-offset-2 hover:opacity-80"
                             >
                               Standard
                               <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -1087,7 +1171,7 @@ export function RecipientPortalClient({
                       href={safeWebsiteUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-xs text-brand hover:underline"
+                      className="inline-flex items-center gap-1 text-xs text-fg underline decoration-brand decoration-2 underline-offset-2 hover:opacity-80"
                     >
                       {safeWebsiteUrl}
                       <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -1123,7 +1207,7 @@ export function RecipientPortalClient({
                               href={safeHref}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline"
+                              className="inline-flex items-center gap-1 text-xs font-medium text-fg underline decoration-brand decoration-2 underline-offset-2 hover:opacity-80"
                             >
                               View
                               <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -1196,7 +1280,7 @@ export function RecipientPortalClient({
                   target="_blank"
                   rel="noopener noreferrer"
                   data-testid="portal-plg-cta-link"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-brand/40 bg-surface px-4 py-2 text-xs font-semibold text-brand transition-colors hover:bg-surface-elevated"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-brand/50 bg-surface px-4 py-2 text-xs font-semibold text-fg transition-colors hover:bg-surface-elevated"
                 >
                   <span>Issue verifiable credentials for your organization</span>
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1360,21 +1444,51 @@ export function RecipientPortalClient({
         open={embedDialogOpen}
         onClose={() => setEmbedDialogOpen(false)}
         title="Email Signature & HTML Badge Embed"
-        description="Paste this HTML snippet into your website, portfolio, or email signature to display a clickable verified badge."
+        description="Copy as a rich badge for Gmail, Outlook, or Apple Mail, or paste the HTML snippet into your website or portfolio."
       >
         <div className="space-y-4">
           {deliverables.badgeEmbedHtml ? (
             <>
+              {safeBadgePreviewUrl ? (
+                <div
+                  data-testid="embed-visual-preview"
+                  className="flex flex-col items-center gap-2 rounded-xl border border-border bg-surface-elevated/50 p-4 text-center"
+                >
+                  <img
+                    src={safeBadgePreviewUrl}
+                    alt={`${credential.achievementName} badge preview`}
+                    className="h-24 w-24 object-contain"
+                  />
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-semibold text-fg">{credential.achievementName}</p>
+                    <p className="text-xs text-muted">Verified by {issuer.name}</p>
+                  </div>
+                </div>
+              ) : null}
               <pre className="max-h-56 overflow-auto rounded-xl border border-border bg-bg p-3.5 font-mono text-xs text-fg whitespace-pre-wrap break-all">
                 {deliverables.badgeEmbedHtml}
               </pre>
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-wrap justify-end gap-2">
                 <Button type="button" variant="secondary" onClick={() => setEmbedDialogOpen(false)}>
                   Close
                 </Button>
-                <Button type="button" variant="primary" onClick={handleCopyBadgeEmbed}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  data-testid="copy-raw-badge-html-button"
+                  onClick={handleCopyBadgeEmbed}
+                >
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                   Copy Embed HTML
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  data-testid="copy-rich-badge-button"
+                  onClick={handleCopyRichBadgeEmbed}
+                >
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  Copy Rich Badge
                 </Button>
               </div>
             </>

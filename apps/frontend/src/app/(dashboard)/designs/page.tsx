@@ -244,6 +244,10 @@ function DesignsPageContent() {
         variant: "error",
         title: "Failed to use starter",
         description: err instanceof ApiError ? err.message : "Could not create design.",
+        action:
+          err instanceof ApiError && err.statusCode === 402
+            ? { label: "View Billing", href: "/billing" }
+            : undefined,
       });
     } finally {
       setCloningStarterKey(null);
@@ -307,6 +311,10 @@ function DesignsPageContent() {
         variant: "error",
         title: "Failed to create design",
         description: err instanceof ApiError ? err.message : "Could not create design.",
+        action:
+          err instanceof ApiError && err.statusCode === 402
+            ? { label: "View Billing", href: "/billing" }
+            : undefined,
       });
     } finally {
       setCreating(false);

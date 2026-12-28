@@ -89,6 +89,125 @@ export class OrgStorageAccountingService {
     return meta;
   }
 
+  async recordBatchUploadsForOrg(
+    organizationId: string,
+    entries: ReadonlyArray<{
+      key: string;
+      sizeBytes: number;
+      category: StorageObjectCategory;
+    }>,
+  ): Promise<void> {
+    if (!this.hasStorageStatModel() || entries.length === 0) {
+      return;
+    }
+
+    const deduped = new Map<string, { sizeBytes: bigint; category: StorageObjectCategory }>();
+    for (const entry of entries) {
+      const normalizedKey = canonicalizeStorageKey(entry.key);
+      deduped.set(normalizedKey, {
+        sizeBytes: BigInt(Math.max(0, Math.trunc(entry.sizeBytes))),
+        category: entry.category,
+      });
+    }
+    const keys = Array.from(deduped.keys());
+    if (keys.length === 0) {
+      return;
+    }
+
+    try {
+      await this.runStorageStatTransaction(async (tx) => {
+        const orgExists = await tx.organization.findFirst({
+          where: { id: organizationId, deletedAt: null },
+          select: { id: true },
+        });
+        if (!orgExists) {
+          return;
+        }
+
+        const existingRows = await tx.storageObjectStat.findMany({
+          where: { storageKey: { in: keys } },
+          select: { storageKey: true, organizationId: true, sizeBytes: true },
+        });
+        const existingByKey = new Map(existingRows.map((row) => [row.storageKey, row]));
+
+        const priorOwnerDecrements = new Map<string, bigint>();
+        let orgDelta = 0n;
+
+        for (const [storageKey, next] of deduped.entries()) {
+          const existing = existingByKey.get(storageKey);
+          await tx.storageObjectStat.upsert({
+            where: { storageKey },
+            create: {
+              storageKey,
+              organizationId,
+              sizeBytes: next.sizeBytes,
+              category: next.category,
+            },
+            update: {
+              organizationId,
+              sizeBytes: next.sizeBytes,
+              category: next.category,
+            },
+            select: { storageKey: true },
+          });
+
+          if (existing && existing.organizationId !== organizationId && existing.sizeBytes > 0n) {
+            priorOwnerDecrements.set(
+              existing.organizationId,
+              (priorOwnerDecrements.get(existing.organizationId) ?? 0n) + existing.sizeBytes,
+            );
+          }
+
+          const oldSize =
+            existing && existing.organizationId === organizationId ? existing.sizeBytes : 0n;
+          orgDelta += next.sizeBytes - oldSize;
+        }
+
+        for (const [priorOrgId, decrementBytes] of priorOwnerDecrements.entries()) {
+          const priorOrgExists = await tx.organization.findFirst({
+            where: { id: priorOrgId, deletedAt: null },
+            select: { id: true },
+          });
+          if (priorOrgExists && decrementBytes > 0n) {
+            const updatedPrior = await tx.organization.update({
+              where: { id: priorOrgId },
+              data: { storageUsedBytes: { decrement: decrementBytes } },
+              select: { storageUsedBytes: true },
+            });
+            if (updatedPrior.storageUsedBytes < 0n) {
+              await tx.organization.update({
+                where: { id: priorOrgId },
+                data: { storageUsedBytes: 0n },
+                select: { id: true },
+              });
+            }
+          }
+        }
+
+        if (orgDelta !== 0n) {
+          const updated = await tx.organization.update({
+            where: { id: organizationId },
+            data: {
+              storageUsedBytes: orgDelta > 0n ? { increment: orgDelta } : { decrement: -orgDelta },
+            },
+            select: { storageUsedBytes: true },
+          });
+          if (updated.storageUsedBytes < 0n) {
+            await tx.organization.update({
+              where: { id: organizationId },
+              data: { storageUsedBytes: 0n },
+              select: { id: true },
+            });
+          }
+        }
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Failed to record batch storage stats (${keys.length} keys, org ${organizationId}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   async deleteForOrg(organizationId: string, key: string): Promise<void> {
     const normalizedKey = canonicalizeStorageKey(key);
     await this.storageService.delete(normalizedKey);

@@ -170,6 +170,7 @@ export async function issueBatchWorkflowV1(input: IssueBatchWorkflowInput): Prom
                     badgeDesignId: signed.badgeDesignId,
                     isTest: input.isTest,
                     sendRecipientEmail: signed.sendRecipientEmail,
+                    validFromIso: signed.validFromIso,
                   },
                 ],
               });
@@ -330,6 +331,7 @@ export async function issueBatchWorkflowV1(input: IssueBatchWorkflowInput): Prom
       taskQueue: "main",
       workflowId: `deliver-webhook:${deliveryId}`,
       args: [{ deliveryId }],
+      workflowExecutionTimeout: "36h",
       parentClosePolicy: ParentClosePolicy.ABANDON,
     });
   }

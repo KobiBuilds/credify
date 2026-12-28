@@ -6,11 +6,13 @@ import {
   Logger,
   NotFoundException,
   Optional,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import {
   AUDIT_ACTIONS,
   BRAND_HEX_COLOR_REGEX,
   generatePrefixedId,
+  getContrastingTextColor,
   type AchievementMetadataDto,
   type AchievementSubjectMetadataDto,
   type ApiKeyModeValue,
@@ -26,6 +28,7 @@ import {
   type IssuedCredentialDto,
   type ReRenderCredentialResponseDto,
   type RenderWarningDto,
+  type ResendCredentialEmailResponseDto,
 } from "@credify/helpers";
 import {
   DEFAULT_V1_CURSOR_LIMIT,
@@ -43,6 +46,7 @@ import {
   DesignTemplateRepository,
   type DesignTemplateRecord,
 } from "../../database/repositories/design-template.repository.js";
+import { EmailSuppressionRepository } from "../../database/repositories/email-suppression.repository.js";
 import { IssuanceBatchRepository } from "../../database/repositories/issuance-batch.repository.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { OrgMemberRepository } from "../../database/repositories/org-member.repository.js";
@@ -124,6 +128,28 @@ function interpolateEmailSubject(
   return rendered.length > 0 ? rendered.slice(0, 240) : fallback.replace(/[\r\n]+/g, " ");
 }
 
+function interpolateEmailIntroText(
+  template: string | null | undefined,
+  vars: {
+    achievementName: string;
+    issuerName: string;
+    recipientName: string;
+    publicCode: string;
+  },
+): string | null {
+  if (!template || !template.trim()) {
+    return null;
+  }
+  const rendered = template
+    .trim()
+    .replace(/\{\{\s*recipient_name\s*\}\}/g, vars.recipientName)
+    .replace(/\{\{\s*achievement_name\s*\}\}/g, vars.achievementName)
+    .replace(/\{\{\s*issuer_name\s*\}\}/g, vars.issuerName)
+    .replace(/\{\{\s*public_code\s*\}\}/g, vars.publicCode)
+    .trim();
+  return rendered.length > 0 ? rendered : null;
+}
+
 export interface StoredBatchItem {
   index: number;
   recipientName: string;
@@ -183,6 +209,8 @@ export class B2bCredentialsService {
     private readonly emailVelocityRampService?: EmailVelocityRampService,
     @Optional()
     private readonly orgMemberRepository?: OrgMemberRepository,
+    @Optional()
+    private readonly emailSuppressionRepository?: EmailSuppressionRepository,
   ) {}
 
   private async uploadBatchObject(input: {
@@ -551,11 +579,14 @@ export class B2bCredentialsService {
 
     const renderData = {
       credentialId: previewId,
+      publicCode: previewId,
       recipientName: dto.recipientName.trim(),
       achievementName: resolved.achievementName,
       achievementDescription: resolved.achievementDescription,
       issuerName: org.name,
       issuedAt,
+      validFrom: effectiveValidFrom,
+      expiresAt: effectiveExpiresAt,
       verificationUrl: dryRunPortalUrl,
       customFields: dto.customFields ?? null,
     };
@@ -875,6 +906,7 @@ export class B2bCredentialsService {
         badgeDesignId: issued.badgeDesignId,
         isTest,
         sendRecipientEmail,
+        validFromIso: issued.validFrom,
       });
       RequestContextStore.patch({ workflowId });
       await this.issuedCredentialRepository.updateTemporalWorkflowId(issued.id, workflowId);
@@ -1110,57 +1142,55 @@ export class B2bCredentialsService {
       await this.billingService.assertStorageQuota(organizationId, itemsBody.byteLength);
     }
 
-    let v1Reservation: Awaited<ReturnType<BillingService["reserveCredentialsQuota"]>> | null = null;
-    await this.prisma.$transaction(async (tx) => {
-      if (netNewCount > 0) {
-        if (isTest) {
-          if (typeof this.billingService.reserveTestCredentialsQuota === "function") {
-            await this.billingService.reserveTestCredentialsQuota(tx, organizationId, netNewCount);
-          }
-        } else {
-          v1Reservation = await this.billingService.reserveCredentialsQuota(
-            tx,
-            organizationId,
-            netNewCount,
-            `batch:${batchId}`,
-          );
-        }
-      }
-
-      await this.batchRepository.create(
-        {
-          id: batchId,
-          organizationId,
-          workspaceId,
-          achievementId: achievement?.id ?? null,
-          certificateDesignId: resolvedCertDesignId,
-          badgeDesignId: resolvedBadgeDesignId,
-          isTest,
-          totalCount: normalizedItems.length,
-          itemsStorageKey,
-          createdByUserId,
-        },
-        tx,
-      );
-    });
-
-    if (v1Reservation) {
-      if (typeof this.billingService.flushPostCommitReservationEffects === "function") {
-        await this.billingService.flushPostCommitReservationEffects(v1Reservation);
-      } else if (
-        (v1Reservation as { meterQueued?: boolean }).meterQueued &&
-        typeof this.billingService.triggerMeterFlushBestEffort === "function"
-      ) {
-        this.billingService.triggerMeterFlushBestEffort();
-      }
-    }
-
     await this.uploadBatchObject({
       organizationId,
       key: itemsStorageKey,
       body: itemsBody,
       enforceQuota: false,
     });
+
+    let v1Reservation: Awaited<ReturnType<BillingService["reserveCredentialsQuota"]>> | null = null;
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        if (netNewCount > 0) {
+          if (isTest) {
+            if (typeof this.billingService.reserveTestCredentialsQuota === "function") {
+              await this.billingService.reserveTestCredentialsQuota(
+                tx,
+                organizationId,
+                netNewCount,
+              );
+            }
+          } else {
+            v1Reservation = await this.billingService.reserveCredentialsQuota(
+              tx,
+              organizationId,
+              netNewCount,
+              `batch:${batchId}`,
+            );
+          }
+        }
+
+        await this.batchRepository.create(
+          {
+            id: batchId,
+            organizationId,
+            workspaceId,
+            achievementId: achievement?.id ?? null,
+            certificateDesignId: resolvedCertDesignId,
+            badgeDesignId: resolvedBadgeDesignId,
+            isTest,
+            totalCount: normalizedItems.length,
+            itemsStorageKey,
+            createdByUserId,
+          },
+          tx,
+        );
+      });
+    } catch (err) {
+      await this.deleteBatchObject(organizationId, itemsStorageKey);
+      throw err;
+    }
 
     let batchJobId: string | null = null;
     if (this.asyncJobsService) {
@@ -1207,9 +1237,60 @@ export class B2bCredentialsService {
         await this.asyncJobsService.setWorkflowId(batchJobId, workflowId).catch(() => undefined);
       }
     } catch (err) {
-      this.logger.warn(
-        `Batch ${batchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+      const dispatchMessage = err instanceof Error ? err.message : String(err);
+      this.logger.error(
+        `Batch ${batchId} Temporal dispatch failed; marking FAILED, cleaning staged items, and refunding quota: ${dispatchMessage}`,
       );
+      await this.batchRepository
+        .updateProgress(batchId, {
+          status: "FAILED",
+          processedCount: 0,
+          failedCount: normalizedItems.length,
+          errorsJson: [
+            {
+              index: 0,
+              reason: `Batch workflow dispatch failed: ${dispatchMessage}`,
+            },
+          ] as unknown as Prisma.InputJsonValue,
+        })
+        .catch(() => undefined);
+      if (batchJobId && this.asyncJobsService) {
+        await this.asyncJobsService
+          .markFailed(batchJobId, `Batch workflow dispatch failed: ${dispatchMessage}`, {
+            progressCurrent: 0,
+            failedCount: normalizedItems.length,
+          })
+          .catch(() => undefined);
+      }
+      await this.deleteBatchObject(organizationId, itemsStorageKey);
+      if (netNewCount > 0) {
+        if (isTest) {
+          if (typeof this.billingService.refundTestCredentialsQuota === "function") {
+            await this.billingService
+              .refundTestCredentialsQuota(organizationId, netNewCount)
+              .catch(() => undefined);
+          }
+        } else if (typeof this.billingService.refundCredentialsQuota === "function") {
+          await this.billingService
+            .refundCredentialsQuota(organizationId, batchId, netNewCount)
+            .catch(() => undefined);
+        }
+      }
+      throw new ServiceUnavailableException({
+        code: "TEMPORAL_DISPATCH_UNAVAILABLE",
+        message: "Batch workflow dispatch is temporarily unavailable. Please retry shortly.",
+      });
+    }
+
+    if (v1Reservation) {
+      if (typeof this.billingService.flushPostCommitReservationEffects === "function") {
+        await this.billingService.flushPostCommitReservationEffects(v1Reservation);
+      } else if (
+        (v1Reservation as { meterQueued?: boolean }).meterQueued &&
+        typeof this.billingService.triggerMeterFlushBestEffort === "function"
+      ) {
+        this.billingService.triggerMeterFlushBestEffort();
+      }
     }
 
     await this.auditLogService?.recordBestEffort({
@@ -1350,17 +1431,6 @@ export class B2bCredentialsService {
       throw err;
     }
 
-    if (v2Reservation) {
-      if (typeof this.billingService.flushPostCommitReservationEffects === "function") {
-        await this.billingService.flushPostCommitReservationEffects(v2Reservation);
-      } else if (
-        (v2Reservation as { meterQueued?: boolean }).meterQueued &&
-        typeof this.billingService.triggerMeterFlushBestEffort === "function"
-      ) {
-        this.billingService.triggerMeterFlushBestEffort();
-      }
-    }
-
     let preparedJobId: string | null = null;
     if (this.asyncJobsService) {
       try {
@@ -1409,9 +1479,58 @@ export class B2bCredentialsService {
         await this.asyncJobsService.setWorkflowId(preparedJobId, workflowId).catch(() => undefined);
       }
     } catch (err) {
-      this.logger.warn(
-        `Batch ${batchId} persisted, but Temporal dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+      const dispatchMessage = err instanceof Error ? err.message : String(err);
+      this.logger.error(
+        `Prepared batch ${batchId} Temporal dispatch failed; marking FAILED, cleaning staged items, and refunding quota: ${dispatchMessage}`,
       );
+      await this.batchRepository
+        .updateProgress(batchId, {
+          status: "FAILED",
+          processedCount: 0,
+          failedCount: input.items.length,
+          errorsJson: [
+            {
+              index: 0,
+              reason: `Batch workflow dispatch failed: ${dispatchMessage}`,
+            },
+          ] as unknown as Prisma.InputJsonValue,
+        })
+        .catch(() => undefined);
+      if (preparedJobId && this.asyncJobsService) {
+        await this.asyncJobsService
+          .markFailed(preparedJobId, `Batch workflow dispatch failed: ${dispatchMessage}`, {
+            progressCurrent: 0,
+            failedCount: input.items.length,
+          })
+          .catch(() => undefined);
+      }
+      await this.deleteBatchObject(input.organizationId, itemsStorageKey);
+      if (input.isTest) {
+        if (typeof this.billingService.refundTestCredentialsQuota === "function") {
+          await this.billingService
+            .refundTestCredentialsQuota(input.organizationId, input.items.length)
+            .catch(() => undefined);
+        }
+      } else if (typeof this.billingService.refundCredentialsQuota === "function") {
+        await this.billingService
+          .refundCredentialsQuota(input.organizationId, batchId, input.items.length)
+          .catch(() => undefined);
+      }
+      throw new ServiceUnavailableException({
+        code: "TEMPORAL_DISPATCH_UNAVAILABLE",
+        message: "Batch workflow dispatch is temporarily unavailable. Please retry shortly.",
+      });
+    }
+
+    if (v2Reservation) {
+      if (typeof this.billingService.flushPostCommitReservationEffects === "function") {
+        await this.billingService.flushPostCommitReservationEffects(v2Reservation);
+      } else if (
+        (v2Reservation as { meterQueued?: boolean }).meterQueued &&
+        typeof this.billingService.triggerMeterFlushBestEffort === "function"
+      ) {
+        this.billingService.triggerMeterFlushBestEffort();
+      }
     }
 
     await this.auditLogService?.recordBestEffort({
@@ -1704,6 +1823,7 @@ export class B2bCredentialsService {
     certificateDesignId: string | null;
     badgeDesignId: string | null;
     sendRecipientEmail: boolean;
+    validFromIso: string | null;
     skipChildWorkflow: boolean;
     deduplicated: boolean;
   }> {
@@ -1764,6 +1884,7 @@ export class B2bCredentialsService {
       certificateDesignId: credential.certificateDesignId ?? null,
       badgeDesignId: credential.badgeDesignId ?? null,
       sendRecipientEmail: skipChildWorkflow ? false : (credential.sendRecipientEmail ?? false),
+      validFromIso: credential.validFrom ?? null,
       skipChildWorkflow,
       deduplicated,
     };
@@ -1976,14 +2097,169 @@ export class B2bCredentialsService {
     return { status: "CANCELLED" };
   }
 
+  async resendCredentialEmail(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+    apiKeyMode?: ApiKeyModeValue,
+    actorOptions?: {
+      actorUser?: EmailVerificationActorUser | null;
+      authKind?: "jwt" | "api_key";
+    },
+  ): Promise<ResendCredentialEmailResponseDto> {
+    if (typeof this.organizationRepository.findSuspensionStateById === "function") {
+      const susp = await this.organizationRepository.findSuspensionStateById(organizationId);
+      if (susp?.suspendedAt) {
+        throw new OrganizationSuspendedError(organizationId);
+      }
+    }
+
+    const credential = await this.issuedCredentialRepository.findInternalForClaimEmail(
+      organizationId,
+      workspaceId,
+      credentialId,
+    );
+    if (!credential) {
+      throw new NotFoundException("Credential not found.");
+    }
+    if (apiKeyMode === "TEST" && !credential.isTest) {
+      throw new NotFoundException("Credential not found.");
+    }
+    if (apiKeyMode === "LIVE" && credential.isTest) {
+      throw new NotFoundException("Credential not found.");
+    }
+
+    const nowMs = Date.now();
+    if (
+      credential.isTest ||
+      credential.erasedAt !== null ||
+      credential.status !== "ACTIVE" ||
+      credential.validFrom.getTime() > nowMs ||
+      (credential.expiresAt !== null && credential.expiresAt.getTime() <= nowMs)
+    ) {
+      throw new ConflictException({
+        code: "CREDENTIAL_NOT_ELIGIBLE_FOR_EMAIL",
+        message:
+          "Only active, non-expired, non-erased live credentials that are currently valid can resend claim emails.",
+      });
+    }
+
+    if (actorOptions?.authKind !== "api_key") {
+      await this.emailVerificationGate?.assertCanSendLiveSingleCredentialEmail(
+        actorOptions?.actorUser,
+        credential.recipientEmail,
+      );
+    }
+
+    const activeSuppression = this.emailSuppressionRepository
+      ? await this.emailSuppressionRepository.isSuppressed(credential.recipientEmail)
+      : null;
+    if (activeSuppression) {
+      throw new ConflictException({
+        code: "EMAIL_SUPPRESSED",
+        message: `Recipient email is suppressed (${activeSuppression.reason}) and cannot receive claim emails.`,
+      });
+    }
+
+    await this.emailVelocityRampService?.assertWithinVelocityRamp(
+      organizationId,
+      [credential.recipientEmail],
+      {
+        mode: "sync",
+        excludeEmail: actorOptions?.actorUser?.email ?? null,
+      },
+    );
+
+    const jobId = generatePrefixedId("job");
+    if (this.asyncJobsService) {
+      await this.asyncJobsService.createJob({
+        id: jobId,
+        organizationId,
+        workspaceId,
+        type: "RECIPIENT_EMAIL",
+        status: "QUEUED",
+        isTest: false,
+        resourceType: "credential",
+        resourceId: credential.id,
+        title: `Resend Recipient Email — ${credential.achievementName}`,
+        progressCurrent: 0,
+        progressTotal: 1,
+        createdByUserId: actorOptions?.actorUser?.id ?? null,
+        metadataJson: {
+          resend: true,
+        },
+        initialStep: {
+          step: "queued",
+          status: "info",
+          message: "Queued recipient claim email resend.",
+        },
+      });
+    }
+
+    try {
+      const { workflowId } = await this.temporalClient.startSendCredentialEmailWorkflow(
+        {
+          organizationId,
+          workspaceId,
+          credentialId: credential.id,
+          forceResend: true,
+          existingJobId: this.asyncJobsService ? jobId : null,
+        },
+        { workflowIdSuffix: `resend-${jobId}` },
+      );
+      if (this.asyncJobsService) {
+        await this.asyncJobsService.setWorkflowId(jobId, workflowId).catch(() => undefined);
+      }
+    } catch (err) {
+      const dispatchMessage = err instanceof Error ? err.message : String(err);
+      this.logger.error(
+        `Credential ${credential.id} email resend job ${jobId} Temporal dispatch failed; marking FAILED: ${dispatchMessage}`,
+      );
+      if (this.asyncJobsService) {
+        await this.asyncJobsService
+          .markFailed(jobId, `Recipient email workflow dispatch failed: ${dispatchMessage}`, {
+            progressCurrent: 0,
+            failedCount: 1,
+          })
+          .catch(() => undefined);
+      }
+      throw new ServiceUnavailableException({
+        code: "TEMPORAL_DISPATCH_UNAVAILABLE",
+        message: "Recipient email dispatch is temporarily unavailable. Please retry shortly.",
+      });
+    }
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId,
+      action: AUDIT_ACTIONS.CREDENTIAL_EMAIL_RESENT,
+      resourceType: "credential",
+      resourceId: credential.id,
+      metadata: {
+        jobId,
+        publicCode: credential.publicCode,
+      },
+    });
+
+    return {
+      credentialId: credential.id,
+      jobId,
+      status: "QUEUED",
+    };
+  }
+
   async sendCredentialEmail(input: {
     organizationId: string;
     workspaceId: string;
     credentialId: string;
+    forceResend?: boolean;
+    existingJobId?: string | null;
   }): Promise<{
     sent: boolean;
     suppressed?: boolean;
     suppressionReason?: EmailSuppressionReasonValue;
+    skipped?: boolean;
+    skipReason?: string;
     messageId?: string | null;
   }> {
     if (typeof this.organizationRepository.findSuspensionStateById === "function") {
@@ -2002,44 +2278,74 @@ export class B2bCredentialsService {
       ),
     ]);
 
+    const finalizeSkipped = async (
+      skipReason: string,
+      detail: string,
+    ): Promise<{ sent: false; skipped: true; skipReason: string }> => {
+      if (this.asyncJobsService && input.existingJobId) {
+        await this.asyncJobsService
+          .recordStep(input.existingJobId, "email_skipped", "warning", detail)
+          .catch(() => undefined);
+        await this.asyncJobsService
+          .markFailed(input.existingJobId, detail, {
+            progressCurrent: 0,
+            failedCount: 1,
+          })
+          .catch(() => undefined);
+      }
+      return { sent: false, skipped: true, skipReason };
+    };
+
     if (!org || !credential) {
-      return { sent: false };
+      return finalizeSkipped(
+        "NOT_FOUND",
+        "Skipped recipient email: credential or organization not found.",
+      );
     }
 
-    if (credential.isTest || !credential.sendRecipientEmail) {
-      return { sent: false };
+    if (credential.isTest) {
+      return finalizeSkipped(
+        "TEST_CREDENTIAL",
+        "Skipped recipient email: test credentials do not send recipient emails.",
+      );
     }
 
-    const isSelfMemberEmail =
-      this.orgMemberRepository &&
-      typeof this.orgMemberRepository.hasActiveMemberEmail === "function"
-        ? await this.orgMemberRepository.hasActiveMemberEmail(
-            input.organizationId,
-            credential.recipientEmail,
-          )
-        : false;
-    await this.emailVelocityRampService?.assertWithinVelocityRamp(
-      input.organizationId,
-      [credential.recipientEmail],
-      {
-        mode: "async",
-        excludeEmail: isSelfMemberEmail ? credential.recipientEmail : null,
-      },
-    );
+    if (!credential.sendRecipientEmail && !input.forceResend) {
+      return finalizeSkipped(
+        "EMAIL_DISABLED",
+        "Skipped recipient email: recipient email delivery is disabled for this credential.",
+      );
+    }
 
-    const achievement =
-      credential.achievementId && this.achievementRepository
-        ? await this.achievementRepository
-            .findByIdInWorkspaceIncludingDeleted(
-              input.organizationId,
-              input.workspaceId,
-              credential.achievementId,
-            )
-            .catch(() => null)
-        : null;
+    if (credential.erasedAt !== null && credential.erasedAt !== undefined) {
+      return finalizeSkipped("ERASED", "Skipped recipient email: recipient PII has been erased.");
+    }
 
-    let emailJobId: string | null = null;
-    if (this.asyncJobsService) {
+    if (credential.status && credential.status !== "ACTIVE") {
+      return finalizeSkipped(
+        `STATUS_${credential.status}`,
+        `Skipped recipient email: credential status is ${credential.status}.`,
+      );
+    }
+
+    const nowMs = Date.now();
+    if (credential.validFrom && credential.validFrom.getTime() > nowMs) {
+      return finalizeSkipped(
+        "NOT_YET_VALID",
+        "Skipped recipient email: credential is not yet valid.",
+      );
+    }
+
+    if (credential.expiresAt && credential.expiresAt.getTime() <= nowMs) {
+      return finalizeSkipped("EXPIRED", "Skipped recipient email: credential has expired.");
+    }
+
+    let emailJobId: string | null = input.existingJobId ?? null;
+    if (emailJobId && this.asyncJobsService) {
+      await this.asyncJobsService
+        .markRunning(emailJobId, "Preparing recipient claim email notification.")
+        .catch(() => undefined);
+    } else if (!emailJobId && this.asyncJobsService) {
       const createdJob = await this.asyncJobsService
         .createJob({
           organizationId: input.organizationId,
@@ -2062,95 +2368,129 @@ export class B2bCredentialsService {
       emailJobId = createdJob?.id ?? null;
     }
 
-    const baseOrigin = this.didService.getConfiguredBaseOrigin();
-    const basePortalUrl = this.portalUrlService
-      ? await this.portalUrlService.buildCredentialPortalUrl(
-          input.organizationId,
-          credential.publicCode,
-        )
-      : `${baseOrigin}/c/${encodeURIComponent(credential.publicCode)}`;
-    const claimToken = generateCredentialClaimToken(credential.id, credential.identitySalt);
-    const portalUrl = `${basePortalUrl}?claim=${encodeURIComponent(claimToken)}`;
+    try {
+      const isSelfMemberEmail =
+        this.orgMemberRepository &&
+        typeof this.orgMemberRepository.hasActiveMemberEmail === "function"
+          ? await this.orgMemberRepository.hasActiveMemberEmail(
+              input.organizationId,
+              credential.recipientEmail,
+            )
+          : false;
+      await this.emailVelocityRampService?.assertWithinVelocityRamp(
+        input.organizationId,
+        [credential.recipientEmail],
+        {
+          mode: "async",
+          excludeEmail: isSelfMemberEmail ? credential.recipientEmail : null,
+        },
+      );
 
-    const escapeHtml = (value: string): string =>
-      value
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
+      const achievement =
+        credential.achievementId && this.achievementRepository
+          ? await this.achievementRepository
+              .findByIdInWorkspaceIncludingDeleted(
+                input.organizationId,
+                input.workspaceId,
+                credential.achievementId,
+              )
+              .catch(() => null)
+          : null;
 
-    const ctaColor =
-      org.brandPrimaryColor && BRAND_HEX_COLOR_REGEX.test(org.brandPrimaryColor.trim())
-        ? org.brandPrimaryColor.trim()
-        : "#4f46e5";
+      const baseOrigin = this.didService.getConfiguredBaseOrigin();
+      const basePortalUrl = this.portalUrlService
+        ? await this.portalUrlService.buildCredentialPortalUrl(
+            input.organizationId,
+            credential.publicCode,
+          )
+        : `${baseOrigin}/c/${encodeURIComponent(credential.publicCode)}`;
+      const claimToken = generateCredentialClaimToken(credential.id, credential.identitySalt);
+      const portalUrl = `${basePortalUrl}?claim=${encodeURIComponent(claimToken)}`;
 
-    const safeLogoUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin) ?? null;
+      const escapeHtml = (value: string): string =>
+        value
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
 
-    const logoBlock = safeLogoUrl
-      ? `<div style="margin-bottom:16px;"><img src="${escapeHtml(safeLogoUrl)}" alt="${escapeHtml(org.name)}" style="max-height:48px;max-width:200px;object-fit:contain;" /></div>`
-      : "";
+      const ctaColor =
+        org.brandPrimaryColor && BRAND_HEX_COLOR_REGEX.test(org.brandPrimaryColor.trim())
+          ? org.brandPrimaryColor.trim()
+          : "#4f46e5";
+      const ctaTextColor = getContrastingTextColor(ctaColor);
 
-    const apiBase = (process.env.API_BASE_URL?.trim() || `${baseOrigin}/api`).replace(/\/+$/, "");
-    const previewArtifact = credential.badgePngKey
-      ? "badge"
-      : credential.certificatePngKey
-        ? "certificate"
-        : null;
-    const previewImgBlock = previewArtifact
-      ? `<div style="margin:20px 0;text-align:center;"><a href="${escapeHtml(portalUrl)}" style="text-decoration:none;"><img src="${escapeHtml(`${apiBase}/public/credentials/${encodeURIComponent(credential.id)}/preview?artifact=${previewArtifact}`)}" alt="${escapeHtml(credential.achievementName)}" style="max-width:${previewArtifact === "badge" ? "180px" : "480px"};height:auto;border-radius:8px;border:0;" /></a></div>`
-      : "";
+      const safeLogoUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin) ?? null;
 
-    const customIntroBlock = achievement?.emailIntroText?.trim()
-      ? `<p style="margin:12px 0;color:#334155;">${escapeHtml(achievement.emailIntroText.trim())}</p>`
-      : "";
-
-    const entitlements =
-      typeof this.billingService.getEffectiveEntitlements === "function"
-        ? await this.billingService.getEffectiveEntitlements(input.organizationId)
-        : { hideCredifyBranding: true };
-    const effectiveHideCredifyBranding =
-      org.hideCredifyBranding && entitlements.hideCredifyBranding;
-
-    const footerParts: string[] = [];
-    if (org.portalFooterText) {
-      footerParts.push(escapeHtml(org.portalFooterText));
-    }
-    if (org.portalSupportEmail) {
-      footerParts.push(`Support: ${escapeHtml(org.portalSupportEmail)}`);
-    }
-    if (!effectiveHideCredifyBranding) {
-      footerParts.push("Powered by Credify");
-    }
-    const footerHtml =
-      footerParts.length > 0
-        ? `<p style="margin-top:24px;font-size:12px;color:#64748b;">${footerParts.join(" · ")}</p>`
+      const logoBlock = safeLogoUrl
+        ? `<div style="margin-bottom:16px;"><img src="${escapeHtml(safeLogoUrl)}" alt="${escapeHtml(org.name)}" style="max-height:48px;max-width:200px;object-fit:contain;" /></div>`
         : "";
 
-    const subject = interpolateEmailSubject(achievement?.emailSubjectTemplate, {
-      achievementName: credential.achievementName,
-      issuerName: org.name,
-      recipientName: credential.recipientName,
-    });
+      const apiBase = (process.env.API_BASE_URL?.trim() || `${baseOrigin}/api`).replace(/\/+$/, "");
+      const previewArtifact = credential.badgePngKey
+        ? "badge"
+        : credential.certificatePngKey
+          ? "certificate"
+          : null;
+      const previewImgBlock = previewArtifact
+        ? `<div style="margin:20px 0;text-align:center;"><a href="${escapeHtml(portalUrl)}" style="text-decoration:none;"><img src="${escapeHtml(`${apiBase}/public/credentials/${encodeURIComponent(credential.id)}/preview?artifact=${previewArtifact}`)}" alt="${escapeHtml(credential.achievementName)}" style="max-width:${previewArtifact === "badge" ? "180px" : "480px"};height:auto;border-radius:8px;border:0;" /></a></div>`
+        : "";
 
-    const html = [
-      `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;">`,
-      logoBlock,
-      `<p>Hello ${escapeHtml(credential.recipientName)},</p>`,
-      `<p><strong>${escapeHtml(org.name)}</strong> has issued you the digital credential <strong>${escapeHtml(credential.achievementName)}</strong>.</p>`,
-      customIntroBlock,
-      previewImgBlock,
-      `<p style="margin:24px 0;"><a href="${escapeHtml(portalUrl)}" style="display:inline-block;background:${ctaColor};color:#ffffff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:600;">View &amp; Share Your Credential</a></p>`,
-      `<p style="font-size:13px;color:#475569;">Direct link: <a href="${escapeHtml(portalUrl)}">${escapeHtml(portalUrl)}</a></p>`,
-      footerHtml,
-      `</div>`,
-    ].join("");
+      const interpolatedIntroText = interpolateEmailIntroText(achievement?.emailIntroText, {
+        recipientName: credential.recipientName,
+        achievementName: credential.achievementName,
+        issuerName: org.name,
+        publicCode: credential.publicCode,
+      });
 
-    const introTextLine = achievement?.emailIntroText?.trim()
-      ? `\n\n${achievement.emailIntroText.trim()}`
-      : "";
+      const customIntroBlock = interpolatedIntroText
+        ? `<p style="margin:12px 0;color:#334155;">${escapeHtml(interpolatedIntroText)}</p>`
+        : "";
 
-    try {
+      const entitlements =
+        typeof this.billingService.getEffectiveEntitlements === "function"
+          ? await this.billingService.getEffectiveEntitlements(input.organizationId)
+          : { hideCredifyBranding: true };
+      const effectiveHideCredifyBranding =
+        org.hideCredifyBranding && entitlements.hideCredifyBranding;
+
+      const footerParts: string[] = [];
+      if (org.portalFooterText) {
+        footerParts.push(escapeHtml(org.portalFooterText));
+      }
+      if (org.portalSupportEmail) {
+        footerParts.push(`Support: ${escapeHtml(org.portalSupportEmail)}`);
+      }
+      if (!effectiveHideCredifyBranding) {
+        footerParts.push("Powered by Credify");
+      }
+      const footerHtml =
+        footerParts.length > 0
+          ? `<p style="margin-top:24px;font-size:12px;color:#64748b;">${footerParts.join(" · ")}</p>`
+          : "";
+
+      const subject = interpolateEmailSubject(achievement?.emailSubjectTemplate, {
+        achievementName: credential.achievementName,
+        issuerName: org.name,
+        recipientName: credential.recipientName,
+      });
+
+      const html = [
+        `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;">`,
+        logoBlock,
+        `<p>Hello ${escapeHtml(credential.recipientName)},</p>`,
+        `<p><strong>${escapeHtml(org.name)}</strong> has issued you the digital credential <strong>${escapeHtml(credential.achievementName)}</strong>.</p>`,
+        customIntroBlock,
+        previewImgBlock,
+        `<p style="margin:24px 0;"><a href="${escapeHtml(portalUrl)}" style="display:inline-block;background:${ctaColor};color:${ctaTextColor};padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:600;">View &amp; Share Your Credential</a></p>`,
+        `<p style="font-size:13px;color:#475569;">Direct link: <a href="${escapeHtml(portalUrl)}">${escapeHtml(portalUrl)}</a></p>`,
+        footerHtml,
+        `</div>`,
+      ].join("");
+
+      const introTextLine = interpolatedIntroText ? `\n\n${interpolatedIntroText}` : "";
+
       const result = await this.emailService.sendForOrganization(
         input.organizationId,
         {

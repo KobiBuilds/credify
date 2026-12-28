@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useSWRConfig } from "swr";
@@ -9,7 +9,6 @@ import {
   Award,
   BarChart3,
   Blocks,
-  ChevronDown,
   CreditCard,
   FileCheck2,
   FileSpreadsheet,
@@ -24,7 +23,6 @@ import {
   Plus,
   Settings,
   ShieldCheck,
-  SlidersHorizontal,
   Users,
   Webhook,
 } from "lucide-react";
@@ -56,26 +54,47 @@ interface NavItem {
   exactMatch?: boolean;
 }
 
-const PRIMARY_NAV_ITEMS: readonly NavItem[] = [
-  { href: "/", label: "Overview", icon: LayoutDashboard, exactMatch: true },
-  { href: "/credentials", label: "Credentials", icon: Award },
-  { href: "/designs", label: "Designs", icon: Palette },
-  { href: "/issued", label: "Issued", icon: FileCheck2 },
-  { href: "/analytics", label: "Analytics", icon: BarChart3 },
-  { href: "/batch", label: "Batch Studio", icon: FileSpreadsheet },
-  { href: "/jobs", label: "Jobs", icon: Activity },
-];
+interface NavSection {
+  id: string;
+  title: string;
+  items: readonly NavItem[];
+}
 
-const ADVANCED_NAV_ITEMS: readonly NavItem[] = [
-  { href: "/domains", label: "Domains", icon: Globe },
-  { href: "/integrations", label: "Integrations", icon: Blocks, exactMatch: true },
-  { href: "/integrations/lms", label: "LMS (LTI 1.3)", icon: GraduationCap },
-  { href: "/webhooks", label: "Webhooks", icon: Webhook },
-  { href: "/api-keys", label: "API Keys", icon: KeyRound },
-  { href: "/team", label: "Team", icon: Users },
-  { href: "/audit-logs", label: "Audit Logs", icon: ShieldCheck, adminOnly: true },
-  { href: "/billing", label: "Billing", icon: CreditCard, adminOnly: true },
-  { href: "/settings", label: "Settings", icon: Settings },
+const NAV_SECTIONS: readonly NavSection[] = [
+  {
+    id: "issuance",
+    title: "Issuance",
+    items: [
+      { href: "/", label: "Overview", icon: LayoutDashboard, exactMatch: true },
+      { href: "/credentials", label: "Credentials", icon: Award },
+      { href: "/designs", label: "Designs", icon: Palette },
+      { href: "/batch", label: "Batch Studio", icon: FileSpreadsheet },
+      { href: "/issued", label: "Issued", icon: FileCheck2 },
+      { href: "/analytics", label: "Analytics", icon: BarChart3 },
+    ],
+  },
+  {
+    id: "organization",
+    title: "Organization",
+    items: [
+      { href: "/settings", label: "Brand & Settings", icon: Settings },
+      { href: "/domains", label: "Domains & Email", icon: Globe },
+      { href: "/team", label: "Team", icon: Users },
+      { href: "/billing", label: "Billing", icon: CreditCard, adminOnly: true },
+      { href: "/integrations", label: "Integrations", icon: Blocks, exactMatch: true },
+      { href: "/integrations/lms", label: "LMS (LTI 1.3)", icon: GraduationCap },
+    ],
+  },
+  {
+    id: "developers",
+    title: "Developers",
+    items: [
+      { href: "/api-keys", label: "API Keys", icon: KeyRound },
+      { href: "/webhooks", label: "Webhooks", icon: Webhook },
+      { href: "/jobs", label: "Jobs", icon: Activity },
+      { href: "/audit-logs", label: "Audit Logs", icon: ShieldCheck, adminOnly: true },
+    ],
+  },
 ];
 
 function isNavItemActive(item: NavItem, pathname: string): boolean {
@@ -102,23 +121,10 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   } = useTenant();
 
   const isOrgAdmin = activeOrg.role === "OWNER" || activeOrg.role === "ADMIN";
-  const visiblePrimaryNavItems = PRIMARY_NAV_ITEMS.filter((item) => !item.adminOnly || isOrgAdmin);
-  const visibleAdvancedNavItems = ADVANCED_NAV_ITEMS.filter(
-    (item) => !item.adminOnly || isOrgAdmin,
-  );
-  const isAdvancedRouteActive = visibleAdvancedNavItems.some((item) =>
-    isNavItemActive(item, pathname),
-  );
-  const [advancedPref, setAdvancedPref] = useState<{ open: boolean; forPathname: string | null }>({
-    open: false,
-    forPathname: null,
-  });
-  const isAdvancedOpen =
-    advancedPref.forPathname === pathname
-      ? advancedPref.open
-      : advancedPref.open || isAdvancedRouteActive;
-  const desktopAdvancedNavId = useId();
-  const mobileAdvancedNavId = useId();
+  const visibleNavSections = NAV_SECTIONS.map((section) => ({
+    ...section,
+    items: section.items.filter((item) => !item.adminOnly || isOrgAdmin),
+  })).filter((section) => section.items.length > 0);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -243,10 +249,6 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     }
   }
 
-  function toggleAdvancedNav() {
-    setAdvancedPref({ open: !isAdvancedOpen, forPathname: pathname });
-  }
-
   const renderNavLink = (item: NavItem, onNavigate?: () => void) => {
     const Icon = item.icon;
     const active = isNavItemActive(item, pathname);
@@ -266,7 +268,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     );
   };
 
-  const sidebarContent = (advancedNavId: string, onNavigate?: () => void) => (
+  const sidebarContent = (onNavigate?: () => void) => (
     <div className="flex h-full flex-col gap-5">
       {/* Brand */}
       <div className="flex items-center justify-between px-1">
@@ -342,43 +344,18 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         </div>
       </div>
 
-      {/* Navigation */}
-      <nav aria-label="Main navigation" className="min-h-0 flex-1 space-y-1 overflow-y-auto">
-        {visiblePrimaryNavItems.map((item) => renderNavLink(item, onNavigate))}
-
-        {visibleAdvancedNavItems.length > 0 && (
-          <div className="mt-3 border-t border-border/70 pt-3">
-            <button
-              type="button"
-              onClick={toggleAdvancedNav}
-              aria-expanded={isAdvancedOpen}
-              aria-controls={isAdvancedOpen ? advancedNavId : undefined}
-              data-testid="sidebar-advanced-toggle"
-              className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors cursor-pointer ${
-                !isAdvancedOpen && isAdvancedRouteActive
-                  ? "bg-brand/10 text-brand"
-                  : "text-muted hover:bg-surface-elevated hover:text-fg"
-              }`}
-            >
-              <span className="flex items-center gap-3">
-                <SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Advanced Settings</span>
-              </span>
-              <ChevronDown
-                className={`h-4 w-4 shrink-0 transition-transform ${
-                  isAdvancedOpen ? "rotate-0" : "-rotate-90"
-                }`}
-                aria-hidden="true"
-              />
-            </button>
-
-            {isAdvancedOpen && (
-              <div id={advancedNavId} className="mt-1 space-y-1 pl-2">
-                {visibleAdvancedNavItems.map((item) => renderNavLink(item, onNavigate))}
-              </div>
-            )}
+      {/* Navigation Sections: Issuance, Organization, Developers (F041 §4.3) */}
+      <nav aria-label="Main navigation" className="min-h-0 flex-1 space-y-5 overflow-y-auto pr-0.5">
+        {visibleNavSections.map((section) => (
+          <div key={section.id} data-testid={`sidebar-section-${section.id}`} className="space-y-1">
+            <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-muted">
+              {section.title}
+            </p>
+            <div className="space-y-0.5">
+              {section.items.map((item) => renderNavLink(item, onNavigate))}
+            </div>
           </div>
-        )}
+        ))}
       </nav>
 
       {/* Support Footer (when configured) */}
@@ -404,7 +381,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     <div className="flex min-h-screen bg-bg text-fg">
       {/* Persistent Viewport-Sticky Desktop Sidebar */}
       <aside className="sticky top-0 hidden h-screen w-72 shrink-0 border-r border-border bg-surface p-4 lg:flex lg:flex-col">
-        {sidebarContent(desktopAdvancedNavId)}
+        {sidebarContent()}
       </aside>
 
       {/* Main Column */}
@@ -473,9 +450,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         title="Navigation"
         maxWidthClass="max-w-sm"
       >
-        {mobileMenuOpen
-          ? sidebarContent(mobileAdvancedNavId, () => setMobileMenuOpen(false))
-          : null}
+        {mobileMenuOpen ? sidebarContent(() => setMobileMenuOpen(false)) : null}
       </Dialog>
 
       {/* + New Organization Modal */}

@@ -215,9 +215,22 @@ function BillingPageContent() {
     if (!summary || !isMeteredBilling) {
       return PRIMARY_COMMERCIAL_METRICS;
     }
+    const issuanceKeys = new Set<PlanQuotaKey>(["activeHosted", "monthlyIssued", "annualIssued"]);
+    const hasCappedIssuanceAxis = Array.from(issuanceKeys).some((k) => {
+      const lim = summary.quotas[k];
+      return lim !== null && lim !== undefined;
+    });
     const filtered = PRIMARY_COMMERCIAL_METRICS.filter(({ key }) => {
       const limit = summary.quotas[key];
       const used = summary.usage[key] ?? 0;
+      if (
+        issuanceKeys.has(key) &&
+        hasCappedIssuanceAxis &&
+        limit === null &&
+        !overQuotaSet.has(key)
+      ) {
+        return false;
+      }
       return (limit !== null && limit !== undefined) || used > 0 || overQuotaSet.has(key);
     });
     return filtered.length > 0 ? filtered : PRIMARY_COMMERCIAL_METRICS;
@@ -725,6 +738,101 @@ function BillingPageContent() {
                             Includes {plan.trialDays}-day free trial
                           </p>
                         ) : null}
+
+                        <div
+                          data-testid={`plan-card-details-${plan.key}`}
+                          className="mt-3 space-y-2.5 border-t border-border pt-3 text-xs"
+                        >
+                          <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-muted">
+                            <div>
+                              <dt className="inline">Team Members: </dt>
+                              <dd className="inline font-medium text-fg">
+                                {plan.quotas.members === null
+                                  ? "Unlimited"
+                                  : plan.quotas.members.toLocaleString()}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="inline">Workspaces: </dt>
+                              <dd className="inline font-medium text-fg">
+                                {plan.quotas.workspaces === null
+                                  ? "Unlimited"
+                                  : plan.quotas.workspaces.toLocaleString()}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="inline">Designs: </dt>
+                              <dd className="inline font-medium text-fg">
+                                {plan.quotas.designs === null
+                                  ? "Unlimited"
+                                  : plan.quotas.designs.toLocaleString()}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="inline">Custom Domains: </dt>
+                              <dd className="inline font-medium text-fg">
+                                {plan.quotas.customDomains === null
+                                  ? "Unlimited"
+                                  : plan.quotas.customDomains.toLocaleString()}
+                              </dd>
+                            </div>
+                            <div className="col-span-2">
+                              <dt className="inline">Storage: </dt>
+                              <dd className="inline font-medium text-fg">
+                                {plan.quotas.storageMb === null
+                                  ? "Unlimited"
+                                  : `${plan.quotas.storageMb.toLocaleString()} MB`}
+                              </dd>
+                            </div>
+                          </dl>
+
+                          {plan.entitlements ? (
+                            <ul className="space-y-1 pt-1">
+                              {(
+                                [
+                                  {
+                                    key: "hideCredifyBranding",
+                                    label: "Remove Credify Branding",
+                                  },
+                                  {
+                                    key: "customEmail",
+                                    label: "Custom Email / SMTP / SES",
+                                  },
+                                  {
+                                    key: "walletPasses",
+                                    label: "Apple & Google Wallets",
+                                  },
+                                  {
+                                    key: "lms",
+                                    label: "LMS / LTI 1.3",
+                                  },
+                                  {
+                                    key: "mcp",
+                                    label: "MCP / AI Agents",
+                                  },
+                                ] as const
+                              ).map(({ key, label }) => {
+                                const enabled = Boolean(plan.entitlements?.[key]);
+                                return (
+                                  <li
+                                    key={key}
+                                    className={`flex items-center gap-1.5 ${
+                                      enabled ? "text-fg" : "text-muted line-through"
+                                    }`}
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className={`inline-block h-1.5 w-1.5 rounded-full ${
+                                        enabled ? "bg-success" : "bg-border"
+                                      }`}
+                                    />
+                                    <span>{label}</span>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          ) : null}
+                        </div>
                       </div>
 
                       {isContactSales ? (

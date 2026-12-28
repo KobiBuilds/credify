@@ -420,8 +420,12 @@ export class OrganizationRepository {
     };
   }
 
-  async findActiveById(id: string): Promise<OrganizationRecord | null> {
-    return this.prisma.organization.findFirst({
+  async findActiveById(
+    id: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<OrganizationRecord | null> {
+    const db = tx ?? this.prisma;
+    return db.organization.findFirst({
       where: { id, deletedAt: null },
       select: ORGANIZATION_PUBLIC_SELECT,
     });

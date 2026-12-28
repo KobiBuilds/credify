@@ -114,6 +114,7 @@ export function isCookieFreePublicCorsPath(rawPath: string): boolean {
   if (/^\/api\/public\/achievements\/[^/]+$/.test(path)) return true;
   if (/^\/api\/public\/achievements\/[^/]+\/image$/.test(path)) return true;
   if (/^\/api\/public\/designs\/[^/]+\/emblem\.png$/.test(path)) return true;
+  if (path.startsWith("/api/public/designs/assets/")) return true;
   if (/^\/api\/public\/orgs\/[^/]+\/logo$/.test(path)) return true;
   if (/^\/api\/public\/endorsements\/[^/]+$/.test(path)) return true;
   return false;
@@ -394,6 +395,7 @@ export function configureBackendApp(app: INestApplication): void {
   const jsonRoster = express.json({ limit: rosterJsonLimitBytes, verify: captureRawBody });
   const jsonDesign = express.json({ limit: designJsonLimitBytes, verify: captureRawBody });
   const jsonLogo = express.json({ limit: logoJsonLimitBytes, verify: captureRawBody });
+  app.use("/api/v1/credentials/batch", express.json({ limit: "5mb", verify: captureRawBody }));
   app.use("/api/v1/rosters/preflight", jsonRoster);
   app.use("/api/mcp/messages", json10mb);
   app.use("/api/mcp", json10mb);

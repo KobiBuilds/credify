@@ -1770,6 +1770,74 @@ export class BillingService implements BillingEmailPort, BillingStorageQuotaPort
   }
 
   /**
+   * Atomically refunds reserved live credentials quota when batch workflow dispatch fails
+   * after DB commit (F040 §4.4), flooring counters at 0 and voiding unsent meter deliveries.
+   */
+  async refundCredentialsQuota(
+    organizationId: string,
+    batchId: string,
+    count: number,
+  ): Promise<void> {
+    if (!Number.isInteger(count) || count < 1) {
+      return;
+    }
+    const provider = this.providerManager.getActiveProvider();
+    if (!provider.isBillingEnabled()) {
+      return;
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const org = await this.lockActiveOrganizationTx(tx, organizationId);
+      await tx.organization.update({
+        where: { id: organizationId },
+        data: {
+          periodCredentialsIssued: Math.max(0, org.periodCredentialsIssued - count),
+          annualCredentialsIssued: Math.max(0, org.annualCredentialsIssued - count),
+        },
+        select: { id: true },
+      });
+
+      if (tx.billingMeterDelivery) {
+        const meterKey = `batch:${batchId}`.slice(0, 100);
+        await tx.billingMeterDelivery.deleteMany({
+          where: {
+            organizationId,
+            idempotencyIdentifier: meterKey,
+            status: { in: ["PENDING", "FAILED"] },
+          },
+        });
+      }
+    });
+  }
+
+  /**
+   * Atomically refunds reserved test credentials quota when batch workflow dispatch fails
+   * after DB commit (F040 §4.4), flooring `periodTestCredentialsIssued` at 0.
+   */
+  async refundTestCredentialsQuota(organizationId: string, count: number): Promise<void> {
+    if (!Number.isInteger(count) || count < 1) {
+      return;
+    }
+    const provider = this.providerManager.getActiveProvider();
+    const billingEnabled = provider.isBillingEnabled();
+    const safetyLimit = resolveSafetyQuotaCeiling("testCredentialsMonthly");
+    if (!billingEnabled && safetyLimit === null) {
+      return;
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const org = await this.lockActiveOrganizationTx(tx, organizationId);
+      await tx.organization.update({
+        where: { id: organizationId },
+        data: {
+          periodTestCredentialsIssued: Math.max(0, (org.periodTestCredentialsIssued ?? 0) - count),
+        },
+        select: { id: true },
+      });
+    });
+  }
+
+  /**
    * Executes strictly post-commit side effects for a committed credential reservation:
    * - Triggers best-effort Stripe meter flush workflow
    * - Records `billing.quota_grace_entered` audit log and notifies active org owners by email

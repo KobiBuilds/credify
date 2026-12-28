@@ -72,7 +72,7 @@ describe("F021 Observability Spine Unit Suite", () => {
         apiKey: "cred_live_abc123456789",
         webhookSecret: "cred_whs_0123456789abcdef",
         safeField: "ok-value",
-        note: `Tokens: cred_test_123 cred_mcp_live_abc cred_mcpr_xyz enc:v1:k1:YWJj ${sampleStripeKey} ${sampleStripeWh}`,
+        note: `Tokens: cred_test_123 cred_mcp_live_abc cred_mcpr_xyz enc:v1:k1:YWJj enc:v2:gcp-kms:k1:YWJj ${sampleStripeKey} ${sampleStripeWh}`,
         pem: samplePem,
       },
       err: new Error(`Failed with Bearer ${sampleJwt}`),
@@ -88,6 +88,7 @@ describe("F021 Observability Spine Unit Suite", () => {
     expect(redacted.nested.note).not.toContain("cred_mcp_live_abc");
     expect(redacted.nested.note).not.toContain("cred_mcpr_xyz");
     expect(redacted.nested.note).not.toContain("enc:v1:k1:YWJj");
+    expect(redacted.nested.note).not.toContain("enc:v2:gcp-kms:k1:YWJj");
     expect(redacted.nested.note).not.toContain(sampleStripeKey);
     expect(redacted.nested.note).not.toContain(sampleStripeWh);
     expect(redacted.nested.pem).toBe("[REDACTED_PRIVATE_KEY]");

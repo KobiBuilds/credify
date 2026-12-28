@@ -8,7 +8,7 @@ import {
   UseGuards,
   UseInterceptors,
 } from "@nestjs/common";
-import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from "@nestjs/swagger";
+import { ApiBearerAuth, ApiHeader, ApiOperation, ApiQuery, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
 import type { CursorPaginatedResponseDto, IssuanceBatchDto } from "@credify/helpers";
 import { B2bCredentialsService, V1ListBatchesQueryDto } from "@credify/server";
@@ -38,6 +38,7 @@ export class V1BatchesController {
   @Get()
   @RequireScopes("credentials:read")
   @ApiOperation({ summary: "List workspace issuance batches with cursor pagination newest-first" })
+  @ApiQuery({ name: "isTest", required: false, enum: ["true", "false"] })
   async list(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,

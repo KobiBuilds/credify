@@ -34,7 +34,7 @@ describe("@credify/sdk", () => {
       baseUrl: "https://certs.example.com/api/v1/",
     });
 
-    expect(SDK_VERSION).toBe("0.1.0");
+    expect(SDK_VERSION).toBe("1.0.0");
     expect(client.baseUrl).toBe("https://certs.example.com/api/v1");
     expect(client.getHeaders("idem-123")).toMatchObject({
       Authorization: "Bearer cred_test_example",
@@ -356,14 +356,22 @@ describe("@credify/sdk", () => {
     const openapiPath = path.join(repoRoot, "specs/openapi/v1.openapi.json");
     const generatedPath = path.join(sdkRoot, "src/generated/v1-openapi.ts");
 
-    const openapi = JSON.parse(readFileSync(openapiPath, "utf8")) as {
+    const openapiRaw = readFileSync(openapiPath, "utf8");
+    const openapi = JSON.parse(openapiRaw) as {
+      openapi: string;
       info: { version: string };
       paths: Record<string, Record<string, { operationId?: string }>>;
       components: { schemas: Record<string, unknown> };
     };
     const generated = readFileSync(generatedPath, "utf8");
 
+    expect(openapi.openapi).toBe("3.1.0");
     expect(openapi.info.version).toBe("2027-01-01");
+    expect(openapiRaw).not.toMatch(/"nullable"\s*:/);
+    expect(generated).toContain(
+      'certificateDesign: components["schemas"]["DesignSummaryDto"] | null;',
+    );
+    expect(generated).toContain('badgeDesign: components["schemas"]["DesignSummaryDto"] | null;');
 
     for (const routePath of Object.keys(openapi.paths)) {
       expect(generated).toContain(`"${routePath}"`);
@@ -389,8 +397,10 @@ describe("@credify/sdk", () => {
       "DispatchRosterResponseDto",
       "WebhookEndpointDto",
       "CreateWebhookEndpointResponseDto",
+      "RotateWebhookSecretDto",
+      "RotateWebhookSecretResponseDto",
       "WebhookDeliveryDto",
-      "PaginatedWebhookDeliveriesDto",
+      "CursorPaginatedWebhookDeliveriesDto",
       "AsyncJobDto",
       "AsyncJobEventDto",
       "AsyncJobDetailDto",
@@ -940,5 +950,170 @@ describe("@credify/sdk", () => {
     const shortRes = await client.credentials.get("crd_short");
     expect(shortRes.id).toBe("crd_short");
     expect(shortRateLimitAttempts).toBe(2);
+  });
+
+  it("supports F040 dedicated /credentials/dry-run, webhooks.rotateSecret, dual-key signatures, NOT_YET_VALID status, and idempotency keys", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const mockFetch = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = String(input);
+      calls.push({ url, init });
+      if (url.endsWith("/api/v1/credentials/dry-run") && init.method === "POST") {
+        return jsonResponse({
+          dryRun: true,
+          valid: true,
+          isTest: false,
+          issuerDid: "did:web:acme.edu",
+        });
+      }
+      if (url.includes("/api/v1/credentials?status=NOT_YET_VALID") && init.method === "GET") {
+        return jsonResponse({ data: [], nextCursor: null, hasMore: false });
+      }
+      if (url.includes("/api/v1/batches?isTest=true") && init.method === "GET") {
+        return jsonResponse({ data: [], nextCursor: null, hasMore: false });
+      }
+      if (url.endsWith("/api/v1/webhooks") && init.method === "POST") {
+        return jsonResponse({ endpoint: { id: "whk_1" }, secret: "cred_whs_new" }, 201);
+      }
+      if (url.endsWith("/api/v1/webhooks/whk_1/rotate-secret") && init.method === "POST") {
+        return jsonResponse({
+          endpoint: { id: "whk_1" },
+          secret: "cred_whs_rotated",
+          previousSecretExpiresAt: "2026-12-28T20:00:00.000Z",
+        });
+      }
+      if (url.endsWith("/api/v1/webhooks/deliveries/whd_1/replay") && init.method === "POST") {
+        return jsonResponse({ id: "whd_2", status: "PENDING" }, 202);
+      }
+      if (url.endsWith("/api/v1/achievements/ach_1/endorsements") && init.method === "POST") {
+        return jsonResponse({ attachment: { id: "att-1" }, items: [] }, 201);
+      }
+      return jsonResponse({ message: "Not found" }, 404);
+    });
+
+    const client = new CredifyClient({
+      apiKey: "cred_live_test",
+      baseUrl: "https://api.example.edu/api/v1",
+      fetch: mockFetch as typeof globalThis.fetch,
+    });
+
+    const dryRes = await client.credentials.dryRun({
+      recipientName: "Ada",
+      recipientEmail: "ada@example.edu",
+      achievementName: "Honors",
+      achievementDescription: "Dry run check",
+    });
+    expect(dryRes.dryRun).toBe(true);
+    expect(calls[0]!.url).toBe("https://api.example.edu/api/v1/credentials/dry-run");
+
+    await client.credentials.list({ status: "NOT_YET_VALID" });
+    await client.batches.list({ isTest: "true" });
+
+    await client.webhooks.createEndpoint(
+      { url: "https://hooks.example.edu/credify", events: ["credential.issued"] },
+      { idempotencyKey: "idem-wh-create" },
+    );
+    expect((calls[3]!.init.headers as Record<string, string>)["Idempotency-Key"]).toBe(
+      "idem-wh-create",
+    );
+
+    const rotated = await client.webhooks.rotateSecret(
+      "whk_1",
+      { gracePeriodHours: 24 },
+      { idempotencyKey: "idem-wh-rotate" },
+    );
+    expect(rotated.secret).toBe("cred_whs_rotated");
+    expect(rotated.previousSecretExpiresAt).toBe("2026-12-28T20:00:00.000Z");
+    expect((calls[4]!.init.headers as Record<string, string>)["Idempotency-Key"]).toBe(
+      "idem-wh-rotate",
+    );
+
+    await client.webhooks.replayDelivery("whd_1", { idempotencyKey: "idem-wh-replay" });
+    expect((calls[5]!.init.headers as Record<string, string>)["Idempotency-Key"]).toBe(
+      "idem-wh-replay",
+    );
+
+    await client.achievements.attachEndorsement(
+      "ach_1",
+      { endorsement: { type: ["VerifiableCredential", "EndorsementCredential"] } },
+      { idempotencyKey: "idem-end-attach" },
+    );
+    expect((calls[6]!.init.headers as Record<string, string>)["Idempotency-Key"]).toBe(
+      "idem-end-attach",
+    );
+
+    // Dual-key v1= header verifies under both new and previous secrets
+    const payload = JSON.stringify({ event: "credential.issued" });
+    const ts = 1_800_000_000;
+    const newSecret = "cred_whs_new_secret_123456";
+    const oldSecret = "cred_whs_old_secret_123456";
+    const sigNew = createHmac("sha256", newSecret).update(`${ts}.${payload}`, "utf8").digest("hex");
+    const sigOld = createHmac("sha256", oldSecret).update(`${ts}.${payload}`, "utf8").digest("hex");
+    const dualHeader = `t=${ts},v1=${sigNew},v1=${sigOld}`;
+
+    const verifiedNew = await verifyWebhookSignature({
+      payload,
+      signatureHeader: dualHeader,
+      secret: newSecret,
+      nowSeconds: ts + 5,
+    });
+    expect(verifiedNew.signature).toBe(sigNew);
+
+    const verifiedOld = await verifyWebhookSignature({
+      payload,
+      signatureHeader: dualHeader,
+      secret: oldSecret,
+      nowSeconds: ts + 5,
+    });
+    expect(verifiedOld.signature).toBe(sigOld);
+  });
+
+  it("exposes F041 credentials.resendEmail (with Idempotency-Key) and designs.uploadAsset", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const mockFetch = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = String(input);
+      calls.push({ url, init });
+      if (url.endsWith("/api/v1/credentials/crd_1/resend-email") && init.method === "POST") {
+        return jsonResponse({ credentialId: "crd_1", jobId: "job_1", status: "QUEUED" }, 202);
+      }
+      if (url.endsWith("/api/v1/designs/assets") && init.method === "POST") {
+        return jsonResponse(
+          {
+            storageKey: "public/designs/org_1/assets/123e4567-e89b-12d3-a456-426614174000.png",
+            contentType: "image/png",
+            sizeBytes: 68,
+            url: "/api/public/designs/assets/org_1/123e4567-e89b-12d3-a456-426614174000.png",
+          },
+          201,
+        );
+      }
+      return jsonResponse({ message: "Not found" }, 404);
+    });
+
+    const client = new CredifyClient({
+      apiKey: "cred_live_test",
+      baseUrl: "https://api.example.edu/api/v1",
+      fetch: mockFetch as typeof globalThis.fetch,
+    });
+
+    const resend = await client.credentials.resendEmail("crd_1", {
+      idempotencyKey: "idem-resend-1",
+    });
+    expect(resend).toEqual({ credentialId: "crd_1", jobId: "job_1", status: "QUEUED" });
+    expect((calls[0]!.init.headers as Record<string, string>)["Idempotency-Key"]).toBe(
+      "idem-resend-1",
+    );
+
+    const uploaded = await client.designs.uploadAsset({
+      fileName: "dean-signature.png",
+      mimeType: "image/png",
+      dataBase64: "iVBORw0KGgo=",
+    });
+    expect(uploaded.contentType).toBe("image/png");
+    expect(uploaded.storageKey).toContain("public/designs/org_1/assets/");
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({
+      fileName: "dean-signature.png",
+      mimeType: "image/png",
+      dataBase64: "iVBORw0KGgo=",
+    });
   });
 });
