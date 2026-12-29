@@ -1,7 +1,7 @@
 ---
 id: ADR-012
 title: Pre-Launch v1.0.0 Core Extensibility Seams — Workspace Overrides, Multi-Page Artifacts, Privacy Cache Safety, RBAC & Day-1 Telemetry
-status: proposed
+status: accepted
 date: 2026-12-29
 ---
 

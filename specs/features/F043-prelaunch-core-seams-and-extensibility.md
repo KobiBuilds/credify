@@ -4,7 +4,7 @@ title: Pre-Launch v1.0.0 Core Extensibility Seams — Workspace Overrides, Multi
 milestone: M12
 wedge: Core / W2 / W3
 license_zone: AGPL-3.0 + MIT
-status: draft
+status: approved
 depends_on: [F002, F007, F008, F009, F011, F012, F014, F022, F023, F030, F031, F035, F036, F039, F040, F041, F042]
 ---
 
