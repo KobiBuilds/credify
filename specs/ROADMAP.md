@@ -1,4 +1,4 @@
-# Credify Feature Roadmap (`F001` – `F042`)
+# Credify Feature Roadmap (`F001` – `F043`)
 
 > Status lifecycle: `planned` → `draft` → `approved` → `in-progress` → `verified`
 
@@ -103,3 +103,9 @@
 | Spec | Title | Wedge | License Zone | Depends On | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [F042](./features/F042-horizontal-scalability-verifier-cache-and-worker-isolation.md) | Horizontal Scalability Readiness: Verifier Content-Addressed Cache, Portal Edge Caching, Shared Redis Pooling, Orchestrator Task-Queue Isolation & Batch Enqueue Streamlining | Core / Cloud | `AGPL-3.0` | `F008`, `F011`, `F013`, `F019`, `F022`, `F026`, `F031`, `F032`, `F035`, `F039`, `F040` | `verified` |
+
+## Milestone 12 — Pre-Launch `v1.0.0` Core Extensibility Seams & Snapshot Integrity
+
+| Spec | Title | Wedge | License Zone | Depends On | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [F043](./features/F043-prelaunch-core-seams-and-extensibility.md) | Pre-Launch `v1.0.0` Core Extensibility Seams: Workspace Overrides, Multi-Page Artifacts, Privacy Cache Safety, Permission-First RBAC, Day-1 Telemetry & Snapshot Integrity Fixes | Core / W2 / W3 | `AGPL-3.0` + `MIT` | `F002`, `F007`, `F008`, `F009`, `F011`, `F012`, `F014`, `F022`, `F023`, `F030`, `F031`, `F035`, `F036`, `F039`, `F040`, `F041`, `F042` | `approved` |
