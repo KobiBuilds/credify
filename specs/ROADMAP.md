@@ -1,4 +1,4 @@
-# Credify Feature Roadmap (`F001` – `F043`)
+# Credify Feature Roadmap (`F001` – `F053`)
 
 > Status lifecycle: `planned` → `draft` → `approved` → `in-progress` → `verified`
 
@@ -109,3 +109,33 @@
 | Spec | Title | Wedge | License Zone | Depends On | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [F043](./features/F043-prelaunch-core-seams-and-extensibility.md) | Pre-Launch `v1.0.0` Core Extensibility Seams: Workspace Overrides, Multi-Page Artifacts, Privacy Cache Safety, Permission-First RBAC, Day-1 Telemetry & Snapshot Integrity Fixes | Core / W2 / W3 | `AGPL-3.0` + `MIT` | `F002`, `F007`, `F008`, `F009`, `F011`, `F012`, `F014`, `F022`, `F023`, `F030`, `F031`, `F035`, `F036`, `F039`, `F040`, `F041`, `F042` | `verified` |
+
+## Milestone 13 — Pre-Promo Zero-Migration Design Studio v2 & Day-1 UX Polish
+
+| Spec | Title | Wedge | License Zone | Depends On | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [F044](./features/F044-design-studio-v2-wysiwyg-signatures-and-starters.md) | Design Studio v2: Pixel-Accurate Local WYSIWYG, Free Signature Studio, Canvas Ergonomics, Human Date Formats & 24 Categorized Starters | W2 / Cloud | `AGPL-3.0` + `MIT` | `F007`, `F030`, `F037`, `F041`, `F043` | `approved` |
+| [F045](./features/F045-day1-ops-analytics-and-portal-ux-polish.md) | Day-1 Ops, Analytics & Portal UX Polish: Batch Pagination Fix, `EmailDelivery` & Engagement Drawer, Interactive Analytics Funnel, Clone Actions, `⌘K` & Verification Story | W2 / Cloud | `AGPL-3.0` | `F010`, `F011`, `F012`, `F030`, `F041`, `F043` | `approved` |
+
+## Milestone 14 — Post-`v1.0.0` PLG & Viral Growth Loop
+
+| Spec | Title | Wedge | License Zone | Depends On | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `F046` | Automated Lifecycle Reminders, Shared `CredentialOtpChallenge`, OTP-Gated Recipient Typo Corrections & Visual Email Templates | W2 / Cloud | `AGPL-3.0` | `F040`, `F041`, `F043`, `F045` | `planned` |
+| `F047` | Multilingual Public Portal & Claim Emails (23 Languages + Arabic/Hebrew RTL), Guided Email Signatures, `<iframe>` Embeds, Custom Enroll CTA & Promoter Analytics | W2 / Cloud | `AGPL-3.0` | `F041`, `F043`, `F045` | `planned` |
+
+## Milestone 15 — Post-`v1.0.0` Self-Service Acquisition, Discovery & Higher-Ed Depth
+
+| Spec | Title | Wedge | License Zone | Depends On | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `F048` | Un-Signed `CredentialDraft` Staging, Inline Manual Smart Table, 3-Tab Pre-Issuance Preview & Native Turnstile QR Claim Forms (`/f/[code]`) | W2 / W3 | `AGPL-3.0` + `MIT` | `F010`, `F036`, `F043`, `F045` | `planned` |
+| `F049` | Public Issuer Profile Pages (`/org/<slug>`, Custom-Domain `/`) & Global Issuer Directory | W2 / Cloud | `AGPL-3.0` | `F009`, `F037`, `F043`, `F047` | `planned` |
+| `F050` | Multi-Page Credentials (3–10 Docs), Per-Page Email-OTP Privacy, Dynamic Remote Images, Custom Org Font Uploads (`org_font:*`) & Opt-In Bulk Design Propagation | W1 / W2 | `AGPL-3.0` + `MIT` | `F043`, `F044`, `F046` | `planned` |
+
+## Milestone 16 — Post-`v1.0.0` Enterprise Governance, Bulk Ops & Stackable Pathways
+
+| Spec | Title | Wedge | License Zone | Depends On | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `F051` | Multi-Brand Workspace Settings UI & Sub-Caps, Custom RBAC & Achievement Scoping, Selectable `DataTable`, Bulk Ops & Async ZIP Exports + `/recipients` Directory | W2 / Ops | `AGPL-3.0` | `F022`, `F023`, `F043`, `F045` | `planned` |
+| `F052` | Enterprise Auth Hardening: TOTP MFA (`UserMfaFactor` + JWT `amr`) & Per-Org SAML 2.0 / Multi-Tenant OIDC SSO (`OrgSsoConnection`) | W2 / Cloud | `AGPL-3.0` | `F002`, `F043`, `F051` | `planned` |
+| `F053` | Stackable Credential Pathways (DAGs, Auto-Capstone via Temporal, Backpack Progress Graphs) & 1EdTech CLR v2 Alignment | W1 / W2 | `AGPL-3.0` + `MIT` | `F028`, `F039`, `F043`, `F049` | `planned` |
