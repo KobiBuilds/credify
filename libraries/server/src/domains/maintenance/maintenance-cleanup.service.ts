@@ -117,6 +117,7 @@ function collectDesignKeysFromSnapshot(raw: unknown, out: Set<string>): void {
         // Ignore malformed legacy keys
       }
     }
+    collectDesignKeysFromElementsJson(rec.elementsJson, out);
     collectDesignKeysFromElementsJson(rec.elements, out);
   };
 
@@ -696,7 +697,7 @@ export class MaintenanceCleanupService {
       }
     }
 
-    // 11b. Orphaned design_bg GC past 24h grace window (F043 §4.1 / AC-1)
+    // 11b. Orphaned design_bg GC past 24h grace window (F043 §4.2 / AC-1)
     if (
       this.prisma.storageObjectStat &&
       typeof this.prisma.storageObjectStat.findMany === "function" &&
@@ -705,21 +706,79 @@ export class MaintenanceCleanupService {
       this.prisma.issuedCredential &&
       typeof this.prisma.issuedCredential.findMany === "function"
     ) {
-      const candidateStats = await this.prisma.storageObjectStat.findMany({
-        where: {
-          category: "design_bg",
-          storageKey: { startsWith: "public/designs/" },
-          createdAt: { lt: cutoff1d },
-        },
-        take: batchSize,
-        orderBy: { createdAt: "asc" },
-        select: {
-          organizationId: true,
-          storageKey: true,
-        },
-      });
+      const referencedKeysByOrg = new Map<string, Set<string>>();
+      const loadOrgReferencedKeys = async (orgId: string): Promise<Set<string>> => {
+        const cached = referencedKeysByOrg.get(orgId);
+        if (cached) {
+          return cached;
+        }
+        const referencedKeys = new Set<string>();
+        const [activeDesigns, credentialSnapshots, artifactSnapshots] = await Promise.all([
+          this.prisma.designTemplate.findMany({
+            where: { organizationId: orgId, deletedAt: null },
+            select: { backgroundStorageKey: true, elementsJson: true },
+          }),
+          this.prisma.issuedCredential.findMany({
+            where: {
+              organizationId: orgId,
+              designSnapshotJson: { not: Prisma.DbNull },
+            },
+            select: { designSnapshotJson: true },
+          }),
+          this.issuedCredentialArtifactRepository
+            ? this.issuedCredentialArtifactRepository.listDesignSnapshotsByOrganizationId(orgId)
+            : Promise.resolve([]),
+        ]);
 
-      if (candidateStats.length > 0) {
+        for (const design of activeDesigns) {
+          if (design.backgroundStorageKey) {
+            try {
+              referencedKeys.add(canonicalizeStorageKey(design.backgroundStorageKey));
+            } catch {
+              // Ignore malformed keys
+            }
+          }
+          collectDesignKeysFromElementsJson(design.elementsJson, referencedKeys);
+        }
+        for (const snap of credentialSnapshots) {
+          collectDesignKeysFromSnapshot(snap.designSnapshotJson, referencedKeys);
+        }
+        for (const snap of artifactSnapshots) {
+          collectDesignKeysFromSnapshot(snap.designSnapshotJson, referencedKeys);
+        }
+
+        referencedKeysByOrg.set(orgId, referencedKeys);
+        return referencedKeys;
+      };
+
+      const maxScanRows = Math.max(batchSize * 10, 5_000);
+      let scannedRows = 0;
+      let cursorKey: string | undefined;
+
+      while (orphanedDesignAssetsDeleted < batchSize && scannedRows < maxScanRows) {
+        const remainingScanBudget = maxScanRows - scannedRows;
+        const pageSize = Math.min(batchSize, remainingScanBudget);
+        const candidateStats = await this.prisma.storageObjectStat.findMany({
+          where: {
+            category: "design_bg",
+            storageKey: { startsWith: "public/designs/" },
+            createdAt: { lt: cutoff1d },
+          },
+          ...(cursorKey ? { cursor: { storageKey: cursorKey }, skip: 1 } : {}),
+          take: pageSize,
+          orderBy: [{ createdAt: "asc" }, { storageKey: "asc" }],
+          select: {
+            organizationId: true,
+            storageKey: true,
+          },
+        });
+
+        if (candidateStats.length === 0) {
+          break;
+        }
+        scannedRows += candidateStats.length;
+        cursorKey = candidateStats[candidateStats.length - 1]!.storageKey;
+
         const candidatesByOrg = new Map<string, string[]>();
         for (const stat of candidateStats) {
           const list = candidatesByOrg.get(stat.organizationId) ?? [];
@@ -728,42 +787,15 @@ export class MaintenanceCleanupService {
         }
 
         for (const [orgId, candidateKeys] of candidatesByOrg.entries()) {
-          const referencedKeys = new Set<string>();
-          const [activeDesigns, credentialSnapshots, artifactSnapshots] = await Promise.all([
-            this.prisma.designTemplate.findMany({
-              where: { organizationId: orgId, deletedAt: null },
-              select: { backgroundStorageKey: true, elementsJson: true },
-            }),
-            this.prisma.issuedCredential.findMany({
-              where: {
-                organizationId: orgId,
-                designSnapshotJson: { not: Prisma.DbNull },
-              },
-              select: { designSnapshotJson: true },
-            }),
-            this.issuedCredentialArtifactRepository
-              ? this.issuedCredentialArtifactRepository.listDesignSnapshotsByOrganizationId(orgId)
-              : Promise.resolve([]),
-          ]);
-
-          for (const design of activeDesigns) {
-            if (design.backgroundStorageKey) {
-              try {
-                referencedKeys.add(canonicalizeStorageKey(design.backgroundStorageKey));
-              } catch {
-                // Ignore malformed keys
-              }
-            }
-            collectDesignKeysFromElementsJson(design.elementsJson, referencedKeys);
+          if (orphanedDesignAssetsDeleted >= batchSize) {
+            break;
           }
-          for (const snap of credentialSnapshots) {
-            collectDesignKeysFromSnapshot(snap.designSnapshotJson, referencedKeys);
-          }
-          for (const snap of artifactSnapshots) {
-            collectDesignKeysFromSnapshot(snap.designSnapshotJson, referencedKeys);
-          }
+          const referencedKeys = await loadOrgReferencedKeys(orgId);
 
           for (const rawKey of candidateKeys) {
+            if (orphanedDesignAssetsDeleted >= batchSize) {
+              break;
+            }
             let normalizedKey: string;
             try {
               normalizedKey = canonicalizeStorageKey(rawKey);
@@ -786,6 +818,10 @@ export class MaintenanceCleanupService {
               }
             }
           }
+        }
+
+        if (candidateStats.length < pageSize) {
+          break;
         }
       }
     }

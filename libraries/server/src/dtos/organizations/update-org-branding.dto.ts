@@ -1,6 +1,6 @@
 import { Transform } from "class-transformer";
 import { IsBoolean, IsEmail, IsOptional, IsString, Matches, MaxLength } from "class-validator";
-import { BRAND_HEX_COLOR_REGEX, LINKEDIN_ORG_ID_REGEX } from "@credify/helpers";
+import { BCP47_LOCALE_REGEX, BRAND_HEX_COLOR_REGEX, LINKEDIN_ORG_ID_REGEX } from "@credify/helpers";
 
 function emptyStringToNull({ value }: { value: unknown }): unknown {
   if (typeof value === "string" && value.trim() === "") {
@@ -63,7 +63,7 @@ export class UpdateOrgBrandingDto {
   @IsOptional()
   @IsString({ message: "defaultLocale must be a BCP-47 locale string." })
   @MaxLength(35, { message: "defaultLocale must be at most 35 characters." })
-  @Matches(/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/, {
+  @Matches(BCP47_LOCALE_REGEX, {
     message: "defaultLocale must be a valid BCP-47 locale tag (e.g. en, en-US, ka).",
   })
   defaultLocale?: string;

@@ -82,6 +82,7 @@ export interface ApplePassDownloadResult {
   updatedAt: Date;
   filename: string;
   visibility: CredentialVisibility;
+  searchEngineIndexing: boolean;
 }
 
 export type ApplePassRefreshResult =
@@ -145,6 +146,7 @@ export class WalletPassService {
     renderInput: WalletPassRenderInput;
     updatedAt: Date;
     visibility: CredentialVisibility;
+    searchEngineIndexing: boolean;
   }> {
     const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
       hostHeader,
@@ -258,10 +260,23 @@ export class WalletPassService {
       : null;
     const badgeImageBuffer = await this.loadOptionalBadgeBuffer(row.badgePngKey);
 
+    const searchEngineIndexing =
+      typeof this.publicPortalService.resolveCredentialSearchEngineIndexing === "function"
+        ? await this.publicPortalService.resolveCredentialSearchEngineIndexing({
+            organizationId: row.organizationId,
+            workspaceId: row.workspaceId,
+            achievementId: row.achievementId,
+            visibility,
+          })
+        : visibility === "PUBLIC"
+          ? effective.searchEngineIndexing
+          : false;
+
     const redacted = redactPublicCredentialFields(row);
     return {
       updatedAt: row.updatedAt,
       visibility,
+      searchEngineIndexing,
       renderInput: {
         organizationId: org.id,
         credentialId: row.id,
@@ -296,12 +311,13 @@ export class WalletPassService {
   ): Promise<ApplePassDownloadResult> {
     await this.runtimeFlagsService?.assertFeatureEnabled("wallet_passes_enabled");
 
-    const { renderInput, updatedAt, visibility } = await this.loadAndValidatePortalPassContext(
-      credentialId,
-      hostHeader,
-      forwardedPortalHostHeader,
-      portalSecretHeader,
-    );
+    const { renderInput, updatedAt, visibility, searchEngineIndexing } =
+      await this.loadAndValidatePortalPassContext(
+        credentialId,
+        hostHeader,
+        forwardedPortalHostHeader,
+        portalSecretHeader,
+      );
 
     if (!this.applePassKitProvider.isConfigured()) {
       throw new NotFoundException("Apple Wallet passes are not enabled on this deployment.");
@@ -319,6 +335,7 @@ export class WalletPassService {
       updatedAt,
       filename: `credential-${renderInput.credentialId}.pkpass`,
       visibility,
+      searchEngineIndexing,
     };
   }
 
@@ -327,15 +344,20 @@ export class WalletPassService {
     hostHeader: string | undefined,
     forwardedPortalHostHeader: string | undefined,
     portalSecretHeader?: string,
-  ): Promise<{ redirectUrl: string; visibility: CredentialVisibility }> {
+  ): Promise<{
+    redirectUrl: string;
+    visibility: CredentialVisibility;
+    searchEngineIndexing: boolean;
+  }> {
     await this.runtimeFlagsService?.assertFeatureEnabled("wallet_passes_enabled");
 
-    const { renderInput, visibility } = await this.loadAndValidatePortalPassContext(
-      credentialId,
-      hostHeader,
-      forwardedPortalHostHeader,
-      portalSecretHeader,
-    );
+    const { renderInput, visibility, searchEngineIndexing } =
+      await this.loadAndValidatePortalPassContext(
+        credentialId,
+        hostHeader,
+        forwardedPortalHostHeader,
+        portalSecretHeader,
+      );
 
     if (!this.googleWalletProvider.isConfigured()) {
       throw new NotFoundException("Google Wallet passes are not enabled on this deployment.");
@@ -348,7 +370,7 @@ export class WalletPassService {
       .recordShare(renderInput.credentialId, "google_wallet")
       .catch(() => undefined);
 
-    return { redirectUrl, visibility };
+    return { redirectUrl, visibility, searchEngineIndexing };
   }
 
   async registerAppleDevice(input: {

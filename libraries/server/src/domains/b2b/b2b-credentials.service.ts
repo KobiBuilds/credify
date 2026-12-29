@@ -2457,14 +2457,29 @@ export class B2bCredentialsService {
               credential.recipientEmail,
             )
           : false;
-      await this.emailVelocityRampService?.assertWithinVelocityRamp(
-        input.organizationId,
-        [credential.recipientEmail],
-        {
-          mode: "async",
-          excludeEmail: isSelfMemberEmail ? credential.recipientEmail : null,
-        },
-      );
+      try {
+        await this.emailVelocityRampService?.assertWithinVelocityRamp(
+          input.organizationId,
+          [credential.recipientEmail],
+          {
+            mode: "async",
+            excludeEmail: isSelfMemberEmail ? credential.recipientEmail : null,
+          },
+        );
+      } catch (rampErr) {
+        if (typeof this.emailService.recordRateLimitedSkipBestEffort === "function") {
+          await this.emailService.recordRateLimitedSkipBestEffort(
+            input.organizationId,
+            [credential.recipientEmail],
+            {
+              workspaceId: input.workspaceId,
+              credentialId: credential.id,
+              kind: input.forceResend ? "RESEND" : "INITIAL_CLAIM",
+            },
+          );
+        }
+        throw rampErr;
+      }
 
       const achievement =
         credential.achievementId && this.achievementRepository
@@ -2588,6 +2603,7 @@ export class B2bCredentialsService {
       };
       const sendOptions = {
         quotaMode: "async" as const,
+        velocityRampExcludeEmail: isSelfMemberEmail ? credential.recipientEmail : null,
         deliveryContext: {
           workspaceId: input.workspaceId,
           credentialId: credential.id,

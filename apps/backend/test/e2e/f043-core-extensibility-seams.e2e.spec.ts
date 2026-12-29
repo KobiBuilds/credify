@@ -142,7 +142,18 @@ describe("F043 Live E2E: Pre-Launch Core Extensibility Seams & Snapshot Integrit
       .expect(400);
     expect(lowContrastRes.body.code).toBe("QR_LOW_CONTRAST");
 
-    // AC-9: Create design with custom SVG background, org_font:*, source:binding image, and high-contrast QR
+    // Upload an overlay asset that will be captured in designSnapshotJson.certificate.elementsJson,
+    // then removed from the live design before orphan GC runs (Blocker 1 regression guard).
+    const snapshotOverlayKey = `public/designs/${tenant.orgId}/assets/seal-snapshot.svg`;
+    await storageAccounting.uploadForOrg({
+      organizationId: tenant.orgId,
+      category: "design_bg",
+      key: snapshotOverlayKey,
+      body: Buffer.from(BG_SVG_V1, "utf8"),
+      contentType: "image/svg+xml",
+    });
+
+    // AC-9: Create design with custom SVG background, org_font:*, source:binding image, snapshot overlay, and high-contrast QR
     const createDesign = await request(live.app.getHttpServer())
       .post("/api/v1/designs")
       .set(headers)
@@ -178,6 +189,16 @@ describe("F043 Live E2E: Pre-Launch Core Extensibility Seams & Snapshot Integrit
             borderRadius: 70,
           },
           {
+            id: "seal-overlay",
+            type: "image",
+            source: "storage",
+            storageKey: snapshotOverlayKey,
+            x: 260,
+            y: 120,
+            width: 120,
+            height: 120,
+          },
+          {
             id: "qr-ok",
             type: "qr",
             x: 1350,
@@ -193,7 +214,7 @@ describe("F043 Live E2E: Pre-Launch Core Extensibility Seams & Snapshot Integrit
     const bgKeyV1 = String(createDesign.body.backgroundStorageKey);
     expect(bgKeyV1).toMatch(/^public\/designs\//);
 
-    // Issue credential capturing V1 background in designSnapshotJson
+    // Issue credential capturing V1 background + seal-overlay in designSnapshotJson.certificate.elementsJson
     const issued = await request(live.app.getHttpServer())
       .post("/api/v1/credentials")
       .set(headers)
@@ -208,17 +229,36 @@ describe("F043 Live E2E: Pre-Launch Core Extensibility Seams & Snapshot Integrit
       .expect(201);
     const credId = String(issued.body.id);
 
-    // Replace design background with V2 -> V1 MUST stay in storage and be counted in StorageObjectStat
+    // Replace design background with V2 AND remove seal-overlay from live design -> BOTH V1 bg & overlay MUST stay in storage
     const updatedDesign = await request(live.app.getHttpServer())
       .patch(`/api/v1/designs/${designId}`)
       .set(headers)
-      .send({ backgroundSvg: BG_SVG_V2 })
+      .send({
+        backgroundSvg: BG_SVG_V2,
+        elements: [
+          {
+            id: "txt-name",
+            type: "text",
+            binding: "{{recipient_name}}",
+            x: 100,
+            y: 200,
+            width: 800,
+            height: 100,
+            fontFamily: "org_font:brand_serif_01",
+            minFontSize: 18,
+            maxFontSize: 56,
+            fontWeight: 700,
+            color: "#0f172a",
+            align: "center",
+          },
+        ],
+      })
       .expect(200);
     const bgKeyV2 = String(updatedDesign.body.backgroundStorageKey);
     expect(bgKeyV2).not.toBe(bgKeyV1);
     expect(await storageService.get(bgKeyV1)).not.toBeNull();
 
-    // PATCH credential with reRenderDesignSource: "snapshot" succeeds with V1 background intact
+    // PATCH credential with reRenderDesignSource: "snapshot" succeeds with V1 background & overlay intact
     await request(live.app.getHttpServer())
       .patch(`/api/v1/credentials/${credId}`)
       .set(headers)
@@ -250,9 +290,9 @@ describe("F043 Live E2E: Pre-Launch Core Extensibility Seams & Snapshot Integrit
       where: { storageKey: oldOrphanKey },
       data: { createdAt: new Date(Date.now() - 48 * 60 * 60 * 1000) },
     });
-    // Also backdate bgKeyV1 to >24h to prove snapshot-referenced key is NEVER deleted by orphan GC
-    await prisma.storageObjectStat.update({
-      where: { storageKey: bgKeyV1 },
+    // Backdate BOTH bgKeyV1 and snapshotOverlayKey to >24h to prove snapshot-referenced background & overlay survive orphan GC
+    await prisma.storageObjectStat.updateMany({
+      where: { storageKey: { in: [bgKeyV1, snapshotOverlayKey] } },
       data: { createdAt: new Date(Date.now() - 48 * 60 * 60 * 1000) },
     });
 
@@ -261,6 +301,7 @@ describe("F043 Live E2E: Pre-Launch Core Extensibility Seams & Snapshot Integrit
     await expect(storageService.get(oldOrphanKey)).rejects.toThrow();
     expect(await storageService.get(freshOrphanKey)).not.toBeNull();
     expect(await storageService.get(bgKeyV1)).not.toBeNull();
+    expect(await storageService.get(snapshotOverlayKey)).not.toBeNull();
     expect(await storageService.get(bgKeyV2)).not.toBeNull();
   });
 

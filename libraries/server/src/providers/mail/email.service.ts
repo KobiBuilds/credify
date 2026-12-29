@@ -9,6 +9,7 @@ import {
 import { OrgEmailConfigRepository } from "../../database/repositories/org-email-config.repository.js";
 import { BILLING_EMAIL_PORT, type BillingEmailPort } from "../../domains/billing/billing.tokens.js";
 import { buildOrgSmtpAad } from "../../domains/domains/org-email.service.js";
+import { EmailVelocityRampService } from "../../domains/mail/email-velocity-ramp.service.js";
 import { MetricsService } from "../../observability/metrics.service.js";
 import { EncryptionService } from "../encryption/encryption.service.js";
 import type {
@@ -37,6 +38,7 @@ export interface EmailDeliveryContext {
 export interface SendForOrganizationOptions {
   quotaMode?: "sync" | "async";
   workspaceId?: string | null;
+  velocityRampExcludeEmail?: string | null;
   deliveryContext?: EmailDeliveryContext;
 }
 
@@ -109,7 +111,27 @@ export class EmailService implements AuthMailerPort {
     private readonly emailSuppressionRepository?: EmailSuppressionRepository,
     @Optional()
     private readonly emailDeliveryRepository?: EmailDeliveryRepository,
+    @Optional()
+    private readonly emailVelocityRampService?: EmailVelocityRampService,
   ) {}
+
+  async recordRateLimitedSkipBestEffort(
+    organizationId: string,
+    recipients: string[],
+    deliveryContext: EmailDeliveryContext,
+  ): Promise<void> {
+    let providerId: EmailProviderId = "console";
+    try {
+      providerId = this.providerManager.getActiveProvider().id;
+    } catch {
+      // Fallback to default provider label when providerManager is mocked without getActiveProvider
+    }
+    await this.recordDeliveriesBestEffort(organizationId, recipients, deliveryContext, {
+      provider: providerId,
+      status: "FAILED",
+      errorSummary: "rate_limited_skip",
+    });
+  }
 
   private async filterAllMessageRecipients(
     message: ResolvedEmailMessage,
@@ -456,10 +478,45 @@ export class EmailService implements AuthMailerPort {
       };
     }
 
-    const unsuppressedCount = Math.max(
-      1,
-      filtered.allowedTo.length + filtered.allowedCc.length + filtered.allowedBcc.length,
-    );
+    const unsuppressedRecipients = [
+      ...filtered.allowedTo,
+      ...filtered.allowedCc,
+      ...filtered.allowedBcc,
+    ];
+    const unsuppressedCount = Math.max(1, unsuppressedRecipients.length);
+
+    if (
+      this.emailVelocityRampService &&
+      typeof this.emailVelocityRampService.assertWithinVelocityRamp === "function"
+    ) {
+      try {
+        await this.emailVelocityRampService.assertWithinVelocityRamp(
+          organizationId,
+          unsuppressedRecipients,
+          {
+            mode: quotaMode,
+            excludeEmail: options?.velocityRampExcludeEmail ?? null,
+          },
+        );
+      } catch (err) {
+        await this.recordDeliveriesBestEffort(organizationId, filtered.allowedTo, deliveryContext, {
+          provider: providerId,
+          status: "FAILED",
+          errorSummary: "rate_limited_skip",
+        });
+        await this.recordDeliveriesBestEffort(
+          organizationId,
+          filtered.suppressedTo,
+          deliveryContext,
+          {
+            provider: providerId,
+            status: "SUPPRESSED",
+            errorSummary: "recipient_suppressed",
+          },
+        );
+        throw err;
+      }
+    }
 
     if (this.billingService && typeof this.billingService.consumeEmailDailyQuota === "function") {
       let quota: { allowed: boolean };
@@ -470,19 +527,39 @@ export class EmailService implements AuthMailerPort {
           quotaMode,
         );
       } catch (err) {
-        await this.recordDeliveriesBestEffort(organizationId, resolvedMessage.to, deliveryContext, {
+        await this.recordDeliveriesBestEffort(organizationId, filtered.allowedTo, deliveryContext, {
           provider: providerId,
           status: "FAILED",
           errorSummary: "rate_limited_skip",
         });
+        await this.recordDeliveriesBestEffort(
+          organizationId,
+          filtered.suppressedTo,
+          deliveryContext,
+          {
+            provider: providerId,
+            status: "SUPPRESSED",
+            errorSummary: "recipient_suppressed",
+          },
+        );
         throw err;
       }
       if (!quota.allowed) {
-        await this.recordDeliveriesBestEffort(organizationId, resolvedMessage.to, deliveryContext, {
+        await this.recordDeliveriesBestEffort(organizationId, filtered.allowedTo, deliveryContext, {
           provider: providerId,
           status: "FAILED",
           errorSummary: "rate_limited_skip",
         });
+        await this.recordDeliveriesBestEffort(
+          organizationId,
+          filtered.suppressedTo,
+          deliveryContext,
+          {
+            provider: providerId,
+            status: "SUPPRESSED",
+            errorSummary: "recipient_suppressed",
+          },
+        );
         return {
           provider: "rate_limited_skip",
           messageId: "skipped:emails_per_day",

@@ -17,6 +17,8 @@ import {
   MailWebhooksService,
   buildSnsCanonicalStringToSign,
 } from "./mail/mail-webhooks.service.js";
+import { EmailVelocityRampExceededError } from "./mail/email-velocity-ramp.service.js";
+import { MaintenanceCleanupService } from "./maintenance/maintenance-cleanup.service.js";
 import { resolveEffectiveBranding } from "./portal/effective-branding.util.js";
 import { SYSTEM_ROLES } from "./rbac/rbac.constants.js";
 import { RolesService } from "./rbac/roles.service.js";
@@ -898,6 +900,171 @@ describe("F043 Pre-Launch Core Extensibility Seams Unit Suite", () => {
         if (prevSecret === undefined) delete process.env.JWT_SECRET;
         else process.env.JWT_SECRET = prevSecret;
       }
+    });
+
+    it("enforces EmailVelocityRampService across all unsuppressed to/cc/bcc recipients and splits FAILED vs SUPPRESSED ledger writes (AC-2)", async () => {
+      const deliveries: Array<Record<string, unknown>> = [];
+      const activeProvider = {
+        id: "console",
+        send: vi.fn(async () => ({ provider: "console", messageId: "msg-ok", accepted: true })),
+      };
+      const suppressionRepo = {
+        findActiveByEmailHashes: vi.fn(async () => [
+          {
+            emailHash: hashSuppressedEmail("bounced@example.com"),
+            reason: "HARD_BOUNCE",
+            domainPreview: "example.com",
+          },
+        ]),
+      };
+      const deliveryRepo = {
+        create: vi.fn(async (data: Record<string, unknown>) => {
+          deliveries.push(data);
+          return data;
+        }),
+      };
+      const assertWithinVelocityRamp = vi
+        .fn()
+        .mockRejectedValueOnce(new EmailVelocityRampExceededError("org_1", 25, 3600));
+
+      const emailService = new EmailService(
+        { getActiveProvider: () => activeProvider } as never,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        suppressionRepo as never,
+        deliveryRepo as never,
+        { assertWithinVelocityRamp } as never,
+      );
+
+      await expect(
+        emailService.sendForWorkspace(
+          "org_1",
+          "ws_1",
+          {
+            to: ["allowed@example.com", "bounced@example.com"],
+            cc: ["cc-unsuppressed@example.com"],
+            bcc: ["bcc-unsuppressed@example.com", "bounced@example.com"],
+            subject: "Velocity Ramp Check",
+            text: "Hello",
+            html: "<p>Hello</p>",
+          },
+          {
+            quotaMode: "async",
+            velocityRampExcludeEmail: "admin@example.com",
+            deliveryContext: { credentialId: "crd_1", kind: "INITIAL_CLAIM" },
+          },
+        ),
+      ).rejects.toThrow(EmailVelocityRampExceededError);
+
+      expect(assertWithinVelocityRamp).toHaveBeenCalledWith(
+        "org_1",
+        ["allowed@example.com", "cc-unsuppressed@example.com", "bcc-unsuppressed@example.com"],
+        { mode: "async", excludeEmail: "admin@example.com" },
+      );
+      expect(activeProvider.send).not.toHaveBeenCalled();
+      expect(deliveries).toEqual([
+        expect.objectContaining({
+          recipientEmailHash: hashSuppressedEmail("allowed@example.com"),
+          status: "FAILED",
+          errorSummary: "rate_limited_skip",
+        }),
+        expect.objectContaining({
+          recipientEmailHash: hashSuppressedEmail("bounced@example.com"),
+          status: "SUPPRESSED",
+          errorSummary: "recipient_suppressed",
+        }),
+      ]);
+    });
+
+    it("protects snapshot elementsJson overlays and paginates past active design_bg rows without head-of-line starvation (AC-1)", async () => {
+      const statsRows = [
+        { organizationId: "org_1", storageKey: "public/designs/org_1/assets/snap-overlay.png" },
+        { organizationId: "org_1", storageKey: "public/designs/org_1/bg-active.svg" },
+        { organizationId: "org_1", storageKey: "public/designs/org_1/assets/old-orphan.png" },
+      ];
+      const deletedKeys: string[] = [];
+      const findManyStats = vi.fn(
+        async (args: { take: number; cursor?: { storageKey: string }; skip?: number }) => {
+          let startIdx = 0;
+          if (args.cursor) {
+            const idx = statsRows.findIndex((r) => r.storageKey === args.cursor?.storageKey);
+            startIdx = idx >= 0 ? idx + (args.skip ?? 0) : statsRows.length;
+          }
+          return statsRows.slice(startIdx, startIdx + args.take);
+        },
+      );
+      const emptyTable = () => ({
+        findMany: vi.fn(async () => []),
+        deleteMany: vi.fn(async () => ({ count: 0 })),
+        updateMany: vi.fn(async () => ({ count: 0 })),
+        count: vi.fn(async () => 0),
+      });
+      const mockPrisma = new Proxy(
+        {
+          issuedCredential: {
+            findMany: vi.fn(async (args: { select?: Record<string, boolean> }) => {
+              if (args.select?.designSnapshotJson) {
+                return [
+                  {
+                    designSnapshotJson: {
+                      certificate: {
+                        backgroundStorageKey: "public/designs/org_1/bg-active.svg",
+                        elementsJson: [
+                          {
+                            id: "ov-1",
+                            type: "image",
+                            source: "storage",
+                            storageKey: "public/designs/org_1/assets/snap-overlay.png",
+                          },
+                        ],
+                      },
+                    },
+                  },
+                ];
+              }
+              return [];
+            }),
+            deleteMany: vi.fn(async () => ({ count: 0 })),
+            count: vi.fn(async () => 0),
+          },
+          designTemplate: { findMany: vi.fn(async () => []) },
+          storageObjectStat: { findMany: findManyStats },
+        } as Record<string, unknown>,
+        {
+          get(target, prop: string) {
+            if (!(prop in target)) {
+              target[prop] = emptyTable();
+            }
+            return target[prop];
+          },
+        },
+      );
+
+      const cleanup = new MaintenanceCleanupService(
+        mockPrisma as never,
+        {
+          countTerminalOlderThan: vi.fn(async () => 0),
+          deleteTerminalOlderThanBatch: vi.fn(async () => 0),
+        } as never,
+        { delete: vi.fn(async () => undefined) } as never,
+        undefined,
+        {
+          deleteForOrg: vi.fn(async (_orgId: string, key: string) => {
+            deletedKeys.push(key);
+          }),
+          reconcileAllOrganizations: vi.fn(async () => 0),
+        } as never,
+      );
+
+      // batchSize=2 forces pagination past the first 2 active rows to reach row 3 (old-orphan.png)
+      const res = await cleanup.runCleanup({ batchSize: 2 });
+      expect(findManyStats).toHaveBeenCalledTimes(2);
+      expect(res.orphanedDesignAssetsDeleted).toBe(1);
+      expect(deletedKeys).toEqual(["public/designs/org_1/assets/old-orphan.png"]);
     });
   });
 });

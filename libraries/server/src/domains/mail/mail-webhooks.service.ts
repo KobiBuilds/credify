@@ -152,9 +152,9 @@ export class MailWebhooksService {
     if (!this.emailDeliveryRepository || !input.providerMessageId) {
       return;
     }
-    try {
-      if (input.recipients.length > 0) {
-        for (const email of input.recipients) {
+    if (input.recipients.length > 0) {
+      for (const email of input.recipients) {
+        try {
           await this.emailDeliveryRepository.updateFromWebhookMonotonic({
             provider: input.provider,
             providerMessageId: input.providerMessageId,
@@ -164,17 +164,24 @@ export class MailWebhooksService {
             bounceType: input.bounceType ?? null,
             bounceReason: input.bounceReason ?? null,
           });
+        } catch (err) {
+          this.logger.warn(
+            `EmailDelivery webhook correlation error (${input.provider}/${input.nextStatus}): ${err instanceof Error ? err.message : String(err)}`,
+          );
         }
-      } else {
-        await this.emailDeliveryRepository.updateFromWebhookMonotonic({
-          provider: input.provider,
-          providerMessageId: input.providerMessageId,
-          nextStatus: input.nextStatus,
-          eventTime: input.eventTime,
-          bounceType: input.bounceType ?? null,
-          bounceReason: input.bounceReason ?? null,
-        });
       }
+      return;
+    }
+
+    try {
+      await this.emailDeliveryRepository.updateFromWebhookMonotonic({
+        provider: input.provider,
+        providerMessageId: input.providerMessageId,
+        nextStatus: input.nextStatus,
+        eventTime: input.eventTime,
+        bounceType: input.bounceType ?? null,
+        bounceReason: input.bounceReason ?? null,
+      });
     } catch (err) {
       this.logger.warn(
         `EmailDelivery webhook correlation error (${input.provider}/${input.nextStatus}): ${err instanceof Error ? err.message : String(err)}`,

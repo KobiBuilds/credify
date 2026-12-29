@@ -1944,7 +1944,7 @@ ALTER TABLE "smtp_configs" ADD CONSTRAINT "smtp_configs_organization_id_fkey" FO
 ALTER TABLE "smtp_configs" ADD CONSTRAINT "smtp_configs_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "smtp_configs" ADD CONSTRAINT "smtp_configs_organization_id_ses_domain_fkey" FOREIGN KEY ("organization_id", "ses_domain") REFERENCES "organization_ses_domains"("organization_id", "ses_domain") ON DELETE NO ACTION ON UPDATE CASCADE;
+ALTER TABLE "smtp_configs" ADD CONSTRAINT "smtp_configs_org_ses_domain_fkey" FOREIGN KEY ("organization_id", "ses_domain") REFERENCES "organization_ses_domains"("organization_id", "ses_domain") ON DELETE NO ACTION ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "email_deliveries" ADD CONSTRAINT "email_deliveries_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;

@@ -1086,7 +1086,7 @@ model SmtpConfig {
 
   organization   Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   workspace      Workspace?             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  sesDomainClaim OrganizationSesDomain? @relation(fields: [organizationId, sesDomain], references: [organizationId, sesDomain], onDelete: NoAction)
+  sesDomainClaim OrganizationSesDomain? @relation(fields: [organizationId, sesDomain], references: [organizationId, sesDomain], onDelete: NoAction, map: "smtp_configs_org_ses_domain_fkey")
 
   @@index([organizationId, workspaceId])
   @@map("smtp_configs")

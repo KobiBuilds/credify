@@ -8,6 +8,7 @@ import {
 } from "@nestjs/common";
 import {
   AUDIT_ACTIONS,
+  BCP47_LOCALE_REGEX,
   generatePrefixedId,
   type AchievementDto,
   type AchievementMetadataDto,
@@ -64,8 +65,6 @@ import {
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
 import { resolveEffectiveBranding } from "../portal/effective-branding.util.js";
-
-const BCP47_LOCALE_REGEX = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/;
 
 function sanitizeOptionalLocale(raw: string | null | undefined): string | null | undefined {
   if (raw === undefined) return undefined;

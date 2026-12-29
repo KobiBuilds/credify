@@ -7,9 +7,8 @@ import {
   MaxLength,
   MinLength,
 } from "class-validator";
+import { BCP47_LOCALE_REGEX } from "@credify/helpers";
 import { SLUG_REGEX } from "./create-org.dto.js";
-
-const BCP47_LOCALE_REGEX = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/;
 
 export class UpdateOrganizationDto {
   @IsOptional()

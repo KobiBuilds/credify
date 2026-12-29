@@ -114,13 +114,16 @@ export class IssuedCredentialArtifactRepository {
   }
 
   async listByCredentialId(
+    organizationId: string,
     credentialId: string,
-    options?: { excludeOwnerOnly?: boolean },
+    options?: { workspaceId?: string; excludeOwnerOnly?: boolean },
     db: DbClient = this.prisma,
   ): Promise<IssuedCredentialArtifactRecord[]> {
     return db.issuedCredentialArtifact.findMany({
       where: {
+        organizationId,
         credentialId,
+        ...(options?.workspaceId ? { workspaceId: options.workspaceId } : {}),
         ...(options?.excludeOwnerOnly ? { visibility: { not: "OWNER_OTP_ONLY" } } : {}),
       },
       select: ISSUED_CREDENTIAL_ARTIFACT_SELECT,
@@ -129,8 +132,9 @@ export class IssuedCredentialArtifactRepository {
   }
 
   async listByCredentialIds(
+    organizationId: string,
     credentialIds: string[],
-    options?: { excludeOwnerOnly?: boolean },
+    options?: { workspaceId?: string; excludeOwnerOnly?: boolean },
     db: DbClient = this.prisma,
   ): Promise<Map<string, IssuedCredentialArtifactRecord[]>> {
     const grouped = new Map<string, IssuedCredentialArtifactRecord[]>();
@@ -140,7 +144,9 @@ export class IssuedCredentialArtifactRepository {
 
     const rows = await db.issuedCredentialArtifact.findMany({
       where: {
+        organizationId,
         credentialId: { in: credentialIds },
+        ...(options?.workspaceId ? { workspaceId: options.workspaceId } : {}),
         ...(options?.excludeOwnerOnly ? { visibility: { not: "OWNER_OTP_ONLY" } } : {}),
       },
       select: ISSUED_CREDENTIAL_ARTIFACT_SELECT,

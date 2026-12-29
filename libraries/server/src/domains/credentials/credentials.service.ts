@@ -1255,7 +1255,11 @@ export class CredentialsService {
 
     const artifactsByCredentialId =
       this.issuedCredentialArtifactRepository && items.length > 0
-        ? await this.issuedCredentialArtifactRepository.listByCredentialIds(items.map((r) => r.id))
+        ? await this.issuedCredentialArtifactRepository.listByCredentialIds(
+            organizationId,
+            items.map((r) => r.id),
+            { workspaceId },
+          )
         : new Map<string, IssuedCredentialArtifactRecord[]>();
 
     return {
@@ -1309,7 +1313,9 @@ export class CredentialsService {
     const artifactsByCredentialId =
       this.issuedCredentialArtifactRepository && pageRows.length > 0
         ? await this.issuedCredentialArtifactRepository.listByCredentialIds(
+            organizationId,
             pageRows.map((r) => r.id),
+            { workspaceId },
           )
         : new Map<string, IssuedCredentialArtifactRecord[]>();
 
@@ -1338,7 +1344,9 @@ export class CredentialsService {
       throw new NotFoundException("Credential not found.");
     }
     const artifacts = this.issuedCredentialArtifactRepository
-      ? await this.issuedCredentialArtifactRepository.listByCredentialId(row.id)
+      ? await this.issuedCredentialArtifactRepository.listByCredentialId(organizationId, row.id, {
+          workspaceId,
+        })
       : undefined;
     return this.toIssuerDto(row, portalOrigin, artifacts);
   }
@@ -1375,7 +1383,8 @@ export class CredentialsService {
           )
         : Promise.resolve(this.getFallbackPortalOrigin()),
       this.issuedCredentialArtifactRepository
-        ? this.issuedCredentialArtifactRepository.listByCredentialId(row.id, {
+        ? this.issuedCredentialArtifactRepository.listByCredentialId(row.organizationId, row.id, {
+            workspaceId: row.workspaceId,
             excludeOwnerOnly: true,
           })
         : Promise.resolve(undefined),
@@ -1916,7 +1925,11 @@ export class CredentialsService {
     const [portalOrigin, artifacts] = await Promise.all([
       this.resolvePortalOrigin(organizationId, workspaceId),
       this.issuedCredentialArtifactRepository
-        ? this.issuedCredentialArtifactRepository.listByCredentialId(updatedRow.id)
+        ? this.issuedCredentialArtifactRepository.listByCredentialId(
+            organizationId,
+            updatedRow.id,
+            { workspaceId },
+          )
         : Promise.resolve(undefined),
     ]);
     return this.toIssuerDto(updatedRow, portalOrigin, artifacts);
@@ -2133,8 +2146,15 @@ export class CredentialsService {
       },
     });
 
-    const portalOrigin = await this.resolvePortalOrigin(organizationId, workspaceId);
-    return this.toIssuerDto(revoked, portalOrigin);
+    const [portalOrigin, artifacts] = await Promise.all([
+      this.resolvePortalOrigin(organizationId, workspaceId),
+      this.issuedCredentialArtifactRepository
+        ? this.issuedCredentialArtifactRepository.listByCredentialId(organizationId, revoked.id, {
+            workspaceId,
+          })
+        : Promise.resolve(undefined),
+    ]);
+    return this.toIssuerDto(revoked, portalOrigin, artifacts);
   }
 
   /**
@@ -2180,8 +2200,17 @@ export class CredentialsService {
       });
     }
     if (existingPrecheck.status === "SUSPENDED") {
-      const portalOrigin = await this.resolvePortalOrigin(organizationId, workspaceId);
-      return this.toIssuerDto(existingPrecheck, portalOrigin);
+      const [portalOrigin, artifacts] = await Promise.all([
+        this.resolvePortalOrigin(organizationId, workspaceId),
+        this.issuedCredentialArtifactRepository
+          ? this.issuedCredentialArtifactRepository.listByCredentialId(
+              organizationId,
+              existingPrecheck.id,
+              { workspaceId },
+            )
+          : Promise.resolve(undefined),
+      ]);
+      return this.toIssuerDto(existingPrecheck, portalOrigin, artifacts);
     }
 
     const precheckNow = new Date();
@@ -2296,8 +2325,17 @@ export class CredentialsService {
       });
     }
 
-    const portalOrigin = await this.resolvePortalOrigin(organizationId, workspaceId);
-    return this.toIssuerDto(result.row, portalOrigin);
+    const [portalOrigin, artifacts] = await Promise.all([
+      this.resolvePortalOrigin(organizationId, workspaceId),
+      this.issuedCredentialArtifactRepository
+        ? this.issuedCredentialArtifactRepository.listByCredentialId(
+            organizationId,
+            result.row.id,
+            { workspaceId },
+          )
+        : Promise.resolve(undefined),
+    ]);
+    return this.toIssuerDto(result.row, portalOrigin, artifacts);
   }
 
   /**
@@ -2422,7 +2460,16 @@ export class CredentialsService {
       metadata: {},
     });
 
-    const portalOrigin = await this.resolvePortalOrigin(organizationId, workspaceId);
-    return this.toIssuerDto(reinstated, portalOrigin);
+    const [portalOrigin, artifacts] = await Promise.all([
+      this.resolvePortalOrigin(organizationId, workspaceId),
+      this.issuedCredentialArtifactRepository
+        ? this.issuedCredentialArtifactRepository.listByCredentialId(
+            organizationId,
+            reinstated.id,
+            { workspaceId },
+          )
+        : Promise.resolve(undefined),
+    ]);
+    return this.toIssuerDto(reinstated, portalOrigin, artifacts);
   }
 }

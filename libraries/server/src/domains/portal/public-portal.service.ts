@@ -363,7 +363,8 @@ export class PublicPortalService {
           )
         : Promise.resolve(null),
       this.issuedCredentialArtifactRepository
-        ? this.issuedCredentialArtifactRepository.listByCredentialId(row.id, {
+        ? this.issuedCredentialArtifactRepository.listByCredentialId(row.organizationId, row.id, {
+            workspaceId: row.workspaceId,
             excludeOwnerOnly: true,
           })
         : Promise.resolve([]),

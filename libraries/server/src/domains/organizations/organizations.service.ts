@@ -10,6 +10,7 @@ import {
 } from "@nestjs/common";
 import {
   AUDIT_ACTIONS,
+  BCP47_LOCALE_REGEX,
   BRAND_HEX_COLOR_REGEX,
   isReservedOrgSlug,
   resolveMaxFreeOrgsPerUser,
@@ -47,7 +48,6 @@ import { AuditLogService } from "../governance/audit-log.service.js";
 import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "../keys/domain-resolver.port.js";
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const BCP47_LOCALE_REGEX = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/;
 
 function resolveActorPermissions(
   actorPermissionsOrRoleKey: readonly string[] | string,

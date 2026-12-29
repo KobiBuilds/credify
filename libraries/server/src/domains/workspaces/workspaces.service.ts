@@ -7,7 +7,7 @@ import {
   NotFoundException,
   Optional,
 } from "@nestjs/common";
-import { BRAND_HEX_COLOR_REGEX } from "@credify/helpers";
+import { BCP47_LOCALE_REGEX, BRAND_HEX_COLOR_REGEX } from "@credify/helpers";
 import { PrismaService } from "../../database/prisma.service.js";
 import {
   WorkspaceRepository,
@@ -30,8 +30,6 @@ import {
 import type { CreateWorkspaceDto } from "../../dtos/workspaces/create-workspace.dto.js";
 import type { UpdateWorkspaceDto } from "../../dtos/workspaces/update-workspace.dto.js";
 import type { AddWorkspaceMemberDto } from "../../dtos/workspaces/add-workspace-member.dto.js";
-
-const BCP47_LOCALE_REGEX = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/;
 
 function resolveActorPermissions(
   actorPermissionsOrRoleKey: readonly string[] | string,

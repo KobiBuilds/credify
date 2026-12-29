@@ -133,6 +133,7 @@ export {
 } from "./contracts/b2b.contracts.js";
 
 export {
+  BCP47_LOCALE_REGEX,
   BRAND_HEX_COLOR_REGEX,
   DOMAIN_HOSTNAME_REGEX,
   type CustomDomainDto,

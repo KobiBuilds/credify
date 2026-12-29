@@ -140,3 +140,5 @@ export const DOMAIN_HOSTNAME_REGEX =
   /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 export const BRAND_HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
+
+export const BCP47_LOCALE_REGEX = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/;

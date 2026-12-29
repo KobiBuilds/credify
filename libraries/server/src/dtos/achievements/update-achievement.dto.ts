@@ -19,6 +19,7 @@ import {
 import {
   ALL_CREDENTIAL_STATUS_MODES,
   ALL_CREDENTIAL_VISIBILITIES,
+  BCP47_LOCALE_REGEX,
   type CredentialCryptosuiteKey,
   type CredentialStatusMode,
   type CredentialVisibility,
@@ -113,7 +114,7 @@ export class UpdateAchievementDto {
   @ValidateIf((_obj, value) => value !== null && value !== undefined)
   @IsString()
   @MaxLength(35)
-  @Matches(/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/, {
+  @Matches(BCP47_LOCALE_REGEX, {
     message: "defaultLocale must be a valid BCP-47 locale tag (e.g. en, en-US, ka).",
   })
   defaultLocale?: string | null;

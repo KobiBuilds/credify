@@ -11,10 +11,8 @@ import {
   MinLength,
   ValidateIf,
 } from "class-validator";
-import { BRAND_HEX_COLOR_REGEX, LINKEDIN_ORG_ID_REGEX } from "@credify/helpers";
+import { BCP47_LOCALE_REGEX, BRAND_HEX_COLOR_REGEX, LINKEDIN_ORG_ID_REGEX } from "@credify/helpers";
 import { SLUG_REGEX } from "../organizations/create-org.dto.js";
-
-const BCP47_LOCALE_REGEX = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/;
 
 function emptyStringToNull({ value }: { value: unknown }): unknown {
   if (typeof value === "string" && value.trim() === "") {
@@ -117,6 +115,6 @@ export class UpdateWorkspaceDto {
   @IsOptional()
   @ValidateIf((_obj, value) => value !== null && value !== undefined)
   @IsInt({ message: "monthlyIssuedCap must be an integer or null." })
-  @Min(0, { message: "monthlyIssuedCap must be at least 0." })
+  @Min(1, { message: "monthlyIssuedCap must be at least 1." })
   monthlyIssuedCap?: number | null;
 }

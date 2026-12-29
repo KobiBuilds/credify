@@ -27,7 +27,7 @@ export class PublicWalletController {
       portalSecret,
     );
 
-    if (result.visibility !== "PUBLIC") {
+    if (result.visibility !== "PUBLIC" || !result.searchEngineIndexing) {
       res.setHeader("X-Robots-Tag", "noindex, nofollow");
     }
     res.setHeader("Content-Type", "application/vnd.apple.pkpass");
@@ -48,14 +48,15 @@ export class PublicWalletController {
   ): Promise<void> {
     res.vary("Host").vary("X-Credify-Portal-Host");
     res.setHeader("Cache-Control", "private, no-store");
-    const { redirectUrl, visibility } = await this.walletPassService.buildGoogleWalletRedirect(
-      id,
-      hostHeader,
-      forwardedPortalHost,
-      portalSecret,
-    );
+    const { redirectUrl, visibility, searchEngineIndexing } =
+      await this.walletPassService.buildGoogleWalletRedirect(
+        id,
+        hostHeader,
+        forwardedPortalHost,
+        portalSecret,
+      );
 
-    if (visibility !== "PUBLIC") {
+    if (visibility !== "PUBLIC" || !searchEngineIndexing) {
       res.setHeader("X-Robots-Tag", "noindex, nofollow");
     }
     res.redirect(302, redirectUrl);
