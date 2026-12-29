@@ -70,7 +70,7 @@ export class PublicPortalController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<PublicPortalCredentialDto | void> {
     res.vary("Host").vary("X-Credify-Portal-Host");
-    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("Cache-Control", "no-store");
     const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
       hostHeader,
       forwardedPortalHost,
@@ -86,6 +86,7 @@ export class PublicPortalController {
     }
 
     if (visibility !== "PUBLIC") {
+      res.setHeader("Cache-Control", "private, no-store");
       return result;
     }
 

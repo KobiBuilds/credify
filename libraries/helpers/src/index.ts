@@ -24,10 +24,7 @@ export {
   sanitizeRelativeReturnTo,
 } from "./utils/safe-return-to.util.js";
 
-export {
-  computeContrastRatio,
-  getContrastingTextColor,
-} from "./utils/color-contrast.util.js";
+export { computeContrastRatio, getContrastingTextColor } from "./utils/color-contrast.util.js";
 
 export {
   ENTITY_ID_PREFIXES,

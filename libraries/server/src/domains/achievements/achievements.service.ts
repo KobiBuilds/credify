@@ -73,7 +73,9 @@ function sanitizeOptionalLocale(raw: string | null | undefined): string | null |
   const cleaned = raw.trim();
   if (!cleaned) return null;
   if (cleaned.length > 35 || !BCP47_LOCALE_REGEX.test(cleaned)) {
-    throw new BadRequestException("defaultLocale must be a valid BCP-47 locale tag (e.g. en, en-US, ka).");
+    throw new BadRequestException(
+      "defaultLocale must be a valid BCP-47 locale tag (e.g. en, en-US, ka).",
+    );
   }
   return cleaned;
 }
@@ -523,9 +525,7 @@ export class AchievementsService {
       ...(dto.searchEngineIndexing !== undefined
         ? { searchEngineIndexing: dto.searchEngineIndexing }
         : {}),
-      ...(dto.defaultVisibility !== undefined
-        ? { defaultVisibility: dto.defaultVisibility }
-        : {}),
+      ...(dto.defaultVisibility !== undefined ? { defaultVisibility: dto.defaultVisibility } : {}),
       ...(dto.preventDuplicateRecipientEmail !== undefined
         ? { preventDuplicateRecipientEmail: dto.preventDuplicateRecipientEmail }
         : {}),

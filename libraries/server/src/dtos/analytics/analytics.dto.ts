@@ -13,7 +13,8 @@ export class RecordAnalyticsEventDto {
   credentialId!: string;
 
   @IsIn(["VIEW", "CLAIM", "DOWNLOAD", "SHARE", "VERIFY", "CTA_CLICK"], {
-    message: 'eventType must be one of "VIEW", "CLAIM", "DOWNLOAD", "SHARE", "VERIFY", "CTA_CLICK".',
+    message:
+      'eventType must be one of "VIEW", "CLAIM", "DOWNLOAD", "SHARE", "VERIFY", "CTA_CLICK".',
   })
   eventType!: AnalyticsEventType;
 

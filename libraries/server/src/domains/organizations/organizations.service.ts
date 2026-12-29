@@ -256,7 +256,9 @@ export class OrganizationsService {
     if (dto.defaultLocale !== undefined) {
       const cleanedLocale = dto.defaultLocale.trim();
       if (!BCP47_LOCALE_REGEX.test(cleanedLocale)) {
-        throw new BadRequestException("defaultLocale must be a valid BCP-47 locale tag (e.g. en, en-US).");
+        throw new BadRequestException(
+          "defaultLocale must be a valid BCP-47 locale tag (e.g. en, en-US).",
+        );
       }
       nextDefaultLocale = cleanedLocale;
     }
@@ -404,7 +406,9 @@ export class OrganizationsService {
     if (dto.defaultLocale !== undefined) {
       const cleanedLocale = dto.defaultLocale.trim();
       if (!BCP47_LOCALE_REGEX.test(cleanedLocale)) {
-        throw new BadRequestException("defaultLocale must be a valid BCP-47 locale tag (e.g. en, en-US).");
+        throw new BadRequestException(
+          "defaultLocale must be a valid BCP-47 locale tag (e.g. en, en-US).",
+        );
       }
       patch.defaultLocale = cleanedLocale;
     }

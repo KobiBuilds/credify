@@ -26,7 +26,9 @@ export class JwtTokenService {
     const secret = this.getSecretBytes();
     const jti = randomUUID();
     const cleanedAmr = Array.isArray(user.amr)
-      ? user.amr.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+      ? user.amr.filter(
+          (item): item is string => typeof item === "string" && item.trim().length > 0,
+        )
       : undefined;
 
     return new SignJWT({
@@ -61,7 +63,9 @@ export class JwtTokenService {
 
       const amr =
         Array.isArray(payload.amr) &&
-        payload.amr.every((item): item is string => typeof item === "string" && item.trim().length > 0)
+        payload.amr.every(
+          (item): item is string => typeof item === "string" && item.trim().length > 0,
+        )
           ? payload.amr
           : undefined;
 

@@ -128,7 +128,9 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
     expect(memberReg.status).toBe(201);
     const memberCookie = extractCookieHeader(memberReg);
     const memberBody = (await memberReg.json()) as { user: { id: string } };
-    const memberRole = await prisma.role.findUniqueOrThrow({ where: { key: "MEMBER" } });
+    const memberRole = await prisma.role.findFirstOrThrow({
+      where: { key: "MEMBER", organizationId: null },
+    });
     await prisma.orgMember.create({
       data: {
         id: generatePrefixedId("om"),
@@ -421,7 +423,9 @@ describe("F022 Unified Async Jobs Center (/api/jobs, SSE, /api/v1/jobs, MCP) & D
     const wsRecord = await prisma.workspace.findUniqueOrThrow({
       where: { id: tenantA.workspaceId },
     });
-    const ownerRole = await prisma.role.findUniqueOrThrow({ where: { key: "OWNER" } });
+    const ownerRole = await prisma.role.findFirstOrThrow({
+      where: { key: "OWNER", organizationId: null },
+    });
     const mcpPrincipal = {
       tokenId: "tok-1",
       clientId: "client-1",

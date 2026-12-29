@@ -1,10 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { generatePrefixedId } from "@credify/helpers";
-import type {
-  ArtifactKind,
-  CredentialVisibility,
-  Prisma,
-} from "../generated/prisma/client.js";
+import type { ArtifactKind, CredentialVisibility, Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
 export const ACHIEVEMENT_DESIGN_ATTACHMENT_SELECT = {

@@ -14,9 +14,7 @@ export type PortalSsrResult<T> =
   | { status: "quarantined" }
   | { status: "error"; httpStatus: number };
 
-export type PortalCredentialSsrResult<T> =
-  | PortalSsrResult<T>
-  | { status: "owner_access_required" };
+export type PortalCredentialSsrResult<T> = PortalSsrResult<T> | { status: "owner_access_required" };
 
 export function resolveTrustedRequestHost(hdrs: {
   get(name: string): string | null;

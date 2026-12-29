@@ -263,6 +263,7 @@ export function configureBackendApp(app: INestApplication): void {
   const expressInstance = app.getHttpAdapter().getInstance() as express.Express;
   if (typeof expressInstance?.disable === "function") {
     expressInstance.disable("x-powered-by");
+    expressInstance.disable("etag");
   }
 
   const trustProxy = parseTrustProxySetting(process.env.TRUST_PROXY);

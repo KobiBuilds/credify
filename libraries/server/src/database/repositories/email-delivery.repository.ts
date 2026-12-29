@@ -1,10 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { generatePrefixedId } from "@credify/helpers";
-import type {
-  EmailDeliveryKind,
-  EmailDeliveryStatus,
-  Prisma,
-} from "../generated/prisma/client.js";
+import type { EmailDeliveryKind, EmailDeliveryStatus, Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
 export const EMAIL_DELIVERY_SELECT = {

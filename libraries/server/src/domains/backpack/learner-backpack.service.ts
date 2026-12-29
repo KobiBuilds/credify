@@ -857,11 +857,7 @@ export class LearnerBackpackService {
         const [orgId, wsId] = scopeKey.split(":");
         return [
           scopeKey,
-          await this.portalUrlService.resolvePortalOrigin(
-            orgId!,
-            verifiedCustomHost,
-            wsId || null,
-          ),
+          await this.portalUrlService.resolvePortalOrigin(orgId!, verifiedCustomHost, wsId || null),
         ] as const;
       }),
     );

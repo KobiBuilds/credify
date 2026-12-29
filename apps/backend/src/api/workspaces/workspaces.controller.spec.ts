@@ -224,6 +224,7 @@ describe("WorkspacesController (Workspace Headers, Isolation & RBAC)", () => {
         updatedAt: now,
       },
       effectiveRoleKey: "MEMBER",
+      permissions: ["workspace:read", "workspace:credentials:write"],
     });
 
     await request(app.getHttpServer())
@@ -247,6 +248,12 @@ describe("WorkspacesController (Workspace Headers, Isolation & RBAC)", () => {
         updatedAt: now,
       },
       effectiveRoleKey: "OWNER",
+      permissions: [
+        "workspace:read",
+        "workspace:update",
+        "workspace:delete",
+        "workspace:members:manage",
+      ],
     });
     workspacesServiceMock.softDeleteWorkspace.mockRejectedValueOnce(
       new BadRequestException("Cannot delete the last active workspace"),

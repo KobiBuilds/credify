@@ -141,7 +141,8 @@ function validateDesignElements(elements: unknown, organizationId: string): Desi
       if (el.fontFamily !== undefined) {
         if (
           typeof el.fontFamily !== "string" ||
-          (!BUILTIN_FONT_FAMILY_SET.has(el.fontFamily) && !ORG_FONT_FAMILY_REGEX.test(el.fontFamily))
+          (!BUILTIN_FONT_FAMILY_SET.has(el.fontFamily) &&
+            !ORG_FONT_FAMILY_REGEX.test(el.fontFamily))
         ) {
           throw new BadRequestException(
             `Text element fontFamily "${String(el.fontFamily)}" must be a built-in font family or match org_font:<id>.`,

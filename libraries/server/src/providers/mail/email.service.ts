@@ -36,6 +36,7 @@ export interface EmailDeliveryContext {
 
 export interface SendForOrganizationOptions {
   quotaMode?: "sync" | "async";
+  workspaceId?: string | null;
   deliveryContext?: EmailDeliveryContext;
 }
 
@@ -158,9 +159,7 @@ export class EmailService implements AuthMailerPort {
     const byHash = new Map(suppressions.map((row) => [row.emailHash, row]));
     let firstSuppressionReason: EmailSuppressionReasonValue | undefined;
 
-    const filterBucket = (
-      addrs: string[],
-    ): { allowed: string[]; suppressed: string[] } => {
+    const filterBucket = (addrs: string[]): { allowed: string[]; suppressed: string[] } => {
       const allowed: string[] = [];
       const suppressed: string[] = [];
       for (const addr of addrs) {
@@ -348,8 +347,9 @@ export class EmailService implements AuthMailerPort {
           workspaceId: options.deliveryContext.workspaceId ?? workspaceId,
         }
       : undefined;
-    return this.sendForScope(organizationId, workspaceId, input, {
+    return this.sendForOrganization(organizationId, input, {
       ...options,
+      workspaceId,
       ...(deliveryContext ? { deliveryContext } : {}),
     });
   }
@@ -368,7 +368,7 @@ export class EmailService implements AuthMailerPort {
   > {
     return this.sendForScope(
       organizationId,
-      options?.deliveryContext?.workspaceId ?? null,
+      options?.workspaceId ?? options?.deliveryContext?.workspaceId ?? null,
       input,
       options,
     );
@@ -418,17 +418,16 @@ export class EmailService implements AuthMailerPort {
         : null;
     const useCustomMode = activeCustomConfig !== null;
 
-    const platformProvider = this.providerManager.getActiveProvider();
     const providerLabel = activeCustomConfig
       ? activeCustomConfig.activeMode === "CUSTOM_SMTP"
         ? "org_custom_smtp"
         : "org_ses_dkim"
-      : platformProvider.id;
+      : this.providerManager.getActiveProvider().id;
     const providerId: EmailProviderId = activeCustomConfig
       ? activeCustomConfig.activeMode === "CUSTOM_SMTP"
         ? "nodemailer"
         : "ses"
-      : platformProvider.id;
+      : this.providerManager.getActiveProvider().id;
 
     const resolvedMessage = activeCustomConfig
       ? this.buildResolvedMessage(input, {
@@ -694,6 +693,7 @@ export class EmailService implements AuthMailerPort {
       }
     }
 
+    const platformProvider = this.providerManager.getActiveProvider();
     try {
       const result = await platformProvider.send(effectiveMessage);
       this.metricsService?.recordEmailDelivery(platformProvider.id, "succeeded");
