@@ -5,7 +5,7 @@ milestone: M12
 wedge: Core / W2 / W3
 license_zone: AGPL-3.0 + MIT
 status: draft
-depends_on: [F002, F007, F008, F009, F011, F012, F014, F030, F031, F036, F039, F040, F042]
+depends_on: [F002, F007, F008, F009, F011, F012, F014, F022, F023, F030, F031, F035, F036, F039, F040, F041, F042]
 ---
 
 # F043 — Pre-Launch `v1.0.0` Core Extensibility Seams: Workspace Overrides, Multi-Page Artifacts, Privacy Cache Safety, Permission-First RBAC, Day-1 Telemetry & Snapshot Integrity Fixes
@@ -15,27 +15,31 @@ depends_on: [F002, F007, F008, F009, F011, F012, F014, F030, F031, F036, F039, F
 Close the verified pre-`v1.0.0` structural seams and live defects identified in `ADR-012` before production tenants onboard to `stage` and `prod`, so post-`v1.0.0` feature waves (multi-brand workspaces, 3–10 page credentials with per-page OTP privacy, automated lifecycle reminders, custom RBAC, intake forms, public issuer catalogs, stackable pathways, and multilingual portals) ship **100% additively** with zero breaking migrations, zero `Credify-Version` churn, and zero Day-1 data loss:
 
 1. **`P0` Live Defect Fixes:**
-   - Prevent `DesignsService.updateDesign` from eagerly deleting `previousBackgroundKey` objects that are still referenced by `IssuedCredential.designSnapshotJson` (eliminating snapshot re-render failures and deferring orphan GC to `maintenanceCleanupWorkflowV1`).
-   - Fix `replyTo` precedence in `EmailService.buildResolvedMessage` so per-email `input.replyTo` takes priority over org-default `SmtpConfig.replyTo`, and extend `SendEmailInput` across all mail providers with `cc` and `bcc`.
+   - Prevent `DesignsService.updateDesign` from eagerly deleting `previousBackgroundKey` objects referenced by `IssuedCredential.designSnapshotJson`, remove the `replacingKey` quota bypass from `uploadDesignBackground`, and defer `StorageObjectStat`-backed orphan GC (with a `>= 24h` grace window) to `maintenanceCleanupWorkflowV1`.
+   - Fix `replyTo` precedence in `EmailService.buildResolvedMessage` so per-email `input.replyTo` takes priority over org/workspace default `SmtpConfig.replyTo`, and extend `SendEmailInput` across all mail providers with `cc` and `bcc` (never emitting `Bcc:` headers in AWS SESv2 raw MIME payloads).
    - Sync missing `NotoSerif` and `DancingScript` entries into `CertificateFontFamily` in MIT `@credify/react-certificate`.
 2. **`P1` Structural Data-Model, Multi-Tenancy, Privacy, RBAC & OpenAPI Seams:**
-   - **Workspace-Optional Overrides:** Allow `Workspace` to optionally override branding, locale, search-indexing, and monthly issuance sub-cap (inheriting from `Organization` when null), allow optional `workspaceId` on `CustomDomain` and `SmtpConfig` with updated partial unique indexes, and enforce fail-closed `workspaceId` host isolation in `PublicPortalService` & `DomainsResolverAdapter` while serving parent `OrganizationKey`s under `did:web:<workspace-domain>`.
-   - **Multi-Page Attachment & Fail-Closed Privacy Cache Seams:** Preserve `certificate` + `badge` primary slots, add ordered `AchievementDesignAttachment` (`ada_`) and `IssuedCredentialArtifact` (`art_`) tables with `ArtifactKind` & `CredentialVisibility` (`PUBLIC | UNLISTED_NOINDEX | OWNER_OTP_ONLY`), add `visibility` on `IssuedCredential`, add `searchEngineIndexing` on `Organization`/`Workspace`/`Achievement`, expose optional `artifacts?: IssuedCredentialArtifactDto[]` in OpenAPI `3.1.0` / `@credify/sdk`, and emit fail-closed `Cache-Control: private, no-store` (+ `noindex` meta) on all public portal/preview/OG/download endpoints whenever a credential or artifact is non-public.
-   - **Permission-First RBAC Foundation:** Add nullable `organizationId` to `Role` with composite uniqueness `(COALESCE(organization_id, ''), key)` and migrate all 12 remaining hardcoded `@RequireOrgRoles` / `@RequireWorkspaceRoles` controller endpoints and `isOrgAdminRole` checks to fine-grained permissions.
-   - **Day-1 Telemetry & Email Ledger:** Split `sharesLinkedinProfileCount` vs. `sharesLinkedinFeedCount` (plus granular `sharesXCount`, `sharesEmailCount`, `sharesWalletCount`, `sharesEmbedCount`, `ctaClicksCount`) on `CredentialAnalyticsDaily` and `recipient-portal-client.tsx`, and introduce `EmailDelivery` (`emd_`) correlated to Resend/SES delivery, open, click, and bounce webhooks via `providerMessageId`.
-   - **Renderer & OpenAPI Extensibility:** Relax `DesignFontFamily` in `designs.contracts.ts` & OpenAPI `3.1.0` to an extensible validated string, add optional `source` / `binding` / `borderRadius` seams on `DesignImageElement`, and validate QR code foreground/background contrast via `color-contrast.util.ts`.
+   - **Workspace-Optional Overrides & SES Domain Ownership:** Allow `Workspace` to optionally override branding, locale, search-indexing, and `monthlyIssuedCap` (schema/DTO seam), allow nullable `workspaceId` on `CustomDomain` and `SmtpConfig` (updating 1:1 relations and repository queries), introduce `OrganizationSesDomain` (`sesDomain @id`, `organizationId`) + composite FK `(organization_id, ses_domain)` to enforce global cross-org SES uniqueness while allowing sibling workspaces to share an org's verified SES domain, and enforce fail-closed `workspaceId` host isolation across all public portal/credential/artifact/wallet endpoints while serving parent `OrganizationKey`s under `did:web:<workspace-domain>`.
+   - **Multi-Page Attachment & Fail-Closed Privacy Cache Seams:** Preserve `certificate` + `badge` primary slots, add ordered `AchievementDesignAttachment` (`ada_`) and `IssuedCredentialArtifact` (`art_`) tables with `ArtifactKind` & `CredentialVisibility` (`PUBLIC | UNLISTED_NOINDEX | OWNER_OTP_ONLY`), add `visibility` on `IssuedCredential` and `searchEngineIndexing` on `Organization`/`Workspace`/`Achievement`, expose optional `visibility` and `artifacts?: IssuedCredentialArtifactDto[]` in OpenAPI `3.1.0` / `@credify/sdk`, and emit upfront fail-closed `Cache-Control: private, no-store` (+ `X-Robots-Tag` / SSR `noindex` & `403` handling) whenever `visibility !== "PUBLIC"`.
+   - **Permission-First RBAC Foundation:** Add nullable `organizationId` to `Role` with composite uniqueness `(COALESCE(organization_id, ''), key)` plus a SQL `CHECK` constraint blocking system-role shadowing, and migrate all 12 remaining hardcoded `@RequireOrgRoles` / `@RequireWorkspaceRoles` routes, `RolesService.assertCanManageTargetRole`, and all `isOrgAdminRole` / role-key callers to fine-grained permissions.
+   - **Day-1 Telemetry & Email Ledger:** Split `sharesLinkedinProfileCount` vs. `sharesLinkedinFeedCount` (plus granular `sharesXCount`, `sharesEmailCount`, `sharesWalletCount`, `sharesEmbedCount`, `ctaClicksCount`) on `CredentialAnalyticsDaily` and `recipient-portal-client.tsx` without double-counting `rowShares`, and introduce `EmailDelivery` (`emd_`) correlated to Resend/SES delivery, open, click, and bounce webhooks via `(provider, providerMessageId)` with monotonic status precedence.
+   - **Renderer & OpenAPI Extensibility:** Relax `DesignFontFamily` in `designs.contracts.ts` & OpenAPI `3.1.0` to an extensible validated string, add optional `source` / `binding` / `borderRadius` seams on `DesignImageElement` (making `storageKey` optional when `source === "binding"`), and validate QR `foregroundColor`/`backgroundColor` contrast via a new `computeContrastRatio` helper in `color-contrast.util.ts`.
 3. **`P2` Lightweight Forward-Compatibility Guards:**
    - Reserve `"f"`, `"forms"`, `"retrieve"`, `"directory"`, `"pathways"`, and `"catalog"` in `RESERVED_ORG_SLUGS` to prevent tenant slug squatting against future public routes (keeping `/org/[slug]` singular so Caddy's `/orgs/*` DID routes never collide).
-   - Add `defaultLocale`, `preventDuplicateRecipientEmail` (+ composite lookup index), `isPublicCatalog`, and `enrollUrl` metadata seams on `Organization` / `Workspace` / `Achievement`, and include optional `amr?: string[]` on access JWT payload types for future additive MFA/SSO.
+   - Add `defaultLocale`, `preventDuplicateRecipientEmail` (+ composite lookup index + runtime enforcement), `isPublicCatalog`, and `enrollUrl` metadata seams on `Organization` / `Workspace` / `Achievement`, and preserve optional `amr?: string[]` in `JwtService.signAccessToken` / `verifyAccessToken`.
 
 ---
 
 ## 2. Explicit Non-Goals
 
-- Building user-facing UI or workflows for multi-page rendering (pages 3–10), 6-digit email-OTP unlock flows, custom role management screens, per-achievement member scoping, automated lifecycle reminders, intake forms (`/f/[code]`), `CredentialDraft` (`/v1/credential-drafts`), public issuer portals (`/org/[slug]`, `/directory`), stackable pathways, TOTP MFA, per-org SAML 2.0 SSO, custom org font uploads, dynamic remote image rendering, `NotoSansHebrew`, or 23-language portal i18n/RTL (all intentionally deferred as purely additive post-`v1.0.0` specs).
+- Building user-facing UI or runtime pipelines for: multi-page rendering (pages 3–10), 6-digit email-OTP unlock flows, custom role management screens, per-achievement member scoping, automated lifecycle reminders, intake forms (`/f/[code]`), `CredentialDraft` (`/v1/credential-drafts`), public issuer portals (`/org/[slug]`, `/directory`), stackable pathways, TOTP MFA, per-org SAML 2.0 SSO, custom org font uploads, dynamic remote image rendering, `NotoSansHebrew`, or 23-language portal i18n/RTL (all intentionally deferred as purely additive post-`v1.0.0` specs).
+- **Schema/DTO-seam-only fields in `F043` (persisted and validated, runtime enforcement/UI deferred post-`v1.0.0`):**
+  - `Workspace.monthlyIssuedCap` (stored/validated on `UpdateWorkspaceDto` / `WorkspaceDto`; runtime sub-budget issuance enforcement deferred to the post-`v1.0.0` multi-brand workspace administration spec).
+  - `Achievement.isPublicCatalog` and `Achievement.enrollUrl` (stored/validated on Achievement DTOs; public catalog UI deferred to the post-`v1.0.0` Issuer Profile/Directory spec).
+  - Workspace-scoped `SmtpConfig` HTTP management endpoints (in `F043`, `SmtpConfig.workspaceId` is installed at the schema, `OrgEmailConfigRepository`, and `EmailService.sendForWorkspace` layers; existing `/api/orgs/current/email-config` routes continue managing org-level `workspaceId: null` config until the workspace settings UI spec ships).
 - Making `IssuedCredential.recipientEmail`, `recipientEmailHash`, or `identitySalt` nullable (deferred per `ADR-011` to a future `Credify-Version`).
 - Adding `DRAFT` or `SCHEDULED` to `CredentialStatus` on `issued_credentials` (drafts will live in a separate `CredentialDraft` table per `ADR-012`).
-- Print-on-demand physical fulfillment, managed custom CSS/JS injection, or third-party polling connectors (explicitly out of scope).
+- Print-on-demand physical fulfillment, managed custom CSS/JS injection, or third-party polling connectors.
 - Changing any deployed `*WorkflowV1` Temporal workflow history or activity signature (`CONSTITUTION.md` Law #7).
 
 ---
@@ -45,13 +49,13 @@ Close the verified pre-`v1.0.0` structural seams and live defects identified in 
 All schema additions below are folded cleanly into `libraries/server/src/database/prisma/migrations/00000000000000_init_v1/migration.sql` (per `ADR-011` & `ADR-012`, since `stage` and `prod` have zero deployments).
 
 ### 3.1 Prefixed IDs (`libraries/helpers/src/utils/prefixed-id.util.ts`)
-- Add new Crockford Base32 UUIDv7 prefixes to `ENTITY_ID_PREFIXES`:
+- Add Crockford Base32 UUIDv7 prefixes to `ENTITY_ID_PREFIXES`:
   - `AchievementDesignAttachment: "ada"`
   - `IssuedCredentialArtifact: "art"`
   - `EmailDelivery: "emd"`
 
-### 3.2 Workspace-Optional Overrides & Updated Uniqueness
-- **`Workspace` (`workspaces`):** Add nullable override columns (null = inherit from `Organization`):
+### 3.2 Workspace-Optional Overrides, `OrganizationSesDomain` & Repository Rewrites
+- **`Workspace` (`workspaces`):** Add nullable override columns (null = inherit from `Organization`) and reverse relations (`customDomains CustomDomain[]`, `smtpConfigs SmtpConfig[]`, `achievementDesignAttachments AchievementDesignAttachment[]`, `issuedCredentialArtifacts IssuedCredentialArtifact[]`, `emailDeliveries EmailDelivery[]`):
   - `displayName String? @map("display_name")`
   - `logoUrl String? @map("logo_url")`
   - `logoStorageKey String? @map("logo_storage_key")`
@@ -67,23 +71,47 @@ All schema additions below are folded cleanly into `libraries/server/src/databas
 - **`Organization` (`organizations`):**
   - Add `defaultLocale String @default("en") @map("default_locale")`
   - Add `searchEngineIndexing Boolean @default(true) @map("search_engine_indexing")`
+  - Update 1:1 relation `smtpConfig SmtpConfig?` → `smtpConfigs SmtpConfig[]`, and add reverse relations (`roles Role[]`, `sesDomains OrganizationSesDomain[]`, `achievementDesignAttachments AchievementDesignAttachment[]`, `issuedCredentialArtifacts IssuedCredentialArtifact[]`, `emailDeliveries EmailDelivery[]`).
 - **`CustomDomain` (`custom_domains`):**
-  - Add `workspaceId String? @map("workspace_id")` with FK to `workspaces(id) ON DELETE SET NULL` and index `@@index([organizationId, workspaceId, deletedAt])`.
+  - Add `workspaceId String? @map("workspace_id")` with relation `workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)` and index `@@index([organizationId, workspaceId, deletedAt])`.
   - Replace `custom_domains_org_primary_uidx` with:
     ```sql
     CREATE UNIQUE INDEX "custom_domains_scope_primary_uidx"
       ON "custom_domains" ("organization_id", COALESCE("workspace_id", ''))
       WHERE "is_primary" = true AND "deleted_at" IS NULL;
     ```
-- **`SmtpConfig` (`smtp_configs`):**
-  - Add `workspaceId String? @map("workspace_id")` with FK to `workspaces(id) ON DELETE CASCADE` and index `@@index([organizationId, workspaceId])`.
-  - Remove `@unique` from `organizationId` (`smtp_configs_organization_id_key`) and add:
-    ```sql
-    CREATE UNIQUE INDEX "smtp_configs_scope_uidx"
-      ON "smtp_configs" ("organization_id", COALESCE("workspace_id", ''));
-    ```
-  - Update `smtp_configs_ses_domain_uidx` from global `("ses_domain")` to `("organization_id", "ses_domain") WHERE "ses_domain" IS NOT NULL` so sibling workspaces in the same org can share a verified SES domain while cross-org hijacking remains blocked.
-  - Keep `encryptedSmtpPassword` encrypted via `EncryptionService` with existing `buildOrgSmtpAad(organizationId, configId)` and strictly omitted from all public `select` projections (`CONSTITUTION.md` Law #4).
+  - **Repository & Lifecycle Invariants (`CustomDomainRepository` & `WorkspaceRepository`):**
+    - Add `findPrimaryActiveByScope(organizationId: string, workspaceId: string | null)` filtering `workspaceId: workspaceId ?? null` and (when `workspaceId !== null`) `workspace: { deletedAt: null }`.
+    - Update `findVerifiedActiveByHostname` to reject domains whose bound `workspaceId !== null` points to a soft-deleted workspace (`workspace.deletedAt !== null`).
+    - Scope `applyVerificationResult` and `setPrimaryAtomic` strictly to the target domain's `workspaceId` (`where: { organizationId, workspaceId: target.workspaceId, isPrimary: true, deletedAt: null }`) so promoting Workspace A's domain never unsets the org-level primary or Workspace B's primary.
+    - In `WorkspaceRepository.softDeleteAndPromoteDefaultIfNeeded` (inside the same transaction before soft-deleting the workspace), set `isPrimary = false` and `deletedAt = now` on all active `CustomDomain` rows with `workspaceId = deletedWorkspaceId` (preventing both dangling workspace domains and any future `ON DELETE SET NULL` primary collision).
+- **New Model `OrganizationSesDomain` (`organization_ses_domains`) & `SmtpConfig` (`smtp_configs`):**
+  - Add `OrganizationSesDomain`:
+    - `sesDomain String @id @map("ses_domain")`
+    - `organizationId String @map("organization_id")`
+    - `createdAt DateTime @default(now()) @map("created_at")`
+    - Relation: `organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)`
+    - Constraint: `@@unique([organizationId, sesDomain])`, `@@index([organizationId])`.
+  - On `SmtpConfig` (`smtp_configs`):
+    - Add `workspaceId String? @map("workspace_id")` with relation `workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)` and index `@@index([organizationId, workspaceId])`.
+    - Drop `@unique` on `organizationId` (`smtp_configs_organization_id_key`) and drop global `smtp_configs_ses_domain_uidx`.
+    - Add scope uniqueness index:
+      ```sql
+      CREATE UNIQUE INDEX "smtp_configs_scope_uidx"
+        ON "smtp_configs" ("organization_id", COALESCE("workspace_id", ''));
+      ```
+    - Add composite FK referencing `organization_ses_domains` so PostgreSQL mathematically guarantees **both** global cross-org uniqueness (via PK on `ses_domain`) and unlimited sibling-workspace sharing within the owning organization:
+      ```sql
+      ALTER TABLE "smtp_configs"
+        ADD CONSTRAINT "smtp_configs_org_ses_domain_fkey"
+        FOREIGN KEY ("organization_id", "ses_domain")
+        REFERENCES "organization_ses_domains" ("organization_id", "ses_domain")
+        ON DELETE RESTRICT;
+      ```
+    - Keep `encryptedPassword` (`@map("encrypted_password")`) encrypted via `EncryptionService` with existing `buildOrgSmtpAad(organizationId, configId)` and strictly omitted from all public `select` projections (`CONSTITUTION.md` Law #4).
+  - **Repository Rewrites Required by Dropping `@unique` on `SmtpConfig.organizationId`:**
+    - Rewrite all 9 `where: { organizationId }` `findUnique`/`upsert`/`update` queries in `OrgEmailConfigRepository` (`org-email-config.repository.ts`) to resolve by `(organizationId, workspaceId: workspaceId ?? null)` (`findFirst` + `create` / `update({ where: { id } })`), atomically upserting `OrganizationSesDomain` when `sesDomain` is assigned and deleting unused `OrganizationSesDomain` rows when no `SmtpConfig` in the org references that `sesDomain` anymore.
+    - Rewrite `OrganizationRepository.recomputeVerifiedDomain` (`organization.repository.ts:348`) and `findEmailRampStateById` (`organization.repository.ts:398–419`) to query `smtpConfigs` (`where: { organizationId, workspaceId: null }` / `findFirst` for org-level verified SES domain & active custom SMTP/SES config).
 
 ### 3.3 Multi-Page Artifacts & Visibility Seams
 - **New Enums:**
@@ -96,28 +124,67 @@ All schema additions below are folded cleanly into `libraries/server/src/databas
   - Add `preventDuplicateRecipientEmail Boolean @default(false) @map("prevent_duplicate_recipient_email")`
   - Add `isPublicCatalog Boolean @default(false) @map("is_public_catalog")`
   - Add `enrollUrl String? @map("enroll_url")`
+  - Add reverse relation `designAttachments AchievementDesignAttachment[]`.
 - **`IssuedCredential` (`issued_credentials`):**
   - Add `visibility CredentialVisibility @default(PUBLIC) @map("visibility")`
-  - Add composite lookup index `@@index([workspaceId, achievementId, recipientEmailHash, deletedAt])` to support O(log N) duplicate-recipient checks when `preventDuplicateRecipientEmail = true`.
+  - Add reverse relation `artifacts IssuedCredentialArtifact[]`.
+  - Add composite lookup index `@@index([workspaceId, achievementId, recipientEmailHash, deletedAt])`.
   - Keep `issued_credentials_status_mode_lists_chk`, `recipientEmail`, `certificate*Key`, and `badge*Key` unchanged.
+- **`DesignTemplate` (`design_templates`):**
+  - Add reverse relations `achievementAttachments AchievementDesignAttachment[]` and `credentialArtifacts IssuedCredentialArtifact[]`.
 - **New Model `AchievementDesignAttachment` (`achievement_design_attachments`):**
-  - `id String @id` (`ada_`), `organizationId String`, `workspaceId String`, `achievementId String`, `designTemplateId String`, `kind ArtifactKind`, `label String`, `locale String?`, `sortOrder Int @default(0)`, `visibility CredentialVisibility @default(PUBLIC)`, `createdAt DateTime @default(now())`, `updatedAt DateTime @updatedAt`.
-  - FKs: `achievementId → achievements(id) ON DELETE CASCADE`, `designTemplateId → design_templates(id) ON DELETE RESTRICT`.
-  - Index: `@@index([achievementId, sortOrder])`, `@@index([designTemplateId])`.
+  - `id String @id` (`ada_`)
+  - `organizationId String @map("organization_id")`
+  - `workspaceId String @map("workspace_id")`
+  - `achievementId String @map("achievement_id")`
+  - `designTemplateId String @map("design_template_id")`
+  - `kind ArtifactKind`
+  - `label String`
+  - `locale String?`
+  - `sortOrder Int @default(0) @map("sort_order")`
+  - `visibility CredentialVisibility @default(PUBLIC)`
+  - `createdAt DateTime @default(now()) @map("created_at")`
+  - `updatedAt DateTime @updatedAt @map("updated_at")`
+  - FKs: `organization → organizations(id) ON DELETE CASCADE`, `workspace → workspaces(id) ON DELETE CASCADE`, `achievement → achievements(id) ON DELETE CASCADE`, `designTemplate → design_templates(id) ON DELETE CASCADE` (designs are soft-deleted operationally; `CASCADE` avoids hard-delete org/workspace FK ordering failures).
+  - Indexes: `@@index([achievementId, sortOrder])`, `@@index([designTemplateId])`, `@@index([organizationId, workspaceId])`.
 - **New Model `IssuedCredentialArtifact` (`issued_credential_artifacts`):**
-  - `id String @id` (`art_`), `organizationId String`, `workspaceId String`, `credentialId String`, `designTemplateId String?`, `kind ArtifactKind`, `label String`, `locale String?`, `sortOrder Int @default(0)`, `visibility CredentialVisibility @default(PUBLIC)`, `pdfStorageKey String?`, `pngStorageKey String?`, `svgStorageKey String?`, `designSnapshotJson Json?`, `createdAt DateTime @default(now())`, `updatedAt DateTime @updatedAt`.
-  - FKs: `credentialId → issued_credentials(id) ON DELETE CASCADE`, `designTemplateId → design_templates(id) ON DELETE SET NULL`.
+  - `id String @id` (`art_`)
+  - `organizationId String @map("organization_id")`
+  - `workspaceId String @map("workspace_id")`
+  - `credentialId String @map("credential_id")`
+  - `designTemplateId String? @map("design_template_id")`
+  - `kind ArtifactKind`
+  - `label String`
+  - `locale String?`
+  - `sortOrder Int @default(0) @map("sort_order")`
+  - `visibility CredentialVisibility @default(PUBLIC)`
+  - `pdfStorageKey String? @map("pdf_storage_key")`
+  - `pngStorageKey String? @map("png_storage_key")`
+  - `svgStorageKey String? @map("svg_storage_key")`
+  - `designSnapshotJson Json? @map("design_snapshot_json")`
+  - `createdAt DateTime @default(now()) @map("created_at")`
+  - `updatedAt DateTime @updatedAt @map("updated_at")`
+  - FKs: `organization → organizations(id) ON DELETE CASCADE`, `workspace → workspaces(id) ON DELETE CASCADE`, `credential → issued_credentials(id) ON DELETE CASCADE`, `designTemplate → design_templates(id) ON DELETE SET NULL`.
   - Indexes: `@@index([credentialId, sortOrder])`, `@@index([organizationId, workspaceId, credentialId])`.
 
-### 3.4 Permission-First `Role` Scope
+### 3.4 Permission-First `Role` Scope & System-Role Protection
 - **`Role` (`roles`):**
-  - Add `organizationId String? @map("organization_id")` with FK to `organizations(id) ON DELETE CASCADE`.
-  - Drop global `@unique` on `key` (`roles_key_key`) and replace with:
+  - Add `organizationId String? @map("organization_id")` with relation `organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)` and index `@@index([organizationId])`.
+  - Drop global `@unique` on `key` (`roles_key_key`) and add:
     ```sql
     CREATE UNIQUE INDEX "roles_scope_key_uidx"
       ON "roles" (COALESCE("organization_id", ''), "key");
+
+    ALTER TABLE "roles"
+      ADD CONSTRAINT "roles_org_scope_chk" CHECK (
+        ("organization_id" IS NULL)
+        OR ("is_system" = false AND "key" NOT IN ('OWNER', 'ADMIN', 'MEMBER', 'VIEWER'))
+      );
     ```
-  - System roles (`OWNER`, `ADMIN`, `MEMBER`, `VIEWER`) remain `organizationId = NULL, isSystem = true`.
+  - **Repository & Seed Rewrites:**
+    - Rewrite `RoleRepository.findByKey(key, organizationId?)` to query `findFirst` checking org-scoped role first when `organizationId` is given and falling back to system role (`organizationId: null`).
+    - Rewrite `RoleRepository.upsertSystemRole` and `libraries/server/src/database/prisma/seed.ts` (and E2E helpers in `infra-billing.e2e.spec.ts` & `f022-async-jobs-and-hygiene.e2e.spec.ts`) from `prisma.role.findUnique/upsert({ where: { key } })` to `findFirst({ where: { organizationId: null, key } })` + `create`/`update({ where: { id } })`.
+    - Scope `OrgMemberRepository.countOwners` and `hasAnyOwnerRole` strictly to `role: { key: "OWNER", isSystem: true, organizationId: null }`.
 
 ### 3.5 Day-1 Analytics & `EmailDelivery` Ledger
 - **`CredentialAnalyticsDaily` (`credential_analytics_daily`):**
@@ -129,96 +196,183 @@ All schema additions below are folded cleanly into `libraries/server/src/databas
     - `sharesWalletCount Int @default(0) @map("shares_wallet_count")`
     - `sharesEmbedCount Int @default(0) @map("shares_embed_count")`
     - `ctaClicksCount Int @default(0) @map("cta_clicks_count")`
-  - Continue incrementing `sharesLinkedinCount` whenever either `linkedin_profile` or `linkedin_feed` is tracked (backward compatibility for existing charts & API callers).
 - **New Enums & Model `EmailDelivery` (`email_deliveries`):**
   - `EmailDeliveryKind` (`email_delivery_kind`): `INITIAL_CLAIM | RESEND | REMINDER_OPEN | REMINDER_SHARE | REMINDER_EXPIRY | REMINDER_EXPIRED | TEST`
   - `EmailDeliveryStatus` (`email_delivery_status`): `QUEUED | SENT | DELIVERED | OPENED | CLICKED | SOFT_BOUNCED | HARD_BOUNCED | COMPLAINED | FAILED | SUPPRESSED`
-  - Columns: `id String @id` (`emd_`), `organizationId String`, `workspaceId String?`, `credentialId String?`, `recipientEmailHash String`, `kind EmailDeliveryKind @default(INITIAL_CLAIM)`, `provider String`, `providerMessageId String?`, `status EmailDeliveryStatus @default(QUEUED)`, `bounceType String?`, `bounceReason String?`, `errorSummary String?`, `sentAt DateTime?`, `deliveredAt DateTime?`, `openedAt DateTime?`, `clickedAt DateTime?`, `bouncedAt DateTime?`, `complainedAt DateTime?`, `createdAt DateTime @default(now())`, `updatedAt DateTime @updatedAt`.
-  - FKs: `organizationId → organizations(id) ON DELETE CASCADE`, `workspaceId → workspaces(id) ON DELETE SET NULL`, `credentialId → issued_credentials(id) ON DELETE SET NULL`.
-  - Indexes: `@@index([organizationId, workspaceId, createdAt])`, `@@index([credentialId, createdAt])`, `@@index([provider, providerMessageId])`, `@@index([organizationId, recipientEmailHash, createdAt])`.
-  - **Explicit `select` Enforcement (`CONSTITUTION.md` Law #4):** Add `"emailDelivery"` to `SENSITIVE_PRISMA_MODELS` in `scripts/repo-check.mjs` and never store raw recipient email plaintext on `EmailDelivery` (store `recipientEmailHash` only, participating in GDPR DSAR export/erasure correlation).
+  - Columns: `id String @id` (`emd_`), `organizationId String @map("organization_id")`, `workspaceId String? @map("workspace_id")`, `credentialId String? @map("credential_id")`, `recipientEmailHash String @map("recipient_email_hash")`, `kind EmailDeliveryKind @default(INITIAL_CLAIM)`, `provider String`, `providerMessageId String? @map("provider_message_id")`, `status EmailDeliveryStatus @default(QUEUED)`, `bounceType String? @map("bounce_type")`, `bounceReason String? @map("bounce_reason")`, `errorSummary String? @map("error_summary")`, `sentAt DateTime? @map("sent_at")`, `deliveredAt DateTime? @map("delivered_at")`, `openedAt DateTime? @map("opened_at")`, `clickedAt DateTime? @map("clicked_at")`, `bouncedAt DateTime? @map("bounced_at")`, `complainedAt DateTime? @map("complained_at")`, `createdAt DateTime @default(now()) @map("created_at")`, `updatedAt DateTime @updatedAt @map("updated_at")`.
+  - FKs: `organization → organizations(id) ON DELETE CASCADE`, `workspace → workspaces(id) ON DELETE SET NULL`, `credential → issued_credentials(id) ON DELETE SET NULL`.
+  - Indexes: `@@index([organizationId, workspaceId, createdAt])`, `@@index([credentialId, createdAt])`, `@@index([provider, providerMessageId])`, `@@index([organizationId, recipientEmailHash, createdAt])`, `@@index([createdAt])`.
+- **Explicit `select` Enforcement (`CONSTITUTION.md` Law #4):**
+  - Add **both** `"emailDelivery"` and `"issuedCredentialArtifact"` to `SENSITIVE_PRISMA_MODELS` in `scripts/repo-check.mjs`.
+  - `EmailDelivery` NEVER stores raw plaintext recipient emails (only `recipientEmailHash`).
 
 ---
 
 ## 4. Interfaces, Contracts & Endpoints
 
-### 4.1 Mail Provider Interface & Webhook Correlation (`libraries/server/src/providers/mail/` & `domains/mail/`)
-- Extend `SendEmailInput` (`email-provider.interface.ts`):
-  - Add optional `cc?: string[]` and `bcc?: string[]`.
+### 4.1 Mail Provider Interface, `cc`/`bcc`, `EmailDelivery` & Monotonic Webhook Correlation
+- **Provider Interface (`libraries/server/src/providers/mail/email-provider.interface.ts`):**
+  - Add optional `cc?: string[]` and `bcc?: string[]` to `SendEmailInput`.
   - Fix `EmailService.buildResolvedMessage`: resolve `replyTo` as `input.replyTo?.trim() || overrides?.replyTo?.trim()` (per-email takes priority over org/workspace default).
-  - Forward `cc` and `bcc` cleanly in `NodemailerSmtpProvider`, `ResendEmailProvider`, `AwsSesV2DkimProvider`, and `ConsoleEmailProvider`.
-  - Update `EmailService.sendForOrganization` (and add `sendForWorkspace(organizationId, workspaceId, input)`) to:
-    1. Resolve workspace-scoped `SmtpConfig` first, falling back to org-scoped `SmtpConfig` (`workspaceId IS NULL`).
-    2. Apply `filterSuppressedRecipients` and daily/ramp quota counting across `to`, `cc`, and `bcc` combined.
-    3. Record an `EmailDelivery` row (`SENT` / `SUPPRESSED` / `FAILED`) storing `provider` and returned `providerMessageId` when `credentialId` is supplied in send metadata.
-- Extend `MailWebhooksService` (`mail-webhooks.service.ts`) while upholding Law #8 (no-throw):
-  - Correlate Resend Svix events (`email.delivered`, `email.opened`, `email.clicked`, `email.bounced` [soft & permanent], `email.complained`) and AWS SES SNS notifications (`Delivery`, `Open`, `Click`, `Bounce` [Transient & Permanent], `Complaint`) against `EmailDelivery` by `(provider, providerMessageId)` to update status & timestamps (preserving existing global `EmailSuppression` writes on permanent hard bounce / complaint).
+  - Forward `cc` and `bcc` in `NodemailerSmtpProvider`, `ResendEmailProvider`, `AwsSesV2DkimProvider`, and `ConsoleEmailProvider`.
+  - **AWS SESv2 Raw MIME Privacy Invariant (`aws-sesv2-dkim.provider.ts`):** In `buildRawMimeMessage`, emit `Cc:` when `cc` is present, **NEVER** emit a `Bcc:` header inside the raw MIME payload, and pass both `CcAddresses` and `BccAddresses` in `SendEmailCommand.Destination`.
+- **Suppression, Quota & `EmailDelivery` Recording (`EmailService`):**
+  - Add optional `deliveryContext?: { credentialId?: string; workspaceId?: string; kind: EmailDeliveryKind }` on `sendForOrganization` and new `sendForWorkspace(organizationId, workspaceId, input, deliveryContext?)`.
+  - Resolution order for `SmtpConfig`: workspace-scoped `(organizationId, workspaceId)` → org-scoped `(organizationId, null)` → platform default.
+  - Suppression & Quota Rules:
+    - Run `filterSuppressedRecipients` across `to`, `cc`, and `bcc`. If **all** `to` recipients are suppressed, suppress the entire send (never dispatch with empty `to` even if `cc`/`bcc` contains unsuppressed addresses).
+    - Pass all unsuppressed `[...to, ...cc, ...bcc]` recipients to `EmailVelocityRampService` and daily email quota counting.
+  - Recording `EmailDelivery` (1 row per primary `to` recipient when `deliveryContext` is provided):
+    - On successful provider dispatch: persist `status: "SENT"`, `provider`, `providerMessageId`, `sentAt: now`.
+    - On suppression skip: persist `status: "SUPPRESSED"`, `errorSummary: "recipient_suppressed"`.
+    - On velocity-ramp deferral/skip (`rate_limited_skip`) or provider throw: persist `status: "FAILED"`, `errorSummary: "rate_limited_skip"` (or truncated sanitized error message).
+- **Webhook Correlation (`MailWebhooksService`, `CONSTITUTION.md` Law #8 No-Throw):**
+  - Correlate Resend Svix events (`email.delivered`, `email.opened`, `email.clicked`, `email.bounced` [soft & permanent], `email.complained`) using `provider = "resend"` and `providerMessageId = data.email_id` (narrowed by `recipientEmailHash` when recipient email is present in payload).
+  - Correlate AWS SES SNS notifications (`Delivery`, `Open`, `Click`, `Bounce` [Transient & Permanent], `Complaint`) using `provider = "aws_sesv2"` and `providerMessageId = sesMessage.mail.messageId` (narrowed by `recipientEmailHash` per recipient).
+  - **Monotonic Status Precedence:** Enforce rank order `QUEUED (0) < SENT (1) < DELIVERED (2) < OPENED (3) < CLICKED (4) < SOFT_BOUNCED (5) < HARD_BOUNCED (6) < COMPLAINED (7)` so out-of-order late events (e.g., `DELIVERED` arriving after `OPENED` or `HARD_BOUNCED`) never downgrade `status`, while still recording missing first-occurrence timestamps (`deliveredAt`, `openedAt`, `clickedAt`, `bouncedAt`, `complainedAt`) using `existing ?? eventTime`.
+  - Wrap all `EmailDelivery` updates in isolated `try/catch` blocks so DB errors log and never throw or block existing global `EmailSuppression` writes on permanent hard bounces / complaints.
 
-### 4.2 Snapshot Background Retention & Orphan GC (`libraries/server/src/domains/designs/` & `maintenance-cleanup.service.ts`)
-- In `DesignsService.updateDesign`:
-  - Remove immediate `storageService.delete(previousBackgroundKey)` when a background is replaced.
-  - Instead, keep replaced keys in storage when any non-deleted `IssuedCredential` references the design (or defer deletion unconditionally to a bounded reference-checked sweep in `MaintenanceCleanupService` that deletes orphaned `public/designs/<orgId>/*` keys not referenced by any `DesignTemplate.backgroundStorageKey`, `DesignTemplate.elementsJson`, `IssuedCredential.designSnapshotJson`, or `IssuedCredentialArtifact.designSnapshotJson`).
+### 4.2 Snapshot Background Retention, Storage Accounting & Maintenance Cleanup
+- **Snapshot Retention (`designs.service.ts`):**
+  - In `DesignsService.updateDesign`, unconditionally retain `previousBackgroundKey` on replacement (remove immediate `storageService.delete(previousBackgroundKey)`) AND remove `replacingKey: previousBackgroundKey` from `uploadDesignBackground` so `OrgStorageAccountingService.uploadForOrg` counts the new upload accurately against `storageMb` quota until orphan GC reclaims unreferenced assets.
+- **`MaintenanceCleanupService` (`maintenance-cleanup.service.ts`) & `MaintenanceCleanupResultDto`:**
+  - **Orphan Design Asset GC:** Scan `StorageObjectStat` rows with `category = "design_bg"`, `storageKey` starting with `"public/designs/"`, and `createdAt < now - 24h` (24-hour grace window protects active in-progress Design Studio overlay uploads via `uploadDesignAsset`). Respect `StorageProvider` Law #9 (never require bucket `list()`). Delete an object (via `OrgStorageAccountingService.deleteForOrg`) only if its `storageKey` is absent from all `DesignTemplate.backgroundStorageKey`, `DesignTemplate.elementsJson`, `IssuedCredential.designSnapshotJson`, and `IssuedCredentialArtifact.designSnapshotJson` for that `organizationId`.
+  - **`isTest: true` Artifact Pruning:** Before deleting expired `isTest: true` `IssuedCredential` rows in step 11, delete all non-null `pdfStorageKey`/`pngStorageKey`/`svgStorageKey` objects from their `IssuedCredentialArtifact` rows via `OrgStorageAccountingService.deleteForOrg`.
+  - **`EmailDelivery` Retention:** Add env-configurable `RETENTION_EMAIL_DELIVERY_DAYS` (default `180` days, registered in `ConfigurationChecker`) pruning `EmailDelivery` rows older than cutoff in bounded batches.
+  - Extend `MaintenanceCleanupResultDto` with `orphanedDesignAssetsDeleted: number` and `emailDeliveriesPruned: number`.
 
-### 4.3 Renderer, Design Contracts, OpenAPI `3.1.0` & MIT SDKs
-- **`@credify/helpers` (`designs.contracts.ts`, `credentials.contracts.ts`, `analytics-backpack.contracts.ts`, `reserved-slugs.util.ts`):**
-  - Widen `DesignFontFamily` from a closed 6-value union to `BuiltInDesignFontFamily | (string & {})` (with `BUILT_IN_DESIGN_FONT_FAMILIES` constant and validation regex permitting built-ins or `^org_font:[a-z0-9_-]{4,64}$`; current `FontRegistryService` falls back or rejects unregistered `org_font:*` cleanly until custom font upload ships).
-  - Extend `DesignImageElement` with optional `source?: "storage" | "binding"` (default `"storage"`), `binding?: string`, and `borderRadius?: number` (`0..512`). Current `validateDesignElements` enforces `storageKey` whenever `source !== "binding"` and validates `binding` format (`^\{\{custom\.[a-zA-Z0-9_.-]+\}\}$`) while rejecting unimplemented runtime bindings cleanly or returning structured validation error until dynamic rendering ships.
-  - Add WCAG contrast validation for `DesignQrElement` (`dark` vs `light` hex format + contrast ratio `>= 4.5` via `color-contrast.util.ts`, returning clear `400` on unreadable low-contrast QR codes).
-  - Add `ArtifactKind`, `CredentialVisibility`, `IssuedCredentialArtifactDto`, optional `visibility?: CredentialVisibility`, and optional `artifacts?: IssuedCredentialArtifactDto[]` to `IssuedCredentialDto` & `PublicCredentialResponseDto` (and OpenAPI `v1-openapi.builder.ts`, regenerated into `sdks/sdk/src/generated/v1-openapi.ts`).
-  - Add `"linkedin_profile" | "linkedin_feed" | "embed_badge" | "apple_wallet" | "google_wallet"` to `AnalyticsShareChannel` and `"CTA_CLICK"` to `AnalyticsEventType`.
-  - Add `"f"`, `"forms"`, `"retrieve"`, `"directory"`, `"pathways"`, `"catalog"` to `RESERVED_ORG_SLUGS`.
-- **`@credify/react-certificate` (`sdks/react-certificate/src/index.tsx`):**
-  - Add `"NotoSerif"` and `"DancingScript"` to `CertificateFontFamily` (preserving MIT isolation per Law #2).
-- **`apps/frontend` (`recipient-portal-client.tsx`):**
-  - Track "Add to LinkedIn Profile" with `"linkedin_profile"` and "Share to LinkedIn Feed" with `"linkedin_feed"` (instead of collapsing both into `"linkedin"`).
-  - Respect `robots: { index: false, follow: false }` in `apps/frontend/src/app/(portal)/c/[id]/page.tsx` whenever effective `searchEngineIndexing === false` or `visibility !== "PUBLIC"`.
+### 4.3 DTOs, OpenAPI `3.1.0`, Analytics Channels, Renderer & MIT SDKs
+- **New/Updated DTOs & Validation Rules:**
+  - **`IssuedCredentialArtifactDto` (`credentials.contracts.ts` & `v1-openapi.builder.ts`):**
+    ```ts
+    export interface IssuedCredentialArtifactDto {
+      id: string; // art_...
+      kind: ArtifactKind;
+      label: string;
+      locale: string | null;
+      sortOrder: number;
+      visibility: CredentialVisibility;
+      hasPdf: boolean;
+      hasPng: boolean;
+      hasSvg: boolean;
+      createdAt: string;
+    }
+    ```
+    Expose `visibility: CredentialVisibility` and `artifacts: IssuedCredentialArtifactDto[]` (default `[]`) on `IssuedCredentialDto` and `PublicCredentialResponseDto` (public endpoints strip any artifact with `visibility === "OWNER_OTP_ONLY"`).
+  - **`CreateCustomDomainDto` / `CustomDomainDto`:** Add optional `workspaceId?: string | null` (`ParseEntityId` prefix `ws_`). When non-null, `DomainsService.createDomain` validates that `workspaceId` belongs to `organizationId` and `deletedAt === null` (else `404 WORKSPACE_NOT_FOUND`).
+  - **`UpdateWorkspaceDto` / `WorkspaceDto` (`PATCH /api/workspaces/current`, `GET /api/workspaces*`):** Add optional nullable branding/override fields (`displayName` ≤ 120 chars, `logoUrl` / `faviconUrl` / `issuerWebsiteUrl` safe `https://` URLs, `brandPrimaryColor` `#RRGGBB`, `portalSupportEmail` valid email, `portalFooterText` ≤ 280 chars, `linkedinOrganizationId` numeric string, `defaultLocale` BCP-47 regex `^[a-z]{2,3}(-[A-Za-z]{2,4})?$`, `searchEngineIndexing` boolean, `monthlyIssuedCap` int `>= 1` or null).
+  - **`UpdateOrganizationDto` / `UpdateOrgBrandingDto` / `OrganizationDto`:** Add optional `defaultLocale` (BCP-47) and `searchEngineIndexing` (boolean).
+  - **`CreateAchievementDto` / `UpdateAchievementDto` / `AchievementDto` & `/v1/achievements` OpenAPI:** Add optional `defaultLocale` (BCP-47 or null), `searchEngineIndexing` (boolean or null), `defaultVisibility` (`CredentialVisibility`), `preventDuplicateRecipientEmail` (boolean), `isPublicCatalog` (boolean), `enrollUrl` (safe `https://` URL ≤ 512 chars or null).
+  - **`CreateCredentialDto` / `IssueV1CredentialDto` / `PatchCredentialDto`:** Add optional `visibility?: CredentialVisibility` (on creation defaults to `achievement?.defaultVisibility ?? "PUBLIC"`; `PATCH` allows updating `visibility`).
+- **Analytics Channel Split & Non-Double-Counting Contract (`analytics-backpack.contracts.ts`, `analytics.dto.ts`, `analytics.service.ts`):**
+  - `AnalyticsShareChannel` already includes `"embed_badge"`, `"apple_wallet"`, `"google_wallet"`; add `"linkedin_profile"` and `"linkedin_feed"` (and add `"CTA_CLICK"` to `AnalyticsEventType` + `RecordAnalyticsEventDto`).
+  - **Exact Increment Table (zero double-counting — `rowShares = sharesLinkedinCount + sharesCopyLinkCount + sharesOtherCount` stays unchanged so all existing charts & E2E tests pass):**
+    - `"linkedin_profile"` → `sharesLinkedinProfileCount++` **and** `sharesLinkedinCount++`
+    - `"linkedin_feed"` → `sharesLinkedinFeedCount++` **and** `sharesLinkedinCount++`
+    - `"linkedin"` (legacy) → `sharesLinkedinCount++` only
+    - `"copy_link"` → `sharesCopyLinkCount++`
+    - `"x"` → `sharesXCount++` **and** `sharesOtherCount++`
+    - `"email"` → `sharesEmailCount++` **and** `sharesOtherCount++`
+    - `"apple_wallet"` / `"google_wallet"` → `sharesWalletCount++` **and** `sharesOtherCount++`
+    - `"embed_badge"` → `sharesEmbedCount++` **and** `sharesOtherCount++`
+    - `"other"` → `sharesOtherCount++` only
+    - `eventType: "CTA_CLICK"` → `ctaClicksCount++` (not added to `rowShares`).
+  - Extend `AnalyticsSharesByChannelDto` with `linkedinProfile`, `linkedinFeed`, `x`, `email`, `wallet`, `embed`; extend `AnalyticsSummaryKpisDto` with `totalCtaClicks`; extend `AnalyticsDailyPointDto` with `ctaClicks`; update `AnalyticsService.recordShare` signature & persistence; update `apps/frontend/src/components/recipient-portal-client.tsx` to emit `"linkedin_profile"` on "Add to LinkedIn Profile" and `"linkedin_feed"` on "Share to LinkedIn Feed".
+- **Renderer Extensibility, QR Contrast & MIT SDK Sync:**
+  - `DesignFontFamily`: widen to `BuiltInDesignFontFamily | (string & {})` with OpenAPI `anyOf` (`enum` of 6 built-ins OR `pattern: "^org_font:[a-z0-9_-]{4,64}$"`). Deterministic runtime rule: `validateDesignElements` accepts built-ins and valid `org_font:*` strings; `FontRegistryService` falls back cleanly to `"NotoSans"` for unregistered `org_font:*` IDs until custom font upload ships.
+  - `DesignImageElement`: add optional `source?: "storage" | "binding"` (default `"storage"`), `binding?: string` (`^\{\{custom\.[a-zA-Z0-9_.-]+\}\}$`), and `borderRadius?: number` (`0..512`), making `storageKey` optional when `source === "binding"`. Deterministic runtime rule: `validateDesignElements` accepts valid `source: "binding"` elements; `CredentialRenderService` skips `source: "binding"` layers safely until dynamic image rendering ships.
+  - `DesignQrElement` Contrast Validation: export `computeContrastRatio(fgHex: string, bgHex: string): number` in `libraries/helpers/src/utils/color-contrast.util.ts`; validate `foregroundColor` (default `#0f172a`) and `backgroundColor` (default `#ffffff`) as valid `#RRGGBB` hex strings with contrast ratio `>= 4.5` in `validateDesignElements` (returning `400 QR_LOW_CONTRAST` otherwise).
+  - Reserve `"f"`, `"forms"`, `"retrieve"`, `"directory"`, `"pathways"`, and `"catalog"` in `RESERVED_ORG_SLUGS` (`libraries/helpers/src/utils/reserved-slugs.util.ts`).
+  - Add `"NotoSerif"` and `"DancingScript"` to `CertificateFontFamily` in `sdks/react-certificate/src/index.tsx` (preserving MIT isolation per Law #2), and regenerate `sdks/sdk/src/generated/v1-openapi.ts`.
 
-### 4.4 Workspace Host Isolation & Brand Resolution (`libraries/server/src/domains/domains/`, `portal/`, `b2b/`)
-- Update `DomainResolverPort` / `DomainsResolverAdapter` to return `{ organizationId: string; workspaceId: string | null; hostname: string }`.
-- Update `PortalUrlService.resolvePortalOrigin(organizationId, workspaceId?)` to check workspace-bound primary `CustomDomain` before falling back to org-level primary `CustomDomain` (`workspaceId IS NULL`) and then platform origin.
-- Update `PublicPortalService.assertHostAccessForCredential`: if the request arrived on a workspace-bound `CustomDomain` (`host.workspaceId !== null`), require `credential.workspaceId === host.workspaceId` (fail-closed `404` otherwise).
-- Add a shared `resolveEffectiveBranding(organization, workspace?)` helper used by `PublicPortalService`, `CredentialArtifactService`, and `B2bCredentialsService.sendCredentialEmail` so workspace branding overrides inherit null fields from `Organization`.
-- Keep `DidService` resolving `/.well-known/did.json` on workspace-bound custom domains using the parent `Organization`'s active `OrganizationKey`s (`keyUsage = "ASSERTION"`), preserving `ADR-011` hybrid anchoring.
+### 4.4 Workspace Host Isolation, DID Anchoring & Brand Resolution
+- **Signature Compatibility:** Preserve existing positional arguments on `PortalUrlService`:
+  - `resolvePortalOrigin(organizationId: string, verifiedCustomHost?: string | null, workspaceId?: string | null): Promise<string>`
+  - `buildCredentialPortalUrl(credentialRef: string, organizationId: string, verifiedCustomHost?: string | null, workspaceId?: string | null): Promise<string>`
+- **Resolver & Cache Keys:**
+  - Update `DomainResolverPort` / `DomainsResolverAdapter` to return `{ organizationId: string; workspaceId: string | null; hostname: string }`.
+  - Key primary domain cache per scope: `credify:domain:primary:${organizationId}:${workspaceId ?? "org"}` (invalidating the exact scope key on domain verify/promote/delete).
+  - Update `DidService.resolveActiveIssuerDid(organizationId: string, workspaceId?: string | null)` to check workspace-bound primary `CustomDomain` before falling back to org-level primary `CustomDomain` and platform DID; `/.well-known/did.json` on workspace-bound custom domains serves the parent `Organization`'s active `OrganizationKey`s (`keyUsage = "ASSERTION"`).
+- **Mandatory Host Isolation Across All 6 Public Call Sites:**
+  - Update `PublicPortalService.assertHostAccessForCredential(organizationId: string, workspaceId: string, effectiveHost?: string | null)` — when the request arrives on a workspace-bound `CustomDomain` (`host.workspaceId !== null`), require `host.workspaceId === workspaceId` (fail-closed `404` otherwise).
+  - Thread `credential.workspaceId` through all 6 call sites:
+    1. `PublicPortalService.getPortalCredential`
+    2. `PublicCredentialsController.getPublicCredential` (`GET /api/public/credentials/:id`)
+    3. `PublicCredentialsController.getPublicCredentialAchievement` (`GET /api/public/credentials/:id/achievement`)
+    4. `CredentialArtifactService.getPublicPreview` (`GET /api/public/credentials/:id/preview`)
+    5. `CredentialArtifactService.getPublicOgImage` (`GET /api/public/credentials/:id/og-image`)
+    6. `CredentialArtifactService.getPublicDownload` (`GET /api/public/credentials/:id/download`) **and** `WalletPassService` (`/wallet/apple`, `/wallet/google`).
+- **Effective Branding Inheritance Helper:**
+  - Add `resolveEffectiveBranding(organization, workspace?)` (null workspace fields inherit from `Organization`) and apply it consistently across `PublicPortalService.resolveHostContext` (loading bound workspace when `host.workspaceId !== null`), `PublicPortalService.getPortalCredential` (including `badgeEmbedHtml` and `shareActions`), `CredentialArtifactService`, and `B2bCredentialsService.sendCredentialEmail`.
 
-### 4.5 Fail-Closed Public Cache Control & Visibility Guard (`apps/backend/src/api/portal/` & `credentials/`)
-- In `PublicPortalController.getPortalCredential` and `PublicCredentialsController` (`/preview`, `/og-image`, `/download`, `/api/public/credentials/:id`):
-  - Resolve effective credential `visibility` (and requested artifact `visibility`).
-  - Whenever `visibility === "OWNER_OTP_ONLY"` (or an unauthenticated request targets a non-public artifact): emit `Cache-Control: private, no-store` (never `public`) and return fail-closed `403 CREDENTIAL_OWNER_ACCESS_REQUIRED` (or redacted public shell without leaking private artifacts/OG images).
-  - Whenever `visibility === "UNLISTED_NOINDEX"` or effective `searchEngineIndexing === false`: emit `X-Robots-Tag: noindex, nofollow` alongside `robots: { index: false, follow: false }` in SSR metadata.
-  - Keep existing `F042` `Cache-Control: public, max-age=15, stale-while-revalidate=30` + weak `ETag` strictly for `visibility === "PUBLIC"` active credentials.
+### 4.5 Fail-Closed Public Cache Control, Visibility & SSR `403` / `noindex`
+- **Upfront Fail-Closed Headers:** On all public credential endpoints (`PublicPortalController.getPortalCredential`, `PublicCredentialsController` `GET /:id`, `/:id/achievement`, `/preview`, `/og-image`, `/download`, and `WalletPassController` `/wallet/apple`, `/wallet/google`), set `res.setHeader("Cache-Control", "private, no-store")` **before** calling service methods so any thrown `403` / `404` / `451` response can never be cached by Cloudflare or Caddy.
+- **Visibility Policy (100% consistent across `§4.5` and `§5`):**
+  - `visibility === "OWNER_OTP_ONLY"`: Keep `Cache-Control: private, no-store` (no `ETag`), emit `X-Robots-Tag: noindex, nofollow`, and throw `403 CREDENTIAL_OWNER_ACCESS_REQUIRED` across portal, public JSON-LD, preview, OG image, download, and wallet pass endpoints. In `B2bCredentialsService.sendCredentialEmail`, omit the inline `/preview` `<img>` tag when `visibility === "OWNER_OTP_ONLY"`.
+  - `visibility === "UNLISTED_NOINDEX"`: Keep `Cache-Control: private, no-store` (no `ETag`) and emit `X-Robots-Tag: noindex, nofollow` (never publicly edge-cached).
+  - `visibility === "PUBLIC"`: Preserve existing `F042` status-aware `Cache-Control: public, max-age=...` + weak `ETag`; if resolved `searchEngineIndexing === false` (`achievement.searchEngineIndexing ?? workspace.searchEngineIndexing ?? organization.searchEngineIndexing`), still emit `X-Robots-Tag: noindex, nofollow`.
+- **Frontend SSR Contract (`portal.contracts.ts`, `portal-ssr.ts`, `c/[id]/page.tsx`):**
+  - Add `searchEngineIndexing: boolean` to `PublicPortalCredentialDto` (always `false` when `visibility !== "PUBLIC"`).
+  - In `apps/frontend/src/lib/portal-ssr.ts`, handle HTTP `403` cleanly as `{ status: "owner_access_required" }`; in `apps/frontend/src/app/(portal)/c/[id]/page.tsx`, emit `robots: { index: false, follow: false }` whenever `result.status === "quarantined" || result.status === "owner_access_required" || (result.status === "ok" && !result.data.searchEngineIndexing)` and render a clean owner-restricted notice shell on `owner_access_required`.
 
 ### 4.6 Permission-First RBAC Migration & JWT `amr` Seam
-- Migrate the 12 role-hardcoded endpoints in `apps/backend/src/api/organizations/organizations.controller.ts` (7 routes) and `apps/backend/src/api/workspaces/workspaces.controller.ts` (5 routes) from `@RequireOrgRoles(...)` / `@RequireWorkspaceRoles(...)` to existing fine-grained permissions (`org:update`, `org:delete`, `org:members:manage`, `org:invites:manage`, `workspace:create`, `workspace:update`, `workspace:delete`, `workspace:members:manage`), keeping owner-only transfer/deletion semantics checked cleanly via explicit permission + owner guard where required.
-- Replace `isOrgAdminRole(roleKey)` string checks in `WorkspacesService` and `RolesService` with explicit permission checks (e.g., `hasPermission(permissions, "workspace:update")` / `org:members:manage`) while keeping system-role hierarchy protection intact.
-- Update `RoleRepository.findByKey(key, organizationId?)` to look up org-scoped role first (when `organizationId` is provided) and fall back to system role (`organizationId IS NULL`).
-- Add optional `amr?: string[]` to the TypeScript `AccessTokenPayload` interface in `auth` (zero breaking change to existing tokens; preserves `OAuthIdentity.provider` as flexible `String`).
+- **Exact 12-Route Migration Table (`organizations.controller.ts` & `workspaces.controller.ts`):**
+
+  | Route | Previous Guard | New Permission Guard |
+  | :--- | :--- | :--- |
+  | `PATCH /api/orgs/current` | `@RequireOrgRoles("OWNER", "ADMIN")` | `@RequireOrgPermissions("org:update")` |
+  | `DELETE /api/orgs/current` | `@RequireOrgRoles("OWNER")` | `@RequireOrgPermissions("org:delete")` |
+  | `PATCH /api/orgs/current/members/:userId` | `@RequireOrgRoles("OWNER", "ADMIN")` | `@RequireOrgPermissions("org:members:manage")` |
+  | `DELETE /api/orgs/current/members/:userId` | `@RequireOrgRoles("OWNER", "ADMIN")` | `@RequireOrgPermissions("org:members:manage")` |
+  | `GET /api/orgs/current/invites` | `@RequireOrgRoles("OWNER", "ADMIN")` | `@RequireOrgPermissions("org:invites:manage")` |
+  | `POST /api/orgs/current/invites` | `@RequireOrgRoles("OWNER", "ADMIN")` | `@RequireOrgPermissions("org:invites:manage")` |
+  | `DELETE /api/orgs/current/invites/:inviteId` | `@RequireOrgRoles("OWNER", "ADMIN")` | `@RequireOrgPermissions("org:invites:manage")` |
+  | `POST /api/workspaces` | `@RequireOrgRoles("OWNER", "ADMIN")` | `@RequireOrgPermissions("workspace:create")` |
+  | `PATCH /api/workspaces/current` | `@RequireWorkspaceRoles("OWNER", "ADMIN")` | `@RequireWorkspacePermissions("workspace:update")` |
+  | `DELETE /api/workspaces/current` | `@RequireWorkspaceRoles("OWNER", "ADMIN")` | `@RequireWorkspacePermissions("workspace:delete")` |
+  | `POST /api/workspaces/current/members` | `@RequireWorkspaceRoles("OWNER", "ADMIN")` | `@RequireWorkspacePermissions("workspace:members:manage")` |
+  | `DELETE /api/workspaces/current/members/:userId` | `@RequireWorkspaceRoles("OWNER", "ADMIN")` | `@RequireWorkspacePermissions("workspace:members:manage")` |
+
+- **Non-Decorator Callers & Role-Hierarchy Safety:**
+  - Define `hasImplicitAllWorkspaceAccess(permissions: readonly string[]): boolean` returning `permissions.includes("workspace:create")` (held by system `OWNER` and `ADMIN`, not by `MEMBER` or `VIEWER`).
+  - Update `WorkspacesService.listWorkspaces` & `resolveWorkspaceContext`, `workspaces.controller.ts:57`, `mcp-oauth.service.ts:506`, and `org-invites.service.ts:207` to pass `permissions` and check `hasImplicitAllWorkspaceAccess(permissions)`.
+  - Update `apps/backend/src/api/v1/v1-audit-logs.controller.ts:62` to check `req.orgContext.permissions.includes("org:audit:read")` instead of `isOrgAdminRole`.
+  - Refactor `RolesService.assertCanManageTargetRole(actorPermissions, targetRolePermissions, targetRoleKey, isTargetSystemOwner)` to authorize via actor permissions (`org:members:manage` / `org:invites:manage` / `workspace:members:manage`), reserving assigning/modifying/removing the system `OWNER` role (`key === "OWNER" && isSystem`) strictly to actors holding `"org:delete"`, and blocking privilege escalation (actors without `"org:delete"` cannot assign a role containing permissions they do not themselves hold).
+- **JWT `amr` Seam (`libraries/server/src/domains/auth/jwt.service.ts`):**
+  - Add optional `amr?: string[]` to `AccessTokenPayload` and update both `signAccessToken` (include `amr` when provided) and `verifyAccessToken` (parse and preserve validated `string[]` `amr` instead of stripping it). Keep `OAuthIdentity.provider` unconstrained `String`.
 
 ---
 
 ## 5. Security, Multi-Tenancy & Edge Cases
 
-- **Tenant & Workspace Isolation:** Every query against `AchievementDesignAttachment`, `IssuedCredentialArtifact`, `EmailDelivery`, workspace `CustomDomain`, workspace `SmtpConfig`, and org-scoped `Role` MUST filter by `organizationId` (and `workspaceId` where scoped). A workspace-bound custom domain MUST fail closed (`404`) when accessing credentials in a sibling workspace of the same organization.
-- **Zero CDN Cache Poisoning:** Non-public credentials/artifacts (`visibility !== "PUBLIC"`) MUST unconditionally set `Cache-Control: private, no-store` on API, preview, OG image, and download endpoints so Cloudflare/Caddy never cache owner-restricted assets.
-- **Secret Projection Hygiene (`Law #4`):** `SmtpConfig.encryptedSmtpPassword` stays excluded from all public `select` projections; `EmailDelivery` stores only `recipientEmailHash` (never raw recipient email) and is added to `SENSITIVE_PRISMA_MODELS` in `scripts/repo-check.mjs`.
-- **GDPR DSAR Compliance (`F023`):** `PrivacyDsarService` export and erasure workflows MUST include `EmailDelivery` records (matched by `(organizationId, recipientEmailHash)`) and scrub `IssuedCredentialArtifact` rendered storage objects alongside primary credential files on Art. 17 erasure.
-- **Duplicate-Email Guard Semantics:** When `Achievement.preventDuplicateRecipientEmail === true`, live issuance (`isTest = false`) rejects a second non-deleted, non-revoked credential for the same `(workspaceId, achievementId, recipientEmailHash)` with `409 DUPLICATE_RECIPIENT_CREDENTIAL` (test issuances `isTest = true` remain isolated and never block live issuances).
-- **Zero-Fork Self-Hosted Parity (`Law #3`):** Workspace overrides, `monthlyIssuedCap` sub-caps, visibility/noindex controls, and `EmailDelivery` tracking work identically when `BILLING_ENABLED !== "true"`.
+- **Tenant & Workspace Isolation:** Every query against `AchievementDesignAttachment`, `IssuedCredentialArtifact`, `EmailDelivery`, `OrganizationSesDomain`, workspace `CustomDomain`, workspace `SmtpConfig`, and org-scoped `Role` MUST filter by `organizationId` (and `workspaceId` where scoped). Cross-workspace custom-domain requests fail closed (`404`).
+- **Cross-Org SES Domain Protection:** `OrganizationSesDomain` primary key on `ses_domain` plus composite FK `(organization_id, ses_domain)` on `smtp_configs` enforces at the database level that two different organizations can never share or hijack a verified SES domain, while sibling workspaces in the same organization can share it safely.
+- **Zero CDN Cache Poisoning:** All public credential, portal, preview, OG, download, and wallet endpoints set `Cache-Control: private, no-store` upfront before any service call and never attach `ETag` or `public` cache headers when `visibility !== "PUBLIC"`.
+- **Secret Projection Hygiene (`Law #4`):** `SmtpConfig.encryptedPassword` stays excluded from all public `select` projections; `EmailDelivery` stores only `recipientEmailHash` (never plaintext email); both `emailDelivery` and `issuedCredentialArtifact` are added to `SENSITIVE_PRISMA_MODELS` in `scripts/repo-check.mjs`.
+- **GDPR DSAR Compliance (`F023`):**
+  - Extend `DsarExportPayloadDto` (`libraries/helpers/src/contracts/governance.contracts.ts`) with `emailDeliveries` (exporting sanitized `id`, `credentialId`, `kind`, `provider`, `status`, `sentAt`, `deliveredAt`, `openedAt`, `bouncedAt`, `complainedAt` matched by `(organizationId, recipientEmailHash)`).
+  - On GDPR Art. 17 erasure in `PrivacyDsarService`: anonymize matching `EmailDelivery` rows (re-hash `recipientEmailHash` with erasure salt and set `bounceReason = null`, `errorSummary = null` so SMTP diagnostic strings cannot retain PII), collect all `IssuedCredentialArtifact` storage keys (`pdfStorageKey`, `pngStorageKey`, `svgStorageKey`), null those columns in DB inside the erasure transaction, and delete the storage objects post-commit via `OrgStorageAccountingService.deleteForOrg`.
+- **Duplicate-Email Guard Ordering (`Achievement.preventDuplicateRecipientEmail`):**
+  - Execute the duplicate check **after** `externalId` idempotent dedup (so idempotent retries still return `200 OK`) and **before** `EmailVelocityRampService` and billing quota consumption.
+  - Exclude `status IN ('REVOKED', 'FAILED')`, `isTest = true`, and `deletedAt IS NOT NULL`.
+  - Direct issuance throws `409 DUPLICATE_RECIPIENT_CREDENTIAL`; batch issuance (`issueBatchWorkflowV1`) records a per-row `DUPLICATE_RECIPIENT_CREDENTIAL` failure without aborting other valid rows in the batch.
+- **Zero-Fork Self-Hosted Parity (`Law #3`):** Workspace branding/domain overrides, visibility/`noindex` controls, duplicate-email guards, and `EmailDelivery` tracking work identically when `BILLING_ENABLED !== "true"`.
 
 ---
 
 ## 6. Acceptance Criteria
 
-- `AC-1` **(Snapshot Background Fix):** Updating a `DesignTemplate` background does NOT delete the old `previousBackgroundKey` referenced by an already-issued credential's `designSnapshotJson`, and calling `PATCH /api/v1/credentials/:id` or `POST /api/v1/credentials/:id/re-render` (`designSource: "snapshot"`) succeeds and renders the original background intact.
-- `AC-2` **(`replyTo` & `cc`/`bcc`):** Sending an email with explicit `input.replyTo` preserves `input.replyTo` even when `SmtpConfig.replyTo` is configured; `cc` and `bcc` recipients pass through `filterSuppressedRecipients`, count toward email quotas, and are delivered by all mail providers.
-- `AC-3` **(`EmailDelivery` Ledger & Webhooks):** Issuing/resending a credential records an `EmailDelivery` (`emd_`) row with `provider` and `providerMessageId`; simulated Resend and AWS SES `delivered`, `opened`, `clicked`, `soft_bounced`, `hard_bounced`, and `complained` webhooks update the matching `EmailDelivery` row without throwing (and still suppress hard bounces/complaints).
-- `AC-4` **(Workspace-Optional Overrides & Isolation):** An organization can bind a `CustomDomain` and `SmtpConfig` to Workspace A (`workspaceId = wsA`) and another to Workspace B (`workspaceId = wsB`) under one org; accessing a Workspace B credential via Workspace A's custom domain returns `404`; Workspace A's `/.well-known/did.json` resolves cleanly with parent org keys; Workspace branding overrides fall back to `Organization` when null.
-- `AC-5` **(Multi-Page Artifact Schema & OpenAPI):** `AchievementDesignAttachment` (`ada_`) and `IssuedCredentialArtifact` (`art_`) exist in the squashed baseline migration; `IssuedCredentialDto` exposes optional `visibility` and `artifacts[]` in OpenAPI `3.1.0` and regenerated `@credify/sdk` with zero breaking changes to existing `certificate`/`badge` fields.
-- `AC-6` **(Fail-Closed Privacy & `noindex`):** Setting `visibility = "OWNER_OTP_ONLY"` on a credential causes public portal/preview/OG/download routes to emit `Cache-Control: private, no-store` and reject unauthenticated access; setting `searchEngineIndexing = false` or `visibility = "UNLISTED_NOINDEX"` emits `X-Robots-Tag: noindex, nofollow` and SSR `robots: { index: false, follow: false }`.
-- `AC-7` **(Permission-First RBAC):** `Role` supports nullable `organizationId` with composite `(COALESCE(organization_id, ''), key)` uniqueness; all 12 previously role-hardcoded routes in `organizations.controller.ts` and `workspaces.controller.ts` authorize via fine-grained permissions (verified by E2E test with a custom org-scoped role holding those permissions).
-- `AC-8` **(LinkedIn Profile vs. Feed Telemetry Split):** Clicking "Add to LinkedIn Profile" increments `sharesLinkedinProfileCount` (and `sharesLinkedinCount`), while clicking "Share to LinkedIn Feed" increments `sharesLinkedinFeedCount` (and `sharesLinkedinCount`); `x`, `email`, `wallet`, `embed_badge`, and `CTA_CLICK` increment their dedicated columns.
-- `AC-9` **(Renderer Extensibility & SDK Sync):** OpenAPI `DesignFontFamily` accepts built-in fonts and valid `org_font:*` strings; `DesignImageElement` accepts optional `source`/`binding`/`borderRadius`; low-contrast QR codes (`< 4.5:1`) are rejected with `400`; `@credify/react-certificate` exports all 6 bundled server font families including `NotoSerif` and `DancingScript`.
-- `AC-10` **(Reserved Slugs & Duplicate Guard):** Creating an org with slug `f`, `forms`, `retrieve`, `directory`, `pathways`, or `catalog` fails validation (`400`); enabling `Achievement.preventDuplicateRecipientEmail = true` blocks duplicate live issuance for the same `(workspaceId, achievementId, recipientEmailHash)` with `409` while ignoring `isTest = true` credentials.
-- `AC-11` **(Zero Temporal `v1` Regression & DSAR Parity):** All existing `*WorkflowV1` workflows pass determinism & E2E tests untouched; GDPR DSAR export includes `EmailDelivery` rows and erasure removes `IssuedCredentialArtifact` storage objects.
+- `AC-1` **(Snapshot Background Fix & Orphan GC):** Replacing a `DesignTemplate` background retains `previousBackgroundKey` without bypassing `storageMb` quota (`replacingKey` removed); `PATCH /api/v1/credentials/:id` and `POST /api/v1/credentials/:id/re-render` (`designSource: "snapshot"`) succeed with the original background; `MaintenanceCleanupService` deletes unreferenced `design_bg` objects older than `24h` while keeping objects referenced by snapshots or uploaded `< 24h` ago.
+- `AC-2` **(`replyTo`, `cc`/`bcc` & SESv2 MIME Privacy):** Explicit `input.replyTo` overrides `SmtpConfig.replyTo`; `cc`/`bcc` pass suppression & quota/ramp checks; suppressing all `to` recipients suppresses the entire send; `AwsSesV2DkimProvider` raw MIME includes `Cc:` and never emits a `Bcc:` header.
+- `AC-3` **(`EmailDelivery` Ledger, Monotonic Webhooks & Retention):** Issuing/resending a credential writes an `EmailDelivery` (`emd_`) row; simulated Resend (`data.email_id`) and AWS SES (`mail.messageId`) webhooks update status/timestamps monotonically (late `DELIVERED` never downgrades `OPENED` or `HARD_BOUNCED`) without throwing; `MaintenanceCleanupService` prunes rows older than `RETENTION_EMAIL_DELIVERY_DAYS`.
+- `AC-4` **(Workspace Overrides, SES Sharing & 6-Site Host Isolation):** Sibling workspaces in the same org can share a verified `OrganizationSesDomain` while a second org attempting to claim the same `sesDomain` is rejected; binding distinct `CustomDomain`s to Workspace A and Workspace B isolates all 6 public routes (`portal`, `GET /:id`, `/:id/achievement`, `/preview`, `/og-image`, `/download`, plus `/wallet/*`) with fail-closed `404`; Workspace A's `/.well-known/did.json` serves parent org keys; soft-deleting Workspace A cleans up its primary custom domain; workspace branding overrides fall back to `Organization` when null.
+- `AC-5` **(Multi-Page Artifact Schema & OpenAPI):** `AchievementDesignAttachment` (`ada_`) and `IssuedCredentialArtifact` (`art_`) exist in the squashed baseline migration; `IssuedCredentialDto` and `PublicCredentialResponseDto` expose `visibility` and `artifacts[]` (`IssuedCredentialArtifactDto`) in OpenAPI `3.1.0` and regenerated `@credify/sdk`, stripping `OWNER_OTP_ONLY` artifacts on public responses.
+- `AC-6` **(Fail-Closed Privacy, `noindex` & SSR `403`):** `OWNER_OTP_ONLY` credentials emit `Cache-Control: private, no-store` + `X-Robots-Tag: noindex, nofollow`, return `403 CREDENTIAL_OWNER_ACCESS_REQUIRED` across portal/JSON-LD/preview/OG/download/wallet endpoints, omit `/preview` images in claim emails, and render an owner-restricted `noindex` SSR shell on `/c/[id]`; `UNLISTED_NOINDEX` emits `Cache-Control: private, no-store` (no `ETag`) + `noindex`; `searchEngineIndexing = false` emits `noindex` on `PUBLIC` credentials.
+- `AC-7` **(Permission-First RBAC & Shadowing Guard):** `Role` supports nullable `organizationId` and rejects org-scoped `is_system = true` or `key IN ('OWNER','ADMIN','MEMBER','VIEWER')` at the DB level; all 12 migrated routes in `organizations.controller.ts` and `workspaces.controller.ts`, plus `v1-audit-logs.controller.ts`, `WorkspacesService.listWorkspaces`, and `RolesService.assertCanManageTargetRole`, authorize a custom org-scoped role holding the required permissions (while blocking privilege escalation and reserving system `OWNER` edits to holders of `org:delete`).
+- `AC-8` **(Analytics Split Without Double-Counting):** "Add to LinkedIn Profile" increments `sharesLinkedinProfileCount` + `sharesLinkedinCount`; "Share to LinkedIn Feed" increments `sharesLinkedinFeedCount` + `sharesLinkedinCount`; `x`, `email`, `apple_wallet`/`google_wallet`, `embed_badge` increment both their granular columns and `sharesOtherCount`; `CTA_CLICK` increments `ctaClicksCount` only; `totalShares` has zero double-counting and all existing analytics/wallet E2E tests pass.
+- `AC-9` **(Renderer Extensibility, QR Contrast & MIT SDK):** OpenAPI `DesignFontFamily` accepts built-ins and `org_font:*` (falling back to `"NotoSans"` at render time); `DesignImageElement` accepts `source: "binding"` without `storageKey` (skipped safely at render time); QR `foregroundColor`/`backgroundColor` contrast `< 4.5:1` fails with `400 QR_LOW_CONTRAST`; `@credify/react-certificate` exports `NotoSerif` and `DancingScript`.
+- `AC-10` **(Reserved Slugs, Duplicate Guard & JWT `amr`):** Unit tests confirm `isReservedOrgSlug("f") === true`, and HTTP org creation returns `400` for `f`, `forms`, `retrieve`, `directory`, `pathways`, and `catalog`; `Achievement.preventDuplicateRecipientEmail = true` returns `409 DUPLICATE_RECIPIENT_CREDENTIAL` on live duplicates (after `externalId` dedup and before velocity ramp/quota), ignores `isTest`/`REVOKED`/`FAILED`, and isolates failures per row in batches; `JwtService` round-trips optional `amr: string[]`.
+- `AC-11` **(Zero Temporal `v1` Regression & GDPR DSAR):** All existing `*WorkflowV1` workflows pass determinism & E2E tests untouched; GDPR DSAR export includes `emailDeliveries`, and Art. 17 erasure anonymizes `EmailDelivery` rows (nulling `bounceReason`/`errorSummary`) and clears/deletes `IssuedCredentialArtifact` storage keys.
 - `AC-12` **(Mechanical Gate):** `pnpm run verify`, `pnpm run test:e2e`, and `pnpm run test:e2e:browser` pass with `0` errors and clean `sdks/sdk` OpenAPI sync.
 
 ---
@@ -234,9 +388,9 @@ pnpm --filter @credify/sdk run generate
 # 2. Full mechanical, lint, format, typecheck, unit & build verification
 pnpm run verify
 
-# 3. Live PostgreSQL 18.7 + Redis 8 + Temporal E2E suites (schema/migration, RBAC, isolation, webhooks)
+# 3. Live PostgreSQL 18.7 + Redis 8 + Temporal E2E suites (schema/migration, SES ownership, RBAC, isolation, webhooks, DSAR)
 pnpm run test:e2e
 
-# 4. Playwright browser E2E suite (LinkedIn Profile vs Feed tracking, noindex meta, portal rendering)
+# 4. Playwright browser E2E suite (LinkedIn Profile vs Feed tracking, noindex meta, 403 owner-access shell, portal rendering)
 pnpm run test:e2e:browser
 ```
