@@ -753,7 +753,7 @@ export default function DesignStudioPage() {
                           ? "Org Logo"
                           : "Image";
                   const imageOverlayUrl =
-                    el.type === "image"
+                    el.type === "image" && el.storageKey
                       ? resolveOverlayAssetUrl(el.storageKey, apiBaseUrl, allowLoopbackHttp)
                       : null;
 

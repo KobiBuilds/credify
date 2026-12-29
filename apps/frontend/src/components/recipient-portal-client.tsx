@@ -600,7 +600,8 @@ export function RecipientPortalClient({
                     href={safeLinkedInUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={() => trackShare("linkedin")}
+                    data-testid="portal-share-linkedin-profile"
+                    onClick={() => trackShare("linkedin_profile")}
                     className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-sm font-medium text-brand-fg transition-colors hover:bg-brand-hover"
                   >
                     <Share2 className="h-4 w-4" aria-hidden="true" />
@@ -710,7 +711,7 @@ export function RecipientPortalClient({
                         target="_blank"
                         rel="noopener noreferrer"
                         data-testid="portal-share-linkedin-feed"
-                        onClick={() => trackShare("linkedin")}
+                        onClick={() => trackShare("linkedin_feed")}
                         className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
                       >
                         <Share2 className="h-3.5 w-3.5" aria-hidden="true" />

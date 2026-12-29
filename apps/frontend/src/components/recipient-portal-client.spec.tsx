@@ -128,6 +128,7 @@ function makePortalFixture(
       },
     ],
     isCustomDomain: true,
+    searchEngineIndexing: true,
     ...overrides,
   };
 }
@@ -204,7 +205,16 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
     await act(async () => {
       linkedInLink?.click();
     });
-    expect(onShare).toHaveBeenCalledWith("linkedin");
+    expect(onShare).toHaveBeenCalledWith("linkedin_profile");
+
+    const linkedInFeedLink = el.querySelector<HTMLAnchorElement>(
+      '[data-testid="portal-share-linkedin-feed"]',
+    );
+    expect(linkedInFeedLink).not.toBeNull();
+    await act(async () => {
+      linkedInFeedLink?.click();
+    });
+    expect(onShare).toHaveBeenCalledWith("linkedin_feed");
 
     // Open Proof Drawer and inspect checks
     const proofBtn = Array.from(el.querySelectorAll("button")).find((b) =>
