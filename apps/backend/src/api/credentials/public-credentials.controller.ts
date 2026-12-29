@@ -4,7 +4,6 @@ import {
   Headers,
   Logger,
   NotAcceptableException,
-  NotFoundException,
   Param,
   Query,
   Res,
@@ -120,6 +119,8 @@ export class PublicCredentialsController {
     @Headers("x-credify-portal-secret") portalSecret: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
+    res.vary("Host").vary("X-Credify-Portal-Host");
+    res.setHeader("Cache-Control", "private, no-store");
     const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
       hostHeader,
       forwardedPortalHost,
@@ -131,15 +132,19 @@ export class PublicCredentialsController {
       effectiveHost,
     );
 
+    if (preview.visibility !== "PUBLIC" || !preview.searchEngineIndexing) {
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+    }
+    if (preview.visibility === "PUBLIC") {
+      res.setHeader("Cache-Control", "public, max-age=300");
+    }
+
     res
       .status(200)
-      .vary("Host")
-      .vary("X-Credify-Portal-Host")
       .setHeader("Content-Type", preview.contentType)
       .setHeader("Content-Disposition", "inline")
       .setHeader("X-Content-Type-Options", "nosniff")
       .setHeader("Cross-Origin-Resource-Policy", "cross-origin")
-      .setHeader("Cache-Control", "public, max-age=300")
       .send(preview.body);
   }
 
@@ -153,6 +158,8 @@ export class PublicCredentialsController {
     @Headers("x-credify-portal-secret") portalSecret: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
+    res.vary("Host").vary("X-Credify-Portal-Host");
+    res.setHeader("Cache-Control", "private, no-store");
     const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
       hostHeader,
       forwardedPortalHost,
@@ -163,15 +170,19 @@ export class PublicCredentialsController {
       effectiveHost,
     );
 
+    if (artifact.visibility !== "PUBLIC" || !artifact.searchEngineIndexing) {
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+    }
+    if (artifact.visibility === "PUBLIC") {
+      res.setHeader("Cache-Control", "public, max-age=300");
+    }
+
     res
       .status(200)
-      .vary("Host")
-      .vary("X-Credify-Portal-Host")
       .setHeader("Content-Type", artifact.contentType)
       .setHeader("Content-Disposition", "inline")
       .setHeader("X-Content-Type-Options", "nosniff")
       .setHeader("Cross-Origin-Resource-Policy", "cross-origin")
-      .setHeader("Cache-Control", "public, max-age=300")
       .send(artifact.body);
   }
 
@@ -187,6 +198,8 @@ export class PublicCredentialsController {
     @Headers("x-credify-portal-secret") portalSecret: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
+    res.vary("Host").vary("X-Credify-Portal-Host");
+    res.setHeader("Cache-Control", "private, no-store");
     const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
       hostHeader,
       forwardedPortalHost,
@@ -197,6 +210,10 @@ export class PublicCredentialsController {
       { artifact: artifactParam, format },
       effectiveHost,
     );
+
+    if (artifact.visibility !== "PUBLIC" || !artifact.searchEngineIndexing) {
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+    }
 
     try {
       await this.analyticsService.recordDownload(artifact.credentialId, artifact.format);
@@ -210,8 +227,6 @@ export class PublicCredentialsController {
 
     res
       .status(200)
-      .vary("Host")
-      .vary("X-Credify-Portal-Host")
       .setHeader("Content-Type", artifact.contentType)
       .setHeader("Content-Disposition", `attachment; filename="${artifact.fileName}"`)
       .setHeader("X-Content-Type-Options", "nosniff")
@@ -232,6 +247,8 @@ export class PublicCredentialsController {
     @Headers("x-credify-portal-secret") portalSecret: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
+    res.vary("Host").vary("X-Credify-Portal-Host");
+    res.setHeader("Cache-Control", "private, no-store");
     const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
       hostHeader,
       forwardedPortalHost,
@@ -241,18 +258,35 @@ export class PublicCredentialsController {
     const verifiedCustomOrgId = hostContext.isCustomDomain
       ? (hostContext.issuer?.id ?? "__custom_domain_mismatch__")
       : null;
+    const verifiedCustomWorkspaceId = hostContext.isCustomDomain
+      ? (hostContext.workspaceId ?? null)
+      : null;
 
-    const achievement = await this.credentialsService.getPublicCredentialAchievement(
-      id,
-      verifiedCustomOrgId,
-    );
+    const { achievement, visibility, organizationId, workspaceId, achievementId } =
+      await this.credentialsService.getPublicCredentialAchievementWithPolicy(
+        id,
+        verifiedCustomOrgId,
+        verifiedCustomWorkspaceId,
+      );
+
+    const searchEngineIndexing =
+      await this.publicPortalService.resolveCredentialSearchEngineIndexing({
+        organizationId,
+        workspaceId,
+        achievementId,
+        visibility,
+      });
+
+    if (visibility !== "PUBLIC" || !searchEngineIndexing) {
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+    }
+    if (visibility === "PUBLIC") {
+      res.setHeader("Cache-Control", "public, max-age=300");
+    }
 
     res
       .status(200)
-      .vary("Host")
-      .vary("X-Credify-Portal-Host")
       .setHeader("Content-Type", "application/ld+json; charset=utf-8")
-      .setHeader("Cache-Control", "public, max-age=300")
       .setHeader("X-Content-Type-Options", "nosniff")
       .send(JSON.stringify(achievement));
   }
@@ -270,25 +304,44 @@ export class PublicCredentialsController {
     @Query("download") download: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
+    res.vary("Host").vary("X-Credify-Portal-Host").vary("Accept");
+    res.setHeader("Cache-Control", "private, no-store");
     const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
       hostHeader,
       forwardedPortalHost,
       portalSecret,
     );
     const hostContext = await this.publicPortalService.resolveHostContext(effectiveHost);
+    const verifiedCustomOrgId = hostContext.isCustomDomain
+      ? (hostContext.issuer?.id ?? "__custom_domain_mismatch__")
+      : null;
+    const verifiedCustomWorkspaceId = hostContext.isCustomDomain
+      ? (hostContext.workspaceId ?? null)
+      : null;
+
     const credential = await this.credentialsService.getPublicCredential(
       id,
       hostContext.isCustomDomain ? hostContext.hostname : null,
+      verifiedCustomOrgId,
+      verifiedCustomWorkspaceId,
     );
-    if (hostContext.isCustomDomain && hostContext.issuer?.id !== credential.organizationId) {
-      throw new NotFoundException(`Credential "${id}" not found on this domain.`);
+
+    const visibility = credential.visibility ?? "PUBLIC";
+    const searchEngineIndexing =
+      await this.publicPortalService.resolveCredentialSearchEngineIndexing({
+        organizationId: credential.organizationId,
+        workspaceId: credential.workspaceId,
+        achievementId: credential.achievementId ?? null,
+        visibility,
+      });
+
+    if (visibility !== "PUBLIC" || !searchEngineIndexing) {
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
     }
 
     const normalizedFormat = format?.trim().toLowerCase();
     const wantsEnvelope = normalizedFormat === "envelope";
     const wantsDownload = download === "1" || download === "true";
-
-    res.vary("Host").vary("X-Credify-Portal-Host").vary("Accept");
 
     if (wantsEnvelope) {
       res

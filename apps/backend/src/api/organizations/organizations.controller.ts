@@ -37,7 +37,6 @@ import {
   GetOrgId,
   OrgContext,
   RequireOrgPermissions,
-  RequireOrgRoles,
 } from "../../common/decorators/auth.decorators.js";
 import { RequiresPlanLimit } from "../../common/decorators/plan-limit.decorator.js";
 import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
@@ -76,7 +75,7 @@ export class OrganizationsController {
 
   @Patch("current")
   @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
-  @RequireOrgRoles("OWNER", "ADMIN")
+  @RequireOrgPermissions("org:update")
   async updateCurrentOrganization(
     @GetOrgId() organizationId: string,
     @Body() dto: UpdateOrganizationDto,
@@ -145,7 +144,7 @@ export class OrganizationsController {
 
   @Delete("current")
   @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
-  @RequireOrgRoles("OWNER")
+  @RequireOrgPermissions("org:delete")
   async deleteCurrentOrganization(@GetOrgId() organizationId: string) {
     return this.organizationsService.softDeleteOrganization(organizationId);
   }
@@ -159,7 +158,7 @@ export class OrganizationsController {
 
   @Patch("current/members/:userId")
   @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
-  @RequireOrgRoles("OWNER", "ADMIN")
+  @RequireOrgPermissions("org:members:manage")
   async updateCurrentOrgMemberRole(
     @OrgContext() ctx: OrganizationContext,
     @Param("userId", new ParseEntityIdPipe("usr")) userId: string,
@@ -167,7 +166,7 @@ export class OrganizationsController {
   ) {
     return this.organizationsService.updateMemberRole(
       ctx.organization.id,
-      ctx.role.key,
+      ctx.permissions,
       userId,
       dto.roleKey,
     );
@@ -175,17 +174,17 @@ export class OrganizationsController {
 
   @Delete("current/members/:userId")
   @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
-  @RequireOrgRoles("OWNER", "ADMIN")
+  @RequireOrgPermissions("org:members:manage")
   async removeCurrentOrgMember(
     @OrgContext() ctx: OrganizationContext,
     @Param("userId", new ParseEntityIdPipe("usr")) userId: string,
   ) {
-    return this.organizationsService.removeMember(ctx.organization.id, ctx.role.key, userId);
+    return this.organizationsService.removeMember(ctx.organization.id, ctx.permissions, userId);
   }
 
   @Get("current/invites")
   @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
-  @RequireOrgRoles("OWNER", "ADMIN")
+  @RequireOrgPermissions("org:invites:manage")
   async listCurrentOrgInvites(@GetOrgId() organizationId: string) {
     return this.orgInvitesService.listPendingInvites(organizationId);
   }
@@ -193,19 +192,19 @@ export class OrganizationsController {
   @Post("current/invites")
   @HttpCode(HttpStatus.CREATED)
   @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard, PlanGateGuard)
-  @RequireOrgRoles("OWNER", "ADMIN")
+  @RequireOrgPermissions("org:invites:manage")
   @RequiresPlanLimit("members")
   async createCurrentOrgInvite(
     @CurrentUser() user: PublicUser,
     @OrgContext() ctx: OrganizationContext,
     @Body() dto: CreateOrgInviteDto,
   ) {
-    return this.orgInvitesService.createInvite(ctx.organization.id, user.id, ctx.role.key, dto);
+    return this.orgInvitesService.createInvite(ctx.organization.id, user.id, ctx.permissions, dto);
   }
 
   @Delete("current/invites/:inviteId")
   @UseGuards(JwtAuthGuard, OrgContextGuard, OrgRolesGuard)
-  @RequireOrgRoles("OWNER", "ADMIN")
+  @RequireOrgPermissions("org:invites:manage")
   async revokeCurrentOrgInvite(
     @GetOrgId() organizationId: string,
     @Param("inviteId", new ParseEntityIdPipe("ogi")) inviteId: string,

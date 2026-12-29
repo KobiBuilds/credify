@@ -11,7 +11,7 @@ import {
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
 import type { AuditLogDto, CursorPaginatedResponseDto } from "@credify/helpers";
-import { AuditLogService, V1ListAuditLogsQueryDto, isOrgAdminRole } from "@credify/server";
+import { AuditLogService, V1ListAuditLogsQueryDto } from "@credify/server";
 import { GetOrgId } from "../../common/decorators/auth.decorators.js";
 import { RequireScopes } from "../../common/decorators/scopes.decorator.js";
 import { CombinedAuthGuard } from "../../common/guards/combined-auth.guard.js";
@@ -38,7 +38,7 @@ export class V1AuditLogsController {
   @RequireScopes("audit:read")
   @ApiOperation({
     summary:
-      "List immutable tenant audit log entries with cursor pagination (workspace-pinned for LIVE API keys, org-admin scoped for JWT)",
+      "List immutable tenant audit log entries with cursor pagination (workspace-pinned for LIVE API keys, org:audit:read scoped for JWT)",
   })
   async list(
     @GetOrgId() organizationId: string,
@@ -59,9 +59,9 @@ export class V1AuditLogsController {
         req.apiKey.workspaceId,
       );
     } else {
-      if (!req.orgContext || !isOrgAdminRole(req.orgContext.role.key)) {
+      if (!req.orgContext || !req.orgContext.permissions.includes("org:audit:read")) {
         throw new ForbiddenException(
-          "Organization OWNER or ADMIN role is required to query /api/v1/audit-logs.",
+          "Permission org:audit:read is required to query /api/v1/audit-logs.",
         );
       }
       page = await this.auditLogService.listLogsCursor(organizationId, query);

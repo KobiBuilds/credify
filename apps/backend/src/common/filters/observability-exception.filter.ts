@@ -110,6 +110,16 @@ export class ObservabilityExceptionFilter extends BaseExceptionFilter {
           res.setHeader("Retry-After", String(Math.ceil(rawRetryAfter)));
         }
       }
+    } else if (
+      isHttp &&
+      status === 403 &&
+      this.extractErrorCode(exception, true) === "CREDENTIAL_OWNER_ACCESS_REQUIRED"
+    ) {
+      const res = httpCtx.getResponse<Response | undefined>();
+      if (res && typeof res.setHeader === "function" && !res.headersSent) {
+        res.setHeader("Cache-Control", "private, no-store");
+        res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      }
     }
 
     if (isHttp && (status === 402 || status === 429)) {

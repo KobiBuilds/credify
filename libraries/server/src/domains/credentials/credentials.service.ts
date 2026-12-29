@@ -1346,9 +1346,17 @@ export class CredentialsService {
   async getPublicCredential(
     credentialIdOrCode: string,
     verifiedCustomHost?: string | null,
+    verifiedCustomOrgId?: string | null,
+    verifiedCustomWorkspaceId?: string | null,
   ): Promise<PublicCredentialResponseDto> {
     const row = await this.issuedCredentialRepository.findPublicByIdOrCode(credentialIdOrCode);
     if (!row) {
+      throw new NotFoundException("Credential not found.");
+    }
+    if (verifiedCustomOrgId && row.organizationId !== verifiedCustomOrgId) {
+      throw new NotFoundException("Credential not found.");
+    }
+    if (verifiedCustomWorkspaceId && row.workspaceId !== verifiedCustomWorkspaceId) {
       throw new NotFoundException("Credential not found.");
     }
     const visibility = (row.visibility ?? "PUBLIC") as CredentialVisibility;
@@ -1375,11 +1383,17 @@ export class CredentialsService {
     return this.toPublicDto(row, portalOrigin, artifacts);
   }
 
-  async getPublicCredentialAchievement(
+  async getPublicCredentialAchievementWithPolicy(
     credentialIdOrCode: string,
     verifiedCustomOrgId?: string | null,
     verifiedCustomWorkspaceId?: string | null,
-  ): Promise<Record<string, unknown>> {
+  ): Promise<{
+    achievement: Record<string, unknown>;
+    visibility: CredentialVisibility;
+    organizationId: string;
+    workspaceId: string;
+    achievementId: string | null;
+  }> {
     const row = await this.issuedCredentialRepository.findPublicByIdOrCode(credentialIdOrCode);
     if (!row) {
       throw new NotFoundException("Credential achievement not found.");
@@ -1405,9 +1419,28 @@ export class CredentialsService {
       throw new NotFoundException("Credential achievement not found.");
     }
     return {
-      "@context": [W3C_VC_V2_CONTEXT_URL, OBV3_CONTEXT_3_0_3_URL, OBV3_EXTENSIONS_CONTEXT_URL],
-      ...structuredClone(achievement),
+      achievement: {
+        "@context": [W3C_VC_V2_CONTEXT_URL, OBV3_CONTEXT_3_0_3_URL, OBV3_EXTENSIONS_CONTEXT_URL],
+        ...structuredClone(achievement),
+      },
+      visibility,
+      organizationId: row.organizationId,
+      workspaceId: row.workspaceId,
+      achievementId: row.achievementId,
     };
+  }
+
+  async getPublicCredentialAchievement(
+    credentialIdOrCode: string,
+    verifiedCustomOrgId?: string | null,
+    verifiedCustomWorkspaceId?: string | null,
+  ): Promise<Record<string, unknown>> {
+    const { achievement } = await this.getPublicCredentialAchievementWithPolicy(
+      credentialIdOrCode,
+      verifiedCustomOrgId,
+      verifiedCustomWorkspaceId,
+    );
+    return achievement;
   }
 
   async patchCredential(
