@@ -1,7 +1,9 @@
 import type { INestApplication } from "@nestjs/common";
 import { DocumentBuilder, SwaggerModule, type OpenAPIObject } from "@nestjs/swagger";
 import {
+  ALL_ARTIFACT_KINDS,
   ALL_CREDENTIAL_STATUS_MODES,
+  ALL_CREDENTIAL_VISIBILITIES,
   ALL_DESIGN_KINDS,
   ALL_DESIGN_PRESETS,
   ALL_DESIGN_STARTER_KEYS,
@@ -29,6 +31,8 @@ const DESIGN_STARTER_KEYS = [...ALL_DESIGN_STARTER_KEYS];
 const DESIGN_TINT_MODES = [...ALL_DESIGN_TINT_MODES];
 
 const CREDENTIAL_STATUS_MODES = [...ALL_CREDENTIAL_STATUS_MODES];
+const CREDENTIAL_VISIBILITIES = [...ALL_CREDENTIAL_VISIBILITIES];
+const ARTIFACT_KINDS = [...ALL_ARTIFACT_KINDS];
 const CREDENTIAL_STATUSES = [
   "PENDING",
   "PROCESSING",
@@ -112,14 +116,22 @@ const DESIGN_TEXT_ELEMENT_SCHEMA: SchemaObject = {
     width: { type: "number", minimum: 1, maximum: 4096 },
     height: { type: "number", minimum: 1, maximum: 4096 },
     fontFamily: {
-      type: "string",
-      enum: [
-        "NotoSans",
-        "NotoSerif",
-        "DancingScript",
-        "NotoSansGeorgian",
-        "NotoSansArabic",
-        "NotoSansCJK",
+      anyOf: [
+        {
+          type: "string",
+          enum: [
+            "NotoSans",
+            "NotoSerif",
+            "DancingScript",
+            "NotoSansGeorgian",
+            "NotoSansArabic",
+            "NotoSansCJK",
+          ],
+        },
+        {
+          type: "string",
+          pattern: "^org_font:[a-z0-9_-]{4,64}$",
+        },
       ],
     },
     minFontSize: { type: "number", minimum: 4, maximum: 400 },
@@ -162,16 +174,19 @@ const DESIGN_LOGO_ELEMENT_SCHEMA: SchemaObject = {
 
 const DESIGN_IMAGE_ELEMENT_SCHEMA: SchemaObject = {
   type: "object",
-  required: ["id", "type", "storageKey", "x", "y", "width", "height"],
+  required: ["id", "type", "x", "y", "width", "height"],
   properties: {
     id: { type: "string", minLength: 1, maxLength: 100 },
     type: { type: "string", enum: ["image"] },
+    source: { type: "string", enum: ["storage", "binding"] },
     storageKey: { type: "string", minLength: 1, maxLength: 512 },
+    binding: { type: "string", pattern: "^\\{\\{custom\\.[a-zA-Z0-9_.-]+\\}\\}$" },
     x: { type: "number", minimum: 0, maximum: 4096 },
     y: { type: "number", minimum: 0, maximum: 4096 },
     width: { type: "number", minimum: 1, maximum: 4096 },
     height: { type: "number", minimum: 1, maximum: 4096 },
     objectFit: { type: "string", enum: ["contain", "cover"] },
+    borderRadius: { type: "number", minimum: 0, maximum: 512 },
   },
 };
 
@@ -304,6 +319,7 @@ const BATCH_CREDENTIAL_ITEM_SCHEMA: SchemaObject = {
     evidence: { type: "array", items: CREDENTIAL_EVIDENCE_ITEM_SCHEMA },
     cryptosuite: EXTENSIBLE_CRYPTOSUITE_SCHEMA,
     mandatoryPointers: MANDATORY_POINTERS_SCHEMA,
+    visibility: { type: "string", enum: CREDENTIAL_VISIBILITIES },
     sendRecipientEmail: { type: "boolean" },
   },
 };
@@ -311,6 +327,33 @@ const BATCH_CREDENTIAL_ITEM_SCHEMA: SchemaObject = {
 const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
   AchievementMetadataDto: ACHIEVEMENT_METADATA_SCHEMA,
   AchievementSubjectMetadataDto: ACHIEVEMENT_SUBJECT_METADATA_SCHEMA,
+  IssuedCredentialArtifactDto: {
+    type: "object",
+    required: [
+      "id",
+      "kind",
+      "label",
+      "locale",
+      "sortOrder",
+      "visibility",
+      "hasPdf",
+      "hasPng",
+      "hasSvg",
+      "createdAt",
+    ],
+    properties: {
+      id: { type: "string" },
+      kind: { type: "string", enum: ARTIFACT_KINDS },
+      label: { type: "string" },
+      locale: { type: "string", nullable: true },
+      sortOrder: { type: "integer" },
+      visibility: { type: "string", enum: CREDENTIAL_VISIBILITIES },
+      hasPdf: { type: "boolean" },
+      hasPng: { type: "boolean" },
+      hasSvg: { type: "boolean" },
+      createdAt: { type: "string", format: "date-time" },
+    },
+  },
   AttachedEndorsementRecordDto: {
     type: "object",
     required: [
@@ -706,6 +749,16 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       defaultMandatoryPointers: MANDATORY_POINTERS_SCHEMA,
       defaultExpiresInDays: { type: "integer", minimum: 1, maximum: 36500, nullable: true },
       defaultStatusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
+      defaultLocale: {
+        type: "string",
+        pattern: "^[a-z]{2,3}(-[A-Za-z]{2,4})?$",
+        nullable: true,
+      },
+      searchEngineIndexing: { type: "boolean", nullable: true },
+      defaultVisibility: { type: "string", enum: CREDENTIAL_VISIBILITIES },
+      preventDuplicateRecipientEmail: { type: "boolean" },
+      isPublicCatalog: { type: "boolean" },
+      enrollUrl: { type: "string", format: "uri", maxLength: 512, nullable: true },
       emailSubjectTemplate: { type: "string", maxLength: 200, nullable: true },
       emailIntroText: { type: "string", maxLength: 1000, nullable: true },
     },
@@ -724,6 +777,16 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       defaultMandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
       defaultExpiresInDays: { type: "integer", minimum: 1, maximum: 36500, nullable: true },
       defaultStatusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
+      defaultLocale: {
+        type: "string",
+        pattern: "^[a-z]{2,3}(-[A-Za-z]{2,4})?$",
+        nullable: true,
+      },
+      searchEngineIndexing: { type: "boolean", nullable: true },
+      defaultVisibility: { type: "string", enum: CREDENTIAL_VISIBILITIES },
+      preventDuplicateRecipientEmail: { type: "boolean" },
+      isPublicCatalog: { type: "boolean" },
+      enrollUrl: { type: "string", format: "uri", maxLength: 512, nullable: true },
       emailSubjectTemplate: { type: "string", maxLength: 200, nullable: true },
       emailIntroText: { type: "string", maxLength: 1000, nullable: true },
     },
@@ -747,6 +810,12 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "defaultMandatoryPointers",
       "defaultExpiresInDays",
       "defaultStatusMode",
+      "defaultLocale",
+      "searchEngineIndexing",
+      "defaultVisibility",
+      "preventDuplicateRecipientEmail",
+      "isPublicCatalog",
+      "enrollUrl",
       "emailSubjectTemplate",
       "emailIntroText",
       "attachedEndorsements",
@@ -773,6 +842,12 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       defaultMandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
       defaultExpiresInDays: { type: "integer", nullable: true },
       defaultStatusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
+      defaultLocale: { type: "string", nullable: true },
+      searchEngineIndexing: { type: "boolean", nullable: true },
+      defaultVisibility: { type: "string", enum: CREDENTIAL_VISIBILITIES },
+      preventDuplicateRecipientEmail: { type: "boolean" },
+      isPublicCatalog: { type: "boolean" },
+      enrollUrl: { type: "string", format: "uri", nullable: true },
       emailSubjectTemplate: { type: "string", nullable: true },
       emailIntroText: { type: "string", nullable: true },
       attachedEndorsements: {
@@ -826,6 +901,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       issuedAt: { type: "string", format: "date-time" },
       validFrom: { type: "string", format: "date-time" },
       statusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
+      visibility: { type: "string", enum: CREDENTIAL_VISIBILITIES },
       expiresAt: { type: "string", format: "date-time", nullable: true },
       externalId: { type: "string", minLength: 1, maxLength: 255 },
       revokedAt: { type: "string", format: "date-time" },
@@ -850,6 +926,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "proofFormat",
       "cryptosuite",
       "statusMode",
+      "visibility",
       "status",
       "effectiveStatus",
       "revision",
@@ -881,6 +958,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       "badgePngKey",
       "badgeSvgKey",
       "ogImageKey",
+      "artifacts",
       "createdAt",
       "updatedAt",
     ],
@@ -895,6 +973,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       cryptosuite: EXTENSIBLE_CRYPTOSUITE_SCHEMA,
       mandatoryPointers: { ...MANDATORY_POINTERS_SCHEMA, nullable: true },
       statusMode: { type: "string", enum: CREDENTIAL_STATUS_MODES },
+      visibility: { type: "string", enum: CREDENTIAL_VISIBILITIES },
       status: { type: "string", enum: CREDENTIAL_STATUSES },
       effectiveStatus: { type: "string", enum: EFFECTIVE_CREDENTIAL_STATUSES },
       revision: { type: "integer" },
@@ -927,6 +1006,10 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       badgePngKey: { type: "string", nullable: true },
       badgeSvgKey: { type: "string", nullable: true },
       ogImageKey: { type: "string", nullable: true },
+      artifacts: {
+        type: "array",
+        items: { $ref: "#/components/schemas/IssuedCredentialArtifactDto" },
+      },
       achievementId: { type: "string", nullable: true },
       certificateDesignId: { type: "string", nullable: true },
       badgeDesignId: { type: "string", nullable: true },
@@ -1080,6 +1163,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       subjectMetadata: { ...ACHIEVEMENT_SUBJECT_METADATA_SCHEMA, nullable: true },
       validFrom: { type: "string", format: "date-time" },
       expiresAt: { type: "string", format: "date-time", nullable: true },
+      visibility: { type: "string", enum: CREDENTIAL_VISIBILITIES },
       customFields: { ...CUSTOM_FIELDS_SCHEMA, nullable: true },
       evidence: { type: "array", items: CREDENTIAL_EVIDENCE_ITEM_SCHEMA, nullable: true },
       reRenderDesignSource: { type: "string", enum: ["snapshot", "live"] },

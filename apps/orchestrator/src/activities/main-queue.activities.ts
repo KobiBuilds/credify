@@ -74,6 +74,23 @@ export class MainQueueActivities {
       if (err instanceof OrganizationSuspendedError) {
         throw ApplicationFailure.nonRetryable(err.message, "ORGANIZATION_SUSPENDED");
       }
+      const errResponse =
+        typeof err === "object" &&
+        err !== null &&
+        "getResponse" in err &&
+        typeof (err as { getResponse?: () => unknown }).getResponse === "function"
+          ? (err as { getResponse: () => unknown }).getResponse()
+          : null;
+      const errCode =
+        typeof errResponse === "object" && errResponse !== null && "code" in errResponse
+          ? (errResponse as { code?: unknown }).code
+          : undefined;
+      if (errCode === "DUPLICATE_RECIPIENT_CREDENTIAL") {
+        throw ApplicationFailure.nonRetryable(
+          err instanceof Error ? err.message : "Duplicate active credential for recipient email.",
+          "DUPLICATE_RECIPIENT_CREDENTIAL",
+        );
+      }
       throw err;
     }
   }

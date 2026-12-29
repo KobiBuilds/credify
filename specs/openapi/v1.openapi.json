@@ -479,7 +479,7 @@
             "bearer": []
           }
         ],
-        "summary": "List immutable tenant audit log entries with cursor pagination (workspace-pinned for LIVE API keys, org-admin scoped for JWT)",
+        "summary": "List immutable tenant audit log entries with cursor pagination (workspace-pinned for LIVE API keys, org:audit:read scoped for JWT)",
         "tags": [
           "Governance"
         ]
@@ -3254,6 +3254,12 @@
           "defaultMandatoryPointers",
           "defaultExpiresInDays",
           "defaultStatusMode",
+          "defaultLocale",
+          "searchEngineIndexing",
+          "defaultVisibility",
+          "preventDuplicateRecipientEmail",
+          "isPublicCatalog",
+          "enrollUrl",
           "emailSubjectTemplate",
           "emailIntroText",
           "attachedEndorsements",
@@ -3534,6 +3540,39 @@
               "SUSPENSION_ONLY",
               "REVOCATION_AND_SUSPENSION"
             ]
+          },
+          "defaultLocale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "searchEngineIndexing": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "defaultVisibility": {
+            "type": "string",
+            "enum": [
+              "PUBLIC",
+              "UNLISTED_NOINDEX",
+              "OWNER_OTP_ONLY"
+            ]
+          },
+          "preventDuplicateRecipientEmail": {
+            "type": "boolean"
+          },
+          "isPublicCatalog": {
+            "type": "boolean"
+          },
+          "enrollUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri"
           },
           "emailSubjectTemplate": {
             "type": [
@@ -4420,6 +4459,14 @@
                     "pattern": "^(/([^/~]|~0|~1)*)+$"
                   }
                 },
+                "visibility": {
+                  "type": "string",
+                  "enum": [
+                    "PUBLIC",
+                    "UNLISTED_NOINDEX",
+                    "OWNER_OTP_ONLY"
+                  ]
+                },
                 "sendRecipientEmail": {
                   "type": "boolean"
                 }
@@ -4672,6 +4719,41 @@
               "SUSPENSION_ONLY",
               "REVOCATION_AND_SUSPENSION"
             ]
+          },
+          "defaultLocale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-z]{2,3}(-[A-Za-z]{2,4})?$"
+          },
+          "searchEngineIndexing": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "defaultVisibility": {
+            "type": "string",
+            "enum": [
+              "PUBLIC",
+              "UNLISTED_NOINDEX",
+              "OWNER_OTP_ONLY"
+            ]
+          },
+          "preventDuplicateRecipientEmail": {
+            "type": "boolean"
+          },
+          "isPublicCatalog": {
+            "type": "boolean"
+          },
+          "enrollUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "maxLength": 512
           },
           "emailSubjectTemplate": {
             "type": [
@@ -5005,14 +5087,22 @@
                 "maximum": 4096
               },
               "fontFamily": {
-                "type": "string",
-                "enum": [
-                  "NotoSans",
-                  "NotoSerif",
-                  "DancingScript",
-                  "NotoSansGeorgian",
-                  "NotoSansArabic",
-                  "NotoSansCJK"
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "NotoSans",
+                      "NotoSerif",
+                      "DancingScript",
+                      "NotoSansGeorgian",
+                      "NotoSansArabic",
+                      "NotoSansCJK"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^org_font:[a-z0-9_-]{4,64}$"
+                  }
                 ]
               },
               "minFontSize": {
@@ -5160,7 +5250,6 @@
             "required": [
               "id",
               "type",
-              "storageKey",
               "x",
               "y",
               "width",
@@ -5178,10 +5267,21 @@
                   "image"
                 ]
               },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "storage",
+                  "binding"
+                ]
+              },
               "storageKey": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 512
+              },
+              "binding": {
+                "type": "string",
+                "pattern": "^\\{\\{custom\\.[a-zA-Z0-9_.-]+\\}\\}$"
               },
               "x": {
                 "type": "number",
@@ -5209,6 +5309,11 @@
                   "contain",
                   "cover"
                 ]
+              },
+              "borderRadius": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 512
               }
             }
           }
@@ -6199,6 +6304,14 @@
               "REVOCATION_AND_SUSPENSION"
             ]
           },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "PUBLIC",
+              "UNLISTED_NOINDEX",
+              "OWNER_OTP_ONLY"
+            ]
+          },
           "expiresAt": {
             "type": [
               "string",
@@ -6278,6 +6391,73 @@
           }
         }
       },
+      "IssuedCredentialArtifactDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "locale",
+          "sortOrder",
+          "visibility",
+          "hasPdf",
+          "hasPng",
+          "hasSvg",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "CERTIFICATE",
+              "BADGE",
+              "TRANSCRIPT",
+              "LETTER",
+              "SYLLABUS",
+              "TRAINING_RECORD",
+              "ASSESSMENT",
+              "TRANSLATION",
+              "ATTACHMENT"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sortOrder": {
+            "type": "integer"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "PUBLIC",
+              "UNLISTED_NOINDEX",
+              "OWNER_OTP_ONLY"
+            ]
+          },
+          "hasPdf": {
+            "type": "boolean"
+          },
+          "hasPng": {
+            "type": "boolean"
+          },
+          "hasSvg": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "IssuedCredentialDto": {
         "type": "object",
         "required": [
@@ -6290,6 +6470,7 @@
           "proofFormat",
           "cryptosuite",
           "statusMode",
+          "visibility",
           "status",
           "effectiveStatus",
           "revision",
@@ -6321,6 +6502,7 @@
           "badgePngKey",
           "badgeSvgKey",
           "ogImageKey",
+          "artifacts",
           "createdAt",
           "updatedAt"
         ],
@@ -6380,6 +6562,14 @@
               "REVOCATION_ONLY",
               "SUSPENSION_ONLY",
               "REVOCATION_AND_SUSPENSION"
+            ]
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "PUBLIC",
+              "UNLISTED_NOINDEX",
+              "OWNER_OTP_ONLY"
             ]
           },
           "status": {
@@ -6874,6 +7064,12 @@
               "string",
               "null"
             ]
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IssuedCredentialArtifactDto"
+            }
           },
           "achievementId": {
             "type": [
@@ -7659,6 +7855,14 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "PUBLIC",
+              "UNLISTED_NOINDEX",
+              "OWNER_OTP_ONLY"
+            ]
           },
           "customFields": {
             "type": [
@@ -8642,6 +8846,41 @@
               "SUSPENSION_ONLY",
               "REVOCATION_AND_SUSPENSION"
             ]
+          },
+          "defaultLocale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-z]{2,3}(-[A-Za-z]{2,4})?$"
+          },
+          "searchEngineIndexing": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "defaultVisibility": {
+            "type": "string",
+            "enum": [
+              "PUBLIC",
+              "UNLISTED_NOINDEX",
+              "OWNER_OTP_ONLY"
+            ]
+          },
+          "preventDuplicateRecipientEmail": {
+            "type": "boolean"
+          },
+          "isPublicCatalog": {
+            "type": "boolean"
+          },
+          "enrollUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "maxLength": 512
           },
           "emailSubjectTemplate": {
             "type": [

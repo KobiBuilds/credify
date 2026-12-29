@@ -1236,4 +1236,28 @@ describe("ConfigurationChecker", () => {
     commaOnly.check();
     expect(commaOnly.getIssues().map((i) => i.key)).toContain("TEMPORAL_ENABLED_QUEUES");
   });
+
+  it("validates F043 RETENTION_EMAIL_DELIVERY_DAYS within 30..3650", () => {
+    const valid = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      RETENTION_EMAIL_DELIVERY_DAYS: "180",
+    });
+    expect(valid.check()).toEqual([]);
+
+    const tooLow = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      RETENTION_EMAIL_DELIVERY_DAYS: "29",
+    });
+    tooLow.check();
+    expect(tooLow.hasErrors()).toBe(true);
+    expect(tooLow.getIssues().map((i) => i.key)).toContain("RETENTION_EMAIL_DELIVERY_DAYS");
+
+    const tooHigh = new ConfigurationChecker({
+      ...VALID_SELFHOST_ENV,
+      RETENTION_EMAIL_DELIVERY_DAYS: "4000",
+    });
+    tooHigh.check();
+    expect(tooHigh.hasErrors()).toBe(true);
+    expect(tooHigh.getIssues().map((i) => i.key)).toContain("RETENTION_EMAIL_DELIVERY_DAYS");
+  });
 });

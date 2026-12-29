@@ -163,6 +163,64 @@ describe("PublicPortalController (F042 AC-2)", () => {
     expect(mockRes.getHeader("etag")).toBeUndefined();
   });
 
+  it("keeps Cache-Control: private, no-store without ETag and sets X-Robots-Tag on UNLISTED_NOINDEX, and sets X-Robots-Tag when searchEngineIndexing=false (F043 AC-6)", async () => {
+    const unlistedDto = {
+      credential: {
+        effectiveStatus: "ACTIVE",
+        isTest: false,
+        visibility: "UNLISTED_NOINDEX",
+      },
+      verification: { valid: true },
+      searchEngineIndexing: false,
+    };
+    const publicNoIndexDto = {
+      credential: {
+        effectiveStatus: "ACTIVE",
+        isTest: false,
+        visibility: "PUBLIC",
+      },
+      verification: { valid: true },
+      searchEngineIndexing: false,
+    };
+    const portalService = {
+      resolveEffectivePortalHost: vi.fn().mockReturnValue("app.example.org"),
+      getPortalCredential: vi
+        .fn()
+        .mockResolvedValueOnce(unlistedDto)
+        .mockResolvedValueOnce(publicNoIndexDto),
+    } as unknown as PublicPortalService;
+
+    const controller = new PublicPortalController(portalService);
+
+    const unlistedRes = createMockResponse();
+    await controller.getPortalCredential(
+      "unlisted1234",
+      "app.example.org",
+      undefined,
+      undefined,
+      undefined,
+      unlistedRes.res,
+    );
+    expect(unlistedRes.getHeader("cache-control")).toBe("private, no-store");
+    expect(unlistedRes.getHeader("etag")).toBeUndefined();
+    expect(unlistedRes.getHeader("x-robots-tag")).toBe("noindex, nofollow");
+
+    const noIndexRes = createMockResponse();
+    await controller.getPortalCredential(
+      "publicnoindex1",
+      "app.example.org",
+      undefined,
+      undefined,
+      undefined,
+      noIndexRes.res,
+    );
+    expect(noIndexRes.getHeader("cache-control")).toBe(
+      "public, max-age=15, stale-while-revalidate=30",
+    );
+    expect(noIndexRes.getHeader("etag")).toMatch(/^W\/"[a-f0-9]{16}"$/);
+    expect(noIndexRes.getHeader("x-robots-tag")).toBe("noindex, nofollow");
+  });
+
   it("emits Cache-Control: private, max-age=15 and Vary: Origin, Host, X-Credify-Portal-Host on host-context (no-store on error)", async () => {
     const hostDto = {
       mode: "platform" as const,

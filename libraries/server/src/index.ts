@@ -1225,3 +1225,36 @@ export {
   PlaygroundService,
 } from "./domains/playground/playground.service.js";
 export { WorkspaceActivationService } from "./domains/workspaces/workspace-activation.service.js";
+
+// F043 — Pre-Launch v1.0.0 Core Extensibility Seams & Snapshot Integrity
+export { hasImplicitAllWorkspaceAccess } from "./domains/rbac/rbac.constants.js";
+export type {
+  EmailDeliveryContext,
+  SendForOrganizationOptions,
+} from "./providers/mail/email.service.js";
+export {
+  resolveEffectiveBranding,
+  resolveEffectiveSearchEngineIndexing,
+  type EffectiveBranding,
+  type OrganizationBrandingSource,
+  type WorkspaceBrandingOverrides,
+} from "./domains/portal/effective-branding.util.js";
+export {
+  EMAIL_DELIVERY_DSAR_SELECT,
+  EMAIL_DELIVERY_SELECT,
+  EMAIL_DELIVERY_STATUS_RANK,
+  EmailDeliveryRepository,
+  type EmailDeliveryDsarRecord,
+  type EmailDeliveryRecord,
+} from "./database/repositories/email-delivery.repository.js";
+export {
+  ISSUED_CREDENTIAL_ARTIFACT_SELECT,
+  IssuedCredentialArtifactRepository,
+  toIssuedCredentialArtifactDto,
+  type IssuedCredentialArtifactRecord,
+} from "./database/repositories/issued-credential-artifact.repository.js";
+export {
+  ACHIEVEMENT_DESIGN_ATTACHMENT_SELECT,
+  AchievementDesignAttachmentRepository,
+  type AchievementDesignAttachmentRecord,
+} from "./database/repositories/achievement-design-attachment.repository.js";

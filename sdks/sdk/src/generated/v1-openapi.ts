@@ -82,7 +82,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List immutable tenant audit log entries with cursor pagination (workspace-pinned for LIVE API keys, org-admin scoped for JWT) */
+        /** List immutable tenant audit log entries with cursor pagination (workspace-pinned for LIVE API keys, org:audit:read scoped for JWT) */
         get: operations["V1AuditLogsController_list"];
         put?: never;
         post?: never;
@@ -830,6 +830,14 @@ export interface components {
             defaultExpiresInDays: number | null;
             /** @enum {string} */
             defaultStatusMode: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
+            defaultLocale: string | null;
+            searchEngineIndexing: boolean | null;
+            /** @enum {string} */
+            defaultVisibility: "PUBLIC" | "UNLISTED_NOINDEX" | "OWNER_OTP_ONLY";
+            preventDuplicateRecipientEmail: boolean;
+            isPublicCatalog: boolean;
+            /** Format: uri */
+            enrollUrl: string | null;
             emailSubjectTemplate: string | null;
             emailIntroText: string | null;
             attachedEndorsements: components["schemas"]["AttachedEndorsementRecordDto"][];
@@ -1050,6 +1058,8 @@ export interface components {
                  */
                 cryptosuite?: string;
                 mandatoryPointers?: string[];
+                /** @enum {string} */
+                visibility?: "PUBLIC" | "UNLISTED_NOINDEX" | "OWNER_OTP_ONLY";
                 sendRecipientEmail?: boolean;
             }[];
         };
@@ -1111,6 +1121,14 @@ export interface components {
             defaultExpiresInDays?: number | null;
             /** @enum {string} */
             defaultStatusMode?: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
+            defaultLocale?: string | null;
+            searchEngineIndexing?: boolean | null;
+            /** @enum {string} */
+            defaultVisibility?: "PUBLIC" | "UNLISTED_NOINDEX" | "OWNER_OTP_ONLY";
+            preventDuplicateRecipientEmail?: boolean;
+            isPublicCatalog?: boolean;
+            /** Format: uri */
+            enrollUrl?: string | null;
             emailSubjectTemplate?: string | null;
             emailIntroText?: string | null;
         };
@@ -1184,8 +1202,7 @@ export interface components {
             y: number;
             width: number;
             height: number;
-            /** @enum {string} */
-            fontFamily: "NotoSans" | "NotoSerif" | "DancingScript" | "NotoSansGeorgian" | "NotoSansArabic" | "NotoSansCJK";
+            fontFamily: ("NotoSans" | "NotoSerif" | "DancingScript" | "NotoSansGeorgian" | "NotoSansArabic" | "NotoSansCJK") | string;
             minFontSize: number;
             maxFontSize: number;
             /** @enum {integer} */
@@ -1219,13 +1236,17 @@ export interface components {
             id: string;
             /** @enum {string} */
             type: "image";
-            storageKey: string;
+            /** @enum {string} */
+            source?: "storage" | "binding";
+            storageKey?: string;
+            binding?: string;
             x: number;
             y: number;
             width: number;
             height: number;
             /** @enum {string} */
             objectFit?: "contain" | "cover";
+            borderRadius?: number;
         };
         DesignPreviewResponseDto: {
             contentType: string;
@@ -1465,6 +1486,8 @@ export interface components {
             validFrom?: string;
             /** @enum {string} */
             statusMode?: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
+            /** @enum {string} */
+            visibility?: "PUBLIC" | "UNLISTED_NOINDEX" | "OWNER_OTP_ONLY";
             /** Format: date-time */
             expiresAt?: string | null;
             externalId?: string;
@@ -1489,6 +1512,21 @@ export interface components {
             mandatoryPointers?: string[];
             isTest?: boolean;
             sendRecipientEmail?: boolean;
+        };
+        IssuedCredentialArtifactDto: {
+            id: string;
+            /** @enum {string} */
+            kind: "CERTIFICATE" | "BADGE" | "TRANSCRIPT" | "LETTER" | "SYLLABUS" | "TRAINING_RECORD" | "ASSESSMENT" | "TRANSLATION" | "ATTACHMENT";
+            label: string;
+            locale: string | null;
+            sortOrder: number;
+            /** @enum {string} */
+            visibility: "PUBLIC" | "UNLISTED_NOINDEX" | "OWNER_OTP_ONLY";
+            hasPdf: boolean;
+            hasPng: boolean;
+            hasSvg: boolean;
+            /** Format: date-time */
+            createdAt: string;
         };
         IssuedCredentialDto: {
             id: string;
@@ -1516,6 +1554,8 @@ export interface components {
             mandatoryPointers?: string[] | null;
             /** @enum {string} */
             statusMode: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
+            /** @enum {string} */
+            visibility: "PUBLIC" | "UNLISTED_NOINDEX" | "OWNER_OTP_ONLY";
             /** @enum {string} */
             status: "PENDING" | "PROCESSING" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "FAILED";
             /** @enum {string} */
@@ -1636,6 +1676,7 @@ export interface components {
             badgePngKey: string | null;
             badgeSvgKey: string | null;
             ogImageKey: string | null;
+            artifacts: components["schemas"]["IssuedCredentialArtifactDto"][];
             achievementId?: string | null;
             certificateDesignId?: string | null;
             badgeDesignId?: string | null;
@@ -1818,6 +1859,8 @@ export interface components {
             validFrom?: string;
             /** Format: date-time */
             expiresAt?: string | null;
+            /** @enum {string} */
+            visibility?: "PUBLIC" | "UNLISTED_NOINDEX" | "OWNER_OTP_ONLY";
             customFields?: {
                 [key: string]: string | number | boolean;
             } | null;
@@ -2052,6 +2095,14 @@ export interface components {
             defaultExpiresInDays?: number | null;
             /** @enum {string} */
             defaultStatusMode?: "REVOCATION_ONLY" | "SUSPENSION_ONLY" | "REVOCATION_AND_SUSPENSION";
+            defaultLocale?: string | null;
+            searchEngineIndexing?: boolean | null;
+            /** @enum {string} */
+            defaultVisibility?: "PUBLIC" | "UNLISTED_NOINDEX" | "OWNER_OTP_ONLY";
+            preventDuplicateRecipientEmail?: boolean;
+            isPublicCatalog?: boolean;
+            /** Format: uri */
+            enrollUrl?: string | null;
             emailSubjectTemplate?: string | null;
             emailIntroText?: string | null;
         };

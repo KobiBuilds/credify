@@ -18,6 +18,8 @@ export class PublicWalletController {
     @Headers("x-credify-portal-secret") portalSecret: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
+    res.vary("Host").vary("X-Credify-Portal-Host");
+    res.setHeader("Cache-Control", "private, no-store");
     const result = await this.walletPassService.downloadApplePass(
       id,
       hostHeader,
@@ -25,11 +27,12 @@ export class PublicWalletController {
       portalSecret,
     );
 
-    res.vary("Host").vary("X-Credify-Portal-Host");
+    if (result.visibility !== "PUBLIC" || !result.searchEngineIndexing) {
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+    }
     res.setHeader("Content-Type", "application/vnd.apple.pkpass");
     res.setHeader("Content-Disposition", `attachment; filename="${result.filename}"`);
     res.setHeader("Last-Modified", result.updatedAt.toUTCString());
-    res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.status(200).send(result.buffer);
   }
@@ -43,15 +46,19 @@ export class PublicWalletController {
     @Headers("x-credify-portal-secret") portalSecret: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
-    const { redirectUrl } = await this.walletPassService.buildGoogleWalletRedirect(
-      id,
-      hostHeader,
-      forwardedPortalHost,
-      portalSecret,
-    );
-
     res.vary("Host").vary("X-Credify-Portal-Host");
-    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Cache-Control", "private, no-store");
+    const { redirectUrl, visibility, searchEngineIndexing } =
+      await this.walletPassService.buildGoogleWalletRedirect(
+        id,
+        hostHeader,
+        forwardedPortalHost,
+        portalSecret,
+      );
+
+    if (visibility !== "PUBLIC" || !searchEngineIndexing) {
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+    }
     res.redirect(302, redirectUrl);
   }
 }

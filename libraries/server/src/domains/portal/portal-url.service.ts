@@ -98,6 +98,7 @@ export class PortalUrlService {
   async resolveIssuerProfileUrl(
     organizationId: string,
     issuerWebsiteUrl?: string | null,
+    workspaceId?: string | null,
   ): Promise<string | undefined> {
     const explicit = sanitizeIssuerProfileUrl(issuerWebsiteUrl);
     if (explicit) {
@@ -108,8 +109,10 @@ export class PortalUrlService {
       this.domainResolver &&
       typeof this.domainResolver.resolvePrimaryDomainByOrganizationId === "function"
     ) {
-      const primaryDomain =
-        await this.domainResolver.resolvePrimaryDomainByOrganizationId(organizationId);
+      const primaryDomain = await this.domainResolver.resolvePrimaryDomainByOrganizationId(
+        organizationId,
+        workspaceId,
+      );
       if (primaryDomain) {
         const candidate = `${this.getCustomDomainScheme()}://${primaryDomain.toLowerCase()}`;
         const sanitizedCustom = sanitizeIssuerProfileUrl(candidate, {
@@ -125,12 +128,13 @@ export class PortalUrlService {
   }
 
   /**
-   * Resolves the canonical portal origin for an organization.
-   * Call once per list request to avoid N+1 Redis/DB lookups (F011 §4.2, AC-8).
+   * Resolves the canonical portal origin for an organization (or workspace custom domain override).
+   * Call once per list request to avoid N+1 Redis/DB lookups (F011 §4.2, F043 §4.4).
    */
   async resolvePortalOrigin(
     organizationId: string,
     verifiedCustomHost?: string | null,
+    workspaceId?: string | null,
   ): Promise<string> {
     if (verifiedCustomHost && verifiedCustomHost.trim().length > 0) {
       return `${this.getCustomDomainScheme()}://${verifiedCustomHost.trim().toLowerCase()}`;
@@ -140,8 +144,10 @@ export class PortalUrlService {
       this.domainResolver &&
       typeof this.domainResolver.resolvePrimaryDomainByOrganizationId === "function"
     ) {
-      const primaryDomain =
-        await this.domainResolver.resolvePrimaryDomainByOrganizationId(organizationId);
+      const primaryDomain = await this.domainResolver.resolvePrimaryDomainByOrganizationId(
+        organizationId,
+        workspaceId,
+      );
       if (primaryDomain) {
         return `${this.getCustomDomainScheme()}://${primaryDomain.toLowerCase()}`;
       }
@@ -159,8 +165,9 @@ export class PortalUrlService {
     organizationId: string,
     credentialId: string,
     verifiedCustomHost?: string | null,
+    workspaceId?: string | null,
   ): Promise<string> {
-    const origin = await this.resolvePortalOrigin(organizationId, verifiedCustomHost);
+    const origin = await this.resolvePortalOrigin(organizationId, verifiedCustomHost, workspaceId);
     return this.formatCredentialPortalUrl(origin, credentialId);
   }
 }

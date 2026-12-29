@@ -1,4 +1,13 @@
-import { IsOptional, IsString, IsUrl, Matches, MaxLength, MinLength } from "class-validator";
+import {
+  IsBoolean,
+  IsOptional,
+  IsString,
+  IsUrl,
+  Matches,
+  MaxLength,
+  MinLength,
+} from "class-validator";
+import { BCP47_LOCALE_REGEX } from "@credify/helpers";
 import { SLUG_REGEX } from "./create-org.dto.js";
 
 export class UpdateOrganizationDto {
@@ -22,4 +31,16 @@ export class UpdateOrganizationDto {
     { message: "logoUrl must be a valid http:// or https:// URL." },
   )
   logoUrl?: string;
+
+  @IsOptional()
+  @IsString({ message: "defaultLocale must be a BCP-47 locale string." })
+  @MaxLength(35, { message: "defaultLocale must be at most 35 characters." })
+  @Matches(BCP47_LOCALE_REGEX, {
+    message: "defaultLocale must be a valid BCP-47 locale tag (e.g. en, en-US, ka).",
+  })
+  defaultLocale?: string;
+
+  @IsOptional()
+  @IsBoolean({ message: "searchEngineIndexing must be a boolean." })
+  searchEngineIndexing?: boolean;
 }

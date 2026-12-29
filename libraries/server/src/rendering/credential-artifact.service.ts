@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   Optional,
@@ -8,6 +9,7 @@ import {
 import {
   computeEffectiveCredentialStatus,
   type CredentialStatusKey,
+  type CredentialVisibility,
   type DesignKindValue,
   type DesignOverlayElement,
   type DesignPresetValue,
@@ -22,12 +24,14 @@ import {
 } from "../database/repositories/design-template.repository.js";
 import { IssuedCredentialRepository } from "../database/repositories/issued-credential.repository.js";
 import { OrganizationRepository } from "../database/repositories/organization.repository.js";
+import { WorkspaceRepository } from "../database/repositories/workspace.repository.js";
 import {
   OrganizationSuspendedError,
   PortalQuarantinedException,
 } from "../domains/billing/suspension.exceptions.js";
 import { DidService } from "../domains/keys/did.service.js";
 import { resolvePublicSignedPayloadOrThrow } from "../domains/credentials/public-credential-redaction.util.js";
+import { resolveEffectiveBranding } from "../domains/portal/effective-branding.util.js";
 import { PortalUrlService } from "../domains/portal/portal-url.service.js";
 import { PublicPortalService } from "../domains/portal/public-portal.service.js";
 import { AsyncJobsService } from "../domains/jobs/async-jobs.service.js";
@@ -101,6 +105,8 @@ export class CredentialArtifactService {
     private readonly asyncJobsService?: AsyncJobsService,
     @Optional()
     private readonly orgStorageAccounting?: OrgStorageAccountingService,
+    @Optional()
+    private readonly workspaceRepository?: WorkspaceRepository,
   ) {}
 
   private async uploadArtifactObject(input: {
@@ -159,8 +165,11 @@ export class CredentialArtifactService {
       }
     }
 
-    const [org, credential] = await Promise.all([
+    const [org, workspace, credential] = await Promise.all([
       this.organizationRepository.findPortalProfileById(input.organizationId),
+      this.workspaceRepository
+        ? this.workspaceRepository.findActiveByIdInOrg(input.organizationId, input.workspaceId)
+        : Promise.resolve(null),
       this.issuedCredentialRepository.findInternalForRender(
         input.organizationId,
         input.workspaceId,
@@ -283,18 +292,21 @@ export class CredentialArtifactService {
       // Fallback to built-in default CERTIFICATE only when neither design resolved
       const shouldRenderCertificate = Boolean(certRenderConfig) || !shouldRenderBadge;
 
-      // F031 §4.2: Short Base58 publicCode URL for lower-density QR codes
+      // F031 §4.2, F043 §4.4: Short Base58 publicCode URL respecting workspace custom domain override
       const verificationUrl = this.portalUrlService
         ? await this.portalUrlService.buildCredentialPortalUrl(
             input.organizationId,
             credential.publicCode,
+            null,
+            input.workspaceId,
           )
         : `${this.didService.getConfiguredBaseOrigin()}/c/${encodeURIComponent(credential.publicCode)}`;
 
+      const effectiveBranding = resolveEffectiveBranding(org, workspace);
       const orgBranding: RenderOrgBranding = {
-        brandPrimaryColor: org.brandPrimaryColor,
-        logoStorageKey: org.logoStorageKey,
-        logoUrl: org.logoUrl,
+        brandPrimaryColor: effectiveBranding.brandPrimaryColor,
+        logoStorageKey: effectiveBranding.logoStorageKey,
+        logoUrl: effectiveBranding.logoUrl,
       };
 
       const renderData = {
@@ -303,7 +315,7 @@ export class CredentialArtifactService {
         recipientName: credential.recipientName,
         achievementName: credential.achievementName,
         achievementDescription: credential.achievementDescription,
-        issuerName: org.name,
+        issuerName: effectiveBranding.displayName,
         issuedAt: credential.issuedAt,
         validFrom: credential.validFrom,
         expiresAt: credential.expiresAt,
@@ -349,7 +361,7 @@ export class CredentialArtifactService {
 
       const ogPng = await this.renderService.renderOpenGraphPng(renderData, {
         isTest: effectiveIsTest,
-        brandPrimaryColor: org.brandPrimaryColor,
+        brandPrimaryColor: effectiveBranding.brandPrimaryColor,
         badgePng: badgeRendered?.png ?? null,
         certificatePng: certRendered?.png ?? null,
       });
@@ -518,8 +530,8 @@ export class CredentialArtifactService {
 
   /**
    * Public download handler for GET /api/public/credentials/:id/download?artifact=certificate|badge&format=pdf|png|svg.
-   * Accepts either `crd_...` or 12-char Base58 `publicCode`. Enforces custom-domain isolation (404),
-   * portal quarantine (451), revocation containment (409), and badge-PDF rejection (400).
+   * Accepts either `crd_...` or 12-char Base58 `publicCode`. Enforces custom-domain & workspace isolation (404),
+   * portal quarantine (451), owner-only privacy fail-closed (403), revocation containment (409), and badge-PDF rejection (400).
    */
   async loadPublicDownloadArtifact(
     credentialIdOrCode: string,
@@ -537,6 +549,8 @@ export class CredentialArtifactService {
     body: Buffer;
     contentType: string;
     fileName: string;
+    visibility: CredentialVisibility;
+    searchEngineIndexing: boolean;
   }> {
     const rawArtifact = options.artifact?.trim().toLowerCase();
     const rawFormat = options.format?.trim().toLowerCase();
@@ -571,11 +585,20 @@ export class CredentialArtifactService {
     if (effectiveHost !== undefined && this.publicPortalService) {
       await this.publicPortalService.assertHostAccessForCredential(
         credential.organizationId,
+        credential.workspaceId,
         effectiveHost,
       );
     }
 
     await this.assertPortalNotQuarantined(credential.organizationId);
+
+    const visibility = (credential.visibility ?? "PUBLIC") as CredentialVisibility;
+    if (visibility === "OWNER_OTP_ONLY") {
+      throw new ForbiddenException({
+        code: "CREDENTIAL_OWNER_ACCESS_REQUIRED",
+        message: "This credential requires owner verification to view.",
+      });
+    }
 
     const effectiveStatus = computeEffectiveCredentialStatus({
       status: credential.status as CredentialStatusKey,
@@ -634,7 +657,18 @@ export class CredentialArtifactService {
       );
     }
 
-    const obj = await this.storageService.get(key);
+    const [obj, searchEngineIndexing] = await Promise.all([
+      this.storageService.get(key),
+      this.publicPortalService &&
+      typeof this.publicPortalService.resolveCredentialSearchEngineIndexing === "function"
+        ? this.publicPortalService.resolveCredentialSearchEngineIndexing({
+            organizationId: credential.organizationId,
+            workspaceId: credential.workspaceId,
+            achievementId: credential.achievementId,
+            visibility,
+          })
+        : Promise.resolve(visibility === "PUBLIC"),
+    ]);
     const contentType =
       resolvedFormat === "pdf"
         ? "application/pdf"
@@ -652,6 +686,8 @@ export class CredentialArtifactService {
       body: obj.body,
       contentType,
       fileName,
+      visibility,
+      searchEngineIndexing,
     };
   }
 
@@ -662,7 +698,12 @@ export class CredentialArtifactService {
     credentialIdOrCode: string,
     artifact?: string,
     effectiveHost?: string | null,
-  ): Promise<{ body: Buffer; contentType: string }> {
+  ): Promise<{
+    body: Buffer;
+    contentType: string;
+    visibility: CredentialVisibility;
+    searchEngineIndexing: boolean;
+  }> {
     const rawArtifact = artifact?.trim().toLowerCase();
     if (
       rawArtifact !== undefined &&
@@ -682,11 +723,20 @@ export class CredentialArtifactService {
     if (effectiveHost !== undefined && this.publicPortalService) {
       await this.publicPortalService.assertHostAccessForCredential(
         credential.organizationId,
+        credential.workspaceId,
         effectiveHost,
       );
     }
 
     await this.assertPortalNotQuarantined(credential.organizationId);
+
+    const visibility = (credential.visibility ?? "PUBLIC") as CredentialVisibility;
+    if (visibility === "OWNER_OTP_ONLY") {
+      throw new ForbiddenException({
+        code: "CREDENTIAL_OWNER_ACCESS_REQUIRED",
+        message: "This credential requires owner verification to view.",
+      });
+    }
 
     const effectiveStatus = computeEffectiveCredentialStatus({
       status: credential.status as CredentialStatusKey,
@@ -724,10 +774,23 @@ export class CredentialArtifactService {
       throw new NotFoundException("Credential preview image has not been rendered yet.");
     }
 
-    const obj = await this.storageService.get(key);
+    const [obj, searchEngineIndexing] = await Promise.all([
+      this.storageService.get(key),
+      this.publicPortalService &&
+      typeof this.publicPortalService.resolveCredentialSearchEngineIndexing === "function"
+        ? this.publicPortalService.resolveCredentialSearchEngineIndexing({
+            organizationId: credential.organizationId,
+            workspaceId: credential.workspaceId,
+            achievementId: credential.achievementId,
+            visibility,
+          })
+        : Promise.resolve(visibility === "PUBLIC"),
+    ]);
     return {
       body: obj.body,
       contentType: "image/png",
+      visibility,
+      searchEngineIndexing,
     };
   }
 
@@ -737,7 +800,12 @@ export class CredentialArtifactService {
   async loadPublicOgImageArtifact(
     credentialIdOrCode: string,
     effectiveHost?: string | null,
-  ): Promise<{ body: Buffer; contentType: string }> {
+  ): Promise<{
+    body: Buffer;
+    contentType: string;
+    visibility: CredentialVisibility;
+    searchEngineIndexing: boolean;
+  }> {
     const credential =
       await this.issuedCredentialRepository.findPublicByIdOrCode(credentialIdOrCode);
     if (!credential) {
@@ -747,11 +815,20 @@ export class CredentialArtifactService {
     if (effectiveHost !== undefined && this.publicPortalService) {
       await this.publicPortalService.assertHostAccessForCredential(
         credential.organizationId,
+        credential.workspaceId,
         effectiveHost,
       );
     }
 
     await this.assertPortalNotQuarantined(credential.organizationId);
+
+    const visibility = (credential.visibility ?? "PUBLIC") as CredentialVisibility;
+    if (visibility === "OWNER_OTP_ONLY") {
+      throw new ForbiddenException({
+        code: "CREDENTIAL_OWNER_ACCESS_REQUIRED",
+        message: "This credential requires owner verification to view.",
+      });
+    }
 
     const effectiveStatus = computeEffectiveCredentialStatus({
       status: credential.status as CredentialStatusKey,
@@ -782,10 +859,23 @@ export class CredentialArtifactService {
       throw new NotFoundException("Credential OpenGraph image has not been rendered yet.");
     }
 
-    const obj = await this.storageService.get(credential.ogImageKey);
+    const [obj, searchEngineIndexing] = await Promise.all([
+      this.storageService.get(credential.ogImageKey),
+      this.publicPortalService &&
+      typeof this.publicPortalService.resolveCredentialSearchEngineIndexing === "function"
+        ? this.publicPortalService.resolveCredentialSearchEngineIndexing({
+            organizationId: credential.organizationId,
+            workspaceId: credential.workspaceId,
+            achievementId: credential.achievementId,
+            visibility,
+          })
+        : Promise.resolve(visibility === "PUBLIC"),
+    ]);
     return {
       body: obj.body,
       contentType: "image/png",
+      visibility,
+      searchEngineIndexing,
     };
   }
 }

@@ -321,6 +321,8 @@ export interface OrganizationDto {
   name: string;
   slug: string;
   logoUrl: string | null;
+  defaultLocale?: string;
+  searchEngineIndexing?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -396,6 +398,17 @@ export interface WorkspaceDto {
   name: string;
   slug: string;
   isDefault: boolean;
+  displayName?: string | null;
+  logoUrl?: string | null;
+  brandPrimaryColor?: string | null;
+  faviconUrl?: string | null;
+  issuerWebsiteUrl?: string | null;
+  portalSupportEmail?: string | null;
+  portalFooterText?: string | null;
+  linkedinOrganizationId?: string | null;
+  defaultLocale?: string | null;
+  searchEngineIndexing?: boolean | null;
+  monthlyIssuedCap?: number | null;
   createdAt: string;
   updatedAt: string;
 }

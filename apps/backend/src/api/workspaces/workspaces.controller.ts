@@ -30,9 +30,8 @@ import {
   GetOrgId,
   GetWorkspaceId,
   OrgContext,
-  RequireOrgRoles,
+  RequireOrgPermissions,
   RequireWorkspacePermissions,
-  RequireWorkspaceRoles,
 } from "../../common/decorators/auth.decorators.js";
 import { RequiresPlanLimit } from "../../common/decorators/plan-limit.decorator.js";
 import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
@@ -54,13 +53,18 @@ export class WorkspacesController {
 
   @Get()
   async listWorkspaces(@CurrentUser() user: PublicUser, @OrgContext() orgCtx: OrganizationContext) {
-    return this.workspacesService.listWorkspaces(orgCtx.organization.id, user.id, orgCtx.role.key);
+    return this.workspacesService.listWorkspaces(
+      orgCtx.organization.id,
+      user.id,
+      orgCtx.role.key,
+      orgCtx.permissions,
+    );
   }
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @UseGuards(OrgRolesGuard, PlanGateGuard)
-  @RequireOrgRoles("OWNER", "ADMIN")
+  @RequireOrgPermissions("workspace:create")
   @RequiresPlanLimit("workspaces")
   async createWorkspace(@GetOrgId() organizationId: string, @Body() dto: CreateWorkspaceDto) {
     return this.workspacesService.createWorkspace(organizationId, dto);
@@ -104,7 +108,7 @@ export class WorkspacesController {
 
   @Patch("current")
   @UseGuards(WorkspaceContextGuard, WorkspaceRolesGuard)
-  @RequireWorkspaceRoles("OWNER", "ADMIN")
+  @RequireWorkspacePermissions("workspace:update")
   async updateCurrentWorkspace(
     @GetOrgId() organizationId: string,
     @GetWorkspaceId() workspaceId: string,
@@ -115,7 +119,7 @@ export class WorkspacesController {
 
   @Delete("current")
   @UseGuards(WorkspaceContextGuard, WorkspaceRolesGuard)
-  @RequireWorkspaceRoles("OWNER", "ADMIN")
+  @RequireWorkspacePermissions("workspace:delete")
   async deleteCurrentWorkspace(
     @GetOrgId() organizationId: string,
     @GetWorkspaceId() workspaceId: string,
@@ -135,7 +139,7 @@ export class WorkspacesController {
   @Post("current/members")
   @HttpCode(HttpStatus.CREATED)
   @UseGuards(WorkspaceContextGuard, WorkspaceRolesGuard)
-  @RequireWorkspaceRoles("OWNER", "ADMIN")
+  @RequireWorkspacePermissions("workspace:members:manage")
   async addCurrentWorkspaceMember(
     @GetOrgId() organizationId: string,
     @CurrentWorkspaceContext() wsCtx: WorkspaceContext,
@@ -144,14 +148,14 @@ export class WorkspacesController {
     return this.workspacesService.addWorkspaceMember(
       organizationId,
       wsCtx.workspace.id,
-      wsCtx.effectiveRoleKey,
+      wsCtx.permissions,
       dto,
     );
   }
 
   @Delete("current/members/:userId")
   @UseGuards(WorkspaceContextGuard, WorkspaceRolesGuard)
-  @RequireWorkspaceRoles("OWNER", "ADMIN")
+  @RequireWorkspacePermissions("workspace:members:manage")
   async removeCurrentWorkspaceMember(
     @GetOrgId() organizationId: string,
     @GetWorkspaceId() workspaceId: string,

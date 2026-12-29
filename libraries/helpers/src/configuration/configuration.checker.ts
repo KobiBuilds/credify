@@ -1455,6 +1455,7 @@ export class ConfigurationChecker {
     this.checkPositiveIntRange("RETENTION_WEBHOOK_DELETE_DAYS", 30, 3650);
     this.checkPositiveIntRange("RETENTION_JOBS_DAYS", 7, 3650);
     this.checkPositiveIntRange("RETENTION_AUDIT_LOG_DAYS", 30, 3650);
+    this.checkPositiveIntRange("RETENTION_EMAIL_DELIVERY_DAYS", 30, 3650);
 
     const webhookDaysRaw = this.get("RETENTION_WEBHOOK_DAYS");
     const webhookDeleteDaysRaw = this.get("RETENTION_WEBHOOK_DELETE_DAYS");

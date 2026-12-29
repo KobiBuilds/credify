@@ -1,4 +1,8 @@
-import type { CredentialCryptosuiteKey, CredentialStatusMode } from "./credentials.contracts.js";
+import type {
+  CredentialCryptosuiteKey,
+  CredentialStatusMode,
+  CredentialVisibility,
+} from "./credentials.contracts.js";
 import type { DesignSummaryDto } from "./designs.contracts.js";
 import type { AchievementMetadataDto, AttachedEndorsementRecord } from "./obv3-rich.contracts.js";
 
@@ -20,6 +24,12 @@ export interface AchievementDto {
   defaultMandatoryPointers: string[] | null;
   defaultStatusMode: CredentialStatusMode;
   defaultExpiresInDays: number | null;
+  defaultLocale?: string | null;
+  searchEngineIndexing?: boolean | null;
+  defaultVisibility?: CredentialVisibility;
+  preventDuplicateRecipientEmail?: boolean;
+  isPublicCatalog?: boolean;
+  enrollUrl?: string | null;
   emailSubjectTemplate: string | null;
   emailIntroText: string | null;
   publicAchievementUrl: string;

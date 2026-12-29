@@ -10,6 +10,8 @@ export interface EmailAttachment {
 
 export interface SendEmailInput {
   to: string | string[];
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   html: string;
   text: string;
@@ -22,6 +24,8 @@ export interface SendEmailInput {
 
 export interface ResolvedEmailMessage extends SendEmailInput {
   to: string[];
+  cc?: string[];
+  bcc?: string[];
   fromName: string;
   fromAddress: string;
 }

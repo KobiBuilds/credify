@@ -1,5 +1,9 @@
 import { Injectable } from "@nestjs/common";
-import type { CredentialStatusMode, Prisma } from "../generated/prisma/client.js";
+import type {
+  CredentialStatusMode,
+  CredentialVisibility,
+  Prisma,
+} from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 import {
   DESIGN_SUMMARY_SELECT,
@@ -30,6 +34,12 @@ export const ACHIEVEMENT_SELECT = {
   defaultMandatoryPointersJson: true,
   defaultStatusMode: true,
   defaultExpiresInDays: true,
+  defaultLocale: true,
+  searchEngineIndexing: true,
+  defaultVisibility: true,
+  preventDuplicateRecipientEmail: true,
+  isPublicCatalog: true,
+  enrollUrl: true,
   emailSubjectTemplate: true,
   emailIntroText: true,
   createdAt: true,
@@ -62,6 +72,12 @@ export interface AchievementRecord {
   defaultMandatoryPointersJson: Prisma.JsonValue | null;
   defaultStatusMode: CredentialStatusMode;
   defaultExpiresInDays: number | null;
+  defaultLocale?: string | null;
+  searchEngineIndexing?: boolean | null;
+  defaultVisibility?: CredentialVisibility;
+  preventDuplicateRecipientEmail?: boolean;
+  isPublicCatalog?: boolean;
+  enrollUrl?: string | null;
   emailSubjectTemplate: string | null;
   emailIntroText: string | null;
   createdAt: Date;
@@ -203,6 +219,12 @@ export class AchievementRepository {
       defaultMandatoryPointersJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       defaultStatusMode?: CredentialStatusMode;
       defaultExpiresInDays?: number | null;
+      defaultLocale?: string | null;
+      searchEngineIndexing?: boolean | null;
+      defaultVisibility?: CredentialVisibility;
+      preventDuplicateRecipientEmail?: boolean;
+      isPublicCatalog?: boolean;
+      enrollUrl?: string | null;
       emailSubjectTemplate?: string | null;
       emailIntroText?: string | null;
     },
@@ -229,6 +251,12 @@ export class AchievementRepository {
       defaultMandatoryPointersJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
       defaultStatusMode?: CredentialStatusMode;
       defaultExpiresInDays?: number | null;
+      defaultLocale?: string | null;
+      searchEngineIndexing?: boolean | null;
+      defaultVisibility?: CredentialVisibility;
+      preventDuplicateRecipientEmail?: boolean;
+      isPublicCatalog?: boolean;
+      enrollUrl?: string | null;
       emailSubjectTemplate?: string | null;
       emailIntroText?: string | null;
     },

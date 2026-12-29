@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -22,6 +23,7 @@ import {
   type CredentialStandardKey,
   type CredentialStatusKey,
   type CredentialStatusMode,
+  type CredentialVisibility,
   type CursorPaginatedResponseDto,
   type IssuedCredentialDto,
   type PaginatedCredentialsDto,
@@ -43,6 +45,11 @@ import {
   type DesignTemplateRecord,
 } from "../../database/repositories/design-template.repository.js";
 import {
+  IssuedCredentialArtifactRepository,
+  toIssuedCredentialArtifactDto,
+  type IssuedCredentialArtifactRecord,
+} from "../../database/repositories/issued-credential-artifact.repository.js";
+import {
   IssuedCredentialRepository,
   type IssuedCredentialIssuerRecord,
   type IssuedCredentialPublicRecord,
@@ -51,6 +58,7 @@ import { LearnerVisibilityRepository } from "../../database/repositories/learner
 import { MetricsService } from "../../observability/metrics.service.js";
 import { RequestContextStore } from "../../observability/request-context.store.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
+import { WorkspaceRepository } from "../../database/repositories/workspace.repository.js";
 import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
 import type { CredentialStatusEntryInput } from "../../providers/credentials/credential-standard-provider.interface.js";
 import {
@@ -82,6 +90,7 @@ import {
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
 import { SigningKeyService } from "../keys/signing-key.service.js";
+import { resolveEffectiveBranding } from "../portal/effective-branding.util.js";
 import {
   PortalUrlService,
   resolveAbsoluteCredentialAssetUrl,
@@ -184,6 +193,10 @@ export class CredentialsService {
     private readonly achievementRepository?: AchievementRepository,
     @Optional()
     private readonly designRepository?: DesignTemplateRepository,
+    @Optional()
+    private readonly workspaceRepository?: WorkspaceRepository,
+    @Optional()
+    private readonly issuedCredentialArtifactRepository?: IssuedCredentialArtifactRepository,
   ) {}
 
   buildPublicCredentialUrl(credentialId: string): string {
@@ -213,9 +226,12 @@ export class CredentialsService {
     return trimTrailingSlashes(raw);
   }
 
-  private async resolvePortalOrigin(organizationId: string): Promise<string> {
+  private async resolvePortalOrigin(
+    organizationId: string,
+    workspaceId?: string | null,
+  ): Promise<string> {
     if (this.portalUrlService) {
-      return this.portalUrlService.resolvePortalOrigin(organizationId);
+      return this.portalUrlService.resolvePortalOrigin(organizationId, null, workspaceId);
     }
     return this.getFallbackPortalOrigin();
   }
@@ -228,7 +244,11 @@ export class CredentialsService {
     return `${origin}/c/${encodeURIComponent(credentialId)}`;
   }
 
-  toIssuerDto(row: IssuedCredentialIssuerRecord, portalOrigin?: string): IssuedCredentialDto {
+  toIssuerDto(
+    row: IssuedCredentialIssuerRecord,
+    portalOrigin?: string,
+    artifacts?: IssuedCredentialArtifactRecord[],
+  ): IssuedCredentialDto {
     const status = row.status as CredentialStatusKey;
     const statusMode = (row.statusMode ?? "REVOCATION_ONLY") as CredentialStatusMode;
     const validFrom = row.validFrom ?? row.issuedAt;
@@ -254,6 +274,7 @@ export class CredentialsService {
       statusMode,
       status,
       effectiveStatus,
+      visibility: (row.visibility ?? "PUBLIC") as CredentialVisibility,
       revision: row.revision,
       recipientName: row.recipientName,
       recipientEmail: row.recipientEmail,
@@ -285,6 +306,7 @@ export class CredentialsService {
       badgePngKey: row.badgePngKey,
       badgeSvgKey: row.badgeSvgKey,
       ogImageKey: row.ogImageKey,
+      artifacts: artifacts ? artifacts.map(toIssuedCredentialArtifactDto) : [],
       achievementId: row.achievementId,
       certificateDesignId: row.certificateDesignId,
       badgeDesignId: row.badgeDesignId,
@@ -304,6 +326,7 @@ export class CredentialsService {
   toPublicDto(
     row: IssuedCredentialPublicRecord,
     portalOrigin?: string,
+    artifacts?: IssuedCredentialArtifactRecord[],
   ): PublicCredentialResponseDto {
     const status = row.status as CredentialStatusKey;
     const statusMode = (row.statusMode ?? "REVOCATION_ONLY") as CredentialStatusMode;
@@ -334,6 +357,7 @@ export class CredentialsService {
       statusMode,
       status,
       effectiveStatus,
+      visibility: (row.visibility ?? "PUBLIC") as CredentialVisibility,
       revision: row.revision,
       recipientName: redacted.recipientName,
       achievementName: row.achievementName,
@@ -363,6 +387,7 @@ export class CredentialsService {
       badgePngKey: isContained ? null : row.badgePngKey,
       badgeSvgKey: isContained ? null : row.badgeSvgKey,
       ogImageKey: isContained ? null : row.ogImageKey,
+      artifacts: isContained ? [] : artifacts ? artifacts.map(toIssuedCredentialArtifactDto) : [],
       achievementId: row.achievementId,
       certificateDesignId: row.certificateDesignId,
       badgeDesignId: row.badgeDesignId,
@@ -566,7 +591,7 @@ export class CredentialsService {
           );
         }
         RequestContextStore.patch({ credentialId: existing.id });
-        const portalOrigin = await this.resolvePortalOrigin(organizationId);
+        const portalOrigin = await this.resolvePortalOrigin(organizationId, workspaceId);
         return { credential: this.toIssuerDto(existing, portalOrigin), deduplicated: true };
       }
     }
@@ -580,40 +605,73 @@ export class CredentialsService {
     const requestedBadgeDesignId =
       options?.badgeDesignId !== undefined ? options.badgeDesignId : (dto.badgeDesignId ?? null);
 
-    // Load org endorsements, optional Achievement, and optional ad-hoc designs outside prisma.$transaction
-    const [orgEndorsementsRow, achievementRow, explicitCertDesign, explicitBadgeDesign] =
-      await Promise.all([
-        typeof this.organizationRepository.findAttachedEndorsementsById === "function"
-          ? this.organizationRepository.findAttachedEndorsementsById(organizationId)
-          : Promise.resolve(null),
-        requestedAchievementId && this.achievementRepository
-          ? this.achievementRepository.findActiveByIdInWorkspace(
-              organizationId,
-              workspaceId,
-              requestedAchievementId,
-            )
-          : Promise.resolve(null),
-        requestedCertDesignId && this.designRepository
-          ? this.designRepository.findActiveByIdInWorkspace(
-              organizationId,
-              workspaceId,
-              requestedCertDesignId,
-            )
-          : Promise.resolve(null),
-        requestedBadgeDesignId && this.designRepository
-          ? this.designRepository.findActiveByIdInWorkspace(
-              organizationId,
-              workspaceId,
-              requestedBadgeDesignId,
-            )
-          : Promise.resolve(null),
-      ]);
+    // Load org endorsements, optional Workspace, optional Achievement, and optional ad-hoc designs outside prisma.$transaction
+    const [
+      orgEndorsementsRow,
+      workspaceRow,
+      achievementRow,
+      explicitCertDesign,
+      explicitBadgeDesign,
+    ] = await Promise.all([
+      typeof this.organizationRepository.findAttachedEndorsementsById === "function"
+        ? this.organizationRepository.findAttachedEndorsementsById(organizationId)
+        : Promise.resolve(null),
+      this.workspaceRepository
+        ? this.workspaceRepository.findActiveByIdInOrg(organizationId, workspaceId)
+        : Promise.resolve(null),
+      requestedAchievementId && this.achievementRepository
+        ? this.achievementRepository.findActiveByIdInWorkspace(
+            organizationId,
+            workspaceId,
+            requestedAchievementId,
+          )
+        : Promise.resolve(null),
+      requestedCertDesignId && this.designRepository
+        ? this.designRepository.findActiveByIdInWorkspace(
+            organizationId,
+            workspaceId,
+            requestedCertDesignId,
+          )
+        : Promise.resolve(null),
+      requestedBadgeDesignId && this.designRepository
+        ? this.designRepository.findActiveByIdInWorkspace(
+            organizationId,
+            workspaceId,
+            requestedBadgeDesignId,
+          )
+        : Promise.resolve(null),
+    ]);
 
     if (requestedAchievementId && this.achievementRepository && !achievementRow) {
       throw new NotFoundException(
         `Achievement "${requestedAchievementId}" not found in workspace.`,
       );
     }
+
+    const normalizedEmail = normalizeEmail(dto.recipientEmail);
+    const recipientEmailHash = sha256Hex(normalizedEmail);
+    const preventDuplicateRecipientEmail =
+      achievementRow?.preventDuplicateRecipientEmail === true && !isTest;
+    if (
+      preventDuplicateRecipientEmail &&
+      achievementRow &&
+      typeof this.issuedCredentialRepository.existsActiveLiveForRecipient === "function"
+    ) {
+      const duplicateExists = await this.issuedCredentialRepository.existsActiveLiveForRecipient(
+        organizationId,
+        workspaceId,
+        achievementRow.id,
+        recipientEmailHash,
+      );
+      if (duplicateExists) {
+        throw new ConflictException({
+          code: "DUPLICATE_RECIPIENT_CREDENTIAL",
+          message:
+            "An active credential for this achievement has already been issued to this recipient email in this workspace.",
+        });
+      }
+    }
+
     if (requestedCertDesignId && this.designRepository) {
       if (!explicitCertDesign) {
         throw new NotFoundException(
@@ -644,6 +702,10 @@ export class CredentialsService {
       dto.statusMode ??
       (achievementRow?.defaultStatusMode as CredentialStatusMode | undefined) ??
       "REVOCATION_ONLY";
+    const resolvedVisibility: CredentialVisibility =
+      dto.visibility ??
+      (achievementRow?.defaultVisibility as CredentialVisibility | undefined) ??
+      "PUBLIC";
     const standardType: CredentialStandardKey = dto.standardType ?? "OBV3";
     if (standardType === "OBV3" && resolvedStatusMode === "NONE") {
       throw new BadRequestException({
@@ -771,15 +833,18 @@ export class CredentialsService {
       achievementId: achievementRow?.id ?? requestedAchievementId ?? null,
       achievementMetadata: resolvedAchievementMeta,
     });
-    const normalizedEmail = normalizeEmail(dto.recipientEmail);
-    const recipientEmailHash = sha256Hex(normalizedEmail);
     const identitySalt = randomBytes(16).toString("hex");
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
+    const effectiveBranding = resolveEffectiveBranding(org, workspaceRow);
     const issuerProfileUrl = this.portalUrlService
-      ? await this.portalUrlService.resolveIssuerProfileUrl(organizationId, org.issuerWebsiteUrl)
-      : (sanitizeIssuerProfileUrl(org.issuerWebsiteUrl) ??
+      ? await this.portalUrlService.resolveIssuerProfileUrl(
+          organizationId,
+          effectiveBranding.issuerWebsiteUrl,
+          workspaceId,
+        )
+      : (sanitizeIssuerProfileUrl(effectiveBranding.issuerWebsiteUrl) ??
         sanitizeIssuerProfileUrl(this.getFallbackPortalOrigin()));
-    const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin);
+    const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(effectiveBranding.logoUrl, baseOrigin);
 
     // Auto OB 3.0 achievement.image URL persistence (F030 §4.2.4)
     let rawEffectiveAchievementImageUrl: string | null = dto.achievementImageUrl ?? null;
@@ -831,6 +896,7 @@ export class CredentialsService {
       organizationId,
       undefined,
       requiredAlgorithm,
+      workspaceId,
     );
     // F039 §4.3: Platform-hosted StatusLists are ALWAYS signed with the immutable platform DID.
     const needsStatusList = resolvedStatusMode !== "NONE";
@@ -908,7 +974,7 @@ export class CredentialsService {
           : {}),
         issuer: {
           did: signingKey.issuerDid,
-          name: org.name,
+          name: effectiveBranding.displayName,
           ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
           ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
           ...(matchedOrgEndorsements.length > 0 ? { endorsements: matchedOrgEndorsements } : {}),
@@ -958,6 +1024,37 @@ export class CredentialsService {
       reservation = null;
       try {
         created = await this.prisma.$transaction(async (tx) => {
+          // Re-verify preventDuplicateRecipientEmail inside tx (row-locking Achievement to
+          // eliminate intra-chunk batch races without raw SQL, F043 §4.10).
+          if (
+            preventDuplicateRecipientEmail &&
+            achievementRow &&
+            typeof this.issuedCredentialRepository.existsActiveLiveForRecipient === "function"
+          ) {
+            if (tx.achievement && typeof tx.achievement.update === "function") {
+              await tx.achievement.update({
+                where: { id: achievementRow.id },
+                data: { preventDuplicateRecipientEmail: true },
+                select: { id: true },
+              });
+            }
+            const duplicateExists =
+              await this.issuedCredentialRepository.existsActiveLiveForRecipient(
+                organizationId,
+                workspaceId,
+                achievementRow.id,
+                recipientEmailHash,
+                tx,
+              );
+            if (duplicateExists) {
+              throw new ConflictException({
+                code: "DUPLICATE_RECIPIENT_CREDENTIAL",
+                message:
+                  "An active credential for this achievement has already been issued to this recipient email in this workspace.",
+              });
+            }
+          }
+
           if (!options?.skipQuotaReservation) {
             if (isTest) {
               if (typeof this.billingService.reserveTestCredentialsQuota === "function") {
@@ -1001,6 +1098,7 @@ export class CredentialsService {
                   : Prisma.JsonNull,
               statusMode: resolvedStatusMode,
               status: isPreRevoked ? "REVOKED" : "ACTIVE",
+              visibility: resolvedVisibility,
               revision: 1,
               recipientName: dto.recipientName.trim(),
               recipientEmail: normalizedEmail,
@@ -1078,7 +1176,7 @@ export class CredentialsService {
                 `externalId "${historical.externalId}" already exists in this workspace with a different mode (isTest=${String(winning.isTest)}).`,
               );
             }
-            const portalOrigin = await this.resolvePortalOrigin(organizationId);
+            const portalOrigin = await this.resolvePortalOrigin(organizationId, workspaceId);
             return { credential: this.toIssuerDto(winning, portalOrigin), deduplicated: true };
           }
         }
@@ -1115,7 +1213,7 @@ export class CredentialsService {
       },
     });
 
-    const portalOrigin = await this.resolvePortalOrigin(organizationId);
+    const portalOrigin = await this.resolvePortalOrigin(organizationId, workspaceId);
     return { credential: this.toIssuerDto(created, portalOrigin), deduplicated: false };
   }
 
@@ -1152,11 +1250,22 @@ export class CredentialsService {
         externalId: query.externalId,
         hasExternalId,
       }),
-      this.resolvePortalOrigin(organizationId),
+      this.resolvePortalOrigin(organizationId, workspaceId),
     ]);
 
+    const artifactsByCredentialId =
+      this.issuedCredentialArtifactRepository && items.length > 0
+        ? await this.issuedCredentialArtifactRepository.listByCredentialIds(
+            organizationId,
+            items.map((r) => r.id),
+            { workspaceId },
+          )
+        : new Map<string, IssuedCredentialArtifactRecord[]>();
+
     return {
-      items: items.map((row) => this.toIssuerDto(row, portalOrigin)),
+      items: items.map((row) =>
+        this.toIssuerDto(row, portalOrigin, artifactsByCredentialId.get(row.id)),
+      ),
       total,
       page,
       limit,
@@ -1197,10 +1306,22 @@ export class CredentialsService {
         externalId: query.externalId,
         hasExternalId,
       }),
-      this.resolvePortalOrigin(organizationId),
+      this.resolvePortalOrigin(organizationId, workspaceId),
     ]);
 
-    return finalizeKeysetPage(rows, limit, (row) => this.toIssuerDto(row, portalOrigin));
+    const pageRows = rows.slice(0, limit);
+    const artifactsByCredentialId =
+      this.issuedCredentialArtifactRepository && pageRows.length > 0
+        ? await this.issuedCredentialArtifactRepository.listByCredentialIds(
+            organizationId,
+            pageRows.map((r) => r.id),
+            { workspaceId },
+          )
+        : new Map<string, IssuedCredentialArtifactRecord[]>();
+
+    return finalizeKeysetPage(rows, limit, (row) =>
+      this.toIssuerDto(row, portalOrigin, artifactsByCredentialId.get(row.id)),
+    );
   }
 
   async getCredential(
@@ -1217,38 +1338,87 @@ export class CredentialsService {
         this.prisma,
         isTestFilter,
       ),
-      this.resolvePortalOrigin(organizationId),
+      this.resolvePortalOrigin(organizationId, workspaceId),
     ]);
     if (!row) {
       throw new NotFoundException("Credential not found.");
     }
-    return this.toIssuerDto(row, portalOrigin);
+    const artifacts = this.issuedCredentialArtifactRepository
+      ? await this.issuedCredentialArtifactRepository.listByCredentialId(organizationId, row.id, {
+          workspaceId,
+        })
+      : undefined;
+    return this.toIssuerDto(row, portalOrigin, artifacts);
   }
 
   async getPublicCredential(
     credentialIdOrCode: string,
     verifiedCustomHost?: string | null,
+    verifiedCustomOrgId?: string | null,
+    verifiedCustomWorkspaceId?: string | null,
   ): Promise<PublicCredentialResponseDto> {
     const row = await this.issuedCredentialRepository.findPublicByIdOrCode(credentialIdOrCode);
     if (!row) {
       throw new NotFoundException("Credential not found.");
     }
-    const portalOrigin = this.portalUrlService
-      ? await this.portalUrlService.resolvePortalOrigin(row.organizationId, verifiedCustomHost)
-      : this.getFallbackPortalOrigin();
-    return this.toPublicDto(row, portalOrigin);
+    if (verifiedCustomOrgId && row.organizationId !== verifiedCustomOrgId) {
+      throw new NotFoundException("Credential not found.");
+    }
+    if (verifiedCustomWorkspaceId && row.workspaceId !== verifiedCustomWorkspaceId) {
+      throw new NotFoundException("Credential not found.");
+    }
+    const visibility = (row.visibility ?? "PUBLIC") as CredentialVisibility;
+    if (visibility === "OWNER_OTP_ONLY") {
+      throw new ForbiddenException({
+        code: "CREDENTIAL_OWNER_ACCESS_REQUIRED",
+        message: "This credential requires owner verification to view.",
+      });
+    }
+    const [portalOrigin, artifacts] = await Promise.all([
+      this.portalUrlService
+        ? this.portalUrlService.resolvePortalOrigin(
+            row.organizationId,
+            verifiedCustomHost,
+            row.workspaceId,
+          )
+        : Promise.resolve(this.getFallbackPortalOrigin()),
+      this.issuedCredentialArtifactRepository
+        ? this.issuedCredentialArtifactRepository.listByCredentialId(row.organizationId, row.id, {
+            workspaceId: row.workspaceId,
+            excludeOwnerOnly: true,
+          })
+        : Promise.resolve(undefined),
+    ]);
+    return this.toPublicDto(row, portalOrigin, artifacts);
   }
 
-  async getPublicCredentialAchievement(
+  async getPublicCredentialAchievementWithPolicy(
     credentialIdOrCode: string,
     verifiedCustomOrgId?: string | null,
-  ): Promise<Record<string, unknown>> {
+    verifiedCustomWorkspaceId?: string | null,
+  ): Promise<{
+    achievement: Record<string, unknown>;
+    visibility: CredentialVisibility;
+    organizationId: string;
+    workspaceId: string;
+    achievementId: string | null;
+  }> {
     const row = await this.issuedCredentialRepository.findPublicByIdOrCode(credentialIdOrCode);
     if (!row) {
       throw new NotFoundException("Credential achievement not found.");
     }
     if (verifiedCustomOrgId && row.organizationId !== verifiedCustomOrgId) {
       throw new NotFoundException("Credential achievement not found.");
+    }
+    if (verifiedCustomWorkspaceId && row.workspaceId !== verifiedCustomWorkspaceId) {
+      throw new NotFoundException("Credential achievement not found.");
+    }
+    const visibility = (row.visibility ?? "PUBLIC") as CredentialVisibility;
+    if (visibility === "OWNER_OTP_ONLY") {
+      throw new ForbiddenException({
+        code: "CREDENTIAL_OWNER_ACCESS_REQUIRED",
+        message: "This credential requires owner verification to view.",
+      });
     }
     // F039 §4.4: Always read from fail-closed public payload (never base proof signedPayloadJson)
     const payload = resolvePublicSignedPayloadOrThrow(row);
@@ -1258,9 +1428,28 @@ export class CredentialsService {
       throw new NotFoundException("Credential achievement not found.");
     }
     return {
-      "@context": [W3C_VC_V2_CONTEXT_URL, OBV3_CONTEXT_3_0_3_URL, OBV3_EXTENSIONS_CONTEXT_URL],
-      ...structuredClone(achievement),
+      achievement: {
+        "@context": [W3C_VC_V2_CONTEXT_URL, OBV3_CONTEXT_3_0_3_URL, OBV3_EXTENSIONS_CONTEXT_URL],
+        ...structuredClone(achievement),
+      },
+      visibility,
+      organizationId: row.organizationId,
+      workspaceId: row.workspaceId,
+      achievementId: row.achievementId,
     };
+  }
+
+  async getPublicCredentialAchievement(
+    credentialIdOrCode: string,
+    verifiedCustomOrgId?: string | null,
+    verifiedCustomWorkspaceId?: string | null,
+  ): Promise<Record<string, unknown>> {
+    const { achievement } = await this.getPublicCredentialAchievementWithPolicy(
+      credentialIdOrCode,
+      verifiedCustomOrgId,
+      verifiedCustomWorkspaceId,
+    );
+    return achievement;
   }
 
   async patchCredential(
@@ -1277,8 +1466,11 @@ export class CredentialsService {
       subjectMetadata: dto.subjectMetadata as AchievementSubjectMetadataDto | null | undefined,
     });
 
-    const [org, orgEndorsementsRow, existing] = await Promise.all([
+    const [org, workspaceRow, orgEndorsementsRow, existing] = await Promise.all([
       this.organizationRepository.findActiveById(organizationId),
+      this.workspaceRepository
+        ? this.workspaceRepository.findActiveByIdInOrg(organizationId, workspaceId)
+        : Promise.resolve(null),
       typeof this.organizationRepository.findAttachedEndorsementsById === "function"
         ? this.organizationRepository.findAttachedEndorsementsById(organizationId)
         : Promise.resolve(null),
@@ -1500,11 +1692,16 @@ export class CredentialsService {
       rawAchievementEndorsements = parseAttachedEndorsementsJson(ach?.attachedEndorsementsJson);
     }
 
+    const effectiveBranding = resolveEffectiveBranding(org, workspaceRow);
     const issuerProfileUrl = this.portalUrlService
-      ? await this.portalUrlService.resolveIssuerProfileUrl(organizationId, org.issuerWebsiteUrl)
-      : (sanitizeIssuerProfileUrl(org.issuerWebsiteUrl) ??
+      ? await this.portalUrlService.resolveIssuerProfileUrl(
+          organizationId,
+          effectiveBranding.issuerWebsiteUrl,
+          workspaceId,
+        )
+      : (sanitizeIssuerProfileUrl(effectiveBranding.issuerWebsiteUrl) ??
         sanitizeIssuerProfileUrl(this.getFallbackPortalOrigin()));
-    const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin);
+    const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(effectiveBranding.logoUrl, baseOrigin);
 
     const nextEvidence =
       dto.evidence !== undefined
@@ -1534,6 +1731,7 @@ export class CredentialsService {
         existing.issuerDid,
         undefined,
         patchAlgorithm,
+        workspaceId,
       );
 
     const statusEntries: CredentialStatusEntryInput[] = [];
@@ -1585,7 +1783,7 @@ export class CredentialsService {
         : {}),
       issuer: {
         did: signingKey.issuerDid,
-        name: org.name,
+        name: effectiveBranding.displayName,
         ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
         ...(issuerImageUrl ? { imageUrl: issuerImageUrl } : {}),
         ...(matchedOrgEndorsements.length > 0 ? { endorsements: matchedOrgEndorsements } : {}),
@@ -1634,6 +1832,7 @@ export class CredentialsService {
             issuerDid: signingKey.issuerDid,
             proofFormat: envelope.proofFormat ?? existing.proofFormat ?? "DATA_INTEGRITY",
             revision: existing.revision + 1,
+            ...(dto.visibility !== undefined ? { visibility: dto.visibility } : {}),
             recipientName: nextRecipientName,
             recipientEmail: nextRecipientEmail,
             recipientEmailHash: sha256Hex(nextRecipientEmail),
@@ -1723,8 +1922,17 @@ export class CredentialsService {
       },
     });
 
-    const portalOrigin = await this.resolvePortalOrigin(organizationId);
-    return this.toIssuerDto(updatedRow, portalOrigin);
+    const [portalOrigin, artifacts] = await Promise.all([
+      this.resolvePortalOrigin(organizationId, workspaceId),
+      this.issuedCredentialArtifactRepository
+        ? this.issuedCredentialArtifactRepository.listByCredentialId(
+            organizationId,
+            updatedRow.id,
+            { workspaceId },
+          )
+        : Promise.resolve(undefined),
+    ]);
+    return this.toIssuerDto(updatedRow, portalOrigin, artifacts);
   }
 
   /**
@@ -1938,8 +2146,15 @@ export class CredentialsService {
       },
     });
 
-    const portalOrigin = await this.resolvePortalOrigin(organizationId);
-    return this.toIssuerDto(revoked, portalOrigin);
+    const [portalOrigin, artifacts] = await Promise.all([
+      this.resolvePortalOrigin(organizationId, workspaceId),
+      this.issuedCredentialArtifactRepository
+        ? this.issuedCredentialArtifactRepository.listByCredentialId(organizationId, revoked.id, {
+            workspaceId,
+          })
+        : Promise.resolve(undefined),
+    ]);
+    return this.toIssuerDto(revoked, portalOrigin, artifacts);
   }
 
   /**
@@ -1985,8 +2200,17 @@ export class CredentialsService {
       });
     }
     if (existingPrecheck.status === "SUSPENDED") {
-      const portalOrigin = await this.resolvePortalOrigin(organizationId);
-      return this.toIssuerDto(existingPrecheck, portalOrigin);
+      const [portalOrigin, artifacts] = await Promise.all([
+        this.resolvePortalOrigin(organizationId, workspaceId),
+        this.issuedCredentialArtifactRepository
+          ? this.issuedCredentialArtifactRepository.listByCredentialId(
+              organizationId,
+              existingPrecheck.id,
+              { workspaceId },
+            )
+          : Promise.resolve(undefined),
+      ]);
+      return this.toIssuerDto(existingPrecheck, portalOrigin, artifacts);
     }
 
     const precheckNow = new Date();
@@ -2101,8 +2325,17 @@ export class CredentialsService {
       });
     }
 
-    const portalOrigin = await this.resolvePortalOrigin(organizationId);
-    return this.toIssuerDto(result.row, portalOrigin);
+    const [portalOrigin, artifacts] = await Promise.all([
+      this.resolvePortalOrigin(organizationId, workspaceId),
+      this.issuedCredentialArtifactRepository
+        ? this.issuedCredentialArtifactRepository.listByCredentialId(
+            organizationId,
+            result.row.id,
+            { workspaceId },
+          )
+        : Promise.resolve(undefined),
+    ]);
+    return this.toIssuerDto(result.row, portalOrigin, artifacts);
   }
 
   /**
@@ -2227,7 +2460,16 @@ export class CredentialsService {
       metadata: {},
     });
 
-    const portalOrigin = await this.resolvePortalOrigin(organizationId);
-    return this.toIssuerDto(reinstated, portalOrigin);
+    const [portalOrigin, artifacts] = await Promise.all([
+      this.resolvePortalOrigin(organizationId, workspaceId),
+      this.issuedCredentialArtifactRepository
+        ? this.issuedCredentialArtifactRepository.listByCredentialId(
+            organizationId,
+            reinstated.id,
+            { workspaceId },
+          )
+        : Promise.resolve(undefined),
+    ]);
+    return this.toIssuerDto(reinstated, portalOrigin, artifacts);
   }
 }

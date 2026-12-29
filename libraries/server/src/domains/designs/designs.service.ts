@@ -7,11 +7,15 @@ import {
   Optional,
 } from "@nestjs/common";
 import {
+  ALL_DESIGN_FONT_FAMILIES,
   ALL_DESIGN_KINDS,
   ALL_DESIGN_TINT_MODES,
   AUDIT_ACTIONS,
   BRAND_HEX_COLOR_REGEX,
   DESIGN_PRESET_DIMENSIONS,
+  IMAGE_BINDING_REGEX,
+  ORG_FONT_FAMILY_REGEX,
+  computeContrastRatio,
   generatePrefixedId,
   resolveMaxUploadDesignBytes,
   type CursorPaginatedResponseDto,
@@ -97,6 +101,9 @@ function assertFiniteNumber(value: unknown, field: string, min: number, max: num
   return value;
 }
 
+const BUILTIN_FONT_FAMILY_SET = new Set<string>(ALL_DESIGN_FONT_FAMILIES);
+const MIN_QR_CONTRAST_RATIO = 4.5;
+
 function validateDesignElements(elements: unknown, organizationId: string): DesignOverlayElement[] {
   if (!Array.isArray(elements)) {
     throw new BadRequestException("elements must be an array.");
@@ -131,10 +138,54 @@ function validateDesignElements(elements: unknown, organizationId: string): Desi
       if (typeof el.binding !== "string" || el.binding.trim().length === 0) {
         throw new BadRequestException("Text element requires a non-empty binding.");
       }
+      if (el.fontFamily !== undefined) {
+        if (
+          typeof el.fontFamily !== "string" ||
+          (!BUILTIN_FONT_FAMILY_SET.has(el.fontFamily) &&
+            !ORG_FONT_FAMILY_REGEX.test(el.fontFamily))
+        ) {
+          throw new BadRequestException(
+            `Text element fontFamily "${String(el.fontFamily)}" must be a built-in font family or match org_font:<id>.`,
+          );
+        }
+      }
       validated.push(el as unknown as DesignOverlayElement);
     } else if (el.type === "qr") {
       assertFiniteNumber(el.size, "size", 24, 2048);
-      validated.push(el as unknown as DesignOverlayElement);
+      const fg =
+        el.foregroundColor !== undefined
+          ? typeof el.foregroundColor === "string"
+            ? el.foregroundColor.trim()
+            : ""
+          : "#0f172a";
+      const bg =
+        el.backgroundColor !== undefined
+          ? typeof el.backgroundColor === "string"
+            ? el.backgroundColor.trim()
+            : ""
+          : "#ffffff";
+      if (!BRAND_HEX_COLOR_REGEX.test(fg)) {
+        throw new BadRequestException(
+          'QR element "foregroundColor" must be a valid #RRGGBB hex color.',
+        );
+      }
+      if (!BRAND_HEX_COLOR_REGEX.test(bg)) {
+        throw new BadRequestException(
+          'QR element "backgroundColor" must be a valid #RRGGBB hex color.',
+        );
+      }
+      if (computeContrastRatio(fg, bg) < MIN_QR_CONTRAST_RATIO) {
+        throw new BadRequestException({
+          code: "QR_LOW_CONTRAST",
+          message:
+            "QR element foregroundColor and backgroundColor must meet at least a 4.5:1 WCAG contrast ratio.",
+        });
+      }
+      validated.push({
+        ...(el as unknown as DesignOverlayElement),
+        ...(el.foregroundColor !== undefined ? { foregroundColor: fg } : {}),
+        ...(el.backgroundColor !== undefined ? { backgroundColor: bg } : {}),
+      } as DesignOverlayElement);
     } else if (el.type === "logo") {
       assertFiniteNumber(el.width, "width", 16, 4096);
       assertFiniteNumber(el.height, "height", 16, 4096);
@@ -153,19 +204,56 @@ function validateDesignElements(elements: unknown, organizationId: string): Desi
     } else if (el.type === "image") {
       assertFiniteNumber(el.width, "width", 1, 4096);
       assertFiniteNumber(el.height, "height", 1, 4096);
-      if (typeof el.storageKey !== "string" || el.storageKey.trim().length === 0) {
-        throw new BadRequestException("Image element requires a non-empty storageKey.");
+      if (el.objectFit !== undefined && el.objectFit !== "contain" && el.objectFit !== "cover") {
+        throw new BadRequestException('Image element objectFit must be "contain" or "cover".');
       }
-      const normalizedKey = canonicalizeStorageKey(el.storageKey.trim());
-      if (!normalizedKey.startsWith(allowedOrgPrefix)) {
-        throw new BadRequestException(
-          "Image element storageKey must reference a public design asset belonging to this organization.",
-        );
+      if (el.borderRadius !== undefined) {
+        assertFiniteNumber(el.borderRadius, "borderRadius", 0, 512);
       }
-      validated.push({
-        ...(el as unknown as DesignOverlayElement),
-        storageKey: normalizedKey,
-      } as DesignOverlayElement);
+      const source = el.source ?? "storage";
+      if (source !== "storage" && source !== "binding") {
+        throw new BadRequestException('Image element source must be "storage" or "binding".');
+      }
+
+      if (source === "binding") {
+        if (typeof el.binding !== "string" || !IMAGE_BINDING_REGEX.test(el.binding.trim())) {
+          throw new BadRequestException(
+            'Image element with source "binding" requires a valid {{custom.<field>}} binding.',
+          );
+        }
+        let normalizedKey: string | undefined;
+        if (el.storageKey !== undefined) {
+          if (typeof el.storageKey !== "string" || el.storageKey.trim().length === 0) {
+            throw new BadRequestException("Image element storageKey must be a non-empty string.");
+          }
+          normalizedKey = canonicalizeStorageKey(el.storageKey.trim());
+          if (!normalizedKey.startsWith(allowedOrgPrefix)) {
+            throw new BadRequestException(
+              "Image element storageKey must reference a public design asset belonging to this organization.",
+            );
+          }
+        }
+        validated.push({
+          ...(el as unknown as DesignOverlayElement),
+          source: "binding",
+          binding: el.binding.trim(),
+          ...(normalizedKey ? { storageKey: normalizedKey } : {}),
+        } as DesignOverlayElement);
+      } else {
+        if (typeof el.storageKey !== "string" || el.storageKey.trim().length === 0) {
+          throw new BadRequestException("Image element requires a non-empty storageKey.");
+        }
+        const normalizedKey = canonicalizeStorageKey(el.storageKey.trim());
+        if (!normalizedKey.startsWith(allowedOrgPrefix)) {
+          throw new BadRequestException(
+            "Image element storageKey must reference a public design asset belonging to this organization.",
+          );
+        }
+        validated.push({
+          ...(el as unknown as DesignOverlayElement),
+          storageKey: normalizedKey,
+        } as DesignOverlayElement);
+      }
     } else {
       throw new BadRequestException(`Unsupported design element type "${String(el.type)}".`);
     }
@@ -217,13 +305,11 @@ export class DesignsService {
     key: string;
     body: Buffer;
     contentType: string;
-    replacingKey?: string | null;
   }): Promise<void> {
     if (this.orgStorageAccounting) {
       await this.orgStorageAccounting.uploadForOrg({
         organizationId: input.organizationId,
         category: "design_bg",
-        replacingKey: input.replacingKey,
         key: input.key,
         body: input.body,
         contentType: input.contentType,
@@ -691,7 +777,6 @@ export class DesignsService {
         key,
         body: cleanedBuf,
         contentType: "image/svg+xml",
-        replacingKey: previousBackgroundKey,
       });
       starterKey = null;
       backgroundStorageKey = key;
@@ -717,7 +802,6 @@ export class DesignsService {
         key,
         body: pngBuf,
         contentType: "image/png",
-        replacingKey: previousBackgroundKey,
       });
       starterKey = null;
       backgroundStorageKey = key;
@@ -759,14 +843,6 @@ export class DesignsService {
         await this.deleteDesignBackground(organizationId, uploadedNewBackgroundKey);
       }
       throw err;
-    }
-
-    if (
-      previousBackgroundKey &&
-      previousBackgroundKey !== backgroundStorageKey &&
-      previousBackgroundKey.startsWith(`public/designs/${organizationId}/${designId}/`)
-    ) {
-      await this.deleteDesignBackground(organizationId, previousBackgroundKey);
     }
 
     await this.auditLogService?.recordBestEffort({

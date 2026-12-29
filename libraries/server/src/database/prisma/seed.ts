@@ -39,23 +39,33 @@ async function seed(): Promise<void> {
   try {
     for (const key of SYSTEM_ROLE_KEYS) {
       const def = SYSTEM_ROLES[key];
-      await prisma.role.upsert({
-        where: { key: def.key },
-        update: {
-          displayName: def.displayName,
-          description: def.description,
-          permissions: [...def.permissions],
-          isSystem: def.isSystem,
-        },
-        create: {
-          id: generatePrefixedId("rol"),
-          key: def.key,
-          displayName: def.displayName,
-          description: def.description,
-          permissions: [...def.permissions],
-          isSystem: def.isSystem,
-        },
+      const existing = await prisma.role.findFirst({
+        where: { organizationId: null, key: def.key },
+        select: { id: true },
       });
+      if (existing) {
+        await prisma.role.update({
+          where: { id: existing.id },
+          data: {
+            displayName: def.displayName,
+            description: def.description,
+            permissions: [...def.permissions],
+            isSystem: def.isSystem,
+          },
+        });
+      } else {
+        await prisma.role.create({
+          data: {
+            id: generatePrefixedId("rol"),
+            organizationId: null,
+            key: def.key,
+            displayName: def.displayName,
+            description: def.description,
+            permissions: [...def.permissions],
+            isSystem: def.isSystem,
+          },
+        });
+      }
     }
     console.log(`Seeded ${SYSTEM_ROLE_KEYS.length} system roles successfully.`);
   } finally {

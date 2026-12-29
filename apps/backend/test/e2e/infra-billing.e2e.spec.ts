@@ -448,7 +448,9 @@ describe("F003 Pluggable Infra & Self-Host Billing Live E2E (AppModule + PG 18.7
       body: { email: "viewer@example.com", password: "Password123!", name: "Viewer" },
     });
     const viewerToken = String(memberReg.json.accessToken);
-    const viewerRole = await prisma.role.findUniqueOrThrow({ where: { key: "VIEWER" } });
+    const viewerRole = await prisma.role.findFirstOrThrow({
+      where: { key: "VIEWER", organizationId: null },
+    });
     await prisma.orgMember.create({
       data: {
         id: generatePrefixedId("om"),

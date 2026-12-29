@@ -19,6 +19,7 @@ import {
   type BatchStatusValue,
   type CredentialCryptosuiteKey,
   type CredentialStatusMode,
+  type CredentialVisibility,
   type CursorPaginatedResponseDto,
   type DryRunCredentialResponseDto,
   type EmailSuppressionReasonValue,
@@ -51,6 +52,7 @@ import { IssuanceBatchRepository } from "../../database/repositories/issuance-ba
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { OrgMemberRepository } from "../../database/repositories/org-member.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
+import { WorkspaceRepository } from "../../database/repositories/workspace.repository.js";
 import type {
   BatchCredentialItemDto,
   BatchIssueCredentialsDto,
@@ -92,6 +94,7 @@ import { CredentialsService } from "../credentials/credentials.service.js";
 import { EmailVelocityRampService } from "../mail/email-velocity-ramp.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
+import { resolveEffectiveBranding } from "../portal/effective-branding.util.js";
 import {
   PortalUrlService,
   resolveAbsoluteCredentialAssetUrl,
@@ -164,6 +167,7 @@ export interface StoredBatchItem {
   subjectMetadata?: AchievementSubjectMetadataDto;
   validFrom?: string;
   statusMode?: CredentialStatusMode;
+  visibility?: CredentialVisibility;
   expiresAt?: string | null;
   customFields?: Record<string, string | number | boolean>;
   evidence?: Array<{ id?: string; name?: string; narrative?: string }>;
@@ -212,6 +216,8 @@ export class B2bCredentialsService {
     private readonly orgMemberRepository?: OrgMemberRepository,
     @Optional()
     private readonly emailSuppressionRepository?: EmailSuppressionRepository,
+    @Optional()
+    private readonly workspaceRepository?: WorkspaceRepository,
   ) {}
 
   private async uploadBatchObject(input: {
@@ -510,7 +516,12 @@ export class B2bCredentialsService {
     });
 
     const isTest = this.resolveIsTestFlag(dto.isTest, apiKeyMode);
-    const org = await this.organizationRepository.findActiveById(organizationId);
+    const [org, workspace] = await Promise.all([
+      this.organizationRepository.findActiveById(organizationId),
+      this.workspaceRepository
+        ? this.workspaceRepository.findActiveByIdInOrg(organizationId, workspaceId)
+        : Promise.resolve(null),
+    ]);
     if (!org) {
       throw new NotFoundException("Organization not found.");
     }
@@ -549,13 +560,23 @@ export class B2bCredentialsService {
       );
     }
 
+    const effectiveBranding = resolveEffectiveBranding(org, workspace);
     const baseOrigin = this.didService.getConfiguredBaseOrigin();
-    const issuerDid = await this.didService.resolveActiveIssuerDid(organizationId);
+    const issuerDid = await this.didService.resolveActiveIssuerDid(
+      organizationId,
+      undefined,
+      undefined,
+      workspaceId,
+    );
     const issuerProfileUrl = this.portalUrlService
-      ? await this.portalUrlService.resolveIssuerProfileUrl(organizationId, org.issuerWebsiteUrl)
-      : (sanitizeIssuerProfileUrl(org.issuerWebsiteUrl) ??
+      ? await this.portalUrlService.resolveIssuerProfileUrl(
+          organizationId,
+          effectiveBranding.issuerWebsiteUrl,
+          workspaceId,
+        )
+      : (sanitizeIssuerProfileUrl(effectiveBranding.issuerWebsiteUrl) ??
         sanitizeIssuerProfileUrl(process.env.FRONTEND_URL?.trim() || process.env.MAIN_URL?.trim()));
-    const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin);
+    const issuerImageUrl = resolveAbsoluteCredentialAssetUrl(effectiveBranding.logoUrl, baseOrigin);
 
     let rawEffectiveAchievementImageUrl: string | null = dto.achievementImageUrl ?? null;
     if (!rawEffectiveAchievementImageUrl) {
@@ -575,7 +596,12 @@ export class B2bCredentialsService {
     );
 
     const dryRunPortalUrl = this.portalUrlService
-      ? await this.portalUrlService.buildCredentialPortalUrl(organizationId, previewId)
+      ? await this.portalUrlService.buildCredentialPortalUrl(
+          organizationId,
+          previewId,
+          null,
+          workspaceId,
+        )
       : `${baseOrigin}/c/${encodeURIComponent(previewId)}`;
 
     const renderData = {
@@ -584,7 +610,7 @@ export class B2bCredentialsService {
       recipientName: dto.recipientName.trim(),
       achievementName: resolved.achievementName,
       achievementDescription: resolved.achievementDescription,
-      issuerName: org.name,
+      issuerName: effectiveBranding.displayName,
       issuedAt,
       validFrom: effectiveValidFrom,
       expiresAt: effectiveExpiresAt,
@@ -703,7 +729,7 @@ export class B2bCredentialsService {
       issuer: {
         id: issuerDid,
         type: ["Profile"],
-        name: org.name,
+        name: effectiveBranding.displayName,
         ...(issuerProfileUrl ? { url: issuerProfileUrl } : {}),
         ...(issuerImageUrl ? { image: { id: issuerImageUrl, type: "Image" } } : {}),
       },
@@ -786,22 +812,47 @@ export class B2bCredentialsService {
     const isPreRevoked = dto.revokedAt !== undefined || dto.revocationReason !== undefined;
     const sendRecipientEmail = isTest || isPreRevoked ? false : (dto.sendRecipientEmail ?? true);
 
+    let isExistingDedup = false;
+    const trimmedExternalId = dto.externalId?.trim();
+    if (trimmedExternalId) {
+      const matches = await this.issuedCredentialRepository.findExistingExternalIdsInWorkspace(
+        organizationId,
+        workspaceId,
+        [trimmedExternalId],
+      );
+      isExistingDedup = matches.length > 0;
+    }
+
+    // F043 §4.10: Duplicate-recipient guard runs AFTER externalId dedup and BEFORE billing quota & email velocity ramp
+    if (
+      !isTest &&
+      !isExistingDedup &&
+      resolved.achievement?.preventDuplicateRecipientEmail &&
+      typeof this.issuedCredentialRepository.existsActiveLiveForRecipient === "function"
+    ) {
+      const recipientEmailHash = createHash("sha256")
+        .update(normalizeEmail(dto.recipientEmail), "utf8")
+        .digest("hex");
+      const duplicateExists = await this.issuedCredentialRepository.existsActiveLiveForRecipient(
+        organizationId,
+        workspaceId,
+        resolved.achievement.id,
+        recipientEmailHash,
+      );
+      if (duplicateExists) {
+        throw new ConflictException({
+          code: "DUPLICATE_RECIPIENT_CREDENTIAL",
+          message:
+            "An active credential for this achievement has already been issued to this recipient email in this workspace.",
+        });
+      }
+    }
+
     if (sendRecipientEmail) {
       await this.emailVerificationGate?.assertCanSendLiveSingleCredentialEmail(
         actorOptions?.actorUser,
         dto.recipientEmail,
       );
-
-      let isExistingDedup = false;
-      const trimmedExternalId = dto.externalId?.trim();
-      if (trimmedExternalId) {
-        const matches = await this.issuedCredentialRepository.findExistingExternalIdsInWorkspace(
-          organizationId,
-          workspaceId,
-          [trimmedExternalId],
-        );
-        isExistingDedup = matches.length > 0;
-      }
 
       if (!isExistingDedup) {
         if (typeof this.billingService.assertPlanLimit === "function") {
@@ -827,6 +878,7 @@ export class B2bCredentialsService {
           cryptosuite: resolved.cryptosuite,
           mandatoryPointers: resolved.mandatoryPointers,
           statusMode: resolved.statusMode,
+          ...(dto.visibility !== undefined ? { visibility: dto.visibility } : {}),
           recipientName: dto.recipientName,
           recipientEmail: dto.recipientEmail,
           achievementName: resolved.achievementName,
@@ -1090,6 +1142,7 @@ export class B2bCredentialsService {
           subjectMetadata: item.subjectMetadata as AchievementSubjectMetadataDto | undefined,
           ...(itemCryptosuite ? { cryptosuite: itemCryptosuite } : {}),
           statusMode: itemStatusMode,
+          ...(item.visibility !== undefined ? { visibility: item.visibility } : {}),
           ...(itemMandatoryPointers ? { mandatoryPointers: itemMandatoryPointers } : {}),
           issuedAt: item.issuedAt ? historical.issuedAt.toISOString() : undefined,
           ...(item.validFrom ? { validFrom: historical.validFrom.toISOString() } : {}),
@@ -1865,6 +1918,7 @@ export class B2bCredentialsService {
           standardType: "OBV3",
           ...(input.item.cryptosuite ? { cryptosuite: input.item.cryptosuite } : {}),
           ...(input.item.statusMode ? { statusMode: input.item.statusMode } : {}),
+          ...(input.item.visibility !== undefined ? { visibility: input.item.visibility } : {}),
           ...(input.item.mandatoryPointers
             ? { mandatoryPointers: input.item.mandatoryPointers }
             : {}),
@@ -2292,8 +2346,11 @@ export class B2bCredentialsService {
       }
     }
 
-    const [org, credential] = await Promise.all([
+    const [org, workspace, credential] = await Promise.all([
       this.organizationRepository.findPortalProfileById(input.organizationId),
+      this.workspaceRepository
+        ? this.workspaceRepository.findActiveByIdInOrg(input.organizationId, input.workspaceId)
+        : Promise.resolve(null),
       this.issuedCredentialRepository.findInternalForClaimEmail(
         input.organizationId,
         input.workspaceId,
@@ -2400,14 +2457,29 @@ export class B2bCredentialsService {
               credential.recipientEmail,
             )
           : false;
-      await this.emailVelocityRampService?.assertWithinVelocityRamp(
-        input.organizationId,
-        [credential.recipientEmail],
-        {
-          mode: "async",
-          excludeEmail: isSelfMemberEmail ? credential.recipientEmail : null,
-        },
-      );
+      try {
+        await this.emailVelocityRampService?.assertWithinVelocityRamp(
+          input.organizationId,
+          [credential.recipientEmail],
+          {
+            mode: "async",
+            excludeEmail: isSelfMemberEmail ? credential.recipientEmail : null,
+          },
+        );
+      } catch (rampErr) {
+        if (typeof this.emailService.recordRateLimitedSkipBestEffort === "function") {
+          await this.emailService.recordRateLimitedSkipBestEffort(
+            input.organizationId,
+            [credential.recipientEmail],
+            {
+              workspaceId: input.workspaceId,
+              credentialId: credential.id,
+              kind: input.forceResend ? "RESEND" : "INITIAL_CLAIM",
+            },
+          );
+        }
+        throw rampErr;
+      }
 
       const achievement =
         credential.achievementId && this.achievementRepository
@@ -2420,11 +2492,14 @@ export class B2bCredentialsService {
               .catch(() => null)
           : null;
 
+      const effectiveBranding = resolveEffectiveBranding(org, workspace);
       const baseOrigin = this.didService.getConfiguredBaseOrigin();
       const basePortalUrl = this.portalUrlService
         ? await this.portalUrlService.buildCredentialPortalUrl(
             input.organizationId,
             credential.publicCode,
+            null,
+            input.workspaceId,
           )
         : `${baseOrigin}/c/${encodeURIComponent(credential.publicCode)}`;
       const claimToken = generateCredentialClaimToken(credential.id, credential.identitySalt);
@@ -2439,23 +2514,29 @@ export class B2bCredentialsService {
           .replace(/'/g, "&#39;");
 
       const ctaColor =
-        org.brandPrimaryColor && BRAND_HEX_COLOR_REGEX.test(org.brandPrimaryColor.trim())
-          ? org.brandPrimaryColor.trim()
+        effectiveBranding.brandPrimaryColor &&
+        BRAND_HEX_COLOR_REGEX.test(effectiveBranding.brandPrimaryColor.trim())
+          ? effectiveBranding.brandPrimaryColor.trim()
           : "#4f46e5";
       const ctaTextColor = getContrastingTextColor(ctaColor);
 
-      const safeLogoUrl = resolveAbsoluteCredentialAssetUrl(org.logoUrl, baseOrigin) ?? null;
+      const safeLogoUrl =
+        resolveAbsoluteCredentialAssetUrl(effectiveBranding.logoUrl, baseOrigin) ?? null;
 
       const logoBlock = safeLogoUrl
-        ? `<div style="margin-bottom:16px;"><img src="${escapeHtml(safeLogoUrl)}" alt="${escapeHtml(org.name)}" style="max-height:48px;max-width:200px;object-fit:contain;" /></div>`
+        ? `<div style="margin-bottom:16px;"><img src="${escapeHtml(safeLogoUrl)}" alt="${escapeHtml(effectiveBranding.displayName)}" style="max-height:48px;max-width:200px;object-fit:contain;" /></div>`
         : "";
 
       const apiBase = (process.env.API_BASE_URL?.trim() || `${baseOrigin}/api`).replace(/\/+$/, "");
-      const previewArtifact = credential.badgePngKey
-        ? "badge"
-        : credential.certificatePngKey
-          ? "certificate"
-          : null;
+      // F043 §4.5: Never embed unauthenticated /preview images in claim emails for OWNER_OTP_ONLY credentials
+      const isOwnerOnly = credential.visibility === "OWNER_OTP_ONLY";
+      const previewArtifact = isOwnerOnly
+        ? null
+        : credential.badgePngKey
+          ? "badge"
+          : credential.certificatePngKey
+            ? "certificate"
+            : null;
       const previewImgBlock = previewArtifact
         ? `<div style="margin:20px 0;text-align:center;"><a href="${escapeHtml(portalUrl)}" style="text-decoration:none;"><img src="${escapeHtml(`${apiBase}/public/credentials/${encodeURIComponent(credential.id)}/preview?artifact=${previewArtifact}`)}" alt="${escapeHtml(credential.achievementName)}" style="max-width:${previewArtifact === "badge" ? "180px" : "480px"};height:auto;border-radius:8px;border:0;" /></a></div>`
         : "";
@@ -2463,7 +2544,7 @@ export class B2bCredentialsService {
       const interpolatedIntroText = interpolateEmailIntroText(achievement?.emailIntroText, {
         recipientName: credential.recipientName,
         achievementName: credential.achievementName,
-        issuerName: org.name,
+        issuerName: effectiveBranding.displayName,
         publicCode: credential.publicCode,
       });
 
@@ -2476,14 +2557,14 @@ export class B2bCredentialsService {
           ? await this.billingService.getEffectiveEntitlements(input.organizationId)
           : { hideCredifyBranding: true };
       const effectiveHideCredifyBranding =
-        org.hideCredifyBranding && entitlements.hideCredifyBranding;
+        effectiveBranding.hideCredifyBranding && entitlements.hideCredifyBranding;
 
       const footerParts: string[] = [];
-      if (org.portalFooterText) {
-        footerParts.push(escapeHtml(org.portalFooterText));
+      if (effectiveBranding.portalFooterText) {
+        footerParts.push(escapeHtml(effectiveBranding.portalFooterText));
       }
-      if (org.portalSupportEmail) {
-        footerParts.push(`Support: ${escapeHtml(org.portalSupportEmail)}`);
+      if (effectiveBranding.portalSupportEmail) {
+        footerParts.push(`Support: ${escapeHtml(effectiveBranding.portalSupportEmail)}`);
       }
       if (!effectiveHideCredifyBranding) {
         footerParts.push("Powered by Credify");
@@ -2495,7 +2576,7 @@ export class B2bCredentialsService {
 
       const subject = interpolateEmailSubject(achievement?.emailSubjectTemplate, {
         achievementName: credential.achievementName,
-        issuerName: org.name,
+        issuerName: effectiveBranding.displayName,
         recipientName: credential.recipientName,
       });
 
@@ -2503,7 +2584,7 @@ export class B2bCredentialsService {
         `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;">`,
         logoBlock,
         `<p>Hello ${escapeHtml(credential.recipientName)},</p>`,
-        `<p><strong>${escapeHtml(org.name)}</strong> has issued you the digital credential <strong>${escapeHtml(credential.achievementName)}</strong>.</p>`,
+        `<p><strong>${escapeHtml(effectiveBranding.displayName)}</strong> has issued you the digital credential <strong>${escapeHtml(credential.achievementName)}</strong>.</p>`,
         customIntroBlock,
         previewImgBlock,
         `<p style="margin:24px 0;"><a href="${escapeHtml(portalUrl)}" style="display:inline-block;background:${ctaColor};color:${ctaTextColor};padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:600;">View &amp; Share Your Credential</a></p>`,
@@ -2514,16 +2595,34 @@ export class B2bCredentialsService {
 
       const introTextLine = interpolatedIntroText ? `\n\n${interpolatedIntroText}` : "";
 
-      const result = await this.emailService.sendForOrganization(
-        input.organizationId,
-        {
-          to: credential.recipientEmail,
-          subject,
-          text: `Hello ${credential.recipientName},\n\n${org.name} has issued you the digital credential "${credential.achievementName}".${introTextLine}\n\nView, verify, and share your credential: ${portalUrl}`,
-          html,
+      const emailPayload = {
+        to: credential.recipientEmail,
+        subject,
+        text: `Hello ${credential.recipientName},\n\n${effectiveBranding.displayName} has issued you the digital credential "${credential.achievementName}".${introTextLine}\n\nView, verify, and share your credential: ${portalUrl}`,
+        html,
+      };
+      const sendOptions = {
+        quotaMode: "async" as const,
+        velocityRampExcludeEmail: isSelfMemberEmail ? credential.recipientEmail : null,
+        deliveryContext: {
+          workspaceId: input.workspaceId,
+          credentialId: credential.id,
+          kind: (input.forceResend ? "RESEND" : "INITIAL_CLAIM") as "INITIAL_CLAIM" | "RESEND",
         },
-        { quotaMode: "async" },
-      );
+      };
+      const result =
+        typeof this.emailService.sendForWorkspace === "function"
+          ? await this.emailService.sendForWorkspace(
+              input.organizationId,
+              input.workspaceId,
+              emailPayload,
+              sendOptions,
+            )
+          : await this.emailService.sendForOrganization(
+              input.organizationId,
+              emailPayload,
+              sendOptions,
+            );
 
       if (result.provider === "rate_limited_skip") {
         if (this.asyncJobsService) {

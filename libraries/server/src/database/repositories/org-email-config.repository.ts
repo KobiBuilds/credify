@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import type {
   DnsInstructionRecord,
   EmailConfigModeValue,
@@ -10,6 +10,7 @@ import { PrismaService } from "../prisma.service.js";
 export const SMTP_CONFIG_PUBLIC_SELECT = {
   id: true,
   organizationId: true,
+  workspaceId: true,
   activeMode: true,
   configuredMode: true,
   verificationStatus: true,
@@ -40,6 +41,7 @@ const SMTP_CONFIG_INTERNAL_SELECT = {
 export interface SafeOrgEmailConfigRecord {
   id: string;
   organizationId: string;
+  workspaceId: string | null;
   activeMode: EmailConfigModeValue;
   configuredMode: EmailConfigModeValue;
   verificationStatus: EmailVerificationStatusValue;
@@ -70,6 +72,7 @@ export interface InternalOrgEmailConfigRecord extends SafeOrgEmailConfigRecord {
 function toSafeRecord(row: {
   id: string;
   organizationId: string;
+  workspaceId: string | null;
   activeMode: EmailConfigModeValue;
   configuredMode: EmailConfigModeValue;
   verificationStatus: EmailVerificationStatusValue;
@@ -93,6 +96,7 @@ function toSafeRecord(row: {
   return {
     id: row.id,
     organizationId: row.organizationId,
+    workspaceId: row.workspaceId,
     activeMode: row.activeMode,
     configuredMode: row.configuredMode,
     verificationStatus: row.verificationStatus,
@@ -119,9 +123,12 @@ function toSafeRecord(row: {
 export class OrgEmailConfigRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findSafeByOrganizationId(organizationId: string): Promise<SafeOrgEmailConfigRecord | null> {
-    const row = await this.prisma.smtpConfig.findUnique({
-      where: { organizationId },
+  async findSafeByOrganizationId(
+    organizationId: string,
+    workspaceId: string | null = null,
+  ): Promise<SafeOrgEmailConfigRecord | null> {
+    const row = await this.prisma.smtpConfig.findFirst({
+      where: { organizationId, workspaceId },
       select: {
         ...SMTP_CONFIG_PUBLIC_SELECT,
         encryptedPassword: true,
@@ -136,9 +143,10 @@ export class OrgEmailConfigRepository {
    */
   async findInternalByOrganizationId(
     organizationId: string,
+    workspaceId: string | null = null,
   ): Promise<InternalOrgEmailConfigRecord | null> {
-    const row = await this.prisma.smtpConfig.findUnique({
-      where: { organizationId },
+    const row = await this.prisma.smtpConfig.findFirst({
+      where: { organizationId, workspaceId },
       select: SMTP_CONFIG_INTERNAL_SELECT,
     });
     if (!row) {
@@ -152,13 +160,52 @@ export class OrgEmailConfigRepository {
     };
   }
 
+  /**
+   * Resolves effective internal email config for a workspace:
+   * workspace-scoped active config first, falling back to org-level (workspaceId: null) config.
+   */
+  async findEffectiveInternalForWorkspace(
+    organizationId: string,
+    workspaceId?: string | null,
+  ): Promise<InternalOrgEmailConfigRecord | null> {
+    if (!workspaceId) {
+      return this.findInternalByOrganizationId(organizationId, null);
+    }
+
+    const rows = await this.prisma.smtpConfig.findMany({
+      where: {
+        organizationId,
+        OR: [{ workspaceId }, { workspaceId: null }],
+      },
+      select: SMTP_CONFIG_INTERNAL_SELECT,
+    });
+
+    const workspaceRow = rows.find((r) => r.workspaceId === workspaceId) ?? null;
+    const orgRow = rows.find((r) => r.workspaceId === null) ?? null;
+
+    const chosen =
+      workspaceRow && workspaceRow.activeMode !== "PLATFORM_DEFAULT"
+        ? workspaceRow
+        : (orgRow ?? workspaceRow);
+
+    if (!chosen) {
+      return null;
+    }
+
+    return {
+      ...toSafeRecord(chosen),
+      encryptedPassword: chosen.encryptedPassword,
+      sesOwnershipToken: chosen.sesOwnershipToken,
+      sesDkimTokensJson: chosen.sesDkimTokensJson,
+    };
+  }
+
   async listActiveOrgSesDomainsExcludingOrg(
     excludeOrganizationId: string,
   ): Promise<Array<{ organizationId: string; sesDomain: string }>> {
-    const rows = await this.prisma.smtpConfig.findMany({
+    return this.prisma.organizationSesDomain.findMany({
       where: {
         organizationId: { not: excludeOrganizationId },
-        sesDomain: { not: null },
         organization: { deletedAt: null },
       },
       select: {
@@ -166,16 +213,13 @@ export class OrgEmailConfigRepository {
         sesDomain: true,
       },
     });
-    return rows.filter(
-      (r): r is { organizationId: string; sesDomain: string } => typeof r.sesDomain === "string",
-    );
   }
 
   async countOtherActiveOrgsUsingSesDomain(
     sesDomain: string,
     excludeOrganizationId: string,
   ): Promise<number> {
-    return this.prisma.smtpConfig.count({
+    return this.prisma.organizationSesDomain.count({
       where: {
         sesDomain,
         organizationId: { not: excludeOrganizationId },
@@ -187,6 +231,7 @@ export class OrgEmailConfigRepository {
   async upsertSmtpConfig(input: {
     id: string;
     organizationId: string;
+    workspaceId?: string | null;
     fromName: string;
     fromAddress: string;
     replyTo: string | null;
@@ -196,44 +241,62 @@ export class OrgEmailConfigRepository {
     smtpUsername: string | null;
     encryptedPassword: string | null;
   }): Promise<SafeOrgEmailConfigRecord> {
-    const row = await this.prisma.smtpConfig.upsert({
-      where: { organizationId: input.organizationId },
-      create: {
-        id: input.id,
-        organizationId: input.organizationId,
-        activeMode: "PLATFORM_DEFAULT",
-        configuredMode: "CUSTOM_SMTP",
-        verificationStatus: "PENDING",
-        fromName: input.fromName,
-        fromAddress: input.fromAddress,
-        replyTo: input.replyTo,
-        smtpHost: input.smtpHost,
-        smtpPort: input.smtpPort,
-        smtpSecure: input.smtpSecure,
-        smtpUsername: input.smtpUsername,
-        encryptedPassword: input.encryptedPassword,
-        verifiedAt: null,
-        lastError: null,
-      },
-      update: {
-        activeMode: "PLATFORM_DEFAULT",
-        configuredMode: "CUSTOM_SMTP",
-        verificationStatus: "PENDING",
-        fromName: input.fromName,
-        fromAddress: input.fromAddress,
-        replyTo: input.replyTo,
-        smtpHost: input.smtpHost,
-        smtpPort: input.smtpPort,
-        smtpSecure: input.smtpSecure,
-        smtpUsername: input.smtpUsername,
-        encryptedPassword: input.encryptedPassword,
-        verifiedAt: null,
-        lastError: null,
-      },
-      select: {
-        ...SMTP_CONFIG_PUBLIC_SELECT,
-        encryptedPassword: true,
-      },
+    const scopeWorkspaceId = input.workspaceId ?? null;
+    const row = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.smtpConfig.findFirst({
+        where: { organizationId: input.organizationId, workspaceId: scopeWorkspaceId },
+        select: { id: true },
+      });
+
+      if (existing) {
+        return tx.smtpConfig.update({
+          where: { id: existing.id },
+          data: {
+            activeMode: "PLATFORM_DEFAULT",
+            configuredMode: "CUSTOM_SMTP",
+            verificationStatus: "PENDING",
+            fromName: input.fromName,
+            fromAddress: input.fromAddress,
+            replyTo: input.replyTo,
+            smtpHost: input.smtpHost,
+            smtpPort: input.smtpPort,
+            smtpSecure: input.smtpSecure,
+            smtpUsername: input.smtpUsername,
+            encryptedPassword: input.encryptedPassword,
+            verifiedAt: null,
+            lastError: null,
+          },
+          select: {
+            ...SMTP_CONFIG_PUBLIC_SELECT,
+            encryptedPassword: true,
+          },
+        });
+      }
+
+      return tx.smtpConfig.create({
+        data: {
+          id: input.id,
+          organizationId: input.organizationId,
+          workspaceId: scopeWorkspaceId,
+          activeMode: "PLATFORM_DEFAULT",
+          configuredMode: "CUSTOM_SMTP",
+          verificationStatus: "PENDING",
+          fromName: input.fromName,
+          fromAddress: input.fromAddress,
+          replyTo: input.replyTo,
+          smtpHost: input.smtpHost,
+          smtpPort: input.smtpPort,
+          smtpSecure: input.smtpSecure,
+          smtpUsername: input.smtpUsername,
+          encryptedPassword: input.encryptedPassword,
+          verifiedAt: null,
+          lastError: null,
+        },
+        select: {
+          ...SMTP_CONFIG_PUBLIC_SELECT,
+          encryptedPassword: true,
+        },
+      });
     });
 
     return toSafeRecord(row);
@@ -242,10 +305,18 @@ export class OrgEmailConfigRepository {
   async markSmtpTestSuccess(
     organizationId: string,
     activateOnSuccess: boolean,
+    workspaceId: string | null = null,
   ): Promise<SafeOrgEmailConfigRecord> {
     const now = new Date();
+    const existing = await this.prisma.smtpConfig.findFirst({
+      where: { organizationId, workspaceId },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new NotFoundException("Organization email configuration not found.");
+    }
     const row = await this.prisma.smtpConfig.update({
-      where: { organizationId },
+      where: { id: existing.id },
       data: {
         verificationStatus: "VERIFIED",
         verifiedAt: now,
@@ -264,9 +335,17 @@ export class OrgEmailConfigRepository {
   async markTestOrVerifyFailure(
     organizationId: string,
     errorMessage: string,
+    workspaceId: string | null = null,
   ): Promise<SafeOrgEmailConfigRecord> {
+    const existing = await this.prisma.smtpConfig.findFirst({
+      where: { organizationId, workspaceId },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new NotFoundException("Organization email configuration not found.");
+    }
     const row = await this.prisma.smtpConfig.update({
-      where: { organizationId },
+      where: { id: existing.id },
       data: {
         verificationStatus: "FAILED",
         lastTestedAt: new Date(),
@@ -283,6 +362,7 @@ export class OrgEmailConfigRepository {
   async upsertSesInitConfig(input: {
     id: string;
     organizationId: string;
+    workspaceId?: string | null;
     fromName: string;
     fromAddress: string;
     replyTo: string | null;
@@ -292,58 +372,124 @@ export class OrgEmailConfigRepository {
     sesDkimTokens: string[];
     sesDkimRecords: DnsInstructionRecord[];
   }): Promise<SafeOrgEmailConfigRecord> {
-    const row = await this.prisma.smtpConfig.upsert({
-      where: { organizationId: input.organizationId },
-      create: {
-        id: input.id,
-        organizationId: input.organizationId,
-        activeMode: "PLATFORM_DEFAULT",
-        configuredMode: "SES_DKIM",
-        verificationStatus: "PENDING",
-        fromName: input.fromName,
-        fromAddress: input.fromAddress,
-        replyTo: input.replyTo,
-        sesDomain: input.sesDomain,
-        sesOwnershipToken: input.sesOwnershipToken,
-        sesRegion: input.sesRegion,
-        sesDkimTokensJson: input.sesDkimTokens as unknown as Prisma.InputJsonValue,
-        sesDkimRecordsJson: input.sesDkimRecords as unknown as Prisma.InputJsonValue,
-        verifiedAt: null,
-        lastError: null,
-      },
-      update: {
-        activeMode: "PLATFORM_DEFAULT",
-        configuredMode: "SES_DKIM",
-        verificationStatus: "PENDING",
-        fromName: input.fromName,
-        fromAddress: input.fromAddress,
-        replyTo: input.replyTo,
-        sesDomain: input.sesDomain,
-        sesOwnershipToken: input.sesOwnershipToken,
-        sesRegion: input.sesRegion,
-        sesDkimTokensJson: input.sesDkimTokens as unknown as Prisma.InputJsonValue,
-        sesDkimRecordsJson: input.sesDkimRecords as unknown as Prisma.InputJsonValue,
-        verifiedAt: null,
-        lastError: null,
-      },
-      select: {
-        ...SMTP_CONFIG_PUBLIC_SELECT,
-        encryptedPassword: true,
-      },
+    const scopeWorkspaceId = input.workspaceId ?? null;
+    const row = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.smtpConfig.findFirst({
+        where: { organizationId: input.organizationId, workspaceId: scopeWorkspaceId },
+        select: { id: true, sesDomain: true },
+      });
+
+      const existingClaim = await tx.organizationSesDomain.findUnique({
+        where: { sesDomain: input.sesDomain },
+        select: { organizationId: true },
+      });
+      if (existingClaim && existingClaim.organizationId !== input.organizationId) {
+        throw new ConflictException({
+          code: "SES_DOMAIN_ALREADY_IN_USE",
+          message: `SES sender domain "${input.sesDomain}" is already claimed by another organization.`,
+        });
+      }
+      if (!existingClaim) {
+        await tx.organizationSesDomain.create({
+          data: {
+            sesDomain: input.sesDomain,
+            organizationId: input.organizationId,
+          },
+          select: { sesDomain: true },
+        });
+      }
+
+      const saved = existing
+        ? await tx.smtpConfig.update({
+            where: { id: existing.id },
+            data: {
+              activeMode: "PLATFORM_DEFAULT",
+              configuredMode: "SES_DKIM",
+              verificationStatus: "PENDING",
+              fromName: input.fromName,
+              fromAddress: input.fromAddress,
+              replyTo: input.replyTo,
+              sesDomain: input.sesDomain,
+              sesOwnershipToken: input.sesOwnershipToken,
+              sesRegion: input.sesRegion,
+              sesDkimTokensJson: input.sesDkimTokens as unknown as Prisma.InputJsonValue,
+              sesDkimRecordsJson: input.sesDkimRecords as unknown as Prisma.InputJsonValue,
+              verifiedAt: null,
+              lastError: null,
+            },
+            select: {
+              ...SMTP_CONFIG_PUBLIC_SELECT,
+              encryptedPassword: true,
+            },
+          })
+        : await tx.smtpConfig.create({
+            data: {
+              id: input.id,
+              organizationId: input.organizationId,
+              workspaceId: scopeWorkspaceId,
+              activeMode: "PLATFORM_DEFAULT",
+              configuredMode: "SES_DKIM",
+              verificationStatus: "PENDING",
+              fromName: input.fromName,
+              fromAddress: input.fromAddress,
+              replyTo: input.replyTo,
+              sesDomain: input.sesDomain,
+              sesOwnershipToken: input.sesOwnershipToken,
+              sesRegion: input.sesRegion,
+              sesDkimTokensJson: input.sesDkimTokens as unknown as Prisma.InputJsonValue,
+              sesDkimRecordsJson: input.sesDkimRecords as unknown as Prisma.InputJsonValue,
+              verifiedAt: null,
+              lastError: null,
+            },
+            select: {
+              ...SMTP_CONFIG_PUBLIC_SELECT,
+              encryptedPassword: true,
+            },
+          });
+
+      if (existing?.sesDomain && existing.sesDomain !== input.sesDomain) {
+        const remainingCount = await tx.smtpConfig.count({
+          where: {
+            organizationId: input.organizationId,
+            sesDomain: existing.sesDomain,
+          },
+        });
+        if (remainingCount === 0) {
+          await tx.organizationSesDomain.deleteMany({
+            where: {
+              organizationId: input.organizationId,
+              sesDomain: existing.sesDomain,
+            },
+          });
+        }
+      }
+
+      return saved;
     });
+
     return toSafeRecord(row);
   }
 
   async updateSesVerificationResult(input: {
     organizationId: string;
+    workspaceId?: string | null;
     status: EmailVerificationStatusValue;
     sesDkimTokens: string[];
     sesDkimRecords: DnsInstructionRecord[];
     lastError: string | null;
   }): Promise<SafeOrgEmailConfigRecord> {
     const now = new Date();
+    const scopeWorkspaceId = input.workspaceId ?? null;
+    const existing = await this.prisma.smtpConfig.findFirst({
+      where: { organizationId: input.organizationId, workspaceId: scopeWorkspaceId },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new NotFoundException("Organization email configuration not found.");
+    }
+
     const row = await this.prisma.smtpConfig.update({
-      where: { organizationId: input.organizationId },
+      where: { id: existing.id },
       data: {
         verificationStatus: input.status,
         sesDkimTokensJson: input.sesDkimTokens as unknown as Prisma.InputJsonValue,
@@ -368,46 +514,69 @@ export class OrgEmailConfigRepository {
   async revertToDefault(
     organizationId: string,
     clearSavedConfig: boolean,
+    workspaceId: string | null = null,
   ): Promise<SafeOrgEmailConfigRecord | null> {
-    const existing = await this.prisma.smtpConfig.findUnique({
-      where: { organizationId },
-      select: { id: true },
-    });
-    if (!existing) {
-      return null;
-    }
+    const row = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.smtpConfig.findFirst({
+        where: { organizationId, workspaceId },
+        select: { id: true, sesDomain: true },
+      });
+      if (!existing) {
+        return null;
+      }
 
-    const row = await this.prisma.smtpConfig.update({
-      where: { organizationId },
-      data: {
-        activeMode: "PLATFORM_DEFAULT",
-        configuredMode: "PLATFORM_DEFAULT",
-        verificationStatus: "UNVERIFIED",
-        verifiedAt: null,
-        lastError: null,
-        ...(clearSavedConfig
-          ? {
-              fromName: null,
-              fromAddress: null,
-              replyTo: null,
-              smtpHost: null,
-              smtpPort: null,
-              smtpSecure: false,
-              smtpUsername: null,
-              encryptedPassword: null,
-              sesDomain: null,
-              sesOwnershipToken: null,
-              sesRegion: null,
-              sesDkimTokensJson: Prisma.JsonNull,
-              sesDkimRecordsJson: Prisma.JsonNull,
-            }
-          : {}),
-      },
-      select: {
-        ...SMTP_CONFIG_PUBLIC_SELECT,
-        encryptedPassword: true,
-      },
+      const updated = await tx.smtpConfig.update({
+        where: { id: existing.id },
+        data: {
+          activeMode: "PLATFORM_DEFAULT",
+          configuredMode: "PLATFORM_DEFAULT",
+          verificationStatus: "UNVERIFIED",
+          verifiedAt: null,
+          lastError: null,
+          ...(clearSavedConfig
+            ? {
+                fromName: null,
+                fromAddress: null,
+                replyTo: null,
+                smtpHost: null,
+                smtpPort: null,
+                smtpSecure: false,
+                smtpUsername: null,
+                encryptedPassword: null,
+                sesDomain: null,
+                sesOwnershipToken: null,
+                sesRegion: null,
+                sesDkimTokensJson: Prisma.JsonNull,
+                sesDkimRecordsJson: Prisma.JsonNull,
+              }
+            : {}),
+        },
+        select: {
+          ...SMTP_CONFIG_PUBLIC_SELECT,
+          encryptedPassword: true,
+        },
+      });
+
+      if (clearSavedConfig && existing.sesDomain) {
+        const remainingCount = await tx.smtpConfig.count({
+          where: {
+            organizationId,
+            sesDomain: existing.sesDomain,
+          },
+        });
+        if (remainingCount === 0) {
+          await tx.organizationSesDomain.deleteMany({
+            where: {
+              organizationId,
+              sesDomain: existing.sesDomain,
+            },
+          });
+        }
+      }
+
+      return updated;
     });
-    return toSafeRecord(row);
+
+    return row ? toSafeRecord(row) : null;
   }
 }

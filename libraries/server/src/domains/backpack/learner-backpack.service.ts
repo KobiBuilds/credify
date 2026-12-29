@@ -835,10 +835,12 @@ export class LearnerBackpackService {
 
     const scopedOrgId =
       hostContext.isCustomDomain && hostContext.issuer ? hostContext.issuer.id : null;
+    const scopedWorkspaceId = hostContext.isCustomDomain ? (hostContext.workspaceId ?? null) : null;
     const rows = await this.learnerVisibilityRepository.listPublicVisibleForProfile({
       learnerProfileId: profile.id,
       verifiedEmail: profile.email,
       scopedOrganizationId: scopedOrgId,
+      scopedWorkspaceId,
     });
 
     // Custom-domain zero-credential isolation (F012 §4.3, AC-7)
@@ -847,17 +849,19 @@ export class LearnerBackpackService {
     }
 
     const verifiedCustomHost = hostContext.isCustomDomain ? hostContext.hostname : null;
-    const uniqueOrgIds = Array.from(new Set(rows.map((r) => r.credential.organizationId)));
-    const originEntries = await Promise.all(
-      uniqueOrgIds.map(
-        async (orgId) =>
-          [
-            orgId,
-            await this.portalUrlService.resolvePortalOrigin(orgId, verifiedCustomHost),
-          ] as const,
-      ),
+    const uniqueScopeKeys = Array.from(
+      new Set(rows.map((r) => `${r.credential.organizationId}:${r.credential.workspaceId ?? ""}`)),
     );
-    const originByOrgId = new Map(originEntries);
+    const originEntries = await Promise.all(
+      uniqueScopeKeys.map(async (scopeKey) => {
+        const [orgId, wsId] = scopeKey.split(":");
+        return [
+          scopeKey,
+          await this.portalUrlService.resolvePortalOrigin(orgId!, verifiedCustomHost, wsId || null),
+        ] as const;
+      }),
+    );
+    const originByScopeKey = new Map(originEntries);
     const apiBase = getConfiguredApiBaseUrl();
 
     const credentials: PublicLearnerCredentialCardDto[] = rows.map(({ credential }) => {
@@ -867,7 +871,7 @@ export class LearnerBackpackService {
         expiresAt: credential.expiresAt,
       });
       const portalOrigin =
-        originByOrgId.get(credential.organizationId) ??
+        originByScopeKey.get(`${credential.organizationId}:${credential.workspaceId ?? ""}`) ??
         this.portalUrlService.getPlatformFrontendOrigin();
 
       const deliverables = buildLearnerCardDeliverables({

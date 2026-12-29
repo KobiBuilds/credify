@@ -173,6 +173,18 @@ export interface DsarExportPayloadDto {
     expiresAt: string;
     createdAt: string;
   }>;
+  emailDeliveries?: Array<{
+    id: string;
+    credentialId: string | null;
+    kind: string;
+    provider: string;
+    status: string;
+    sentAt: string | null;
+    deliveredAt: string | null;
+    openedAt: string | null;
+    bouncedAt: string | null;
+    complainedAt: string | null;
+  }>;
 }
 
 export interface DsarErasureResultDto {

@@ -1,8 +1,11 @@
 import { X509Certificate, createHmac, createVerify, timingSafeEqual } from "node:crypto";
 import { HttpStatus, Injectable, Logger, Optional } from "@nestjs/common";
+import type { EmailDeliveryStatus } from "../../database/generated/prisma/client.js";
+import { EmailDeliveryRepository } from "../../database/repositories/email-delivery.repository.js";
 import {
   EmailSuppressionRepository,
   extractEmailDomainPreview,
+  hashSuppressedEmail,
 } from "../../database/repositories/email-suppression.repository.js";
 import { SsrfSafeHttpClient } from "../verifier/ssrf-safe-http.client.js";
 
@@ -47,6 +50,16 @@ function readHeaderValue(
 
 function asNonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function parseEventTimestamp(value: unknown, fallbackMs: number): Date {
+  if (typeof value === "string" && value.trim().length > 0) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) {
+      return new Date(parsed);
+    }
+  }
+  return new Date(fallbackMs);
 }
 
 function extractRecipientList(rawTo: unknown, rawEmail?: unknown): string[] {
@@ -120,10 +133,60 @@ export class MailWebhooksService {
   constructor(
     private readonly emailSuppressionRepository: EmailSuppressionRepository,
     @Optional() private readonly ssrfHttpClient: SsrfSafeHttpClient = new SsrfSafeHttpClient(),
+    @Optional() private readonly emailDeliveryRepository?: EmailDeliveryRepository,
   ) {}
 
   clearCertCacheForTesting(): void {
     this.certPemCache.clear();
+  }
+
+  private async correlateDeliveryBestEffort(input: {
+    provider: "resend" | "ses";
+    providerMessageId: string | null;
+    recipients: string[];
+    nextStatus: EmailDeliveryStatus;
+    eventTime: Date;
+    bounceType?: string | null;
+    bounceReason?: string | null;
+  }): Promise<void> {
+    if (!this.emailDeliveryRepository || !input.providerMessageId) {
+      return;
+    }
+    if (input.recipients.length > 0) {
+      for (const email of input.recipients) {
+        try {
+          await this.emailDeliveryRepository.updateFromWebhookMonotonic({
+            provider: input.provider,
+            providerMessageId: input.providerMessageId,
+            recipientEmailHash: hashSuppressedEmail(email),
+            nextStatus: input.nextStatus,
+            eventTime: input.eventTime,
+            bounceType: input.bounceType ?? null,
+            bounceReason: input.bounceReason ?? null,
+          });
+        } catch (err) {
+          this.logger.warn(
+            `EmailDelivery webhook correlation error (${input.provider}/${input.nextStatus}): ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+      return;
+    }
+
+    try {
+      await this.emailDeliveryRepository.updateFromWebhookMonotonic({
+        provider: input.provider,
+        providerMessageId: input.providerMessageId,
+        nextStatus: input.nextStatus,
+        eventTime: input.eventTime,
+        bounceType: input.bounceType ?? null,
+        bounceReason: input.bounceReason ?? null,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `EmailDelivery webhook correlation error (${input.provider}/${input.nextStatus}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   async handleResendWebhook(
@@ -266,6 +329,8 @@ export class MailWebhooksService {
       payload.data && typeof payload.data === "object" && !Array.isArray(payload.data)
         ? (payload.data as Record<string, unknown>)
         : {};
+    const resendMessageId = asNonEmptyString(data.email_id)?.trim() ?? null;
+    const resendEventTime = parseEventTimestamp(payload.created_at ?? data.created_at, nowMs);
 
     let suppressed = 0;
 
@@ -275,13 +340,13 @@ export class MailWebhooksService {
           ? (data.bounce as Record<string, unknown>)
           : null;
       const bounceType = typeof bounce?.type === "string" ? bounce.type.trim() : "";
+      const recipients = extractRecipientList(data.to, data.email);
+      const diagnostic =
+        (typeof bounce?.message === "string" && bounce.message) ||
+        (typeof bounce?.subType === "string" && bounce.subType) ||
+        null;
 
       if (bounceType === "Permanent") {
-        const recipients = extractRecipientList(data.to, data.email);
-        const diagnostic =
-          (typeof bounce?.message === "string" && bounce.message) ||
-          (typeof bounce?.subType === "string" && bounce.subType) ||
-          null;
         for (const email of recipients) {
           await this.emailSuppressionRepository.upsertSuppression({
             email,
@@ -294,6 +359,16 @@ export class MailWebhooksService {
           suppressed += 1;
         }
       }
+
+      await this.correlateDeliveryBestEffort({
+        provider: "resend",
+        providerMessageId: resendMessageId,
+        recipients,
+        nextStatus: bounceType === "Permanent" ? "HARD_BOUNCED" : "SOFT_BOUNCED",
+        eventTime: resendEventTime,
+        bounceType: bounceType || "Transient",
+        bounceReason: diagnostic,
+      });
     } else if (eventType === "email.complained") {
       const recipients = extractRecipientList(data.to, data.email);
       for (const email of recipients) {
@@ -307,6 +382,38 @@ export class MailWebhooksService {
         this.logSuppressionRecorded("resend", "COMPLAINT", email);
         suppressed += 1;
       }
+
+      await this.correlateDeliveryBestEffort({
+        provider: "resend",
+        providerMessageId: resendMessageId,
+        recipients,
+        nextStatus: "COMPLAINED",
+        eventTime: resendEventTime,
+      });
+    } else if (eventType === "email.delivered") {
+      await this.correlateDeliveryBestEffort({
+        provider: "resend",
+        providerMessageId: resendMessageId,
+        recipients: extractRecipientList(data.to, data.email),
+        nextStatus: "DELIVERED",
+        eventTime: resendEventTime,
+      });
+    } else if (eventType === "email.opened") {
+      await this.correlateDeliveryBestEffort({
+        provider: "resend",
+        providerMessageId: resendMessageId,
+        recipients: extractRecipientList(data.to, data.email),
+        nextStatus: "OPENED",
+        eventTime: resendEventTime,
+      });
+    } else if (eventType === "email.clicked") {
+      await this.correlateDeliveryBestEffort({
+        provider: "resend",
+        providerMessageId: resendMessageId,
+        recipients: extractRecipientList(data.to, data.email),
+        nextStatus: "CLICKED",
+        eventTime: resendEventTime,
+      });
     }
 
     return {
@@ -545,6 +652,12 @@ export class MailWebhooksService {
         (typeof sesMessage.eventType === "string" && sesMessage.eventType.trim()) ||
         "";
       const sourceEventId = asNonEmptyString(envelope.MessageId);
+      const sesMail =
+        sesMessage.mail && typeof sesMessage.mail === "object" && !Array.isArray(sesMessage.mail)
+          ? (sesMessage.mail as Record<string, unknown>)
+          : null;
+      const sesMessageId = asNonEmptyString(sesMail?.messageId)?.trim() ?? null;
+      const sesMailDestinations = extractRecipientList(sesMail?.destination);
       let suppressed = 0;
 
       if (notificationType === "Bounce") {
@@ -555,10 +668,12 @@ export class MailWebhooksService {
             ? (sesMessage.bounce as Record<string, unknown>)
             : null;
         const bounceType = typeof bounce?.bounceType === "string" ? bounce.bounceType.trim() : "";
+        const fallbackSubType =
+          typeof bounce?.bounceSubType === "string" ? bounce.bounceSubType : null;
+        const bounceTime = parseEventTimestamp(bounce?.timestamp ?? envelope.Timestamp, nowMs);
+        const bouncedEmails: Array<{ email: string; diag: string | null }> = [];
 
-        if (bounceType === "Permanent" && Array.isArray(bounce?.bouncedRecipients)) {
-          const fallbackSubType =
-            typeof bounce.bounceSubType === "string" ? bounce.bounceSubType : null;
+        if (Array.isArray(bounce?.bouncedRecipients)) {
           for (const rec of bounce.bouncedRecipients) {
             if (!rec || typeof rec !== "object") continue;
             const entry = rec as Record<string, unknown>;
@@ -567,16 +682,47 @@ export class MailWebhooksService {
             if (!emailAddress) continue;
             const diag =
               (typeof entry.diagnosticCode === "string" && entry.diagnosticCode) || fallbackSubType;
+            bouncedEmails.push({ email: emailAddress, diag });
+          }
+        }
+
+        if (bounceType === "Permanent") {
+          for (const { email, diag } of bouncedEmails) {
             await this.emailSuppressionRepository.upsertSuppression({
-              email: emailAddress,
+              email,
               reason: "HARD_BOUNCE",
               provider: "ses",
               sourceEventId,
               diagnosticCode: diag,
             });
-            this.logSuppressionRecorded("ses", "HARD_BOUNCE", emailAddress);
+            this.logSuppressionRecorded("ses", "HARD_BOUNCE", email);
             suppressed += 1;
           }
+        }
+
+        const nextBounceStatus = bounceType === "Permanent" ? "HARD_BOUNCED" : "SOFT_BOUNCED";
+        if (bouncedEmails.length > 0) {
+          for (const { email, diag } of bouncedEmails) {
+            await this.correlateDeliveryBestEffort({
+              provider: "ses",
+              providerMessageId: sesMessageId,
+              recipients: [email],
+              nextStatus: nextBounceStatus,
+              eventTime: bounceTime,
+              bounceType: bounceType || "Transient",
+              bounceReason: diag,
+            });
+          }
+        } else {
+          await this.correlateDeliveryBestEffort({
+            provider: "ses",
+            providerMessageId: sesMessageId,
+            recipients: sesMailDestinations,
+            nextStatus: nextBounceStatus,
+            eventTime: bounceTime,
+            bounceType: bounceType || "Transient",
+            bounceReason: fallbackSubType,
+          });
         }
       } else if (notificationType === "Complaint") {
         const complaint =
@@ -585,6 +731,11 @@ export class MailWebhooksService {
           !Array.isArray(sesMessage.complaint)
             ? (sesMessage.complaint as Record<string, unknown>)
             : null;
+        const complaintTime = parseEventTimestamp(
+          complaint?.timestamp ?? envelope.Timestamp,
+          nowMs,
+        );
+        const complainedEmails: string[] = [];
         if (Array.isArray(complaint?.complainedRecipients)) {
           const feedbackType =
             typeof complaint.complaintFeedbackType === "string"
@@ -596,6 +747,7 @@ export class MailWebhooksService {
             const emailAddress =
               typeof entry.emailAddress === "string" ? entry.emailAddress.trim() : "";
             if (!emailAddress) continue;
+            complainedEmails.push(emailAddress);
             await this.emailSuppressionRepository.upsertSuppression({
               email: emailAddress,
               reason: "COMPLAINT",
@@ -607,6 +759,55 @@ export class MailWebhooksService {
             suppressed += 1;
           }
         }
+
+        await this.correlateDeliveryBestEffort({
+          provider: "ses",
+          providerMessageId: sesMessageId,
+          recipients: complainedEmails.length > 0 ? complainedEmails : sesMailDestinations,
+          nextStatus: "COMPLAINED",
+          eventTime: complaintTime,
+        });
+      } else if (notificationType === "Delivery") {
+        const delivery =
+          sesMessage.delivery &&
+          typeof sesMessage.delivery === "object" &&
+          !Array.isArray(sesMessage.delivery)
+            ? (sesMessage.delivery as Record<string, unknown>)
+            : null;
+        const recipients = extractRecipientList(delivery?.recipients);
+        await this.correlateDeliveryBestEffort({
+          provider: "ses",
+          providerMessageId: sesMessageId,
+          recipients: recipients.length > 0 ? recipients : sesMailDestinations,
+          nextStatus: "DELIVERED",
+          eventTime: parseEventTimestamp(delivery?.timestamp ?? envelope.Timestamp, nowMs),
+        });
+      } else if (notificationType === "Open") {
+        const open =
+          sesMessage.open && typeof sesMessage.open === "object" && !Array.isArray(sesMessage.open)
+            ? (sesMessage.open as Record<string, unknown>)
+            : null;
+        await this.correlateDeliveryBestEffort({
+          provider: "ses",
+          providerMessageId: sesMessageId,
+          recipients: sesMailDestinations,
+          nextStatus: "OPENED",
+          eventTime: parseEventTimestamp(open?.timestamp ?? envelope.Timestamp, nowMs),
+        });
+      } else if (notificationType === "Click") {
+        const click =
+          sesMessage.click &&
+          typeof sesMessage.click === "object" &&
+          !Array.isArray(sesMessage.click)
+            ? (sesMessage.click as Record<string, unknown>)
+            : null;
+        await this.correlateDeliveryBestEffort({
+          provider: "ses",
+          providerMessageId: sesMessageId,
+          recipients: sesMailDestinations,
+          nextStatus: "CLICKED",
+          eventTime: parseEventTimestamp(click?.timestamp ?? envelope.Timestamp, nowMs),
+        });
       }
 
       return {

@@ -37,6 +37,23 @@ const SLATE_900_LUMINANCE = relativeLuminance(0x0f, 0x17, 0x2a);
 const WHITE_LUMINANCE = 1.0;
 
 /**
+ * Computes the WCAG 2.1 contrast ratio (`1..21`) between two hex colors (`#RRGGBB` or `#RGB`).
+ * Returns `0` when either input is not a valid hex color.
+ */
+export function computeContrastRatio(fgHex: string, bgHex: string): number {
+  const fgRgb = parseHexRgb(fgHex);
+  const bgRgb = parseHexRgb(bgHex);
+  if (!fgRgb || !bgRgb) {
+    return 0;
+  }
+  const fgLum = relativeLuminance(fgRgb[0], fgRgb[1], fgRgb[2]);
+  const bgLum = relativeLuminance(bgRgb[0], bgRgb[1], bgRgb[2]);
+  const lighter = Math.max(fgLum, bgLum);
+  const darker = Math.min(fgLum, bgLum);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/**
  * Returns a WCAG 2.1 contrast-maximizing foreground text color (`#0f172a` or `#ffffff`)
  * for a given hex background color (F041 §4.3). Falls back to `#ffffff` for empty/invalid values.
  */

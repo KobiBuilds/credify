@@ -1052,6 +1052,7 @@ describe("F036 Day-1 Trust, Email Verification, Turnstile & Deliverability Spine
         },
         smtpConfig: {
           findUnique: vi.fn(async () => (smtpConfig ? { ...smtpConfig } : null)),
+          findFirst: vi.fn(async () => (smtpConfig ? { ...smtpConfig } : null)),
         },
       };
 

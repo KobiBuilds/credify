@@ -2,6 +2,7 @@ import { Type } from "class-transformer";
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -17,8 +18,11 @@ import {
 } from "class-validator";
 import {
   ALL_CREDENTIAL_STATUS_MODES,
+  ALL_CREDENTIAL_VISIBILITIES,
+  BCP47_LOCALE_REGEX,
   type CredentialCryptosuiteKey,
   type CredentialStatusMode,
+  type CredentialVisibility,
 } from "@credify/helpers";
 import { IsEntityId } from "../common/is-entity-id.decorator.js";
 import {
@@ -105,4 +109,36 @@ export class UpdateAchievementDto {
   @IsString()
   @MaxLength(1000)
   emailIntroText?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined)
+  @IsString()
+  @MaxLength(35)
+  @Matches(BCP47_LOCALE_REGEX, {
+    message: "defaultLocale must be a valid BCP-47 locale tag (e.g. en, en-US, ka).",
+  })
+  defaultLocale?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined)
+  @IsBoolean()
+  searchEngineIndexing?: boolean | null;
+
+  @IsOptional()
+  @IsIn(ALL_CREDENTIAL_VISIBILITIES)
+  defaultVisibility?: CredentialVisibility;
+
+  @IsOptional()
+  @IsBoolean()
+  preventDuplicateRecipientEmail?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  isPublicCatalog?: boolean;
+
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined)
+  @IsString()
+  @MaxLength(512)
+  enrollUrl?: string | null;
 }

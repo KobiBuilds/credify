@@ -1,7 +1,9 @@
 import type { CSSProperties } from "react";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
+import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Lock } from "lucide-react";
 import { BRAND_HEX_COLOR_REGEX, getContrastingTextColor } from "@credify/helpers";
 import { RecipientPortalClient } from "../../../../components/recipient-portal-client";
 import {
@@ -30,13 +32,22 @@ export async function generateMetadata({ params }: CredentialPortalPageProps): P
     };
   }
 
-  if (result.status !== "ok") {
+  if (result.status === "owner_access_required") {
     return {
-      title: "Credential Not Found",
+      title: "Owner Verification Required",
+      robots: { index: false, follow: false },
     };
   }
 
-  const { credential, issuer, canonicalPortalUrl, ogImageUrl } = result.data;
+  if (result.status !== "ok") {
+    return {
+      title: "Credential Not Found",
+      robots: { index: false, follow: false },
+    };
+  }
+
+  const { credential, issuer, canonicalPortalUrl, ogImageUrl, searchEngineIndexing } = result.data;
+  const shouldNoIndex = searchEngineIndexing === false || credential.visibility !== "PUBLIC";
   const effectiveStatus = credential.effectiveStatus ?? credential.status;
   const isContained =
     effectiveStatus === "REVOKED" ||
@@ -56,6 +67,7 @@ export async function generateMetadata({ params }: CredentialPortalPageProps): P
   return {
     title,
     description,
+    ...(shouldNoIndex ? { robots: { index: false, follow: false } } : {}),
     alternates: {
       canonical: canonicalPortalUrl,
     },
@@ -112,6 +124,40 @@ export default async function CredentialPortalPage({
           This credential portal page is temporarily unavailable while under trust and safety
           review. Cryptographic verification endpoints remain accessible for independent audits.
         </p>
+      </div>
+    );
+  }
+
+  if (result.status === "owner_access_required") {
+    return (
+      <div
+        role="status"
+        data-testid="owner-access-required-shell"
+        className="mx-auto max-w-lg rounded-2xl border border-border bg-surface p-8 text-center shadow-sm"
+      >
+        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full border border-border bg-surface-elevated text-fg">
+          <Lock className="h-5 w-5" aria-hidden="true" />
+        </div>
+        <h1 className="text-xl font-semibold text-fg">Owner Verification Required</h1>
+        <p className="mt-3 text-sm text-muted">
+          This credential has restricted privacy settings enabled by its issuer and is not publicly
+          accessible. If you are the credential recipient, sign in to your learner backpack to
+          manage your credentials.
+        </p>
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          <Link
+            href="/backpack"
+            className="inline-flex h-10 items-center justify-center rounded-lg bg-brand px-4 text-sm font-medium text-brand-fg transition-colors hover:bg-brand-hover"
+          >
+            Sign In to Learner Backpack
+          </Link>
+          <Link
+            href="/verify"
+            className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-surface-elevated px-4 text-sm font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+          >
+            Verify a Credential File
+          </Link>
+        </div>
       </div>
     );
   }

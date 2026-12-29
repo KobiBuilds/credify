@@ -1,5 +1,7 @@
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { trimTrailingDots, type EmailSuppressionReasonValue } from "@credify/helpers";
+import type { EmailDeliveryKind } from "../../database/generated/prisma/client.js";
+import { EmailDeliveryRepository } from "../../database/repositories/email-delivery.repository.js";
 import {
   EmailSuppressionRepository,
   hashSuppressedEmail,
@@ -7,6 +9,7 @@ import {
 import { OrgEmailConfigRepository } from "../../database/repositories/org-email-config.repository.js";
 import { BILLING_EMAIL_PORT, type BillingEmailPort } from "../../domains/billing/billing.tokens.js";
 import { buildOrgSmtpAad } from "../../domains/domains/org-email.service.js";
+import { EmailVelocityRampService } from "../../domains/mail/email-velocity-ramp.service.js";
 import { MetricsService } from "../../observability/metrics.service.js";
 import { EncryptionService } from "../encryption/encryption.service.js";
 import type {
@@ -19,11 +22,25 @@ import type {
 import { AwsSesV2DkimProvider } from "./aws-sesv2-dkim.provider.js";
 import type {
   EmailDeliveryResult,
+  EmailProviderId,
   ResolvedEmailMessage,
   SendEmailInput,
 } from "./email-provider.interface.js";
 import { EmailProviderManager } from "./email-provider.manager.js";
 import { NodemailerSmtpProvider } from "./nodemailer-smtp.provider.js";
+
+export interface EmailDeliveryContext {
+  credentialId?: string | null;
+  workspaceId?: string | null;
+  kind: EmailDeliveryKind;
+}
+
+export interface SendForOrganizationOptions {
+  quotaMode?: "sync" | "async";
+  workspaceId?: string | null;
+  velocityRampExcludeEmail?: string | null;
+  deliveryContext?: EmailDeliveryContext;
+}
 
 function stripHeaderLineBreaks(value: string): string {
   return value.replace(/[\r\n]+/g, " ").trim();
@@ -55,6 +72,22 @@ function isDomainEqualOrSubdomain(candidate: string, parent: string): boolean {
   return candidate === parent || candidate.endsWith(`.${parent}`);
 }
 
+function sanitizeAddressList(addresses?: string[]): string[] | undefined {
+  if (!addresses || addresses.length === 0) {
+    return undefined;
+  }
+  const cleaned = addresses
+    .map((addr) => stripHeaderLineBreaks(addr))
+    .filter((addr) => addr.length > 0);
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+function sanitizeDeliveryError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const cleaned = raw.replace(/[\r\n]+/g, " ").trim();
+  return cleaned.length > 300 ? `${cleaned.slice(0, 297)}...` : cleaned;
+}
+
 @Injectable()
 export class EmailService implements AuthMailerPort {
   private readonly logger = new Logger(EmailService.name);
@@ -76,54 +109,150 @@ export class EmailService implements AuthMailerPort {
     private readonly billingService?: BillingEmailPort,
     @Optional()
     private readonly emailSuppressionRepository?: EmailSuppressionRepository,
+    @Optional()
+    private readonly emailDeliveryRepository?: EmailDeliveryRepository,
+    @Optional()
+    private readonly emailVelocityRampService?: EmailVelocityRampService,
   ) {}
 
-  private async filterSuppressedRecipients(
+  async recordRateLimitedSkipBestEffort(
+    organizationId: string,
     recipients: string[],
+    deliveryContext: EmailDeliveryContext,
+  ): Promise<void> {
+    let providerId: EmailProviderId = "console";
+    try {
+      providerId = this.providerManager.getActiveProvider().id;
+    } catch {
+      // Fallback to default provider label when providerManager is mocked without getActiveProvider
+    }
+    await this.recordDeliveriesBestEffort(organizationId, recipients, deliveryContext, {
+      provider: providerId,
+      status: "FAILED",
+      errorSummary: "rate_limited_skip",
+    });
+  }
+
+  private async filterAllMessageRecipients(
+    message: ResolvedEmailMessage,
     providerLabel: string,
   ): Promise<{
-    allowed: string[];
+    allowedTo: string[];
+    allowedCc: string[];
+    allowedBcc: string[];
+    suppressedTo: string[];
     firstSuppressionReason?: EmailSuppressionReasonValue;
   }> {
-    if (!this.emailSuppressionRepository || recipients.length === 0) {
-      return { allowed: recipients };
+    const toList = message.to;
+    const ccList = message.cc ?? [];
+    const bccList = message.bcc ?? [];
+
+    if (!this.emailSuppressionRepository) {
+      return {
+        allowedTo: toList,
+        allowedCc: ccList,
+        allowedBcc: bccList,
+        suppressedTo: [],
+      };
     }
 
-    const recipientHashes = recipients.map((addr) => hashSuppressedEmail(addr));
+    const allAddresses = [...toList, ...ccList, ...bccList];
+    if (allAddresses.length === 0) {
+      return {
+        allowedTo: [],
+        allowedCc: [],
+        allowedBcc: [],
+        suppressedTo: [],
+      };
+    }
+
+    const uniqueHashes = Array.from(new Set(allAddresses.map((addr) => hashSuppressedEmail(addr))));
     const suppressions =
-      await this.emailSuppressionRepository.findActiveByEmailHashes(recipientHashes);
+      await this.emailSuppressionRepository.findActiveByEmailHashes(uniqueHashes);
     if (suppressions.length === 0) {
-      return { allowed: recipients };
+      return {
+        allowedTo: toList,
+        allowedCc: ccList,
+        allowedBcc: bccList,
+        suppressedTo: [],
+      };
     }
 
     const byHash = new Map(suppressions.map((row) => [row.emailHash, row]));
-    const allowed: string[] = [];
     let firstSuppressionReason: EmailSuppressionReasonValue | undefined;
 
-    for (let i = 0; i < recipients.length; i += 1) {
-      const addr = recipients[i]!;
-      const hash = recipientHashes[i]!;
-      const match = byHash.get(hash);
-      if (match) {
-        if (!firstSuppressionReason) {
-          firstSuppressionReason = match.reason;
+    const filterBucket = (addrs: string[]): { allowed: string[]; suppressed: string[] } => {
+      const allowed: string[] = [];
+      const suppressed: string[] = [];
+      for (const addr of addrs) {
+        const match = byHash.get(hashSuppressedEmail(addr));
+        if (match) {
+          if (!firstSuppressionReason) {
+            firstSuppressionReason = match.reason;
+          }
+          this.metricsService?.recordEmailSuppressed(match.reason, providerLabel);
+          this.logger.warn("Suppressed outbound email recipient.", {
+            errorCode: "EMAIL_SUPPRESSED",
+            reason: match.reason,
+            provider: providerLabel,
+            domainPreview: match.domainPreview,
+          });
+          suppressed.push(addr);
+        } else {
+          allowed.push(addr);
         }
-        this.metricsService?.recordEmailSuppressed(match.reason, providerLabel);
-        this.logger.warn("Suppressed outbound email recipient.", {
-          errorCode: "EMAIL_SUPPRESSED",
-          reason: match.reason,
-          provider: providerLabel,
-          domainPreview: match.domainPreview,
-        });
-      } else {
-        allowed.push(addr);
       }
-    }
+      return { allowed, suppressed };
+    };
+
+    const filteredTo = filterBucket(toList);
+    const filteredCc = filterBucket(ccList);
+    const filteredBcc = filterBucket(bccList);
 
     return {
-      allowed,
+      allowedTo: filteredTo.allowed,
+      allowedCc: filteredCc.allowed,
+      allowedBcc: filteredBcc.allowed,
+      suppressedTo: filteredTo.suppressed,
       ...(firstSuppressionReason ? { firstSuppressionReason } : {}),
     };
+  }
+
+  private async recordDeliveriesBestEffort(
+    organizationId: string,
+    recipients: string[],
+    deliveryContext: EmailDeliveryContext | undefined,
+    entry: {
+      provider: string;
+      providerMessageId?: string | null;
+      status: "SENT" | "SUPPRESSED" | "FAILED";
+      errorSummary?: string | null;
+      sentAt?: Date | null;
+    },
+  ): Promise<void> {
+    if (!this.emailDeliveryRepository || !deliveryContext || recipients.length === 0) {
+      return;
+    }
+    for (const recipient of recipients) {
+      try {
+        await this.emailDeliveryRepository.create({
+          organizationId,
+          workspaceId: deliveryContext.workspaceId ?? null,
+          credentialId: deliveryContext.credentialId ?? null,
+          recipientEmailHash: hashSuppressedEmail(recipient),
+          kind: deliveryContext.kind,
+          provider: entry.provider,
+          providerMessageId: entry.providerMessageId ?? null,
+          status: entry.status,
+          errorSummary: entry.errorSummary ?? null,
+          sentAt: entry.sentAt ?? null,
+        });
+      } catch (err) {
+        this.logger.warn(
+          `Best-effort EmailDelivery ledger write failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
   }
 
   private buildResolvedMessage(
@@ -138,6 +267,9 @@ export class EmailService implements AuthMailerPort {
       throw new Error("At least one recipient email address is required.");
     }
 
+    const ccList = sanitizeAddressList(input.cc);
+    const bccList = sanitizeAddressList(input.bcc);
+
     const fromName = stripHeaderLineBreaks(
       overrides?.fromName?.trim() ||
         input.fromName?.trim() ||
@@ -150,7 +282,8 @@ export class EmailService implements AuthMailerPort {
         process.env.EMAIL_FROM_ADDRESS?.trim() ||
         "credentials@example.com",
     );
-    const replyToRaw = overrides?.replyTo?.trim() || input.replyTo?.trim();
+    // Per-email explicit replyTo takes priority over org/workspace default replyTo (F043 §4.1 P0 fix).
+    const replyToRaw = input.replyTo?.trim() || overrides?.replyTo?.trim();
     const subject = stripHeaderLineBreaks(input.subject);
 
     const sanitizedHeaders = input.headers
@@ -165,6 +298,8 @@ export class EmailService implements AuthMailerPort {
     return {
       ...input,
       to: toList,
+      ...(ccList ? { cc: ccList } : { cc: undefined }),
+      ...(bccList ? { bcc: bccList } : { bcc: undefined }),
       fromName,
       fromAddress,
       subject,
@@ -173,11 +308,23 @@ export class EmailService implements AuthMailerPort {
     };
   }
 
+  private applyFilteredRecipients(
+    message: ResolvedEmailMessage,
+    filtered: { allowedTo: string[]; allowedCc: string[]; allowedBcc: string[] },
+  ): ResolvedEmailMessage {
+    return {
+      ...message,
+      to: filtered.allowedTo,
+      ...(filtered.allowedCc.length > 0 ? { cc: filtered.allowedCc } : { cc: undefined }),
+      ...(filtered.allowedBcc.length > 0 ? { bcc: filtered.allowedBcc } : { bcc: undefined }),
+    };
+  }
+
   async send(input: SendEmailInput): Promise<EmailDeliveryResult> {
     const message = this.buildResolvedMessage(input);
     const provider = this.providerManager.getActiveProvider();
-    const filtered = await this.filterSuppressedRecipients(message.to, provider.id);
-    if (filtered.allowed.length === 0) {
+    const filtered = await this.filterAllMessageRecipients(message, provider.id);
+    if (filtered.allowedTo.length === 0) {
       return {
         provider: provider.id,
         messageId: null,
@@ -189,10 +336,7 @@ export class EmailService implements AuthMailerPort {
       };
     }
 
-    const effectiveMessage: ResolvedEmailMessage =
-      filtered.allowed.length === message.to.length
-        ? message
-        : { ...message, to: filtered.allowed };
+    const effectiveMessage = this.applyFilteredRecipients(message, filtered);
 
     try {
       const result = await provider.send(effectiveMessage);
@@ -208,6 +352,31 @@ export class EmailService implements AuthMailerPort {
   }
 
   /**
+   * Sends an email using workspace-scoped or organization-scoped verified custom sender when active.
+   * Resolution order: workspace-scoped active SmtpConfig -> org-level SmtpConfig -> platform default.
+   */
+  async sendForWorkspace(
+    organizationId: string,
+    workspaceId: string,
+    input: SendEmailInput,
+    options?: SendForOrganizationOptions,
+  ): Promise<
+    EmailDeliveryResult | { provider: "rate_limited_skip"; messageId: string; accepted: false }
+  > {
+    const deliveryContext = options?.deliveryContext
+      ? {
+          ...options.deliveryContext,
+          workspaceId: options.deliveryContext.workspaceId ?? workspaceId,
+        }
+      : undefined;
+    return this.sendForOrganization(organizationId, input, {
+      ...options,
+      workspaceId,
+      ...(deliveryContext ? { deliveryContext } : {}),
+    });
+  }
+
+  /**
    * Sends an email using the organization's verified custom sender when active.
    * Once CUSTOM_SMTP or SES_DKIM is active, never silently falls back to platform default
    * on transient delivery errors (throws so Temporal retries on the `email` queue).
@@ -215,19 +384,182 @@ export class EmailService implements AuthMailerPort {
   async sendForOrganization(
     organizationId: string,
     input: SendEmailInput,
-    options?: { quotaMode?: "sync" | "async" },
+    options?: SendForOrganizationOptions,
+  ): Promise<
+    EmailDeliveryResult | { provider: "rate_limited_skip"; messageId: string; accepted: false }
+  > {
+    return this.sendForScope(
+      organizationId,
+      options?.workspaceId ?? options?.deliveryContext?.workspaceId ?? null,
+      input,
+      options,
+    );
+  }
+
+  private async sendForScope(
+    organizationId: string,
+    workspaceId: string | null,
+    input: SendEmailInput,
+    options?: SendForOrganizationOptions,
   ): Promise<
     EmailDeliveryResult | { provider: "rate_limited_skip"; messageId: string; accepted: false }
   > {
     const quotaMode = options?.quotaMode ?? "sync";
-    const recipientCount = Array.isArray(input.to) ? Math.max(1, input.to.length) : 1;
+    const deliveryContext = options?.deliveryContext;
+
+    let customConfig: Awaited<
+      ReturnType<OrgEmailConfigRepository["findInternalByOrganizationId"]>
+    > | null = null;
+    let customEmailEntitled = true;
+
+    if (this.orgEmailConfigRepository) {
+      if (this.billingService) {
+        const entitlements = await this.billingService.getEffectiveEntitlements(organizationId);
+        customEmailEntitled = Boolean(entitlements.customEmail);
+      }
+      if (customEmailEntitled) {
+        if (
+          workspaceId &&
+          typeof this.orgEmailConfigRepository.findEffectiveInternalForWorkspace === "function"
+        ) {
+          customConfig = await this.orgEmailConfigRepository.findEffectiveInternalForWorkspace(
+            organizationId,
+            workspaceId,
+          );
+        } else {
+          customConfig =
+            await this.orgEmailConfigRepository.findInternalByOrganizationId(organizationId);
+        }
+      }
+    }
+
+    const activeCustomConfig =
+      customConfig !== null &&
+      (customConfig.activeMode === "CUSTOM_SMTP" || customConfig.activeMode === "SES_DKIM")
+        ? customConfig
+        : null;
+    const useCustomMode = activeCustomConfig !== null;
+
+    const providerLabel = activeCustomConfig
+      ? activeCustomConfig.activeMode === "CUSTOM_SMTP"
+        ? "org_custom_smtp"
+        : "org_ses_dkim"
+      : this.providerManager.getActiveProvider().id;
+    const providerId: EmailProviderId = activeCustomConfig
+      ? activeCustomConfig.activeMode === "CUSTOM_SMTP"
+        ? "nodemailer"
+        : "ses"
+      : this.providerManager.getActiveProvider().id;
+
+    const resolvedMessage = activeCustomConfig
+      ? this.buildResolvedMessage(input, {
+          fromName: activeCustomConfig.fromName,
+          fromAddress: activeCustomConfig.fromAddress,
+          replyTo: activeCustomConfig.replyTo,
+        })
+      : this.buildResolvedMessage(input);
+
+    // Single-pass suppression check across to/cc/bcc BEFORE quota/dispatch (F043 §4.1).
+    const filtered = await this.filterAllMessageRecipients(resolvedMessage, providerLabel);
+    if (filtered.allowedTo.length === 0) {
+      await this.recordDeliveriesBestEffort(organizationId, resolvedMessage.to, deliveryContext, {
+        provider: providerId,
+        status: "SUPPRESSED",
+        errorSummary: "recipient_suppressed",
+      });
+      return {
+        provider: providerId,
+        messageId: null,
+        accepted: false,
+        suppressed: true,
+        ...(filtered.firstSuppressionReason
+          ? { suppressionReason: filtered.firstSuppressionReason }
+          : {}),
+      };
+    }
+
+    const unsuppressedRecipients = [
+      ...filtered.allowedTo,
+      ...filtered.allowedCc,
+      ...filtered.allowedBcc,
+    ];
+    const unsuppressedCount = Math.max(1, unsuppressedRecipients.length);
+
+    if (
+      this.emailVelocityRampService &&
+      typeof this.emailVelocityRampService.assertWithinVelocityRamp === "function"
+    ) {
+      try {
+        await this.emailVelocityRampService.assertWithinVelocityRamp(
+          organizationId,
+          unsuppressedRecipients,
+          {
+            mode: quotaMode,
+            excludeEmail: options?.velocityRampExcludeEmail ?? null,
+          },
+        );
+      } catch (err) {
+        await this.recordDeliveriesBestEffort(organizationId, filtered.allowedTo, deliveryContext, {
+          provider: providerId,
+          status: "FAILED",
+          errorSummary: "rate_limited_skip",
+        });
+        await this.recordDeliveriesBestEffort(
+          organizationId,
+          filtered.suppressedTo,
+          deliveryContext,
+          {
+            provider: providerId,
+            status: "SUPPRESSED",
+            errorSummary: "recipient_suppressed",
+          },
+        );
+        throw err;
+      }
+    }
+
     if (this.billingService && typeof this.billingService.consumeEmailDailyQuota === "function") {
-      const quota = await this.billingService.consumeEmailDailyQuota(
-        organizationId,
-        recipientCount,
-        quotaMode,
-      );
+      let quota: { allowed: boolean };
+      try {
+        quota = await this.billingService.consumeEmailDailyQuota(
+          organizationId,
+          unsuppressedCount,
+          quotaMode,
+        );
+      } catch (err) {
+        await this.recordDeliveriesBestEffort(organizationId, filtered.allowedTo, deliveryContext, {
+          provider: providerId,
+          status: "FAILED",
+          errorSummary: "rate_limited_skip",
+        });
+        await this.recordDeliveriesBestEffort(
+          organizationId,
+          filtered.suppressedTo,
+          deliveryContext,
+          {
+            provider: providerId,
+            status: "SUPPRESSED",
+            errorSummary: "recipient_suppressed",
+          },
+        );
+        throw err;
+      }
       if (!quota.allowed) {
+        await this.recordDeliveriesBestEffort(organizationId, filtered.allowedTo, deliveryContext, {
+          provider: providerId,
+          status: "FAILED",
+          errorSummary: "rate_limited_skip",
+        });
+        await this.recordDeliveriesBestEffort(
+          organizationId,
+          filtered.suppressedTo,
+          deliveryContext,
+          {
+            provider: providerId,
+            status: "SUPPRESSED",
+            errorSummary: "recipient_suppressed",
+          },
+        );
         return {
           provider: "rate_limited_skip",
           messageId: "skipped:emails_per_day",
@@ -236,142 +568,241 @@ export class EmailService implements AuthMailerPort {
       }
     }
 
-    if (!this.orgEmailConfigRepository) {
-      return this.send(input);
-    }
+    const effectiveMessage = this.applyFilteredRecipients(resolvedMessage, filtered);
 
-    if (this.billingService) {
-      const entitlements = await this.billingService.getEffectiveEntitlements(organizationId);
-      if (!entitlements.customEmail) {
-        return this.send(input);
-      }
-    }
-
-    const config = await this.orgEmailConfigRepository.findInternalByOrganizationId(organizationId);
-    if (!config || config.activeMode === "PLATFORM_DEFAULT") {
-      return this.send(input);
-    }
-
-    if (config.verificationStatus !== "VERIFIED") {
-      this.metricsService?.recordEmailDelivery(config.activeMode.toLowerCase(), "failed");
-      throw new Error(
-        `Organization custom email mode "${config.activeMode}" is not verified and cannot send.`,
-      );
-    }
-
-    const message = this.buildResolvedMessage(input, {
-      fromName: config.fromName,
-      fromAddress: config.fromAddress,
-      replyTo: config.replyTo,
-    });
-
-    if (config.activeMode === "CUSTOM_SMTP") {
-      const filtered = await this.filterSuppressedRecipients(message.to, "org_custom_smtp");
-      if (filtered.allowed.length === 0) {
-        return {
-          provider: "nodemailer",
-          messageId: null,
-          accepted: false,
-          suppressed: true,
-          ...(filtered.firstSuppressionReason
-            ? { suppressionReason: filtered.firstSuppressionReason }
-            : {}),
-        };
-      }
-      const effectiveMessage: ResolvedEmailMessage =
-        filtered.allowed.length === message.to.length
-          ? message
-          : { ...message, to: filtered.allowed };
-
-      if (!this.nodemailerSmtpProvider) {
-        this.metricsService?.recordEmailDelivery("org_custom_smtp", "failed");
-        throw new Error("NodemailerSmtpProvider is not available.");
-      }
-      if (!config.smtpHost || !config.smtpPort) {
-        this.metricsService?.recordEmailDelivery("org_custom_smtp", "failed");
-        throw new Error("Organization CUSTOM_SMTP configuration is missing host or port.");
+    if (useCustomMode && customConfig) {
+      if (customConfig.verificationStatus !== "VERIFIED") {
+        this.metricsService?.recordEmailDelivery(customConfig.activeMode.toLowerCase(), "failed");
+        const errorMsg = `Organization custom email mode "${customConfig.activeMode}" is not verified and cannot send.`;
+        await this.recordDeliveriesBestEffort(organizationId, filtered.allowedTo, deliveryContext, {
+          provider: providerId,
+          status: "FAILED",
+          errorSummary: errorMsg,
+        });
+        throw new Error(errorMsg);
       }
 
-      try {
-        let decryptedPassword: string | null = null;
-        if (config.encryptedPassword) {
-          if (!this.encryptionService) {
-            throw new Error("EncryptionService is not available to decrypt SMTP password.");
-          }
-          decryptedPassword = await this.encryptionService.decrypt(
-            config.encryptedPassword,
-            buildOrgSmtpAad(organizationId, config.id),
+      if (customConfig.activeMode === "CUSTOM_SMTP") {
+        if (!this.nodemailerSmtpProvider) {
+          this.metricsService?.recordEmailDelivery("org_custom_smtp", "failed");
+          const errorMsg = "NodemailerSmtpProvider is not available.";
+          await this.recordDeliveriesBestEffort(
+            organizationId,
+            filtered.allowedTo,
+            deliveryContext,
+            {
+              provider: "nodemailer",
+              status: "FAILED",
+              errorSummary: errorMsg,
+            },
           );
+          throw new Error(errorMsg);
+        }
+        if (!customConfig.smtpHost || !customConfig.smtpPort) {
+          this.metricsService?.recordEmailDelivery("org_custom_smtp", "failed");
+          const errorMsg = "Organization CUSTOM_SMTP configuration is missing host or port.";
+          await this.recordDeliveriesBestEffort(
+            organizationId,
+            filtered.allowedTo,
+            deliveryContext,
+            {
+              provider: "nodemailer",
+              status: "FAILED",
+              errorSummary: errorMsg,
+            },
+          );
+          throw new Error(errorMsg);
         }
 
-        const result = await this.nodemailerSmtpProvider.sendWithConfig(effectiveMessage, {
-          host: config.smtpHost,
-          port: config.smtpPort,
-          secure: config.smtpSecure,
-          username: config.smtpUsername,
-          password: decryptedPassword,
-        });
-        this.metricsService?.recordEmailDelivery("org_custom_smtp", "succeeded");
-        return {
-          ...result,
-          accepted: result.accepted ?? true,
-        };
-      } catch (err) {
-        this.metricsService?.recordEmailDelivery("org_custom_smtp", "failed");
-        throw err;
+        try {
+          let decryptedPassword: string | null = null;
+          if (customConfig.encryptedPassword) {
+            if (!this.encryptionService) {
+              throw new Error("EncryptionService is not available to decrypt SMTP password.");
+            }
+            decryptedPassword = await this.encryptionService.decrypt(
+              customConfig.encryptedPassword,
+              buildOrgSmtpAad(organizationId, customConfig.id),
+            );
+          }
+
+          const result = await this.nodemailerSmtpProvider.sendWithConfig(effectiveMessage, {
+            host: customConfig.smtpHost,
+            port: customConfig.smtpPort,
+            secure: customConfig.smtpSecure,
+            username: customConfig.smtpUsername,
+            password: decryptedPassword,
+          });
+          this.metricsService?.recordEmailDelivery("org_custom_smtp", "succeeded");
+          await this.recordDeliveriesBestEffort(
+            organizationId,
+            filtered.allowedTo,
+            deliveryContext,
+            {
+              provider: result.provider,
+              providerMessageId: result.messageId,
+              status: "SENT",
+              sentAt: new Date(),
+            },
+          );
+          await this.recordDeliveriesBestEffort(
+            organizationId,
+            filtered.suppressedTo,
+            deliveryContext,
+            {
+              provider: result.provider,
+              status: "SUPPRESSED",
+              errorSummary: "recipient_suppressed",
+            },
+          );
+          return {
+            ...result,
+            accepted: result.accepted ?? true,
+          };
+        } catch (err) {
+          this.metricsService?.recordEmailDelivery("org_custom_smtp", "failed");
+          await this.recordDeliveriesBestEffort(
+            organizationId,
+            filtered.allowedTo,
+            deliveryContext,
+            {
+              provider: "nodemailer",
+              status: "FAILED",
+              errorSummary: sanitizeDeliveryError(err),
+            },
+          );
+          throw err;
+        }
+      }
+
+      if (customConfig.activeMode === "SES_DKIM") {
+        if (!this.awsSesV2DkimProvider) {
+          this.metricsService?.recordEmailDelivery("org_ses_dkim", "failed");
+          const errorMsg = "AwsSesV2DkimProvider is not available.";
+          await this.recordDeliveriesBestEffort(
+            organizationId,
+            filtered.allowedTo,
+            deliveryContext,
+            {
+              provider: "ses",
+              status: "FAILED",
+              errorSummary: errorMsg,
+            },
+          );
+          throw new Error(errorMsg);
+        }
+        if (!customConfig.sesDomain) {
+          this.metricsService?.recordEmailDelivery("org_ses_dkim", "failed");
+          const errorMsg = "Organization SES_DKIM configuration is missing sesDomain.";
+          await this.recordDeliveriesBestEffort(
+            organizationId,
+            filtered.allowedTo,
+            deliveryContext,
+            {
+              provider: "ses",
+              status: "FAILED",
+              errorSummary: errorMsg,
+            },
+          );
+          throw new Error(errorMsg);
+        }
+        const fromDomain = extractEmailDomain(effectiveMessage.fromAddress);
+        if (!fromDomain || !isDomainEqualOrSubdomain(fromDomain, customConfig.sesDomain)) {
+          this.metricsService?.recordEmailDelivery("org_ses_dkim", "failed");
+          const errorMsg = `Organization SES_DKIM fromAddress "${effectiveMessage.fromAddress}" does not match verified sesDomain "${customConfig.sesDomain}".`;
+          await this.recordDeliveriesBestEffort(
+            organizationId,
+            filtered.allowedTo,
+            deliveryContext,
+            {
+              provider: "ses",
+              status: "FAILED",
+              errorSummary: errorMsg,
+            },
+          );
+          throw new Error(errorMsg);
+        }
+
+        try {
+          const result = await this.awsSesV2DkimProvider.send(effectiveMessage, {
+            ...(customConfig.sesRegion ? { regionOverride: customConfig.sesRegion } : {}),
+          });
+          this.metricsService?.recordEmailDelivery("org_ses_dkim", "succeeded");
+          await this.recordDeliveriesBestEffort(
+            organizationId,
+            filtered.allowedTo,
+            deliveryContext,
+            {
+              provider: result.provider,
+              providerMessageId: result.messageId,
+              status: "SENT",
+              sentAt: new Date(),
+            },
+          );
+          await this.recordDeliveriesBestEffort(
+            organizationId,
+            filtered.suppressedTo,
+            deliveryContext,
+            {
+              provider: result.provider,
+              status: "SUPPRESSED",
+              errorSummary: "recipient_suppressed",
+            },
+          );
+          return {
+            ...result,
+            accepted: result.accepted ?? true,
+          };
+        } catch (err) {
+          this.metricsService?.recordEmailDelivery("org_ses_dkim", "failed");
+          await this.recordDeliveriesBestEffort(
+            organizationId,
+            filtered.allowedTo,
+            deliveryContext,
+            {
+              provider: "ses",
+              status: "FAILED",
+              errorSummary: sanitizeDeliveryError(err),
+            },
+          );
+          throw err;
+        }
       }
     }
 
-    if (config.activeMode === "SES_DKIM") {
-      const filtered = await this.filterSuppressedRecipients(message.to, "org_ses_dkim");
-      if (filtered.allowed.length === 0) {
-        return {
-          provider: "ses",
-          messageId: null,
-          accepted: false,
-          suppressed: true,
-          ...(filtered.firstSuppressionReason
-            ? { suppressionReason: filtered.firstSuppressionReason }
-            : {}),
-        };
-      }
-      const effectiveMessage: ResolvedEmailMessage =
-        filtered.allowed.length === message.to.length
-          ? message
-          : { ...message, to: filtered.allowed };
-
-      if (!this.awsSesV2DkimProvider) {
-        this.metricsService?.recordEmailDelivery("org_ses_dkim", "failed");
-        throw new Error("AwsSesV2DkimProvider is not available.");
-      }
-      if (!config.sesDomain) {
-        this.metricsService?.recordEmailDelivery("org_ses_dkim", "failed");
-        throw new Error("Organization SES_DKIM configuration is missing sesDomain.");
-      }
-      const fromDomain = extractEmailDomain(effectiveMessage.fromAddress);
-      if (!fromDomain || !isDomainEqualOrSubdomain(fromDomain, config.sesDomain)) {
-        this.metricsService?.recordEmailDelivery("org_ses_dkim", "failed");
-        throw new Error(
-          `Organization SES_DKIM fromAddress "${effectiveMessage.fromAddress}" does not match verified sesDomain "${config.sesDomain}".`,
-        );
-      }
-
-      try {
-        const result = await this.awsSesV2DkimProvider.send(effectiveMessage, {
-          ...(config.sesRegion ? { regionOverride: config.sesRegion } : {}),
-        });
-        this.metricsService?.recordEmailDelivery("org_ses_dkim", "succeeded");
-        return {
-          ...result,
-          accepted: result.accepted ?? true,
-        };
-      } catch (err) {
-        this.metricsService?.recordEmailDelivery("org_ses_dkim", "failed");
-        throw err;
-      }
+    const platformProvider = this.providerManager.getActiveProvider();
+    try {
+      const result = await platformProvider.send(effectiveMessage);
+      this.metricsService?.recordEmailDelivery(platformProvider.id, "succeeded");
+      await this.recordDeliveriesBestEffort(organizationId, filtered.allowedTo, deliveryContext, {
+        provider: result.provider,
+        providerMessageId: result.messageId,
+        status: "SENT",
+        sentAt: new Date(),
+      });
+      await this.recordDeliveriesBestEffort(
+        organizationId,
+        filtered.suppressedTo,
+        deliveryContext,
+        {
+          provider: result.provider,
+          status: "SUPPRESSED",
+          errorSummary: "recipient_suppressed",
+        },
+      );
+      return {
+        ...result,
+        accepted: result.accepted ?? true,
+      };
+    } catch (err) {
+      this.metricsService?.recordEmailDelivery(platformProvider.id, "failed");
+      await this.recordDeliveriesBestEffort(organizationId, filtered.allowedTo, deliveryContext, {
+        provider: platformProvider.id,
+        status: "FAILED",
+        errorSummary: sanitizeDeliveryError(err),
+      });
+      throw err;
     }
-
-    return this.send(input);
   }
 
   async sendPasswordResetEmail(input: PasswordResetEmailInput): Promise<void> {

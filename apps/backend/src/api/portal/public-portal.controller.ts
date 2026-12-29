@@ -78,6 +78,18 @@ export class PublicPortalController {
     );
     const result = await this.publicPortalService.getPortalCredential(id, effectiveHost);
 
+    const visibility = result.credential.visibility ?? "PUBLIC";
+    const searchEngineIndexing = result.searchEngineIndexing ?? visibility === "PUBLIC";
+
+    if (visibility !== "PUBLIC" || !searchEngineIndexing) {
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+    }
+
+    if (visibility !== "PUBLIC") {
+      res.setHeader("Cache-Control", "private, no-store");
+      return result;
+    }
+
     const etag = `W/"${createHash("sha256").update(JSON.stringify(result), "utf8").digest("hex").slice(0, 16)}"`;
     const isActiveValidLive =
       result.credential.effectiveStatus === "ACTIVE" &&

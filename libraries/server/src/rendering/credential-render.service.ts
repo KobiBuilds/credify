@@ -953,7 +953,10 @@ export class CredentialRenderService {
             },
           });
         }
-      } else if (element.type === "image" && element.storageKey) {
+      } else if (element.type === "image") {
+        if (element.source === "binding" || !element.storageKey) {
+          continue;
+        }
         try {
           const normalizedKey = canonicalizeStorageKey(element.storageKey);
           if (!normalizedKey.startsWith(requiredDesignPrefix)) {
@@ -978,6 +981,9 @@ export class CredentialRenderService {
                 width: `${element.width}px`,
                 height: `${element.height}px`,
                 objectFit: element.objectFit ?? "contain",
+                ...(typeof element.borderRadius === "number" && element.borderRadius > 0
+                  ? { borderRadius: `${element.borderRadius}px` }
+                  : {}),
               },
             },
           });

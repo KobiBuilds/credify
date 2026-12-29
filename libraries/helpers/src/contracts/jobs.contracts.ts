@@ -121,4 +121,6 @@ export interface MaintenanceCleanupResultDto {
   testArtifactsDeleted: number;
   storageOrgsReconciled: number;
   orgAuditLogsDeleted: number;
+  orphanedDesignAssetsDeleted?: number;
+  emailDeliveriesPruned?: number;
 }

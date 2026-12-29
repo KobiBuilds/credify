@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Injectable, OnModuleInit } from "@nestjs/common";
-import type { DesignFontFamily } from "@credify/helpers";
+import { ALL_DESIGN_FONT_FAMILIES, type DesignFontFamily } from "@credify/helpers";
 
 export interface LoadedSatoriFont {
   name: DesignFontFamily;
@@ -28,6 +28,8 @@ const FONT_SPECS: ReadonlyArray<{
   { name: "NotoSansArabic", fileName: "NotoSansArabic-Bold.ttf", weight: 700 },
   { name: "NotoSansCJK", fileName: "NotoSansCJKsc-Subset.otf", weight: 400 },
 ];
+
+const BUILTIN_FONT_SET = new Set<string>(ALL_DESIGN_FONT_FAMILIES);
 
 const ARABIC_REGEX = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/;
 const GEORGIAN_REGEX = /[\u10A0-\u10FF\u1C90-\u1CBF]/;
@@ -114,10 +116,14 @@ export class FontRegistryService implements OnModuleInit {
       };
     }
 
+    const effectiveFamily: DesignFontFamily = BUILTIN_FONT_SET.has(preferredFamily)
+      ? preferredFamily
+      : "NotoSans";
+
     return {
-      fontFamily: preferredFamily,
+      fontFamily: effectiveFamily,
       direction: configuredDirection === "rtl" ? "rtl" : "ltr",
-      isWideScript: preferredFamily === "NotoSansCJK",
+      isWideScript: effectiveFamily === "NotoSansCJK",
     };
   }
 }

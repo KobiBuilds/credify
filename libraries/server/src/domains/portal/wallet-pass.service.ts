@@ -8,10 +8,15 @@ import {
   Optional,
   UnauthorizedException,
 } from "@nestjs/common";
-import { computeEffectiveCredentialStatus, type CredentialStatusKey } from "@credify/helpers";
+import {
+  computeEffectiveCredentialStatus,
+  type CredentialStatusKey,
+  type CredentialVisibility,
+} from "@credify/helpers";
 import { AppleWalletRegistrationRepository } from "../../database/repositories/apple-wallet-registration.repository.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
+import { WorkspaceRepository } from "../../database/repositories/workspace.repository.js";
 import { EncryptionService } from "../../providers/encryption/encryption.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
 import { ApplePassKitProvider } from "../../providers/wallets/apple-passkit.provider.js";
@@ -22,6 +27,7 @@ import { BillingService } from "../billing/billing.service.js";
 import { PortalQuarantinedException } from "../billing/suspension.exceptions.js";
 import { redactPublicCredentialFields } from "../credentials/public-credential-redaction.util.js";
 import { RuntimeFlagsService } from "../runtime/runtime-flags.service.js";
+import { resolveEffectiveBranding } from "./effective-branding.util.js";
 import { PortalUrlService } from "./portal-url.service.js";
 import { PublicPortalService } from "./public-portal.service.js";
 
@@ -75,6 +81,8 @@ export interface ApplePassDownloadResult {
   buffer: Buffer;
   updatedAt: Date;
   filename: string;
+  visibility: CredentialVisibility;
+  searchEngineIndexing: boolean;
 }
 
 export type ApplePassRefreshResult =
@@ -97,6 +105,7 @@ export class WalletPassService {
     @Optional() private readonly runtimeFlagsService?: RuntimeFlagsService,
     @Optional() private readonly storageService?: StorageService,
     @Optional() private readonly billingService?: BillingService,
+    @Optional() private readonly workspaceRepository?: WorkspaceRepository,
   ) {}
 
   private async loadOptionalBadgeBuffer(badgePngKey: string | null): Promise<Buffer | null> {
@@ -133,7 +142,12 @@ export class WalletPassService {
     hostHeader: string | undefined,
     forwardedPortalHostHeader: string | undefined,
     portalSecretHeader?: string | undefined,
-  ): Promise<{ renderInput: WalletPassRenderInput; updatedAt: Date }> {
+  ): Promise<{
+    renderInput: WalletPassRenderInput;
+    updatedAt: Date;
+    visibility: CredentialVisibility;
+    searchEngineIndexing: boolean;
+  }> {
     const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
       hostHeader,
       forwardedPortalHostHeader,
@@ -143,15 +157,10 @@ export class WalletPassService {
     if (!row) {
       throw new NotFoundException("Credential not found.");
     }
-    if (row.erasedAt) {
-      throw new ConflictException({
-        code: "CREDENTIAL_ERASED",
-        message: "Credential has been erased under GDPR and cannot generate wallet passes.",
-      });
-    }
 
     const hostContext = await this.publicPortalService.assertHostAccessForCredential(
       row.organizationId,
+      row.workspaceId,
       effectiveHost,
     );
 
@@ -161,6 +170,21 @@ export class WalletPassService {
     }
     if (org.quarantinePublicPortal) {
       throw new PortalQuarantinedException();
+    }
+
+    const visibility = (row.visibility ?? "PUBLIC") as CredentialVisibility;
+    if (visibility === "OWNER_OTP_ONLY") {
+      throw new ForbiddenException({
+        code: "CREDENTIAL_OWNER_ACCESS_REQUIRED",
+        message: "This credential requires owner verification to access wallet passes.",
+      });
+    }
+
+    if (row.erasedAt) {
+      throw new ConflictException({
+        code: "CREDENTIAL_ERASED",
+        message: "Credential has been erased under GDPR and cannot generate wallet passes.",
+      });
     }
 
     if (this.billingService) {
@@ -214,10 +238,16 @@ export class WalletPassService {
       });
     }
 
+    const workspace = this.workspaceRepository
+      ? await this.workspaceRepository.findActiveByIdInOrg(row.organizationId, row.workspaceId)
+      : null;
+    const effective = resolveEffectiveBranding(org, workspace);
+
     const verifiedCustomHost = hostContext.isCustomDomain ? hostContext.hostname : null;
     const portalOrigin = await this.portalUrlService.resolvePortalOrigin(
       org.id,
       verifiedCustomHost,
+      row.workspaceId,
     );
     const canonicalPortalUrl = this.portalUrlService.formatCredentialPortalUrl(
       portalOrigin,
@@ -230,18 +260,32 @@ export class WalletPassService {
       : null;
     const badgeImageBuffer = await this.loadOptionalBadgeBuffer(row.badgePngKey);
 
+    const searchEngineIndexing =
+      typeof this.publicPortalService.resolveCredentialSearchEngineIndexing === "function"
+        ? await this.publicPortalService.resolveCredentialSearchEngineIndexing({
+            organizationId: row.organizationId,
+            workspaceId: row.workspaceId,
+            achievementId: row.achievementId,
+            visibility,
+          })
+        : visibility === "PUBLIC"
+          ? effective.searchEngineIndexing
+          : false;
+
     const redacted = redactPublicCredentialFields(row);
     return {
       updatedAt: row.updatedAt,
+      visibility,
+      searchEngineIndexing,
       renderInput: {
         organizationId: org.id,
         credentialId: row.id,
         recipientName: redacted.recipientName,
         achievementName: row.achievementName,
         achievementDescription: redacted.achievementDescription,
-        issuerName: org.name,
-        brandPrimaryColor: org.brandPrimaryColor,
-        issuerLogoUrl: org.logoUrl,
+        issuerName: effective.displayName,
+        brandPrimaryColor: effective.brandPrimaryColor,
+        issuerLogoUrl: effective.logoUrl,
         badgeImageUrl,
         badgeImageBuffer,
         apiBaseUrl,
@@ -267,12 +311,13 @@ export class WalletPassService {
   ): Promise<ApplePassDownloadResult> {
     await this.runtimeFlagsService?.assertFeatureEnabled("wallet_passes_enabled");
 
-    const { renderInput, updatedAt } = await this.loadAndValidatePortalPassContext(
-      credentialId,
-      hostHeader,
-      forwardedPortalHostHeader,
-      portalSecretHeader,
-    );
+    const { renderInput, updatedAt, visibility, searchEngineIndexing } =
+      await this.loadAndValidatePortalPassContext(
+        credentialId,
+        hostHeader,
+        forwardedPortalHostHeader,
+        portalSecretHeader,
+      );
 
     if (!this.applePassKitProvider.isConfigured()) {
       throw new NotFoundException("Apple Wallet passes are not enabled on this deployment.");
@@ -289,6 +334,8 @@ export class WalletPassService {
       buffer,
       updatedAt,
       filename: `credential-${renderInput.credentialId}.pkpass`,
+      visibility,
+      searchEngineIndexing,
     };
   }
 
@@ -297,15 +344,20 @@ export class WalletPassService {
     hostHeader: string | undefined,
     forwardedPortalHostHeader: string | undefined,
     portalSecretHeader?: string,
-  ): Promise<{ redirectUrl: string }> {
+  ): Promise<{
+    redirectUrl: string;
+    visibility: CredentialVisibility;
+    searchEngineIndexing: boolean;
+  }> {
     await this.runtimeFlagsService?.assertFeatureEnabled("wallet_passes_enabled");
 
-    const { renderInput } = await this.loadAndValidatePortalPassContext(
-      credentialId,
-      hostHeader,
-      forwardedPortalHostHeader,
-      portalSecretHeader,
-    );
+    const { renderInput, visibility, searchEngineIndexing } =
+      await this.loadAndValidatePortalPassContext(
+        credentialId,
+        hostHeader,
+        forwardedPortalHostHeader,
+        portalSecretHeader,
+      );
 
     if (!this.googleWalletProvider.isConfigured()) {
       throw new NotFoundException("Google Wallet passes are not enabled on this deployment.");
@@ -318,7 +370,7 @@ export class WalletPassService {
       .recordShare(renderInput.credentialId, "google_wallet")
       .catch(() => undefined);
 
-    return { redirectUrl };
+    return { redirectUrl, visibility, searchEngineIndexing };
   }
 
   async registerAppleDevice(input: {
@@ -435,12 +487,22 @@ export class WalletPassService {
       }
     }
 
-    const org = await this.organizationRepository.findPortalProfileById(row.organizationId);
+    const [org, workspace] = await Promise.all([
+      this.organizationRepository.findPortalProfileById(row.organizationId),
+      this.workspaceRepository
+        ? this.workspaceRepository.findActiveByIdInOrg(row.organizationId, row.workspaceId)
+        : Promise.resolve(null),
+    ]);
     if (!org) {
       throw new NotFoundException("Credential pass not found.");
     }
 
-    const portalOrigin = await this.portalUrlService.resolvePortalOrigin(org.id, null);
+    const effective = resolveEffectiveBranding(org, workspace);
+    const portalOrigin = await this.portalUrlService.resolvePortalOrigin(
+      org.id,
+      null,
+      row.workspaceId,
+    );
     const canonicalPortalUrl = this.portalUrlService.formatCredentialPortalUrl(
       portalOrigin,
       row.publicCode,
@@ -472,9 +534,9 @@ export class WalletPassService {
       recipientName: redacted.recipientName,
       achievementName: row.achievementName,
       achievementDescription: redacted.achievementDescription,
-      issuerName: org.name,
-      brandPrimaryColor: org.brandPrimaryColor,
-      issuerLogoUrl: org.logoUrl,
+      issuerName: effective.displayName,
+      brandPrimaryColor: effective.brandPrimaryColor,
+      issuerLogoUrl: effective.logoUrl,
       badgeImageUrl,
       badgeImageBuffer,
       apiBaseUrl,

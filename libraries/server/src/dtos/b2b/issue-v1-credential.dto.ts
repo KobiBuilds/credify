@@ -19,10 +19,12 @@ import {
 } from "class-validator";
 import {
   ALL_CREDENTIAL_STATUS_MODES,
+  ALL_CREDENTIAL_VISIBILITIES,
   type CredentialCryptosuiteKey,
   type CredentialEvidenceItem,
   type CredentialStandardKey,
   type CredentialStatusMode,
+  type CredentialVisibility,
 } from "@credify/helpers";
 import { RFC6901_POINTER_PATTERN } from "../achievements/create-achievement.dto.js";
 import { IsEntityId } from "../common/is-entity-id.decorator.js";
@@ -112,6 +114,10 @@ export class IssueV1CredentialDto {
   @IsOptional()
   @IsIn(ALL_CREDENTIAL_STATUS_MODES)
   statusMode?: CredentialStatusMode;
+
+  @IsOptional()
+  @IsIn(ALL_CREDENTIAL_VISIBILITIES)
+  visibility?: CredentialVisibility;
 
   @IsOptional()
   @IsISO8601()

@@ -1,5 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { getContrastingTextColor } from "./color-contrast.util.js";
+import { computeContrastRatio, getContrastingTextColor } from "./color-contrast.util.js";
+
+describe("computeContrastRatio (F043 WCAG 2.1 contrast ratio)", () => {
+  it("computes exact contrast ratios for black/white, defaults, and low-contrast pairs", () => {
+    expect(computeContrastRatio("#000000", "#ffffff")).toBeCloseTo(21, 5);
+    expect(computeContrastRatio("#ffffff", "#000000")).toBeCloseTo(21, 5);
+    expect(computeContrastRatio("#0f172a", "#ffffff")).toBeGreaterThan(17);
+    expect(computeContrastRatio("#ffffff", "#ffffff")).toBeCloseTo(1, 5);
+    expect(computeContrastRatio("#cccccc", "#ffffff")).toBeLessThan(4.5);
+    expect(computeContrastRatio("#000", "#fff")).toBeCloseTo(21, 5);
+  });
+
+  it("returns 0 for invalid hex strings", () => {
+    expect(computeContrastRatio("invalid", "#ffffff")).toBe(0);
+    expect(computeContrastRatio("#0f172a", "#12345")).toBe(0);
+  });
+});
 
 describe("getContrastingTextColor (WCAG 2.1 luminance)", () => {
   it("returns dark slate (#0f172a) on light brand backgrounds", () => {

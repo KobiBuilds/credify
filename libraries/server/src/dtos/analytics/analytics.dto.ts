@@ -12,8 +12,9 @@ export class RecordAnalyticsEventDto {
   @IsEntityId("crd")
   credentialId!: string;
 
-  @IsIn(["VIEW", "CLAIM", "DOWNLOAD", "SHARE", "VERIFY"], {
-    message: 'eventType must be one of "VIEW", "CLAIM", "DOWNLOAD", "SHARE", "VERIFY".',
+  @IsIn(["VIEW", "CLAIM", "DOWNLOAD", "SHARE", "VERIFY", "CTA_CLICK"], {
+    message:
+      'eventType must be one of "VIEW", "CLAIM", "DOWNLOAD", "SHARE", "VERIFY", "CTA_CLICK".',
   })
   eventType!: AnalyticsEventType;
 
@@ -25,6 +26,8 @@ export class RecordAnalyticsEventDto {
   @IsIn(
     [
       "linkedin",
+      "linkedin_profile",
+      "linkedin_feed",
       "copy_link",
       "embed_badge",
       "x",
@@ -35,7 +38,7 @@ export class RecordAnalyticsEventDto {
     ],
     {
       message:
-        'channel must be one of "linkedin", "copy_link", "embed_badge", "x", "email", "apple_wallet", "google_wallet", "other".',
+        'channel must be one of "linkedin", "linkedin_profile", "linkedin_feed", "copy_link", "embed_badge", "x", "email", "apple_wallet", "google_wallet", "other".',
     },
   )
   channel?: AnalyticsShareChannel;

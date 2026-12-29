@@ -222,12 +222,16 @@ describe("F011 WalletProvider, PortalUrlService & PublicPortalService", () => {
     );
 
     // 3. Own credential allowed on certs.acme.edu; foreign org credential rejected with 404
-    const ownCtx = await service.assertHostAccessForCredential("org-acme", "certs.acme.edu");
+    const ownCtx = await service.assertHostAccessForCredential(
+      "org-acme",
+      "ws-acme",
+      "certs.acme.edu",
+    );
     expect(ownCtx.isCustomDomain).toBe(true);
     expect(ownCtx.issuer?.id).toBe("org-acme");
 
     await expect(
-      service.assertHostAccessForCredential("org-other", "certs.acme.edu"),
+      service.assertHostAccessForCredential("org-other", "ws-other", "certs.acme.edu"),
     ).rejects.toThrow(NotFoundException);
 
     // 4. Unrecognized custom host fails closed with 404

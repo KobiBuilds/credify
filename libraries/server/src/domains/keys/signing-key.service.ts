@@ -583,13 +583,19 @@ export class SigningKeyService {
     organizationId: string,
     tx?: Prisma.TransactionClient,
     algorithm: SigningKeyAlgorithm = "Ed25519",
+    workspaceId?: string | null,
   ): Promise<SigningKeyMaterial> {
     const signingRow = await this.resolveOrProvisionActiveSigningKeyRow(
       organizationId,
       tx,
       algorithm,
     );
-    const issuerDid = await this.didService.resolveActiveIssuerDid(organizationId, undefined, tx);
+    const issuerDid = await this.didService.resolveActiveIssuerDid(
+      organizationId,
+      undefined,
+      tx,
+      workspaceId,
+    );
     return this.buildSigningMaterial(organizationId, signingRow, issuerDid);
   }
 
@@ -623,6 +629,7 @@ export class SigningKeyService {
     explicitIssuerDid: string,
     tx?: Prisma.TransactionClient,
     algorithm: SigningKeyAlgorithm = "Ed25519",
+    workspaceId?: string | null,
   ): Promise<{ material: SigningKeyMaterial; didFallbackUsed: boolean }> {
     const signingRow = await this.resolveOrProvisionActiveSigningKeyRow(
       organizationId,
@@ -641,7 +648,12 @@ export class SigningKeyService {
       };
     }
 
-    const fallbackDid = await this.didService.resolveActiveIssuerDid(organizationId, undefined, tx);
+    const fallbackDid = await this.didService.resolveActiveIssuerDid(
+      organizationId,
+      undefined,
+      tx,
+      workspaceId,
+    );
     this.logger.warn(
       `Original issuerDid "${explicitIssuerDid}" is no longer controlled by org "${organizationId}"; falling back to active DID "${fallbackDid}".`,
     );

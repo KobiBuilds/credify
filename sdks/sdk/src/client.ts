@@ -39,6 +39,8 @@ export async function* iterateCursor<T>(
 }
 
 export type IssuedCredential = Schemas["IssuedCredentialDto"];
+export type IssuedCredentialArtifact = Schemas["IssuedCredentialArtifactDto"];
+export type CredentialVisibility = IssuedCredential["visibility"];
 export type PaginatedCredentials = Schemas["PaginatedCredentialsDto"];
 export type IssueCredentialInput = Schemas["IssueV1CredentialDto"];
 export type DryRunCredentialResponse = Schemas["DryRunCredentialResponseDto"];

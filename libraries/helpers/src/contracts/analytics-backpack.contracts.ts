@@ -7,7 +7,7 @@ import type {
 import type { LearnerExternalCredentialDto } from "./obv3-host.contracts.js";
 import type { PublicIssuerProfileDto } from "./portal.contracts.js";
 
-export type AnalyticsEventType = "VIEW" | "CLAIM" | "DOWNLOAD" | "SHARE" | "VERIFY";
+export type AnalyticsEventType = "VIEW" | "CLAIM" | "DOWNLOAD" | "SHARE" | "VERIFY" | "CTA_CLICK";
 
 export type AnalyticsDownloadFormat = "pdf" | "png" | "svg" | "jsonld";
 
@@ -15,6 +15,8 @@ export type AnalyticsClientDownloadFormat = "jsonld";
 
 export type AnalyticsShareChannel =
   | "linkedin"
+  | "linkedin_profile"
+  | "linkedin_feed"
   | "copy_link"
   | "embed_badge"
   | "x"
@@ -31,6 +33,7 @@ export interface AnalyticsDailyPointDto {
   downloads: number;
   shares: number;
   verifies: number;
+  ctaClicks?: number;
 }
 
 export interface AnalyticsDownloadsByFormatDto {
@@ -42,7 +45,13 @@ export interface AnalyticsDownloadsByFormatDto {
 
 export interface AnalyticsSharesByChannelDto {
   linkedin: number;
+  linkedinProfile?: number;
+  linkedinFeed?: number;
   copyLink: number;
+  x?: number;
+  email?: number;
+  wallet?: number;
+  embed?: number;
   other: number;
 }
 
@@ -55,6 +64,7 @@ export interface AnalyticsSummaryKpisDto {
   totalDownloads: number;
   totalShares: number;
   totalVerifies: number;
+  totalCtaClicks?: number;
   downloadsByFormat: AnalyticsDownloadsByFormatDto;
   sharesByChannel: AnalyticsSharesByChannelDto;
 }

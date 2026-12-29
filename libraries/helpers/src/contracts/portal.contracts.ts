@@ -275,6 +275,7 @@ export interface PublicIssuerProfileDto {
 export interface PortalHostContextDto {
   isCustomDomain: boolean;
   hostname: string;
+  workspaceId?: string | null;
   issuer: PublicIssuerProfileDto | null;
 }
 
@@ -308,4 +309,5 @@ export interface PublicPortalCredentialDto {
   downloads: PublicPortalDownloadsDto;
   shareActions: WalletShareActionDto[];
   isCustomDomain: boolean;
+  searchEngineIndexing: boolean;
 }

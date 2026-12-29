@@ -31,6 +31,7 @@ export interface PublicVisibleCredentialRow {
     id: string;
     publicCode: string;
     organizationId: string;
+    workspaceId: string;
     achievementName: string;
     achievementDescription: string;
     status: CredentialStatus;
@@ -135,13 +136,14 @@ export class LearnerVisibilityRepository {
   }
 
   /**
-   * Lists explicitly opted-in, non-deleted, non-test, non-revoked credentials for /p/[username]
-   * using strict nested explicit `select` projections (omitting recipientEmail & identitySalt).
+   * Lists explicitly opted-in, non-deleted, non-test, non-revoked, non-OWNER_OTP_ONLY credentials
+   * for /p/[username] using strict nested explicit `select` projections (omitting recipientEmail & identitySalt).
    */
   async listPublicVisibleForProfile(input: {
     learnerProfileId: string;
     verifiedEmail: string;
     scopedOrganizationId?: string | null;
+    scopedWorkspaceId?: string | null;
     now?: Date;
   }): Promise<PublicVisibleCredentialRow[]> {
     const now = input.now ?? new Date();
@@ -153,10 +155,12 @@ export class LearnerVisibilityRepository {
           recipientEmail: input.verifiedEmail,
           deletedAt: null,
           isTest: false,
+          visibility: { not: "OWNER_OTP_ONLY" },
           status: { notIn: ["REVOKED", "SUSPENDED"] },
           validFrom: { lte: now },
           organization: { deletedAt: null },
           ...(input.scopedOrganizationId ? { organizationId: input.scopedOrganizationId } : {}),
+          ...(input.scopedWorkspaceId ? { workspaceId: input.scopedWorkspaceId } : {}),
         },
       },
       orderBy: [{ sortOrder: "asc" }, { credential: { issuedAt: "desc" } }],
@@ -167,6 +171,7 @@ export class LearnerVisibilityRepository {
             id: true,
             publicCode: true,
             organizationId: true,
+            workspaceId: true,
             achievementName: true,
             achievementDescription: true,
             status: true,

@@ -21,6 +21,8 @@ export class ResendEmailProvider implements EmailProvider {
     const payload: Record<string, unknown> = {
       from: `${message.fromName} <${message.fromAddress}>`,
       to: message.to,
+      ...(message.cc && message.cc.length > 0 ? { cc: message.cc } : {}),
+      ...(message.bcc && message.bcc.length > 0 ? { bcc: message.bcc } : {}),
       subject: message.subject,
       html: message.html,
       text: message.text,

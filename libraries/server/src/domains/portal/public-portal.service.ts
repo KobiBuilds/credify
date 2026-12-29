@@ -1,5 +1,11 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
+import {
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from "@nestjs/common";
 import {
   BRAND_HEX_COLOR_REGEX,
   isInternalApiHost,
@@ -7,16 +13,26 @@ import {
   normalizePortalHost,
   type CredentialEvidenceItem,
   type CredentialStatusKey,
+  type CredentialVisibility,
   type PlatformHostEnv,
   type PortalHostContextDto,
   type PublicIssuerProfileDto,
   type PublicPortalCredentialDto,
 } from "@credify/helpers";
+import { AchievementRepository } from "../../database/repositories/achievement.repository.js";
+import {
+  IssuedCredentialArtifactRepository,
+  toIssuedCredentialArtifactDto,
+} from "../../database/repositories/issued-credential-artifact.repository.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import {
   OrganizationRepository,
   type OrganizationPortalRecord,
 } from "../../database/repositories/organization.repository.js";
+import {
+  WorkspaceRepository,
+  type WorkspaceRecord,
+} from "../../database/repositories/workspace.repository.js";
 import { WalletProviderManager } from "../../providers/wallets/wallet-provider.manager.js";
 import { BillingService } from "../billing/billing.service.js";
 import { PortalQuarantinedException } from "../billing/suspension.exceptions.js";
@@ -25,6 +41,10 @@ import { resolvePublicSignedPayloadOrThrow } from "../credentials/public-credent
 import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "../keys/domain-resolver.port.js";
 import { DidService } from "../keys/did.service.js";
 import { VerifierService } from "../verifier/verifier.service.js";
+import {
+  resolveEffectiveBranding,
+  resolveEffectiveSearchEngineIndexing,
+} from "./effective-branding.util.js";
 import { PortalUrlService } from "./portal-url.service.js";
 
 function sha256Buffer(raw: string): Buffer {
@@ -97,6 +117,12 @@ export class PublicPortalService {
     private readonly domainResolver?: DomainResolverPort,
     @Optional()
     private readonly billingService?: BillingService,
+    @Optional()
+    private readonly workspaceRepository?: WorkspaceRepository,
+    @Optional()
+    private readonly achievementRepository?: AchievementRepository,
+    @Optional()
+    private readonly issuedCredentialArtifactRepository?: IssuedCredentialArtifactRepository,
   ) {}
 
   /**
@@ -143,35 +169,39 @@ export class PublicPortalService {
   private async toPublicIssuerProfile(
     org: OrganizationPortalRecord,
     requestHost?: string | null,
+    workspace?: WorkspaceRecord | null,
   ): Promise<PublicIssuerProfileDto> {
+    const effective = resolveEffectiveBranding(org, workspace);
     const activeDidUri = await this.didService.resolveActiveIssuerDid(
       org.id,
       requestHost ?? undefined,
+      undefined,
+      workspace?.id ?? null,
     );
 
     const entitlements = this.billingService
       ? await this.billingService.getEffectiveEntitlements(org.id)
       : { hideCredifyBranding: true };
     const effectiveHideCredifyBranding =
-      org.hideCredifyBranding && entitlements.hideCredifyBranding;
+      effective.hideCredifyBranding && entitlements.hideCredifyBranding;
 
     const safeColor =
-      org.brandPrimaryColor && BRAND_HEX_COLOR_REGEX.test(org.brandPrimaryColor.trim())
-        ? org.brandPrimaryColor.trim()
+      effective.brandPrimaryColor && BRAND_HEX_COLOR_REGEX.test(effective.brandPrimaryColor.trim())
+        ? effective.brandPrimaryColor.trim()
         : null;
 
     return {
       id: org.id,
-      name: org.name,
+      name: effective.displayName,
       slug: org.slug,
-      logoUrl: sanitizePublicHref(org.logoUrl),
+      logoUrl: sanitizePublicHref(effective.logoUrl),
       brandPrimaryColor: safeColor,
-      faviconUrl: sanitizePublicHref(org.faviconUrl),
+      faviconUrl: sanitizePublicHref(effective.faviconUrl),
       hideCredifyBranding: effectiveHideCredifyBranding,
-      issuerWebsiteUrl: sanitizePublicHref(org.issuerWebsiteUrl),
-      portalSupportEmail: org.portalSupportEmail,
-      portalFooterText: org.portalFooterText,
-      linkedinOrganizationId: org.linkedinOrganizationId,
+      issuerWebsiteUrl: sanitizePublicHref(effective.issuerWebsiteUrl),
+      portalSupportEmail: effective.portalSupportEmail,
+      portalFooterText: effective.portalFooterText,
+      linkedinOrganizationId: effective.linkedinOrganizationId,
       activeDidUri,
       isDomainVerified: Boolean(org.verifiedDomain),
       verifiedDomain: org.verifiedDomain ?? null,
@@ -193,6 +223,7 @@ export class PublicPortalService {
       return {
         isCustomDomain: false,
         hostname: fallbackHost,
+        workspaceId: null,
         issuer: null,
       };
     }
@@ -214,27 +245,79 @@ export class PublicPortalService {
       throw new PortalQuarantinedException();
     }
 
-    const issuer = await this.toPublicIssuerProfile(org, matched.hostname);
+    let boundWorkspace: WorkspaceRecord | null = null;
+    if (matched.workspaceId && this.workspaceRepository) {
+      boundWorkspace = await this.workspaceRepository.findActiveByIdInOrg(
+        matched.organizationId,
+        matched.workspaceId,
+      );
+      if (!boundWorkspace) {
+        throw new NotFoundException("Unrecognized custom domain.");
+      }
+    }
+
+    const issuer = await this.toPublicIssuerProfile(org, matched.hostname, boundWorkspace);
     return {
       isCustomDomain: true,
       hostname: matched.hostname,
+      workspaceId: matched.workspaceId ?? null,
       issuer,
     };
   }
 
   /**
-   * Uniform custom-domain tenant isolation guard (F011 §4.2, AC-2).
-   * Throws 404 when a credential from Organization B is requested via Organization A's custom domain.
+   * Uniform custom-domain tenant & workspace isolation guard (F011 §4.2, F043 §4.4).
+   * Throws 404 when a credential from Org B (or sibling Workspace B on a Workspace A domain)
+   * is requested via a custom domain.
    */
   async assertHostAccessForCredential(
     credentialOrgId: string,
-    effectiveHost: string | null,
+    workspaceId: string | null | undefined,
+    effectiveHost?: string | null,
   ): Promise<PortalHostContextDto> {
-    const hostContext = await this.resolveHostContext(effectiveHost);
-    if (hostContext.isCustomDomain && hostContext.issuer?.id !== credentialOrgId) {
-      throw new NotFoundException("Credential not found.");
+    const hostContext = await this.resolveHostContext(effectiveHost ?? null);
+    if (hostContext.isCustomDomain) {
+      if (hostContext.issuer?.id !== credentialOrgId) {
+        throw new NotFoundException("Credential not found.");
+      }
+      if (hostContext.workspaceId && hostContext.workspaceId !== workspaceId) {
+        throw new NotFoundException("Credential not found.");
+      }
     }
     return hostContext;
+  }
+
+  /**
+   * Resolves effective search engine indexing flag for public credential HTTP endpoints (F043 §4.5).
+   */
+  async resolveCredentialSearchEngineIndexing(input: {
+    organizationId: string;
+    workspaceId: string;
+    achievementId: string | null;
+    visibility: CredentialVisibility;
+  }): Promise<boolean> {
+    if (input.visibility !== "PUBLIC") {
+      return false;
+    }
+    const [org, workspace, achievement] = await Promise.all([
+      this.organizationRepository.findPortalProfileById(input.organizationId),
+      this.workspaceRepository
+        ? this.workspaceRepository.findActiveByIdInOrg(input.organizationId, input.workspaceId)
+        : Promise.resolve(null),
+      input.achievementId && this.achievementRepository
+        ? this.achievementRepository.findByIdInWorkspaceIncludingDeleted(
+            input.organizationId,
+            input.workspaceId,
+            input.achievementId,
+          )
+        : Promise.resolve(null),
+    ]);
+    return resolveEffectiveSearchEngineIndexing(
+      input.visibility,
+      org?.searchEngineIndexing,
+      workspace?.searchEngineIndexing,
+      achievement?.searchEngineIndexing,
+    );
   }
 
   async getPortalCredential(
@@ -246,7 +329,11 @@ export class PublicPortalService {
       throw new NotFoundException("Credential not found.");
     }
 
-    const hostContext = await this.assertHostAccessForCredential(row.organizationId, effectiveHost);
+    const hostContext = await this.assertHostAccessForCredential(
+      row.organizationId,
+      row.workspaceId,
+      effectiveHost,
+    );
 
     const org = await this.organizationRepository.findPortalProfileById(row.organizationId);
     if (!org) {
@@ -256,19 +343,50 @@ export class PublicPortalService {
       throw new PortalQuarantinedException();
     }
 
+    const visibility = (row.visibility ?? "PUBLIC") as CredentialVisibility;
+    if (visibility === "OWNER_OTP_ONLY") {
+      throw new ForbiddenException({
+        code: "CREDENTIAL_OWNER_ACCESS_REQUIRED",
+        message: "This credential requires owner verification to view.",
+      });
+    }
+
+    const [workspace, achievement, artifactRows] = await Promise.all([
+      this.workspaceRepository
+        ? this.workspaceRepository.findActiveByIdInOrg(row.organizationId, row.workspaceId)
+        : Promise.resolve(null),
+      row.achievementId && this.achievementRepository
+        ? this.achievementRepository.findByIdInWorkspaceIncludingDeleted(
+            row.organizationId,
+            row.workspaceId,
+            row.achievementId,
+          )
+        : Promise.resolve(null),
+      this.issuedCredentialArtifactRepository
+        ? this.issuedCredentialArtifactRepository.listByCredentialId(row.organizationId, row.id, {
+            workspaceId: row.workspaceId,
+            excludeOwnerOnly: true,
+          })
+        : Promise.resolve([]),
+    ]);
+
     const verifiedCustomHost = hostContext.isCustomDomain ? hostContext.hostname : null;
     const portalOrigin = await this.portalUrlService.resolvePortalOrigin(
       org.id,
       verifiedCustomHost,
+      row.workspaceId,
     );
     const canonicalPortalUrl = this.portalUrlService.formatCredentialPortalUrl(
       portalOrigin,
       row.publicCode,
     );
 
-    const issuer =
-      hostContext.issuer ?? (await this.toPublicIssuerProfile(org, verifiedCustomHost));
+    // Always resolve effective branding against row.workspaceId so org-level custom domains
+    // still honor workspace-level branding overrides (F043 §4.4).
+    const issuer = await this.toPublicIssuerProfile(org, verifiedCustomHost, workspace);
     const publicCredential = this.credentialsService.toPublicDto(row, portalOrigin);
+    publicCredential.visibility = visibility;
+    publicCredential.artifacts = artifactRows.map(toIssuedCredentialArtifactDto);
 
     // Sanitize evidence link URLs server-side (F011 §4.2 & §5)
     if (Array.isArray(publicCredential.evidence)) {
@@ -312,7 +430,7 @@ export class PublicPortalService {
     const badgeEmbedSrc = `${apiBase}/public/credentials/${encodedId}/preview?artifact=badge`;
     const badgeEmbedHtml =
       !isContained && hasBadge
-        ? `<a href="${escapeHtmlAttr(canonicalPortalUrl)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtmlAttr(badgeEmbedSrc)}" alt="${escapeHtmlAttr(`${row.achievementName} — Verified Digital Badge by ${org.name}`)}" width="160" height="160" style="border:0;display:inline-block;" /></a>`
+        ? `<a href="${escapeHtmlAttr(canonicalPortalUrl)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtmlAttr(badgeEmbedSrc)}" alt="${escapeHtmlAttr(`${row.achievementName} — Verified Digital Badge by ${issuer.name}`)}" width="160" height="160" style="border:0;display:inline-block;" /></a>`
         : null;
 
     const deliverables = {
@@ -358,8 +476,8 @@ export class PublicPortalService {
       credentialId: row.id,
       recipientName: publicCredential.recipientName,
       achievementName: publicCredential.achievementName,
-      issuerName: org.name,
-      linkedinOrganizationId: org.linkedinOrganizationId,
+      issuerName: issuer.name,
+      linkedinOrganizationId: issuer.linkedinOrganizationId,
       brandPrimaryColor: issuer.brandPrimaryColor,
       issuerLogoUrl: issuer.logoUrl,
       badgeImageUrl: badgePreviewUrl,
@@ -376,6 +494,13 @@ export class PublicPortalService {
       walletPassesEnabled: entitlements.walletPasses,
     });
 
+    const searchEngineIndexing = resolveEffectiveSearchEngineIndexing(
+      visibility,
+      org.searchEngineIndexing,
+      workspace?.searchEngineIndexing,
+      achievement?.searchEngineIndexing,
+    );
+
     return {
       credential: publicCredential,
       issuer,
@@ -387,6 +512,7 @@ export class PublicPortalService {
       downloads,
       shareActions,
       isCustomDomain: hostContext.isCustomDomain,
+      searchEngineIndexing,
     };
   }
 }

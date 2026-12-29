@@ -14,6 +14,8 @@ export type PortalSsrResult<T> =
   | { status: "quarantined" }
   | { status: "error"; httpStatus: number };
 
+export type PortalCredentialSsrResult<T> = PortalSsrResult<T> | { status: "owner_access_required" };
+
 export function resolveTrustedRequestHost(hdrs: {
   get(name: string): string | null;
 }): string | null {
@@ -91,7 +93,7 @@ export const fetchPortalCredential = cache(
   async (
     credentialId: string,
     rawHost: string | null | undefined,
-  ): Promise<PortalSsrResult<PublicPortalCredentialDto>> => {
+  ): Promise<PortalCredentialSsrResult<PublicPortalCredentialDto>> => {
     const apiBase = resolveInternalApiBaseUrl();
     try {
       const response = await fetch(
@@ -101,6 +103,9 @@ export const fetchPortalCredential = cache(
           cache: "no-store",
         },
       );
+      if (response.status === 403) {
+        return { status: "owner_access_required" };
+      }
       if (response.status === 404) {
         return { status: "not_found" };
       }

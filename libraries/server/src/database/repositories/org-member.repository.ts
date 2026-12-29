@@ -93,7 +93,7 @@ export class OrgMemberRepository {
     const count = await this.prisma.orgMember.count({
       where: {
         userId,
-        role: { key: "OWNER" },
+        role: { key: "OWNER", isSystem: true, organizationId: null },
         organization: { deletedAt: null },
       },
     });
@@ -104,7 +104,7 @@ export class OrgMemberRepository {
     return this.prisma.orgMember.count({
       where: {
         organizationId,
-        role: { key: "OWNER" },
+        role: { key: "OWNER", isSystem: true, organizationId: null },
         user: { deletedAt: null },
       },
     });
