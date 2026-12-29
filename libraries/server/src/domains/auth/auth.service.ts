@@ -352,6 +352,7 @@ export class AuthService {
           organization.id,
           userId,
           role.key,
+          role.permissions,
         );
         return {
           id: organization.id,

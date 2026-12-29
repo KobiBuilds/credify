@@ -10,6 +10,18 @@ export const WORKSPACE_PUBLIC_SELECT = {
   name: true,
   slug: true,
   isDefault: true,
+  displayName: true,
+  logoUrl: true,
+  logoStorageKey: true,
+  brandPrimaryColor: true,
+  faviconUrl: true,
+  issuerWebsiteUrl: true,
+  portalSupportEmail: true,
+  portalFooterText: true,
+  linkedinOrganizationId: true,
+  defaultLocale: true,
+  searchEngineIndexing: true,
+  monthlyIssuedCap: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -20,6 +32,18 @@ export interface WorkspaceRecord {
   name: string;
   slug: string;
   isDefault: boolean;
+  displayName?: string | null;
+  logoUrl?: string | null;
+  logoStorageKey?: string | null;
+  brandPrimaryColor?: string | null;
+  faviconUrl?: string | null;
+  issuerWebsiteUrl?: string | null;
+  portalSupportEmail?: string | null;
+  portalFooterText?: string | null;
+  linkedinOrganizationId?: string | null;
+  defaultLocale?: string | null;
+  searchEngineIndexing?: boolean | null;
+  monthlyIssuedCap?: number | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -154,7 +178,22 @@ export class WorkspaceRepository {
   async update(
     organizationId: string,
     workspaceId: string,
-    data: { name?: string; slug?: string },
+    data: {
+      name?: string;
+      slug?: string;
+      displayName?: string | null;
+      logoUrl?: string | null;
+      logoStorageKey?: string | null;
+      brandPrimaryColor?: string | null;
+      faviconUrl?: string | null;
+      issuerWebsiteUrl?: string | null;
+      portalSupportEmail?: string | null;
+      portalFooterText?: string | null;
+      linkedinOrganizationId?: string | null;
+      defaultLocale?: string | null;
+      searchEngineIndexing?: boolean | null;
+      monthlyIssuedCap?: number | null;
+    },
   ): Promise<WorkspaceRecord> {
     return this.prisma.workspace.update({
       where: { id: workspaceId, organizationId, deletedAt: null },
@@ -167,9 +206,21 @@ export class WorkspaceRepository {
     organizationId: string,
     workspaceId: string,
     wasDefault: boolean,
-  ): Promise<void> {
+  ): Promise<{ deletedHostnames: string[] }> {
     const now = new Date();
-    await this.prisma.$transaction(async (tx) => {
+    return this.prisma.$transaction(async (tx) => {
+      const boundDomains = await tx.customDomain.findMany({
+        where: { organizationId, workspaceId, deletedAt: null },
+        select: { hostname: true },
+      });
+
+      if (boundDomains.length > 0) {
+        await tx.customDomain.updateMany({
+          where: { organizationId, workspaceId, deletedAt: null },
+          data: { isPrimary: false, deletedAt: now },
+        });
+      }
+
       await tx.workspace.update({
         where: { id: workspaceId, organizationId, deletedAt: null },
         data: { deletedAt: now, isDefault: false },
@@ -195,6 +246,10 @@ export class WorkspaceRepository {
           });
         }
       }
+
+      return {
+        deletedHostnames: boundDomains.map((d) => d.hostname),
+      };
     });
   }
 }

@@ -12,8 +12,8 @@ function hostCacheKey(hostname: string): string {
   return `credify:domain:host:${hostname}`;
 }
 
-function primaryCacheKey(organizationId: string): string {
-  return `credify:domain:primary:${organizationId}`;
+function primaryCacheKey(organizationId: string, workspaceId?: string | null): string {
+  return `credify:domain:primary:${organizationId}:${workspaceId ?? "org"}`;
 }
 
 @Injectable()
@@ -46,7 +46,16 @@ export class DomainsResolverAdapter implements DomainResolverPort, OnModuleDestr
           return null;
         }
         if (cached) {
-          return JSON.parse(cached) as ResolvedCustomHostOrg;
+          const parsed = JSON.parse(cached) as Partial<ResolvedCustomHostOrg>;
+          if (parsed.organizationId && parsed.organizationSlug && parsed.hostname) {
+            return {
+              organizationId: parsed.organizationId,
+              workspaceId: parsed.workspaceId ?? null,
+              organizationSlug: parsed.organizationSlug,
+              hostname: parsed.hostname,
+              isPrimary: Boolean(parsed.isPrimary),
+            };
+          }
         }
       } catch (err) {
         this.logger.warn(
@@ -79,13 +88,12 @@ export class DomainsResolverAdapter implements DomainResolverPort, OnModuleDestr
     return resolved?.organizationSlug ?? null;
   }
 
-  async resolvePrimaryDomainByOrganizationId(organizationId: string): Promise<string | null> {
-    if (!organizationId) {
-      return null;
-    }
-
+  private async resolvePrimaryForExactScope(
+    organizationId: string,
+    workspaceId: string | null,
+  ): Promise<string | null> {
     const redis = this.getReadyRedis();
-    const key = primaryCacheKey(organizationId);
+    const key = primaryCacheKey(organizationId, workspaceId);
 
     if (redis) {
       try {
@@ -104,7 +112,12 @@ export class DomainsResolverAdapter implements DomainResolverPort, OnModuleDestr
     }
 
     const primaryHostname =
-      await this.customDomainRepository.findPrimaryActiveByOrganizationId(organizationId);
+      typeof this.customDomainRepository.findPrimaryActiveByScope === "function"
+        ? await this.customDomainRepository.findPrimaryActiveByScope(organizationId, workspaceId)
+        : workspaceId === null
+          ? await this.customDomainRepository.findPrimaryActiveByOrganizationId(organizationId)
+          : null;
+
     if (redis && redis.status === "ready") {
       try {
         await redis.set(
@@ -123,22 +136,55 @@ export class DomainsResolverAdapter implements DomainResolverPort, OnModuleDestr
     return primaryHostname;
   }
 
-  async invalidateDomainCache(organizationId: string, hostnames: string[] = []): Promise<void> {
+  async resolvePrimaryDomainByOrganizationId(
+    organizationId: string,
+    workspaceId?: string | null,
+  ): Promise<string | null> {
+    if (!organizationId) {
+      return null;
+    }
+
+    if (workspaceId) {
+      const wsPrimary = await this.resolvePrimaryForExactScope(organizationId, workspaceId);
+      if (wsPrimary) {
+        return wsPrimary;
+      }
+    }
+
+    return this.resolvePrimaryForExactScope(organizationId, null);
+  }
+
+  async invalidateDomainCache(
+    organizationId: string,
+    hostnames: string[] = [],
+    workspaceScope?: string | null | readonly string[],
+  ): Promise<void> {
     const redis = this.getReadyRedis();
     if (!redis) {
       return;
     }
 
-    const keys = [primaryCacheKey(organizationId)];
+    const keys = new Set<string>();
+    if (Array.isArray(workspaceScope)) {
+      keys.add(primaryCacheKey(organizationId, null));
+      for (const wsId of workspaceScope) {
+        keys.add(primaryCacheKey(organizationId, wsId));
+      }
+    } else if (typeof workspaceScope === "string" && workspaceScope.length > 0) {
+      keys.add(primaryCacheKey(organizationId, workspaceScope));
+    } else {
+      keys.add(primaryCacheKey(organizationId, null));
+    }
+
     for (const rawHost of hostnames) {
       const normalized = normalizeIncomingHostname(rawHost);
       if (normalized) {
-        keys.push(hostCacheKey(normalized));
+        keys.add(hostCacheKey(normalized));
       }
     }
 
     try {
-      await redis.del(...keys);
+      await redis.del(...Array.from(keys));
     } catch (err) {
       this.logger.warn(
         `Redis DEL failed for domain cache invalidation: ${err instanceof Error ? err.message : String(err)}`,

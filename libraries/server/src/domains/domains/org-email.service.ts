@@ -20,6 +20,8 @@ import {
   OrgEmailConfigRepository,
   type SafeOrgEmailConfigRecord,
 } from "../../database/repositories/org-email-config.repository.js";
+import { EmailDeliveryRepository } from "../../database/repositories/email-delivery.repository.js";
+import { hashSuppressedEmail } from "../../database/repositories/email-suppression.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import type {
   InitOrgSesDkimDto,
@@ -95,6 +97,7 @@ export class OrgEmailService {
     @Optional() private readonly auditLogService?: AuditLogService,
     @Optional() @Inject(BILLING_EMAIL_PORT) private readonly billingEmailPort?: BillingEmailPort,
     @Optional() private readonly organizationRepository?: OrganizationRepository,
+    @Optional() private readonly emailDeliveryRepository?: EmailDeliveryRepository,
   ) {}
 
   private toDto(
@@ -106,6 +109,7 @@ export class OrgEmailService {
       return {
         id: null,
         organizationId,
+        workspaceId: null,
         activeMode: "PLATFORM_DEFAULT",
         configuredMode: "PLATFORM_DEFAULT",
         verificationStatus: "UNVERIFIED",
@@ -135,6 +139,7 @@ export class OrgEmailService {
     return {
       id: record.id,
       organizationId: record.organizationId,
+      workspaceId: record.workspaceId ?? null,
       activeMode: record.activeMode,
       configuredMode: record.configuredMode,
       verificationStatus: record.verificationStatus,
@@ -315,6 +320,20 @@ export class OrgEmailService {
         dto.activateOnSuccess !== false,
       );
 
+      await this.emailDeliveryRepository
+        ?.create({
+          organizationId,
+          workspaceId: config.workspaceId ?? null,
+          credentialId: null,
+          recipientEmailHash: hashSuppressedEmail(recipient),
+          kind: "TEST",
+          provider: delivery.provider,
+          providerMessageId: delivery.messageId,
+          status: "SENT",
+          sentAt: new Date(),
+        })
+        .catch(() => undefined);
+
       return {
         ok: true,
         messageId: delivery.messageId,
@@ -323,6 +342,18 @@ export class OrgEmailService {
     } catch (err) {
       const safeError = sanitizeErrorMessage(err, decryptedPassword);
       await this.orgEmailConfigRepository.markTestOrVerifyFailure(organizationId, safeError);
+      await this.emailDeliveryRepository
+        ?.create({
+          organizationId,
+          workspaceId: config.workspaceId ?? null,
+          credentialId: null,
+          recipientEmailHash: hashSuppressedEmail(recipient),
+          kind: "TEST",
+          provider: "nodemailer",
+          status: "FAILED",
+          errorSummary: safeError,
+        })
+        .catch(() => undefined);
       throw new UnprocessableEntityException({
         code: "SMTP_TEST_FAILED",
         message: `SMTP test delivery failed: ${safeError}`,

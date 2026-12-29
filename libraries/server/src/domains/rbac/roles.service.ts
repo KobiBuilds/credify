@@ -41,8 +41,8 @@ export class RolesService implements OnModuleInit {
     return roles;
   }
 
-  async getRequiredRoleByKey(roleKey: string): Promise<RoleRecord> {
-    const existing = await this.roleRepository.findByKey(roleKey);
+  async getRequiredRoleByKey(roleKey: string, organizationId?: string | null): Promise<RoleRecord> {
+    const existing = await this.roleRepository.findByKey(roleKey, organizationId);
     if (existing) {
       return existing;
     }
@@ -59,24 +59,38 @@ export class RolesService implements OnModuleInit {
   }
 
   assertCanManageTargetRole(
-    actorRoleKey: string,
-    targetCurrentRoleKey: string | null,
-    targetNewRoleKey?: string,
+    actorPermissions: readonly string[],
+    targetRolePermissions: readonly string[],
+    targetRoleKey: string,
+    isTargetSystemOwner: boolean = targetRoleKey === "OWNER",
   ): void {
-    if (actorRoleKey === "OWNER") {
+    const hasManagePermission =
+      actorPermissions.includes("org:delete") ||
+      actorPermissions.includes("org:members:manage") ||
+      actorPermissions.includes("org:invites:manage") ||
+      actorPermissions.includes("workspace:members:manage");
+
+    if (!hasManagePermission) {
+      throw new ForbiddenException("Insufficient permissions to manage organization roles.");
+    }
+
+    if (actorPermissions.includes("org:delete")) {
       return;
     }
 
-    if (actorRoleKey === "ADMIN") {
-      if (targetCurrentRoleKey === "OWNER") {
-        throw new ForbiddenException("Admins cannot modify or remove an organization OWNER.");
-      }
-      if (targetNewRoleKey === "OWNER") {
-        throw new ForbiddenException("Admins cannot assign or invite the OWNER role.");
-      }
-      return;
+    if (isTargetSystemOwner) {
+      throw new ForbiddenException(
+        "Only actors holding org:delete permission can assign, modify, or remove the system OWNER role.",
+      );
     }
 
-    throw new ForbiddenException("Insufficient permissions to manage organization roles.");
+    const actorPermSet = new Set(actorPermissions);
+    for (const targetPerm of targetRolePermissions) {
+      if (!actorPermSet.has(targetPerm)) {
+        throw new ForbiddenException(
+          `Cannot assign or modify role "${targetRoleKey}" because it grants permission "${targetPerm}" that you do not hold.`,
+        );
+      }
+    }
   }
 }

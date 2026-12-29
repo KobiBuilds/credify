@@ -59,4 +59,16 @@ export class UpdateOrgBrandingDto {
     message: "linkedinOrganizationId must contain 1 to 20 digits.",
   })
   linkedinOrganizationId?: string | null;
+
+  @IsOptional()
+  @IsString({ message: "defaultLocale must be a BCP-47 locale string." })
+  @MaxLength(35, { message: "defaultLocale must be at most 35 characters." })
+  @Matches(/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/, {
+    message: "defaultLocale must be a valid BCP-47 locale tag (e.g. en, en-US, ka).",
+  })
+  defaultLocale?: string;
+
+  @IsOptional()
+  @IsBoolean({ message: "searchEngineIndexing must be a boolean." })
+  searchEngineIndexing?: boolean;
 }

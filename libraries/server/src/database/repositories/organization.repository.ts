@@ -15,6 +15,8 @@ export const ORGANIZATION_PUBLIC_SELECT = {
   slug: true,
   logoUrl: true,
   issuerWebsiteUrl: true,
+  defaultLocale: true,
+  searchEngineIndexing: true,
   verifiedDomain: true,
   verifiedDomainSource: true,
   domainVerifiedAt: true,
@@ -63,6 +65,8 @@ export const ORGANIZATION_BRANDING_SELECT = {
   portalSupportEmail: true,
   portalFooterText: true,
   linkedinOrganizationId: true,
+  defaultLocale: true,
+  searchEngineIndexing: true,
 } as const;
 
 export const ORGANIZATION_BRANDING_INTERNAL_SELECT = {
@@ -83,6 +87,8 @@ export const ORGANIZATION_PORTAL_SELECT = {
   portalSupportEmail: true,
   portalFooterText: true,
   linkedinOrganizationId: true,
+  defaultLocale: true,
+  searchEngineIndexing: true,
   verifiedDomain: true,
   verifiedDomainSource: true,
   domainVerifiedAt: true,
@@ -136,6 +142,8 @@ export interface OrganizationBrandingRecord {
   portalSupportEmail: string | null;
   portalFooterText: string | null;
   linkedinOrganizationId: string | null;
+  defaultLocale?: string;
+  searchEngineIndexing?: boolean;
 }
 
 export interface OrganizationBrandingInternalRecord extends OrganizationBrandingRecord {
@@ -159,6 +167,8 @@ export interface OrganizationRecord {
   slug: string;
   logoUrl: string | null;
   issuerWebsiteUrl?: string | null;
+  defaultLocale?: string;
+  searchEngineIndexing?: boolean;
   verifiedDomain?: string | null;
   verifiedDomainSource?: string | null;
   domainVerifiedAt?: Date | null;
@@ -345,8 +355,8 @@ export class OrganizationRepository {
       return;
     }
 
-    const verifiedSes = await this.prisma.smtpConfig.findUnique({
-      where: { organizationId },
+    const verifiedSes = await this.prisma.smtpConfig.findFirst({
+      where: { organizationId, workspaceId: null },
       select: {
         configuredMode: true,
         activeMode: true,
@@ -395,26 +405,29 @@ export class OrganizationRepository {
         planKey: true,
         verifiedDomain: true,
         createdAt: true,
-        smtpConfig: {
+        smtpConfigs: {
+          where: { workspaceId: null },
           select: {
             activeMode: true,
             verificationStatus: true,
           },
+          take: 1,
         },
       },
     });
     if (!row) {
       return null;
     }
+    const primarySmtp = row.smtpConfigs[0] ?? null;
     return {
       id: row.id,
       planKey: row.planKey,
       verifiedDomain: row.verifiedDomain,
       createdAt: row.createdAt,
-      smtpConfig: row.smtpConfig
+      smtpConfig: primarySmtp
         ? {
-            activeMode: row.smtpConfig.activeMode as EmailConfigModeValue,
-            verificationStatus: row.smtpConfig.verificationStatus as EmailVerificationStatusValue,
+            activeMode: primarySmtp.activeMode as EmailConfigModeValue,
+            verificationStatus: primarySmtp.verificationStatus as EmailVerificationStatusValue,
           }
         : null,
     };
@@ -541,7 +554,7 @@ export class OrganizationRepository {
     const owners = await this.prisma.orgMember.findMany({
       where: {
         organizationId,
-        role: { key: "OWNER" },
+        role: { key: "OWNER", isSystem: true, organizationId: null },
         user: { deletedAt: null },
       },
       select: {
@@ -682,7 +695,7 @@ export class OrganizationRepository {
         const ownedFreeOrgsCount = await tx.orgMember.count({
           where: {
             userId: input.ownerUserId,
-            role: { key: "OWNER" },
+            role: { key: "OWNER", isSystem: true, organizationId: null },
             organization: {
               deletedAt: null,
               planKey: input.freeOrgCap.defaultPlanKey,
@@ -739,7 +752,14 @@ export class OrganizationRepository {
 
   async updateActive(
     organizationId: string,
-    data: { name?: string; slug?: string; logoUrl?: string | null; logoStorageKey?: string | null },
+    data: {
+      name?: string;
+      slug?: string;
+      logoUrl?: string | null;
+      logoStorageKey?: string | null;
+      defaultLocale?: string;
+      searchEngineIndexing?: boolean;
+    },
   ): Promise<OrganizationRecord> {
     return this.prisma.organization.update({
       where: { id: organizationId },
@@ -750,12 +770,18 @@ export class OrganizationRepository {
 
   async softDeleteWithWorkspaces(organizationId: string): Promise<{
     releasedHostnames: string[];
+    releasedWorkspaceIds: string[];
   }> {
     const now = new Date();
     return this.prisma.$transaction(async (tx) => {
       const activeDomains = await tx.customDomain.findMany({
         where: { organizationId, deletedAt: null },
-        select: { hostname: true },
+        select: { hostname: true, workspaceId: true },
+      });
+
+      const activeWorkspaces = await tx.workspace.findMany({
+        where: { organizationId, deletedAt: null },
+        select: { id: true },
       });
 
       await tx.customDomain.updateMany({
@@ -775,6 +801,10 @@ export class OrganizationRepository {
         },
       });
 
+      await tx.organizationSesDomain.deleteMany({
+        where: { organizationId },
+      });
+
       await tx.workspace.updateMany({
         where: { organizationId, deletedAt: null },
         data: { deletedAt: now },
@@ -786,8 +816,16 @@ export class OrganizationRepository {
         select: { id: true },
       });
 
+      const workspaceIdSet = new Set<string>(activeWorkspaces.map((w) => w.id));
+      for (const domain of activeDomains) {
+        if (domain.workspaceId) {
+          workspaceIdSet.add(domain.workspaceId);
+        }
+      }
+
       return {
         releasedHostnames: activeDomains.map((d) => d.hostname),
+        releasedWorkspaceIds: Array.from(workspaceIdSet),
       };
     });
   }

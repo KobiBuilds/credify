@@ -17,8 +17,15 @@ export interface DailyAnalyticsIncrementInput {
   downloadsSvgCount?: number;
   downloadsJsonLdCount?: number;
   sharesLinkedinCount?: number;
+  sharesLinkedinProfileCount?: number;
+  sharesLinkedinFeedCount?: number;
   sharesCopyLinkCount?: number;
+  sharesXCount?: number;
+  sharesEmailCount?: number;
+  sharesWalletCount?: number;
+  sharesEmbedCount?: number;
   sharesOtherCount?: number;
+  ctaClicksCount?: number;
   verifiesCount?: number;
 }
 
@@ -34,8 +41,15 @@ export interface AnalyticsDailyRowWithCredential {
   downloadsSvgCount: number;
   downloadsJsonLdCount: number;
   sharesLinkedinCount: number;
+  sharesLinkedinProfileCount: number;
+  sharesLinkedinFeedCount: number;
   sharesCopyLinkCount: number;
+  sharesXCount: number;
+  sharesEmailCount: number;
+  sharesWalletCount: number;
+  sharesEmbedCount: number;
   sharesOtherCount: number;
+  ctaClicksCount: number;
   verifiesCount: number;
   credential: {
     recipientName: string;
@@ -62,10 +76,29 @@ export class AnalyticsRepository {
     if (input.sharesLinkedinCount) {
       update.sharesLinkedinCount = { increment: input.sharesLinkedinCount };
     }
+    if (input.sharesLinkedinProfileCount) {
+      update.sharesLinkedinProfileCount = { increment: input.sharesLinkedinProfileCount };
+    }
+    if (input.sharesLinkedinFeedCount) {
+      update.sharesLinkedinFeedCount = { increment: input.sharesLinkedinFeedCount };
+    }
     if (input.sharesCopyLinkCount) {
       update.sharesCopyLinkCount = { increment: input.sharesCopyLinkCount };
     }
+    if (input.sharesXCount) {
+      update.sharesXCount = { increment: input.sharesXCount };
+    }
+    if (input.sharesEmailCount) {
+      update.sharesEmailCount = { increment: input.sharesEmailCount };
+    }
+    if (input.sharesWalletCount) {
+      update.sharesWalletCount = { increment: input.sharesWalletCount };
+    }
+    if (input.sharesEmbedCount) {
+      update.sharesEmbedCount = { increment: input.sharesEmbedCount };
+    }
     if (input.sharesOtherCount) update.sharesOtherCount = { increment: input.sharesOtherCount };
+    if (input.ctaClicksCount) update.ctaClicksCount = { increment: input.ctaClicksCount };
     if (input.verifiesCount) update.verifiesCount = { increment: input.verifiesCount };
 
     await this.prisma.credentialAnalyticsDaily.upsert({
@@ -90,8 +123,15 @@ export class AnalyticsRepository {
         downloadsSvgCount: input.downloadsSvgCount ?? 0,
         downloadsJsonLdCount: input.downloadsJsonLdCount ?? 0,
         sharesLinkedinCount: input.sharesLinkedinCount ?? 0,
+        sharesLinkedinProfileCount: input.sharesLinkedinProfileCount ?? 0,
+        sharesLinkedinFeedCount: input.sharesLinkedinFeedCount ?? 0,
         sharesCopyLinkCount: input.sharesCopyLinkCount ?? 0,
+        sharesXCount: input.sharesXCount ?? 0,
+        sharesEmailCount: input.sharesEmailCount ?? 0,
+        sharesWalletCount: input.sharesWalletCount ?? 0,
+        sharesEmbedCount: input.sharesEmbedCount ?? 0,
         sharesOtherCount: input.sharesOtherCount ?? 0,
+        ctaClicksCount: input.ctaClicksCount ?? 0,
         verifiesCount: input.verifiesCount ?? 0,
       },
       update,
@@ -132,8 +172,15 @@ export class AnalyticsRepository {
         downloadsSvgCount: true,
         downloadsJsonLdCount: true,
         sharesLinkedinCount: true,
+        sharesLinkedinProfileCount: true,
+        sharesLinkedinFeedCount: true,
         sharesCopyLinkCount: true,
+        sharesXCount: true,
+        sharesEmailCount: true,
+        sharesWalletCount: true,
+        sharesEmbedCount: true,
         sharesOtherCount: true,
+        ctaClicksCount: true,
         verifiesCount: true,
         credential: {
           select: {
@@ -163,8 +210,15 @@ export class AnalyticsRepository {
       downloadsSvgCount: number;
       downloadsJsonLdCount: number;
       sharesLinkedinCount: number;
+      sharesLinkedinProfileCount: number;
+      sharesLinkedinFeedCount: number;
       sharesCopyLinkCount: number;
+      sharesXCount: number;
+      sharesEmailCount: number;
+      sharesWalletCount: number;
+      sharesEmbedCount: number;
       sharesOtherCount: number;
+      ctaClicksCount: number;
       verifiesCount: number;
     }>
   > {
@@ -189,8 +243,15 @@ export class AnalyticsRepository {
         downloadsSvgCount: true,
         downloadsJsonLdCount: true,
         sharesLinkedinCount: true,
+        sharesLinkedinProfileCount: true,
+        sharesLinkedinFeedCount: true,
         sharesCopyLinkCount: true,
+        sharesXCount: true,
+        sharesEmailCount: true,
+        sharesWalletCount: true,
+        sharesEmbedCount: true,
         sharesOtherCount: true,
+        ctaClicksCount: true,
         verifiesCount: true,
       },
     });

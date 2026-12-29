@@ -21,13 +21,28 @@ import { AUTH_MAILER_PORT, type AuthMailerPort } from "../../providers/mail/auth
 import { BillingService } from "../billing/billing.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { RolesService } from "../rbac/roles.service.js";
-import { isOrgAdminRole } from "../rbac/rbac.constants.js";
+import {
+  SYSTEM_ROLES,
+  hasImplicitAllWorkspaceAccess,
+  isSystemRoleKey,
+} from "../rbac/rbac.constants.js";
 import { generateOpaqueToken, hashOpaqueToken, normalizeEmail } from "../auth/auth.crypto.js";
 import { EmailVerificationGateService } from "../auth/email-verification-gate.service.js";
 import { EmailVelocityRampService } from "../mail/email-velocity-ramp.service.js";
 import type { CreateOrgInviteDto } from "../../dtos/organizations/create-org-invite.dto.js";
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function resolveActorPermissions(
+  actorPermissionsOrRoleKey: readonly string[] | string,
+): readonly string[] {
+  if (typeof actorPermissionsOrRoleKey !== "string") {
+    return actorPermissionsOrRoleKey;
+  }
+  return isSystemRoleKey(actorPermissionsOrRoleKey)
+    ? SYSTEM_ROLES[actorPermissionsOrRoleKey].permissions
+    : [];
+}
 
 export interface InspectOrgInviteResult {
   organizationName: string;
@@ -66,10 +81,17 @@ export class OrgInvitesService {
   async createInvite(
     organizationId: string,
     actorUserId: string,
-    actorRoleKey: string,
+    actorPermissionsOrRoleKey: readonly string[] | string,
     dto: CreateOrgInviteDto,
   ): Promise<{ invite: PublicOrgInvite; inviteUrl: string }> {
-    this.rolesService.assertCanManageTargetRole(actorRoleKey, null, dto.roleKey);
+    const role = await this.rolesService.getRequiredRoleByKey(dto.roleKey, organizationId);
+    const actorPermissions = resolveActorPermissions(actorPermissionsOrRoleKey);
+    this.rolesService.assertCanManageTargetRole(
+      actorPermissions,
+      role.permissions,
+      role.key,
+      role.key === "OWNER" && role.isSystem !== false,
+    );
 
     const organization = await this.organizationRepository.findActiveById(organizationId);
     if (!organization) {
@@ -86,7 +108,6 @@ export class OrgInvitesService {
       }
     }
 
-    const role = await this.rolesService.getRequiredRoleByKey(dto.roleKey);
     const inviter = await this.userRepository.findPublicById(actorUserId);
 
     this.emailVerificationGate?.assertCanSendOrgInvite(inviter);
@@ -204,7 +225,7 @@ export class OrgInvitesService {
       }
     }
 
-    if (!targetWorkspaceId && !isOrgAdminRole(invite.role.key)) {
+    if (!targetWorkspaceId && !hasImplicitAllWorkspaceAccess(invite.role.permissions)) {
       const defaultWorkspace = await this.workspaceRepository.findDefaultInOrg(
         invite.organizationId,
       );

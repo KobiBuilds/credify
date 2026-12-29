@@ -253,7 +253,7 @@ export class AnalyticsService implements OnModuleDestroy {
 
     if (dto.eventType === "SHARE" && !dto.channel) {
       throw new BadRequestException(
-        'channel is required for SHARE events ("linkedin", "copy_link", "x", or "email").',
+        'channel is required for SHARE events ("linkedin", "linkedin_profile", "linkedin_feed", "copy_link", "embed_badge", "x", "email", "apple_wallet", "google_wallet", or "other").',
       );
     }
 
@@ -374,17 +374,7 @@ export class AnalyticsService implements OnModuleDestroy {
         achievementId: credential.achievementId,
         credentialId: credential.id,
         dateUtc,
-        sharesLinkedinCount: channel === "linkedin" ? 1 : 0,
-        sharesCopyLinkCount: channel === "copy_link" ? 1 : 0,
-        sharesOtherCount:
-          channel === "embed_badge" ||
-          channel === "x" ||
-          channel === "email" ||
-          channel === "apple_wallet" ||
-          channel === "google_wallet" ||
-          channel === "other"
-            ? 1
-            : 0,
+        ...this.buildShareCounterIncrements(channel),
       });
       return { accepted: true };
     }
@@ -401,7 +391,67 @@ export class AnalyticsService implements OnModuleDestroy {
       return { accepted: true };
     }
 
+    if (dto.eventType === "CTA_CLICK") {
+      await this.analyticsRepository.incrementDailyCounters({
+        organizationId: credential.organizationId,
+        workspaceId: credential.workspaceId,
+        achievementId: credential.achievementId,
+        credentialId: credential.id,
+        dateUtc,
+        ctaClicksCount: 1,
+      });
+      return { accepted: true };
+    }
+
     return { accepted: false };
+  }
+
+  /**
+   * Non-double-counting share increment mapping (F043 §4.3):
+   * - `linkedin_profile` -> `sharesLinkedinProfileCount + 1`, `sharesLinkedinCount + 1`
+   * - `linkedin_feed` -> `sharesLinkedinFeedCount + 1`, `sharesLinkedinCount + 1`
+   * - `linkedin` (legacy) -> `sharesLinkedinCount + 1`
+   * - `copy_link` -> `sharesCopyLinkCount + 1`
+   * - `x` -> `sharesXCount + 1`, `sharesOtherCount + 1`
+   * - `email` -> `sharesEmailCount + 1`, `sharesOtherCount + 1`
+   * - `apple_wallet` / `google_wallet` -> `sharesWalletCount + 1`, `sharesOtherCount + 1`
+   * - `embed_badge` -> `sharesEmbedCount + 1`, `sharesOtherCount + 1`
+   * - `other` -> `sharesOtherCount + 1`
+   * `totalShares` stays `sharesLinkedinCount + sharesCopyLinkCount + sharesOtherCount`.
+   */
+  private buildShareCounterIncrements(channel: AnalyticsShareChannel): {
+    sharesLinkedinCount: number;
+    sharesLinkedinProfileCount: number;
+    sharesLinkedinFeedCount: number;
+    sharesCopyLinkCount: number;
+    sharesXCount: number;
+    sharesEmailCount: number;
+    sharesWalletCount: number;
+    sharesEmbedCount: number;
+    sharesOtherCount: number;
+  } {
+    return {
+      sharesLinkedinCount:
+        channel === "linkedin" || channel === "linkedin_profile" || channel === "linkedin_feed"
+          ? 1
+          : 0,
+      sharesLinkedinProfileCount: channel === "linkedin_profile" ? 1 : 0,
+      sharesLinkedinFeedCount: channel === "linkedin_feed" ? 1 : 0,
+      sharesCopyLinkCount: channel === "copy_link" ? 1 : 0,
+      sharesXCount: channel === "x" ? 1 : 0,
+      sharesEmailCount: channel === "email" ? 1 : 0,
+      sharesWalletCount: channel === "apple_wallet" || channel === "google_wallet" ? 1 : 0,
+      sharesEmbedCount: channel === "embed_badge" ? 1 : 0,
+      sharesOtherCount:
+        channel === "embed_badge" ||
+        channel === "x" ||
+        channel === "email" ||
+        channel === "apple_wallet" ||
+        channel === "google_wallet" ||
+        channel === "other"
+          ? 1
+          : 0,
+    };
   }
 
   /**
@@ -453,17 +503,7 @@ export class AnalyticsService implements OnModuleDestroy {
       achievementId: credential.achievementId,
       credentialId: credential.id,
       dateUtc,
-      sharesLinkedinCount: channel === "linkedin" ? 1 : 0,
-      sharesCopyLinkCount: channel === "copy_link" ? 1 : 0,
-      sharesOtherCount:
-        channel === "embed_badge" ||
-        channel === "x" ||
-        channel === "email" ||
-        channel === "apple_wallet" ||
-        channel === "google_wallet" ||
-        channel === "other"
-          ? 1
-          : 0,
+      ...this.buildShareCounterIncrements(channel),
     });
   }
 
@@ -557,16 +597,28 @@ export class AnalyticsService implements OnModuleDestroy {
         downloads: 0,
         shares: 0,
         verifies: 0,
+        ctaClicks: 0,
       });
     }
 
     const downloadsByFormat = { pdf: 0, png: 0, svg: 0, jsonld: 0 };
-    const sharesByChannel = { linkedin: 0, copyLink: 0, other: 0 };
+    const sharesByChannel = {
+      linkedin: 0,
+      linkedinProfile: 0,
+      linkedinFeed: 0,
+      copyLink: 0,
+      x: 0,
+      email: 0,
+      wallet: 0,
+      embed: 0,
+      other: 0,
+    };
     let totalViews = 0;
     let totalUniqueViews = 0;
     let totalDownloads = 0;
     let totalShares = 0;
     let totalVerifies = 0;
+    let totalCtaClicks = 0;
 
     const perCredential = new Map<string, AnalyticsTopCredentialDto>();
 
@@ -578,12 +630,14 @@ export class AnalyticsService implements OnModuleDestroy {
         row.downloadsSvgCount +
         row.downloadsJsonLdCount;
       const rowShares = row.sharesLinkedinCount + row.sharesCopyLinkCount + row.sharesOtherCount;
+      const rowCtaClicks = row.ctaClicksCount ?? 0;
 
       totalViews += row.viewsCount;
       totalUniqueViews += row.uniqueViewsCount;
       totalDownloads += rowDownloads;
       totalShares += rowShares;
       totalVerifies += row.verifiesCount;
+      totalCtaClicks += rowCtaClicks;
 
       downloadsByFormat.pdf += row.downloadsPdfCount;
       downloadsByFormat.png += row.downloadsPngCount;
@@ -591,7 +645,13 @@ export class AnalyticsService implements OnModuleDestroy {
       downloadsByFormat.jsonld += row.downloadsJsonLdCount;
 
       sharesByChannel.linkedin += row.sharesLinkedinCount;
+      sharesByChannel.linkedinProfile += row.sharesLinkedinProfileCount ?? 0;
+      sharesByChannel.linkedinFeed += row.sharesLinkedinFeedCount ?? 0;
       sharesByChannel.copyLink += row.sharesCopyLinkCount;
+      sharesByChannel.x += row.sharesXCount ?? 0;
+      sharesByChannel.email += row.sharesEmailCount ?? 0;
+      sharesByChannel.wallet += row.sharesWalletCount ?? 0;
+      sharesByChannel.embed += row.sharesEmbedCount ?? 0;
       sharesByChannel.other += row.sharesOtherCount;
 
       const day = seriesMap.get(dateKey);
@@ -602,6 +662,7 @@ export class AnalyticsService implements OnModuleDestroy {
         day.downloads += rowDownloads;
         day.shares += rowShares;
         day.verifies += row.verifiesCount;
+        day.ctaClicks = (day.ctaClicks ?? 0) + rowCtaClicks;
       }
 
       const existingCred = perCredential.get(row.credentialId);
@@ -652,6 +713,7 @@ export class AnalyticsService implements OnModuleDestroy {
         totalDownloads,
         totalShares,
         totalVerifies,
+        totalCtaClicks,
         downloadsByFormat,
         sharesByChannel,
       },
@@ -694,16 +756,28 @@ export class AnalyticsService implements OnModuleDestroy {
         downloads: 0,
         shares: 0,
         verifies: 0,
+        ctaClicks: 0,
       });
     }
 
     const downloadsByFormat = { pdf: 0, png: 0, svg: 0, jsonld: 0 };
-    const sharesByChannel = { linkedin: 0, copyLink: 0, other: 0 };
+    const sharesByChannel = {
+      linkedin: 0,
+      linkedinProfile: 0,
+      linkedinFeed: 0,
+      copyLink: 0,
+      x: 0,
+      email: 0,
+      wallet: 0,
+      embed: 0,
+      other: 0,
+    };
     let totalViews = 0;
     let totalUniqueViews = 0;
     let totalDownloads = 0;
     let totalShares = 0;
     let totalVerifies = 0;
+    let totalCtaClicks = 0;
 
     for (const row of rows) {
       const dateKey = formatUtcDateKey(row.date);
@@ -713,12 +787,14 @@ export class AnalyticsService implements OnModuleDestroy {
         row.downloadsSvgCount +
         row.downloadsJsonLdCount;
       const rowShares = row.sharesLinkedinCount + row.sharesCopyLinkCount + row.sharesOtherCount;
+      const rowCtaClicks = row.ctaClicksCount ?? 0;
 
       totalViews += row.viewsCount;
       totalUniqueViews += row.uniqueViewsCount;
       totalDownloads += rowDownloads;
       totalShares += rowShares;
       totalVerifies += row.verifiesCount;
+      totalCtaClicks += rowCtaClicks;
 
       downloadsByFormat.pdf += row.downloadsPdfCount;
       downloadsByFormat.png += row.downloadsPngCount;
@@ -726,7 +802,13 @@ export class AnalyticsService implements OnModuleDestroy {
       downloadsByFormat.jsonld += row.downloadsJsonLdCount;
 
       sharesByChannel.linkedin += row.sharesLinkedinCount;
+      sharesByChannel.linkedinProfile += row.sharesLinkedinProfileCount ?? 0;
+      sharesByChannel.linkedinFeed += row.sharesLinkedinFeedCount ?? 0;
       sharesByChannel.copyLink += row.sharesCopyLinkCount;
+      sharesByChannel.x += row.sharesXCount ?? 0;
+      sharesByChannel.email += row.sharesEmailCount ?? 0;
+      sharesByChannel.wallet += row.sharesWalletCount ?? 0;
+      sharesByChannel.embed += row.sharesEmbedCount ?? 0;
       sharesByChannel.other += row.sharesOtherCount;
 
       const day = seriesMap.get(dateKey);
@@ -737,6 +819,7 @@ export class AnalyticsService implements OnModuleDestroy {
         day.downloads += rowDownloads;
         day.shares += rowShares;
         day.verifies += row.verifiesCount;
+        day.ctaClicks = (day.ctaClicks ?? 0) + rowCtaClicks;
       }
     }
 
@@ -750,6 +833,7 @@ export class AnalyticsService implements OnModuleDestroy {
         totalDownloads,
         totalShares,
         totalVerifies,
+        totalCtaClicks,
         downloadsByFormat,
         sharesByChannel,
       },

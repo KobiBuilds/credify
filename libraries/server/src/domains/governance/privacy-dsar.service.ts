@@ -22,6 +22,8 @@ import {
   DataSubjectRequestRepository,
   type DataSubjectRequestRecord,
 } from "../../database/repositories/data-subject-request.repository.js";
+import { EmailDeliveryRepository } from "../../database/repositories/email-delivery.repository.js";
+import { IssuedCredentialArtifactRepository } from "../../database/repositories/issued-credential-artifact.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import type { DsarEraseRequestDto } from "../../dtos/governance/governance.dto.js";
 import { CredentialStandardManager } from "../../providers/credentials/credential-standard.manager.js";
@@ -76,6 +78,9 @@ export class PrivacyDsarService {
     @Optional() private readonly auditLogService?: AuditLogService,
     @Optional() private readonly billingService?: BillingService,
     @Optional() private readonly orgStorageAccounting?: OrgStorageAccountingService,
+    @Optional() private readonly emailDeliveryRepository?: EmailDeliveryRepository,
+    @Optional()
+    private readonly issuedCredentialArtifactRepository?: IssuedCredentialArtifactRepository,
   ) {}
 
   toDto(row: DataSubjectRequestRecord): DsarRequestDto {
@@ -149,7 +154,7 @@ export class PrivacyDsarService {
     const exportStorageKey = `private/dsar/${organizationId}/${requestId}.enc`;
     const portalOrigin = await this.resolvePortalOrigin(organizationId);
 
-    const [credentials, lmsEvents, orgInvites] = await Promise.all([
+    const [credentials, lmsEvents, orgInvites, emailDeliveries] = await Promise.all([
       this.prisma.issuedCredential.findMany({
         where: {
           organizationId,
@@ -220,6 +225,9 @@ export class PrivacyDsarService {
           createdAt: true,
         },
       }),
+      this.emailDeliveryRepository
+        ? this.emailDeliveryRepository.listForDsarExport(organizationId, subjectEmailHash)
+        : Promise.resolve([]),
     ]);
 
     const payload: DsarExportPayloadDto = {
@@ -296,6 +304,18 @@ export class PrivacyDsarService {
         expiresAt: inv.expiresAt.toISOString(),
         createdAt: inv.createdAt.toISOString(),
       })),
+      emailDeliveries: emailDeliveries.map((d) => ({
+        id: d.id,
+        credentialId: d.credentialId,
+        kind: d.kind,
+        provider: d.provider,
+        status: d.status,
+        sentAt: d.sentAt ? d.sentAt.toISOString() : null,
+        deliveredAt: d.deliveredAt ? d.deliveredAt.toISOString() : null,
+        openedAt: d.openedAt ? d.openedAt.toISOString() : null,
+        bouncedAt: d.bouncedAt ? d.bouncedAt.toISOString() : null,
+        complainedAt: d.complainedAt ? d.complainedAt.toISOString() : null,
+      })),
     };
 
     const plaintext = JSON.stringify(payload, null, 2);
@@ -321,7 +341,7 @@ export class PrivacyDsarService {
       });
     }
 
-    const affectedEventsCount = lmsEvents.length + orgInvites.length;
+    const affectedEventsCount = lmsEvents.length + orgInvites.length + emailDeliveries.length;
     const record = await this.dsarRepository.create({
       id: requestId,
       organizationId,
@@ -1165,6 +1185,15 @@ export class PrivacyDsarService {
               await tx.appleWalletDeviceRegistration.deleteMany({
                 where: { credentialId: { in: chunkErasedIds } },
               });
+              if (this.issuedCredentialArtifactRepository) {
+                const artifactKeys =
+                  await this.issuedCredentialArtifactRepository.collectAndClearStorageKeysByCredentialIds(
+                    organizationId,
+                    chunkErasedIds,
+                    tx,
+                  );
+                oldArtifactKeys.push(...artifactKeys);
+              }
             },
             { maxWait: 10_000, timeout: 15_000 },
           );
@@ -1244,7 +1273,7 @@ export class PrivacyDsarService {
         now,
       );
 
-      // Step 4: Fast atomic DB transaction for LMS events, OrgInvites, DSAR completion, and AuditLog
+      // Step 4: Fast atomic DB transaction for LMS events, OrgInvites, EmailDelivery, DSAR completion, and AuditLog
       const completedReq = await this.prisma.$transaction(
         async (tx) => {
           const lmsRes = await tx.lmsIssuanceEvent.updateMany({
@@ -1278,11 +1307,21 @@ export class PrivacyDsarService {
             scrubbedOrgInvitesCount += 1;
           }
 
+          const scrubbedEmailDeliveriesCount = this.emailDeliveryRepository
+            ? await this.emailDeliveryRepository.anonymizeForDsarErasure(
+                organizationId,
+                subjectEmailHash,
+                sha256Hex(`erased-emd:${organizationId}:${dsarReq.id}`),
+                tx,
+              )
+            : 0;
+
           const totalEventsScrubbed =
             scrubbedLmsEventsCount +
             scrubbedOrgInvitesCount +
             scrubbedBatchErrorsCount +
-            scrubbedRosterPreflightsCount;
+            scrubbedRosterPreflightsCount +
+            scrubbedEmailDeliveriesCount;
 
           const finalized = await this.dsarRepository.markCompleted(
             dsarReq.id,
@@ -1308,6 +1347,7 @@ export class PrivacyDsarService {
                 scrubbedOrgInvitesCount,
                 scrubbedBatchErrorsCount,
                 scrubbedRosterPreflightsCount,
+                scrubbedEmailDeliveriesCount,
                 ...(didFallbackWarningCount > 0 ? { didFallbackWarningCount } : {}),
               },
             },

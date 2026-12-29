@@ -301,6 +301,7 @@ export class DidService implements OnModuleInit {
     organizationId: string,
     requestHost?: string,
     tx?: Prisma.TransactionClient,
+    workspaceId?: string | null,
   ): Promise<string> {
     const org = await this.organizationRepository.findActiveById(organizationId, tx);
     if (!org) {
@@ -311,7 +312,12 @@ export class DidService implements OnModuleInit {
       const normalizedHost = normalizeAuthority(requestHost);
       if (typeof this.domainResolver.resolveOrganizationByHost === "function") {
         const resolved = await this.domainResolver.resolveOrganizationByHost(normalizedHost);
-        if (resolved && resolved.organizationId === org.id) {
+        const workspaceMatches =
+          resolved !== null &&
+          (resolved.workspaceId === null ||
+            resolved.workspaceId === undefined ||
+            (workspaceId != null && resolved.workspaceId === workspaceId));
+        if (resolved && resolved.organizationId === org.id && workspaceMatches) {
           return this.buildDidWebFromAuthority(resolved.hostname);
         }
       } else {
@@ -329,8 +335,10 @@ export class DidService implements OnModuleInit {
       this.domainResolver &&
       typeof this.domainResolver.resolvePrimaryDomainByOrganizationId === "function"
     ) {
-      const primaryDomain =
-        await this.domainResolver.resolvePrimaryDomainByOrganizationId(organizationId);
+      const primaryDomain = await this.domainResolver.resolvePrimaryDomainByOrganizationId(
+        organizationId,
+        workspaceId,
+      );
       if (primaryDomain) {
         return this.buildDidWebFromAuthority(primaryDomain);
       }

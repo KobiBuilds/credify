@@ -32,13 +32,17 @@ export class AwsSesV2DkimProvider implements EmailProvider {
     const escapedFromName = message.fromName.replace(/["\\]/g, "\\$&");
     const fromHeader = `"${escapedFromName}" <${message.fromAddress}>`;
 
+    const destination = {
+      ToAddresses: message.to,
+      ...(message.cc && message.cc.length > 0 ? { CcAddresses: message.cc } : {}),
+      ...(message.bcc && message.bcc.length > 0 ? { BccAddresses: message.bcc } : {}),
+    };
+
     let command: SendEmailCommand;
     if (!hasAttachments && !hasHeaders) {
       command = new SendEmailCommand({
         FromEmailAddress: fromHeader,
-        Destination: {
-          ToAddresses: message.to,
-        },
+        Destination: destination,
         ...(message.replyTo ? { ReplyToAddresses: [message.replyTo] } : {}),
         Content: {
           Simple: {
@@ -54,9 +58,7 @@ export class AwsSesV2DkimProvider implements EmailProvider {
       const rawMime = this.buildRawMimeMessage(message, fromHeader);
       command = new SendEmailCommand({
         FromEmailAddress: message.fromAddress,
-        Destination: {
-          ToAddresses: message.to,
-        },
+        Destination: destination,
         Content: {
           Raw: {
             Data: rawMime,
@@ -77,9 +79,11 @@ export class AwsSesV2DkimProvider implements EmailProvider {
     const mixedBoundary = `----credify_mixed_${randomUUID().replace(/-/g, "")}`;
     const altBoundary = `----credify_alt_${randomUUID().replace(/-/g, "")}`;
 
+    // Security/privacy invariant (F043 §4.1): emit Cc: when present, NEVER emit Bcc: in raw MIME.
     const lines: string[] = [
       `From: ${fromHeader}`,
       `To: ${message.to.join(", ")}`,
+      ...(message.cc && message.cc.length > 0 ? [`Cc: ${message.cc.join(", ")}`] : []),
       `Subject: ${message.subject}`,
       ...(message.replyTo ? [`Reply-To: ${message.replyTo}`] : []),
       "MIME-Version: 1.0",
@@ -87,6 +91,9 @@ export class AwsSesV2DkimProvider implements EmailProvider {
 
     if (message.headers) {
       for (const [headerName, headerVal] of Object.entries(message.headers)) {
+        if (headerName.toLowerCase() === "bcc") {
+          continue;
+        }
         lines.push(`${headerName}: ${headerVal}`);
       }
     }

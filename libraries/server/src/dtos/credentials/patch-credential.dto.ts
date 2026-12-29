@@ -13,7 +13,11 @@ import {
   Validate,
   ValidateNested,
 } from "class-validator";
-import type { ReRenderDesignSource } from "@credify/helpers";
+import {
+  ALL_CREDENTIAL_VISIBILITIES,
+  type CredentialVisibility,
+  type ReRenderDesignSource,
+} from "@credify/helpers";
 import { CredentialEvidenceItemDto } from "./create-credential.dto.js";
 import {
   AchievementMetadataInputDto,
@@ -89,6 +93,12 @@ export class PatchCredentialDto {
   @ValidateNested({ each: true })
   @Type(() => CredentialEvidenceItemDto)
   evidence?: CredentialEvidenceItemDto[] | null;
+
+  @IsOptional()
+  @IsIn(ALL_CREDENTIAL_VISIBILITIES, {
+    message: 'visibility must be "PUBLIC", "UNLISTED_NOINDEX", or "OWNER_OTP_ONLY".',
+  })
+  visibility?: CredentialVisibility;
 
   @IsOptional()
   @IsIn(["snapshot", "live"], {

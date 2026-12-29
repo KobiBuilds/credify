@@ -28,7 +28,7 @@ import {
 } from "../../database/repositories/org-member.repository.js";
 import type { RoleRecord } from "../../database/repositories/role.repository.js";
 import { RolesService } from "../rbac/roles.service.js";
-import type { SystemRoleKey } from "../rbac/rbac.constants.js";
+import { SYSTEM_ROLES, isSystemRoleKey } from "../rbac/rbac.constants.js";
 import { BillingService } from "../billing/billing.service.js";
 import { PlanLimitExceededException } from "../billing/plan-limit-exceeded.exception.js";
 import { markQuotaRejectionRecorded } from "../billing/safety-limit-exceeded.exception.js";
@@ -47,6 +47,18 @@ import { AuditLogService } from "../governance/audit-log.service.js";
 import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "../keys/domain-resolver.port.js";
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const BCP47_LOCALE_REGEX = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/;
+
+function resolveActorPermissions(
+  actorPermissionsOrRoleKey: readonly string[] | string,
+): readonly string[] {
+  if (typeof actorPermissionsOrRoleKey !== "string") {
+    return actorPermissionsOrRoleKey;
+  }
+  return isSystemRoleKey(actorPermissionsOrRoleKey)
+    ? SYSTEM_ROLES[actorPermissionsOrRoleKey].permissions
+    : [];
+}
 
 export interface OrganizationContext {
   organization: OrganizationRecord;
@@ -240,6 +252,15 @@ export class OrganizationsService {
       }
     }
 
+    let nextDefaultLocale: string | undefined;
+    if (dto.defaultLocale !== undefined) {
+      const cleanedLocale = dto.defaultLocale.trim();
+      if (!BCP47_LOCALE_REGEX.test(cleanedLocale)) {
+        throw new BadRequestException("defaultLocale must be a valid BCP-47 locale tag (e.g. en, en-US).");
+      }
+      nextDefaultLocale = cleanedLocale;
+    }
+
     let staleLogoStorageKey: string | null = null;
     let nextLogoStorageKey: string | null | undefined = undefined;
     if (dto.logoUrl !== undefined) {
@@ -260,6 +281,10 @@ export class OrganizationsService {
       ...(dto.slug !== undefined ? { slug: dto.slug } : {}),
       ...(dto.logoUrl !== undefined ? { logoUrl: dto.logoUrl } : {}),
       ...(nextLogoStorageKey !== undefined ? { logoStorageKey: nextLogoStorageKey } : {}),
+      ...(nextDefaultLocale !== undefined ? { defaultLocale: nextDefaultLocale } : {}),
+      ...(dto.searchEngineIndexing !== undefined
+        ? { searchEngineIndexing: dto.searchEngineIndexing }
+        : {}),
     });
 
     if (staleLogoStorageKey) {
@@ -375,6 +400,16 @@ export class OrganizationsService {
         }
         patch.linkedinOrganizationId = cleaned;
       }
+    }
+    if (dto.defaultLocale !== undefined) {
+      const cleanedLocale = dto.defaultLocale.trim();
+      if (!BCP47_LOCALE_REGEX.test(cleanedLocale)) {
+        throw new BadRequestException("defaultLocale must be a valid BCP-47 locale tag (e.g. en, en-US).");
+      }
+      patch.defaultLocale = cleanedLocale;
+    }
+    if (dto.searchEngineIndexing !== undefined) {
+      patch.searchEngineIndexing = dto.searchEngineIndexing;
     }
 
     const updated = await this.organizationRepository.updateBranding(organizationId, patch);
@@ -570,8 +605,13 @@ export class OrganizationsService {
   async softDeleteOrganization(organizationId: string): Promise<{ deleted: true }> {
     const result = await this.organizationRepository.softDeleteWithWorkspaces(organizationId);
     const releasedHostnames = result?.releasedHostnames ?? [];
+    const releasedWorkspaceIds = result?.releasedWorkspaceIds ?? [];
     if (this.domainResolver && typeof this.domainResolver.invalidateDomainCache === "function") {
-      await this.domainResolver.invalidateDomainCache(organizationId, releasedHostnames);
+      await this.domainResolver.invalidateDomainCache(
+        organizationId,
+        releasedHostnames,
+        releasedWorkspaceIds,
+      );
     }
     return { deleted: true };
   }
@@ -582,9 +622,9 @@ export class OrganizationsService {
 
   async updateMemberRole(
     organizationId: string,
-    actorRoleKey: string,
+    actorPermissionsOrRoleKey: readonly string[] | string,
     targetUserId: string,
-    newRoleKey: SystemRoleKey,
+    newRoleKey: string,
   ): Promise<OrgMemberWithUserAndRole> {
     const targetMembership = await this.orgMemberRepository.findMembership(
       organizationId,
@@ -594,20 +634,33 @@ export class OrganizationsService {
       throw new NotFoundException("Organization member not found.");
     }
 
+    const actorPermissions = resolveActorPermissions(actorPermissionsOrRoleKey);
+    const newRole = await this.rolesService.getRequiredRoleByKey(newRoleKey, organizationId);
+
+    const targetCurrentIsSystemOwner =
+      targetMembership.role.key === "OWNER" && targetMembership.role.isSystem !== false;
+    const targetNewIsSystemOwner = newRole.key === "OWNER" && newRole.isSystem !== false;
+
     this.rolesService.assertCanManageTargetRole(
-      actorRoleKey,
+      actorPermissions,
+      targetMembership.role.permissions,
       targetMembership.role.key,
-      newRoleKey,
+      targetCurrentIsSystemOwner,
+    );
+    this.rolesService.assertCanManageTargetRole(
+      actorPermissions,
+      newRole.permissions,
+      newRole.key,
+      targetNewIsSystemOwner,
     );
 
-    if (targetMembership.role.key === "OWNER" && newRoleKey !== "OWNER") {
+    if (targetCurrentIsSystemOwner && !targetNewIsSystemOwner) {
       const ownerCount = await this.orgMemberRepository.countOwners(organizationId);
       if (ownerCount <= 1) {
         throw new BadRequestException("Cannot demote the last OWNER of an organization.");
       }
     }
 
-    const newRole = await this.rolesService.getRequiredRoleByKey(newRoleKey);
     const updated = await this.orgMemberRepository.updateRole(
       organizationId,
       targetUserId,
@@ -631,7 +684,7 @@ export class OrganizationsService {
 
   async removeMember(
     organizationId: string,
-    actorRoleKey: string,
+    actorPermissionsOrRoleKey: readonly string[] | string,
     targetUserId: string,
   ): Promise<{ removed: true }> {
     const targetMembership = await this.orgMemberRepository.findMembership(
@@ -642,9 +695,18 @@ export class OrganizationsService {
       throw new NotFoundException("Organization member not found.");
     }
 
-    this.rolesService.assertCanManageTargetRole(actorRoleKey, targetMembership.role.key);
+    const actorPermissions = resolveActorPermissions(actorPermissionsOrRoleKey);
+    const targetIsSystemOwner =
+      targetMembership.role.key === "OWNER" && targetMembership.role.isSystem !== false;
 
-    if (targetMembership.role.key === "OWNER") {
+    this.rolesService.assertCanManageTargetRole(
+      actorPermissions,
+      targetMembership.role.permissions,
+      targetMembership.role.key,
+      targetIsSystemOwner,
+    );
+
+    if (targetIsSystemOwner) {
       const ownerCount = await this.orgMemberRepository.countOwners(organizationId);
       if (ownerCount <= 1) {
         throw new BadRequestException("Cannot remove the last OWNER of an organization.");

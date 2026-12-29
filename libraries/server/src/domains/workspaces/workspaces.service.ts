@@ -2,9 +2,12 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
+import { BRAND_HEX_COLOR_REGEX } from "@credify/helpers";
 import { PrismaService } from "../../database/prisma.service.js";
 import {
   WorkspaceRepository,
@@ -16,16 +19,67 @@ import {
 } from "../../database/repositories/workspace-member.repository.js";
 import { OrgMemberRepository } from "../../database/repositories/org-member.repository.js";
 import { BillingService } from "../billing/billing.service.js";
+import { DOMAIN_RESOLVER_PORT, type DomainResolverPort } from "../keys/domain-resolver.port.js";
 import { RolesService } from "../rbac/roles.service.js";
 import {
   SYSTEM_ROLES,
-  isOrgAdminRole,
+  hasImplicitAllWorkspaceAccess,
   isSystemRoleKey,
   type Permission,
 } from "../rbac/rbac.constants.js";
 import type { CreateWorkspaceDto } from "../../dtos/workspaces/create-workspace.dto.js";
 import type { UpdateWorkspaceDto } from "../../dtos/workspaces/update-workspace.dto.js";
 import type { AddWorkspaceMemberDto } from "../../dtos/workspaces/add-workspace-member.dto.js";
+
+const BCP47_LOCALE_REGEX = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/;
+
+function resolveActorPermissions(
+  actorPermissionsOrRoleKey: readonly string[] | string,
+): readonly string[] {
+  if (typeof actorPermissionsOrRoleKey !== "string") {
+    return actorPermissionsOrRoleKey;
+  }
+  return isSystemRoleKey(actorPermissionsOrRoleKey)
+    ? SYSTEM_ROLES[actorPermissionsOrRoleKey].permissions
+    : [];
+}
+
+function validateWorkspaceBrandingUrl(
+  fieldName: string,
+  value: string,
+  allowInternalPublicStorage: boolean,
+): string {
+  const trimmed = value.trim();
+  if (trimmed.length > 2048) {
+    throw new BadRequestException(`${fieldName} must be at most 2048 characters.`);
+  }
+
+  if (
+    allowInternalPublicStorage &&
+    (trimmed.startsWith("/api/storage/public/") || trimmed.startsWith("/api/public/orgs/"))
+  ) {
+    if (trimmed.includes("..") || /[\r\n\0]/.test(trimmed)) {
+      throw new BadRequestException(`${fieldName} contains an invalid storage path.`);
+    }
+    return trimmed;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new BadRequestException(`${fieldName} must be a valid https:// URL.`);
+  }
+
+  const allowHttp = process.env.ALLOW_HTTP_DID_WEB?.trim() === "true";
+  if (parsed.protocol === "https:" || (allowHttp && parsed.protocol === "http:")) {
+    return trimmed;
+  }
+
+  throw new BadRequestException(
+    allowHttp ? `${fieldName} must use https:// or http://.` : `${fieldName} must use https://.`,
+  );
+}
 
 export interface VisibleWorkspaceSummary extends WorkspaceRecord {
   role: string;
@@ -50,23 +104,32 @@ export class WorkspacesService {
     private readonly orgMemberRepository: OrgMemberRepository,
     private readonly rolesService: RolesService,
     private readonly billingService: BillingService,
+    @Optional()
+    @Inject(DOMAIN_RESOLVER_PORT)
+    private readonly domainResolver?: DomainResolverPort,
   ) {}
 
   async listWorkspaces(
     organizationId: string,
     userId: string,
     orgRoleKey: string,
+    orgRolePermissions?: readonly string[],
   ): Promise<VisibleWorkspaceSummary[]> {
-    const isAdmin = isOrgAdminRole(orgRoleKey);
+    const resolvedPermissions = await this.resolvePermissionsForRole(
+      orgRoleKey,
+      orgRolePermissions,
+      organizationId,
+    );
+    const hasAllAccess = hasImplicitAllWorkspaceAccess(resolvedPermissions);
     const visible = await this.workspaceRepository.listVisibleForUser(
       organizationId,
       userId,
-      isAdmin,
+      hasAllAccess,
     );
 
     return visible.map(({ memberRole, ...workspace }) => ({
       ...workspace,
-      role: isAdmin ? orgRoleKey : (memberRole?.key ?? orgRoleKey),
+      role: hasAllAccess ? orgRoleKey : (memberRole?.key ?? orgRoleKey),
     }));
   }
 
@@ -100,15 +163,16 @@ export class WorkspacesService {
   private async resolvePermissionsForRole(
     roleKey: string,
     explicitPermissions?: readonly string[],
+    organizationId?: string | null,
   ): Promise<Permission[]> {
-    if (explicitPermissions && explicitPermissions.length > 0) {
+    if (explicitPermissions !== undefined) {
       return [...explicitPermissions] as Permission[];
     }
     if (isSystemRoleKey(roleKey)) {
       return [...SYSTEM_ROLES[roleKey].permissions];
     }
     try {
-      const role = await this.rolesService.getRequiredRoleByKey(roleKey);
+      const role = await this.rolesService.getRequiredRoleByKey(roleKey, organizationId);
       return [...role.permissions] as Permission[];
     } catch {
       return [];
@@ -130,11 +194,16 @@ export class WorkspacesService {
       throw new ForbiddenException("You do not have access to this workspace.");
     }
 
-    if (isOrgAdminRole(orgRoleKey)) {
+    const orgPerms = await this.resolvePermissionsForRole(
+      orgRoleKey,
+      orgRolePermissions,
+      organizationId,
+    );
+    if (hasImplicitAllWorkspaceAccess(orgPerms)) {
       return {
         workspace,
         effectiveRoleKey: orgRoleKey,
-        permissions: await this.resolvePermissionsForRole(orgRoleKey, orgRolePermissions),
+        permissions: orgPerms,
       };
     }
 
@@ -149,7 +218,11 @@ export class WorkspacesService {
     return {
       workspace,
       effectiveRoleKey,
-      permissions: await this.resolvePermissionsForRole(effectiveRoleKey, explicitPermissions),
+      permissions: await this.resolvePermissionsForRole(
+        effectiveRoleKey,
+        explicitPermissions,
+        organizationId,
+      ),
     };
   }
 
@@ -178,10 +251,86 @@ export class WorkspacesService {
       }
     }
 
-    return this.workspaceRepository.update(organizationId, workspaceId, {
+    const patch: Parameters<WorkspaceRepository["update"]>[2] = {
       ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
       ...(dto.slug !== undefined ? { slug: dto.slug } : {}),
-    });
+    };
+
+    if (dto.displayName !== undefined) {
+      patch.displayName = dto.displayName === null ? null : dto.displayName.trim().slice(0, 120);
+    }
+    if (dto.logoUrl !== undefined) {
+      patch.logoUrl =
+        dto.logoUrl === null ? null : validateWorkspaceBrandingUrl("logoUrl", dto.logoUrl, true);
+    }
+    if (dto.faviconUrl !== undefined) {
+      patch.faviconUrl =
+        dto.faviconUrl === null
+          ? null
+          : validateWorkspaceBrandingUrl("faviconUrl", dto.faviconUrl, true);
+    }
+    if (dto.issuerWebsiteUrl !== undefined) {
+      patch.issuerWebsiteUrl =
+        dto.issuerWebsiteUrl === null
+          ? null
+          : validateWorkspaceBrandingUrl("issuerWebsiteUrl", dto.issuerWebsiteUrl, false);
+    }
+    if (dto.brandPrimaryColor !== undefined) {
+      if (dto.brandPrimaryColor === null) {
+        patch.brandPrimaryColor = null;
+      } else {
+        const hex = dto.brandPrimaryColor.trim();
+        if (!BRAND_HEX_COLOR_REGEX.test(hex)) {
+          throw new BadRequestException("brandPrimaryColor must be a valid #RRGGBB hex color.");
+        }
+        patch.brandPrimaryColor = hex;
+      }
+    }
+    if (dto.portalSupportEmail !== undefined) {
+      patch.portalSupportEmail =
+        dto.portalSupportEmail === null
+          ? null
+          : dto.portalSupportEmail
+              .replace(/[\r\n]+/g, "")
+              .trim()
+              .toLowerCase();
+    }
+    if (dto.portalFooterText !== undefined) {
+      patch.portalFooterText =
+        dto.portalFooterText === null ? null : dto.portalFooterText.trim().slice(0, 280);
+    }
+    if (dto.linkedinOrganizationId !== undefined) {
+      if (dto.linkedinOrganizationId === null) {
+        patch.linkedinOrganizationId = null;
+      } else {
+        const cleaned = dto.linkedinOrganizationId.trim();
+        if (!/^\d{1,20}$/.test(cleaned)) {
+          throw new BadRequestException("linkedinOrganizationId must contain 1 to 20 digits.");
+        }
+        patch.linkedinOrganizationId = cleaned;
+      }
+    }
+    if (dto.defaultLocale !== undefined) {
+      if (dto.defaultLocale === null) {
+        patch.defaultLocale = null;
+      } else {
+        const cleaned = dto.defaultLocale.trim();
+        if (!BCP47_LOCALE_REGEX.test(cleaned)) {
+          throw new BadRequestException(
+            "defaultLocale must be a valid BCP-47 locale tag (e.g. en, en-US).",
+          );
+        }
+        patch.defaultLocale = cleaned;
+      }
+    }
+    if (dto.searchEngineIndexing !== undefined) {
+      patch.searchEngineIndexing = dto.searchEngineIndexing;
+    }
+    if (dto.monthlyIssuedCap !== undefined) {
+      patch.monthlyIssuedCap = dto.monthlyIssuedCap;
+    }
+
+    return this.workspaceRepository.update(organizationId, workspaceId, patch);
   }
 
   async softDeleteWorkspace(
@@ -201,11 +350,20 @@ export class WorkspacesService {
       throw new BadRequestException("Cannot delete the last active workspace in an organization.");
     }
 
-    await this.workspaceRepository.softDeleteAndPromoteDefaultIfNeeded(
+    const result = await this.workspaceRepository.softDeleteAndPromoteDefaultIfNeeded(
       organizationId,
       workspaceId,
       existing.isDefault,
     );
+
+    const deletedHostnames = result?.deletedHostnames ?? [];
+    if (this.domainResolver && typeof this.domainResolver.invalidateDomainCache === "function") {
+      await this.domainResolver.invalidateDomainCache(
+        organizationId,
+        deletedHostnames,
+        workspaceId,
+      );
+    }
 
     return { deleted: true };
   }
@@ -232,11 +390,20 @@ export class WorkspacesService {
   async addWorkspaceMember(
     organizationId: string,
     workspaceId: string,
-    actorRoleKey: string,
+    actorPermissionsOrRoleKey: readonly string[] | string,
     dto: AddWorkspaceMemberDto,
   ): Promise<WorkspaceMemberSummary> {
+    let roleId: string | null = null;
     if (dto.roleKey) {
-      this.rolesService.assertCanManageTargetRole(actorRoleKey, null, dto.roleKey);
+      const role = await this.rolesService.getRequiredRoleByKey(dto.roleKey, organizationId);
+      const actorPermissions = resolveActorPermissions(actorPermissionsOrRoleKey);
+      this.rolesService.assertCanManageTargetRole(
+        actorPermissions,
+        role.permissions,
+        role.key,
+        role.key === "OWNER" && role.isSystem !== false,
+      );
+      roleId = role.id;
     }
 
     const orgMembership = await this.orgMemberRepository.findMembership(organizationId, dto.userId);
@@ -244,12 +411,6 @@ export class WorkspacesService {
       throw new BadRequestException(
         "User must be a member of the organization before being added to a workspace.",
       );
-    }
-
-    let roleId: string | null = null;
-    if (dto.roleKey) {
-      const role = await this.rolesService.getRequiredRoleByKey(dto.roleKey);
-      roleId = role.id;
     }
 
     const member = await this.workspaceMemberRepository.upsertMember({

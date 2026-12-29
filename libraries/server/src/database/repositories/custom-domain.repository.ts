@@ -11,6 +11,7 @@ import { PrismaService } from "../prisma.service.js";
 export const CUSTOM_DOMAIN_SELECT = {
   id: true,
   organizationId: true,
+  workspaceId: true,
   hostname: true,
   isPrimary: true,
   provider: true,
@@ -29,6 +30,7 @@ export const CUSTOM_DOMAIN_SELECT = {
 export interface CustomDomainRecord {
   id: string;
   organizationId: string;
+  workspaceId: string | null;
   hostname: string;
   isPrimary: boolean;
   provider: DomainProviderId;
@@ -46,6 +48,7 @@ export interface CustomDomainRecord {
 
 export interface ActiveCustomHostMatch {
   organizationId: string;
+  workspaceId: string | null;
   organizationSlug: string;
   hostname: string;
   isPrimary: boolean;
@@ -54,6 +57,7 @@ export interface ActiveCustomHostMatch {
 function mapDomainRow(row: {
   id: string;
   organizationId: string;
+  workspaceId: string | null;
   hostname: string;
   isPrimary: boolean;
   provider: string;
@@ -113,9 +117,11 @@ export class CustomDomainRepository {
         status: "ACTIVE",
         deletedAt: null,
         organization: { deletedAt: null },
+        OR: [{ workspaceId: null }, { workspace: { deletedAt: null } }],
       },
       select: {
         organizationId: true,
+        workspaceId: true,
         hostname: true,
         isPrimary: true,
         organization: {
@@ -128,24 +134,34 @@ export class CustomDomainRepository {
     }
     return {
       organizationId: row.organizationId,
+      workspaceId: row.workspaceId,
       organizationSlug: row.organization.slug,
       hostname: row.hostname,
       isPrimary: row.isPrimary,
     };
   }
 
-  async findPrimaryActiveByOrganizationId(organizationId: string): Promise<string | null> {
+  async findPrimaryActiveByScope(
+    organizationId: string,
+    workspaceId: string | null,
+  ): Promise<string | null> {
     const row = await this.prisma.customDomain.findFirst({
       where: {
         organizationId,
+        workspaceId: workspaceId ?? null,
         isPrimary: true,
         status: "ACTIVE",
         deletedAt: null,
         organization: { deletedAt: null },
+        ...(workspaceId ? { workspace: { deletedAt: null } } : {}),
       },
       select: { hostname: true },
     });
     return row?.hostname ?? null;
+  }
+
+  async findPrimaryActiveByOrganizationId(organizationId: string): Promise<string | null> {
+    return this.findPrimaryActiveByScope(organizationId, null);
   }
 
   async isAllowedForCaddyTls(hostname: string): Promise<boolean> {
@@ -155,6 +171,7 @@ export class CustomDomainRepository {
         status: { in: ["PENDING_TLS", "ACTIVE"] },
         deletedAt: null,
         organization: { deletedAt: null },
+        OR: [{ workspaceId: null }, { workspace: { deletedAt: null } }],
       },
       select: { id: true },
     });
@@ -173,6 +190,7 @@ export class CustomDomainRepository {
   async create(
     input: {
       organizationId: string;
+      workspaceId?: string | null;
       hostname: string;
       provider: DomainProviderId;
       providerExternalId: string | null;
@@ -187,6 +205,7 @@ export class CustomDomainRepository {
       data: {
         id: generatePrefixedId("dom"),
         organizationId: input.organizationId,
+        workspaceId: input.workspaceId ?? null,
         hostname: input.hostname,
         isPrimary: false,
         provider: input.provider,
@@ -213,7 +232,7 @@ export class CustomDomainRepository {
     const row = await this.prisma.$transaction(async (tx) => {
       const current = await tx.customDomain.findFirst({
         where: { id: input.id, organizationId: input.organizationId, deletedAt: null },
-        select: { id: true, isPrimary: true, verifiedAt: true },
+        select: { id: true, workspaceId: true, isPrimary: true, verifiedAt: true },
       });
       if (!current) {
         throw new Error("CUSTOM_DOMAIN_NOT_FOUND");
@@ -224,6 +243,7 @@ export class CustomDomainRepository {
         const existingPrimary = await tx.customDomain.findFirst({
           where: {
             organizationId: input.organizationId,
+            workspaceId: current.workspaceId,
             isPrimary: true,
             status: "ACTIVE",
             deletedAt: null,
@@ -259,7 +279,7 @@ export class CustomDomainRepository {
     const row = await this.prisma.$transaction(async (tx) => {
       const target = await tx.customDomain.findFirst({
         where: { id, organizationId, deletedAt: null },
-        select: { id: true, status: true },
+        select: { id: true, workspaceId: true, status: true },
       });
       if (!target) {
         throw new NotFoundException(`Custom domain "${id}" not found.`);
@@ -272,7 +292,13 @@ export class CustomDomainRepository {
       }
 
       await tx.customDomain.updateMany({
-        where: { organizationId, isPrimary: true, deletedAt: null, id: { not: id } },
+        where: {
+          organizationId,
+          workspaceId: target.workspaceId,
+          isPrimary: true,
+          deletedAt: null,
+          id: { not: id },
+        },
         data: { isPrimary: false },
       });
 

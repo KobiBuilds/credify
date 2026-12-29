@@ -191,6 +191,10 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, SystemRoleDefinition> = {
   },
 };
 
+export function hasImplicitAllWorkspaceAccess(permissions: readonly string[]): boolean {
+  return permissions.includes("workspace:create");
+}
+
 export function isOrgAdminRole(roleKey: string): boolean {
   return roleKey === "OWNER" || roleKey === "ADMIN";
 }

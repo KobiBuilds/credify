@@ -3,12 +3,16 @@ import {
   resolveTestCredentialRetentionDays,
   type MaintenanceCleanupResultDto,
 } from "@credify/helpers";
+import { Prisma } from "../../database/generated/prisma/client.js";
 import { PrismaService } from "../../database/prisma.service.js";
 import { AsyncJobRepository } from "../../database/repositories/async-job.repository.js";
 import { DataSubjectRequestRepository } from "../../database/repositories/data-subject-request.repository.js";
+import { EmailDeliveryRepository } from "../../database/repositories/email-delivery.repository.js";
+import { IssuedCredentialArtifactRepository } from "../../database/repositories/issued-credential-artifact.repository.js";
 import { ORGANIZATION_BILLING_SELECT } from "../../database/repositories/organization.repository.js";
 import { OrgStorageAccountingService } from "../../providers/storage/org-storage-accounting.service.js";
 import { StorageService } from "../../providers/storage/storage.service.js";
+import { canonicalizeStorageKey } from "../../providers/storage/storage-validation.util.js";
 import { BillingService } from "../billing/billing.service.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -17,6 +21,7 @@ const MAX_BATCH_SIZE = 5_000;
 const DEFAULT_RETENTION_DAYS = 90;
 const MIN_RETENTION_DAYS = 7;
 const DEFAULT_WEBHOOK_DELETE_DAYS = 180;
+const DEFAULT_EMAIL_DELIVERY_RETENTION_DAYS = 180;
 const MIN_DELETE_RETENTION_DAYS = 30;
 const MAX_RETENTION_DAYS = 3650;
 
@@ -59,6 +64,67 @@ function parseOptionalAuditLogRetentionDays(): number | null {
   return parsed;
 }
 
+function parseEmailDeliveryRetentionDays(): number {
+  const raw = process.env["RETENTION_EMAIL_DELIVERY_DAYS"]?.trim();
+  if (!raw) return DEFAULT_EMAIL_DELIVERY_RETENTION_DAYS;
+  const parsed = Number(raw);
+  if (
+    !Number.isInteger(parsed) ||
+    parsed < MIN_DELETE_RETENTION_DAYS ||
+    parsed > MAX_RETENTION_DAYS
+  ) {
+    return DEFAULT_EMAIL_DELIVERY_RETENTION_DAYS;
+  }
+  return parsed;
+}
+
+function collectDesignKeysFromElementsJson(raw: unknown, out: Set<string>): void {
+  if (!Array.isArray(raw)) {
+    return;
+  }
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.storageKey === "string" && rec.storageKey.trim().length > 0) {
+      try {
+        out.add(canonicalizeStorageKey(rec.storageKey.trim()));
+      } catch {
+        // Ignore malformed legacy keys
+      }
+    }
+  }
+}
+
+function collectDesignKeysFromSnapshot(raw: unknown, out: Set<string>): void {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return;
+  }
+  const obj = raw as Record<string, unknown>;
+  const inspectLayer = (layer: unknown): void => {
+    if (!layer || typeof layer !== "object" || Array.isArray(layer)) {
+      return;
+    }
+    const rec = layer as Record<string, unknown>;
+    if (
+      typeof rec.backgroundStorageKey === "string" &&
+      rec.backgroundStorageKey.trim().length > 0
+    ) {
+      try {
+        out.add(canonicalizeStorageKey(rec.backgroundStorageKey.trim()));
+      } catch {
+        // Ignore malformed legacy keys
+      }
+    }
+    collectDesignKeysFromElementsJson(rec.elements, out);
+  };
+
+  inspectLayer(obj);
+  inspectLayer(obj.certificate);
+  inspectLayer(obj.badge);
+}
+
 @Injectable()
 export class MaintenanceCleanupService {
   private readonly logger = new Logger(MaintenanceCleanupService.name);
@@ -70,6 +136,9 @@ export class MaintenanceCleanupService {
     @Optional() private readonly dsarRepository?: DataSubjectRequestRepository,
     @Optional() private readonly orgStorageAccounting?: OrgStorageAccountingService,
     @Optional() private readonly billingService?: BillingService,
+    @Optional() private readonly emailDeliveryRepository?: EmailDeliveryRepository,
+    @Optional()
+    private readonly issuedCredentialArtifactRepository?: IssuedCredentialArtifactRepository,
   ) {}
 
   private async deleteAccountedObject(organizationId: string, key: string): Promise<void> {
@@ -84,8 +153,9 @@ export class MaintenanceCleanupService {
    * Bounded batched cleanup of expired tokens, idempotency rows, expired roster preflights
    * (+ staged objects), aged webhook payloads & terminal deliveries, terminal AsyncJob rows,
    * expired DSAR export archives, optional aged AuditLog rows (global or per-org Cloud policy),
-   * aged `isTest: true` sandbox credentials (+ their 6 artifacts), and nightly `storageUsedBytes`
-   * reconciliation (F022 §4.3, F031 §4.5, F035 §4.4).
+   * aged `isTest: true` sandbox credentials (+ their artifacts), orphaned `design_bg` objects
+   * (past 24h grace), aged `EmailDelivery` rows, and nightly `storageUsedBytes` reconciliation
+   * (F022 §4.3, F031 §4.5, F035 §4.4, F043 §4.1).
    *
    * Strict Law #5 Data Safety Invariant: NEVER deletes or modifies live (`isTest: false`)
    * IssuedCredential rows, StatusList, OrganizationKey, DesignTemplate, Achievement,
@@ -110,6 +180,7 @@ export class MaintenanceCleanupService {
     const webhookDeleteDays = parseWebhookDeleteDays(webhookRetentionDays);
     const jobsRetentionDays = parseRetentionDays("RETENTION_JOBS_DAYS");
     const auditLogRetentionDays = parseOptionalAuditLogRetentionDays();
+    const emailDeliveryRetentionDays = parseEmailDeliveryRetentionDays();
     const testCredentialRetentionDays = resolveTestCredentialRetentionDays({
       ...process.env,
       BILLING_ENABLED: billingEnabled ? "true" : "false",
@@ -117,6 +188,7 @@ export class MaintenanceCleanupService {
     const webhookCutoff = new Date(now.getTime() - webhookRetentionDays * DAY_MS);
     const webhookDeleteCutoff = new Date(now.getTime() - webhookDeleteDays * DAY_MS);
     const jobsCutoff = new Date(now.getTime() - jobsRetentionDays * DAY_MS);
+    const emailDeliveryCutoff = new Date(now.getTime() - emailDeliveryRetentionDays * DAY_MS);
     const auditLogCutoff =
       auditLogRetentionDays !== null
         ? new Date(now.getTime() - auditLogRetentionDays * DAY_MS)
@@ -139,6 +211,8 @@ export class MaintenanceCleanupService {
     let dsarExportsDeleted = 0;
     let testCredentialsPruned = 0;
     let testArtifactsDeleted = 0;
+    let orphanedDesignAssetsDeleted = 0;
+    let emailDeliveriesPruned = 0;
     let storageOrgsReconciled = 0;
     let orgAuditLogsDeleted = 0;
 
@@ -521,7 +595,7 @@ export class MaintenanceCleanupService {
       }
     }
 
-    // 11. Strict isTest: true Credential Auto-Prune (F035 §4.4 / AC-4; NEVER touches isTest: false!)
+    // 11. Strict isTest: true Credential Auto-Prune (F035 §4.4 / AC-4, F043 §4.2; NEVER touches isTest: false!)
     if (testCredentialRetentionDays > 0 && this.prisma.issuedCredential) {
       const testCutoff = new Date(now.getTime() - testCredentialRetentionDays * DAY_MS);
       const expiredTestWhere = {
@@ -542,6 +616,27 @@ export class MaintenanceCleanupService {
           ogImageKey: true,
         },
       });
+
+      const extraArtifactKeysByOrg = new Map<string, string[]>();
+      if (agedTestRows.length > 0 && this.issuedCredentialArtifactRepository) {
+        const idsByOrg = new Map<string, string[]>();
+        for (const row of agedTestRows) {
+          const list = idsByOrg.get(row.organizationId) ?? [];
+          list.push(row.id);
+          idsByOrg.set(row.organizationId, list);
+        }
+        for (const [orgId, credIds] of idsByOrg.entries()) {
+          const keys =
+            await this.issuedCredentialArtifactRepository.collectStorageKeysByCredentialIds(
+              orgId,
+              credIds,
+            );
+          if (keys.length > 0) {
+            extraArtifactKeysByOrg.set(orgId, keys);
+          }
+        }
+      }
+
       if (dryRun) {
         testCredentialsPruned = agedTestRows.length;
         for (const row of agedTestRows) {
@@ -553,6 +648,9 @@ export class MaintenanceCleanupService {
             row.badgeSvgKey,
             row.ogImageKey,
           ].filter((k): k is string => Boolean(k));
+          testArtifactsDeleted += keys.length;
+        }
+        for (const keys of extraArtifactKeysByOrg.values()) {
           testArtifactsDeleted += keys.length;
         }
       } else if (agedTestRows.length > 0) {
@@ -576,6 +674,18 @@ export class MaintenanceCleanupService {
             }
           }
         }
+        for (const [orgId, keys] of extraArtifactKeysByOrg.entries()) {
+          for (const key of keys) {
+            try {
+              await this.deleteAccountedObject(orgId, key);
+              testArtifactsDeleted += 1;
+            } catch (err) {
+              this.logger.warn(
+                `Best-effort storage cleanup failed for test IssuedCredentialArtifact "${key}": ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+          }
+        }
         const deleted = await this.prisma.issuedCredential.deleteMany({
           where: {
             id: { in: agedTestRows.map((r) => r.id) },
@@ -584,6 +694,114 @@ export class MaintenanceCleanupService {
         });
         testCredentialsPruned = deleted.count;
       }
+    }
+
+    // 11b. Orphaned design_bg GC past 24h grace window (F043 §4.1 / AC-1)
+    if (
+      this.prisma.storageObjectStat &&
+      typeof this.prisma.storageObjectStat.findMany === "function" &&
+      this.prisma.designTemplate &&
+      typeof this.prisma.designTemplate.findMany === "function" &&
+      this.prisma.issuedCredential &&
+      typeof this.prisma.issuedCredential.findMany === "function"
+    ) {
+      const candidateStats = await this.prisma.storageObjectStat.findMany({
+        where: {
+          category: "design_bg",
+          storageKey: { startsWith: "public/designs/" },
+          createdAt: { lt: cutoff1d },
+        },
+        take: batchSize,
+        orderBy: { createdAt: "asc" },
+        select: {
+          organizationId: true,
+          storageKey: true,
+        },
+      });
+
+      if (candidateStats.length > 0) {
+        const candidatesByOrg = new Map<string, string[]>();
+        for (const stat of candidateStats) {
+          const list = candidatesByOrg.get(stat.organizationId) ?? [];
+          list.push(stat.storageKey);
+          candidatesByOrg.set(stat.organizationId, list);
+        }
+
+        for (const [orgId, candidateKeys] of candidatesByOrg.entries()) {
+          const referencedKeys = new Set<string>();
+          const [activeDesigns, credentialSnapshots, artifactSnapshots] = await Promise.all([
+            this.prisma.designTemplate.findMany({
+              where: { organizationId: orgId, deletedAt: null },
+              select: { backgroundStorageKey: true, elementsJson: true },
+            }),
+            this.prisma.issuedCredential.findMany({
+              where: {
+                organizationId: orgId,
+                designSnapshotJson: { not: Prisma.DbNull },
+              },
+              select: { designSnapshotJson: true },
+            }),
+            this.issuedCredentialArtifactRepository
+              ? this.issuedCredentialArtifactRepository.listDesignSnapshotsByOrganizationId(orgId)
+              : Promise.resolve([]),
+          ]);
+
+          for (const design of activeDesigns) {
+            if (design.backgroundStorageKey) {
+              try {
+                referencedKeys.add(canonicalizeStorageKey(design.backgroundStorageKey));
+              } catch {
+                // Ignore malformed keys
+              }
+            }
+            collectDesignKeysFromElementsJson(design.elementsJson, referencedKeys);
+          }
+          for (const snap of credentialSnapshots) {
+            collectDesignKeysFromSnapshot(snap.designSnapshotJson, referencedKeys);
+          }
+          for (const snap of artifactSnapshots) {
+            collectDesignKeysFromSnapshot(snap.designSnapshotJson, referencedKeys);
+          }
+
+          for (const rawKey of candidateKeys) {
+            let normalizedKey: string;
+            try {
+              normalizedKey = canonicalizeStorageKey(rawKey);
+            } catch {
+              normalizedKey = rawKey;
+            }
+            if (referencedKeys.has(normalizedKey)) {
+              continue;
+            }
+            if (dryRun) {
+              orphanedDesignAssetsDeleted += 1;
+            } else {
+              try {
+                await this.deleteAccountedObject(orgId, rawKey);
+                orphanedDesignAssetsDeleted += 1;
+              } catch (err) {
+                this.logger.warn(
+                  `Best-effort orphan design_bg cleanup failed for "${rawKey}": ${err instanceof Error ? err.message : String(err)}`,
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 11c. EmailDelivery retention pruning (RETENTION_EMAIL_DELIVERY_DAYS, default 180d, F043 §4.1)
+    if (dryRun) {
+      if (this.prisma.emailDelivery && typeof this.prisma.emailDelivery.count === "function") {
+        emailDeliveriesPruned = await this.prisma.emailDelivery.count({
+          where: { createdAt: { lt: emailDeliveryCutoff } },
+        });
+      }
+    } else if (this.emailDeliveryRepository) {
+      emailDeliveriesPruned = await this.emailDeliveryRepository.pruneOlderThan(
+        emailDeliveryCutoff,
+        batchSize,
+      );
     }
 
     // 12. Nightly storageUsedBytes reconciliation via zero-raw-SQL Prisma groupBy (F035 §4.4 / AC-5)
@@ -613,6 +831,8 @@ export class MaintenanceCleanupService {
       auditLogsDeleted,
       testCredentialsPruned,
       testArtifactsDeleted,
+      orphanedDesignAssetsDeleted,
+      emailDeliveriesPruned,
       storageOrgsReconciled,
       orgAuditLogsDeleted,
     };

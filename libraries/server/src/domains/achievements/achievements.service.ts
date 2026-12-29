@@ -12,6 +12,7 @@ import {
   type AchievementDto,
   type AchievementMetadataDto,
   type CredentialStatusMode,
+  type CredentialVisibility,
   type CursorPaginatedResponseDto,
   type DesignKindValue,
   type DesignPresetValue,
@@ -38,6 +39,7 @@ import {
 } from "../../database/repositories/design-template.repository.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
+import { WorkspaceRepository } from "../../database/repositories/workspace.repository.js";
 import type { CreateAchievementDto } from "../../dtos/achievements/create-achievement.dto.js";
 import type { UpdateAchievementDto } from "../../dtos/achievements/update-achievement.dto.js";
 import { validateObv3RichInputs } from "../../dtos/credentials/obv3-rich.dto.js";
@@ -61,6 +63,43 @@ import {
 } from "../endorsements/endorsements.service.js";
 import { AuditLogService } from "../governance/audit-log.service.js";
 import { DidService } from "../keys/did.service.js";
+import { resolveEffectiveBranding } from "../portal/effective-branding.util.js";
+
+const BCP47_LOCALE_REGEX = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/;
+
+function sanitizeOptionalLocale(raw: string | null | undefined): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  const cleaned = raw.trim();
+  if (!cleaned) return null;
+  if (cleaned.length > 35 || !BCP47_LOCALE_REGEX.test(cleaned)) {
+    throw new BadRequestException("defaultLocale must be a valid BCP-47 locale tag (e.g. en, en-US, ka).");
+  }
+  return cleaned;
+}
+
+function sanitizeOptionalEnrollUrl(raw: string | null | undefined): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  const cleaned = raw.trim();
+  if (!cleaned) return null;
+  if (cleaned.length > 512) {
+    throw new BadRequestException("enrollUrl must be at most 512 characters.");
+  }
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== "https:") {
+      throw new BadRequestException("enrollUrl must use the https:// scheme.");
+    }
+    if (parsed.username || parsed.password) {
+      throw new BadRequestException("enrollUrl must not contain embedded credentials.");
+    }
+    return parsed.toString();
+  } catch (err) {
+    if (err instanceof BadRequestException) throw err;
+    throw new BadRequestException("enrollUrl must be a valid https:// URL.");
+  }
+}
 
 function formatPublicAlignment(item: Obv3AlignmentItem): Record<string, unknown> {
   return {
@@ -125,6 +164,8 @@ export class AchievementsService {
     private readonly auditLogService?: AuditLogService,
     @Optional()
     private readonly billingService?: BillingService,
+    @Optional()
+    private readonly workspaceRepository?: WorkspaceRepository,
   ) {}
 
   buildPublicAchievementUrl(achievementId: string): string {
@@ -202,6 +243,12 @@ export class AchievementsService {
       defaultStatusMode: (row.defaultStatusMode ?? "REVOCATION_ONLY") as CredentialStatusMode,
       emailSubjectTemplate: row.emailSubjectTemplate ?? null,
       emailIntroText: row.emailIntroText ?? null,
+      defaultLocale: row.defaultLocale ?? null,
+      searchEngineIndexing: row.searchEngineIndexing ?? null,
+      defaultVisibility: (row.defaultVisibility ?? "PUBLIC") as CredentialVisibility,
+      preventDuplicateRecipientEmail: row.preventDuplicateRecipientEmail ?? false,
+      isPublicCatalog: row.isPublicCatalog ?? false,
+      enrollUrl: row.enrollUrl ?? null,
       publicAchievementUrl,
       canonicalAchievementId,
       publicBadgeImageUrl,
@@ -367,6 +414,12 @@ export class AchievementsService {
       defaultStatusMode: dto.defaultStatusMode ?? "REVOCATION_ONLY",
       emailSubjectTemplate: sanitizeEmailSubjectTemplate(dto.emailSubjectTemplate) ?? null,
       emailIntroText: sanitizeEmailIntroText(dto.emailIntroText) ?? null,
+      defaultLocale: sanitizeOptionalLocale(dto.defaultLocale) ?? null,
+      searchEngineIndexing: dto.searchEngineIndexing ?? null,
+      defaultVisibility: dto.defaultVisibility ?? "PUBLIC",
+      preventDuplicateRecipientEmail: dto.preventDuplicateRecipientEmail ?? false,
+      isPublicCatalog: dto.isPublicCatalog ?? false,
+      enrollUrl: sanitizeOptionalEnrollUrl(dto.enrollUrl) ?? null,
     });
 
     await this.auditLogService?.recordBestEffort({
@@ -463,6 +516,22 @@ export class AchievementsService {
         : {}),
       ...(dto.emailIntroText !== undefined
         ? { emailIntroText: sanitizeEmailIntroText(dto.emailIntroText) }
+        : {}),
+      ...(dto.defaultLocale !== undefined
+        ? { defaultLocale: sanitizeOptionalLocale(dto.defaultLocale) }
+        : {}),
+      ...(dto.searchEngineIndexing !== undefined
+        ? { searchEngineIndexing: dto.searchEngineIndexing }
+        : {}),
+      ...(dto.defaultVisibility !== undefined
+        ? { defaultVisibility: dto.defaultVisibility }
+        : {}),
+      ...(dto.preventDuplicateRecipientEmail !== undefined
+        ? { preventDuplicateRecipientEmail: dto.preventDuplicateRecipientEmail }
+        : {}),
+      ...(dto.isPublicCatalog !== undefined ? { isPublicCatalog: dto.isPublicCatalog } : {}),
+      ...(dto.enrollUrl !== undefined
+        ? { enrollUrl: sanitizeOptionalEnrollUrl(dto.enrollUrl) }
         : {}),
     });
 
@@ -654,7 +723,15 @@ export class AchievementsService {
       throw new NotFoundException("Achievement does not have a linked badge design.");
     }
 
-    const org = await this.organizationRepository.findPortalProfileById(achievement.organizationId);
+    const [org, workspace] = await Promise.all([
+      this.organizationRepository.findPortalProfileById(achievement.organizationId),
+      this.workspaceRepository
+        ? this.workspaceRepository.findActiveByIdInOrg(
+            achievement.organizationId,
+            achievement.workspaceId,
+          )
+        : Promise.resolve(null),
+    ]);
     if (!org) {
       throw new NotFoundException("Achievement image not found.");
     }
@@ -662,16 +739,17 @@ export class AchievementsService {
       throw new PortalQuarantinedException();
     }
 
+    const effectiveBranding = resolveEffectiveBranding(org, workspace);
     const pngBuf = await this.renderService.renderStaticBadgeEmblemPng({
       organizationId: achievement.organizationId,
       design: toRenderDesignConfig(achievement.badgeDesign),
       orgBranding: {
-        brandPrimaryColor: org.brandPrimaryColor,
-        logoStorageKey: org.logoStorageKey,
-        logoUrl: org.logoUrl,
+        brandPrimaryColor: effectiveBranding.brandPrimaryColor,
+        logoStorageKey: effectiveBranding.logoStorageKey,
+        logoUrl: effectiveBranding.logoUrl,
       },
       achievementName: achievement.name,
-      issuerName: org.name,
+      issuerName: effectiveBranding.displayName,
       targetWidthPx: 512,
     });
 

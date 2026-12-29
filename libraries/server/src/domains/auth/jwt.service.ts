@@ -7,6 +7,7 @@ export interface AccessTokenPayload {
   email: string;
   jti: string;
   type: "access";
+  amr?: string[];
 }
 
 export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
@@ -21,13 +22,17 @@ export class JwtTokenService {
     return new TextEncoder().encode(secret);
   }
 
-  async signAccessToken(user: { id: string; email: string }): Promise<string> {
+  async signAccessToken(user: { id: string; email: string; amr?: string[] }): Promise<string> {
     const secret = this.getSecretBytes();
     const jti = randomUUID();
+    const cleanedAmr = Array.isArray(user.amr)
+      ? user.amr.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+      : undefined;
 
     return new SignJWT({
       email: user.email,
       type: "access",
+      ...(cleanedAmr && cleanedAmr.length > 0 ? { amr: cleanedAmr } : {}),
     })
       .setProtectedHeader({ alg: "HS256" })
       .setSubject(user.id)
@@ -54,11 +59,18 @@ export class JwtTokenService {
         throw new UnauthorizedException("Invalid access token claims.");
       }
 
+      const amr =
+        Array.isArray(payload.amr) &&
+        payload.amr.every((item): item is string => typeof item === "string" && item.trim().length > 0)
+          ? payload.amr
+          : undefined;
+
       return {
         sub: payload.sub,
         email: payload.email,
         jti: payload.jti,
         type: "access",
+        ...(amr && amr.length > 0 ? { amr } : {}),
       };
     } catch (err) {
       if (err instanceof UnauthorizedException) {

@@ -18,9 +18,11 @@ import {
 } from "class-validator";
 import {
   ALL_CREDENTIAL_STATUS_MODES,
+  ALL_CREDENTIAL_VISIBILITIES,
   type CredentialCryptosuiteKey,
   type CredentialStandardKey,
   type CredentialStatusMode,
+  type CredentialVisibility,
 } from "@credify/helpers";
 import { RFC6901_POINTER_PATTERN } from "../achievements/create-achievement.dto.js";
 import { IsEntityId } from "../common/is-entity-id.decorator.js";
@@ -136,6 +138,12 @@ export class CreateCredentialDto {
       'statusMode must be "REVOCATION_ONLY", "SUSPENSION_ONLY", or "REVOCATION_AND_SUSPENSION".',
   })
   statusMode?: CredentialStatusMode;
+
+  @IsOptional()
+  @IsIn(ALL_CREDENTIAL_VISIBILITIES, {
+    message: 'visibility must be "PUBLIC", "UNLISTED_NOINDEX", or "OWNER_OTP_ONLY".',
+  })
+  visibility?: CredentialVisibility;
 
   @IsOptional()
   @IsISO8601({}, { message: "validFrom must be a valid ISO-8601 timestamp." })

@@ -9,6 +9,7 @@ import type {
   CredentialStandard,
   CredentialStatus,
   CredentialStatusMode,
+  CredentialVisibility,
   Prisma,
 } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
@@ -28,6 +29,7 @@ export const ISSUED_CREDENTIAL_ISSUER_SELECT = {
   proofFormat: true,
   status: true,
   statusMode: true,
+  visibility: true,
   revision: true,
   recipientName: true,
   recipientEmail: true,
@@ -93,6 +95,7 @@ export const ISSUED_CREDENTIAL_PUBLIC_SELECT = {
   proofFormat: true,
   status: true,
   statusMode: true,
+  visibility: true,
   revision: true,
   recipientName: true,
   achievementName: true,
@@ -152,6 +155,7 @@ const ISSUED_CREDENTIAL_CLAIM_EMAIL_SELECT = {
   organizationId: true,
   workspaceId: true,
   status: true,
+  visibility: true,
   validFrom: true,
   expiresAt: true,
   erasedAt: true,
@@ -192,6 +196,7 @@ export const ISSUED_CREDENTIAL_LEARNER_SELECT = {
   achievementDescription: true,
   status: true,
   statusMode: true,
+  visibility: true,
   revision: true,
   cryptosuite: true,
   signedPayloadJson: true,
@@ -225,6 +230,7 @@ export interface IssuedCredentialClaimEmailRecord {
   organizationId: string;
   workspaceId: string;
   status: CredentialStatus;
+  visibility?: CredentialVisibility;
   validFrom: Date;
   expiresAt: Date | null;
   erasedAt: Date | null;
@@ -265,6 +271,7 @@ export interface IssuedCredentialLearnerRecord {
   achievementDescription: string;
   status: CredentialStatus;
   statusMode: CredentialStatusMode;
+  visibility?: CredentialVisibility;
   revision: number;
   cryptosuite: string;
   signedPayloadJson: Prisma.JsonValue | null;
@@ -299,6 +306,7 @@ export interface IssuedCredentialIssuerRecord {
   proofFormat: string;
   status: CredentialStatus;
   statusMode: CredentialStatusMode;
+  visibility?: CredentialVisibility;
   revision: number;
   recipientName: string;
   recipientEmail: string;
@@ -359,6 +367,7 @@ export interface IssuedCredentialPublicRecord {
   proofFormat: string;
   status: CredentialStatus;
   statusMode: CredentialStatusMode;
+  visibility?: CredentialVisibility;
   revision: number;
   recipientName: string;
   achievementName: string;
@@ -424,6 +433,7 @@ export class IssuedCredentialRepository {
       proofFormat?: string;
       status: CredentialStatus;
       statusMode?: CredentialStatusMode;
+      visibility?: CredentialVisibility;
       revision: number;
       recipientName: string;
       recipientEmail: string;
@@ -826,12 +836,35 @@ export class IssuedCredentialRepository {
     });
   }
 
+  async existsActiveLiveForRecipient(
+    organizationId: string,
+    workspaceId: string,
+    achievementId: string,
+    recipientEmailHash: string,
+    db: DbClient = this.prisma,
+  ): Promise<boolean> {
+    const existing = await db.issuedCredential.findFirst({
+      where: {
+        organizationId,
+        workspaceId,
+        achievementId,
+        recipientEmailHash,
+        isTest: false,
+        deletedAt: null,
+        status: { notIn: ["REVOKED", "FAILED"] },
+      },
+      select: { id: true },
+    });
+    return Boolean(existing);
+  }
+
   async updatePatched(
     id: string,
     data: {
       signingKeyId: string | null;
       issuerDid?: string;
       proofFormat?: string;
+      visibility?: CredentialVisibility;
       revision: number;
       recipientName: string;
       recipientEmail: string;
@@ -881,6 +914,7 @@ export class IssuedCredentialRepository {
       signingKeyId: string | null;
       issuerDid?: string;
       proofFormat?: string;
+      visibility?: CredentialVisibility;
       revision: number;
       recipientName: string;
       recipientEmail: string;
@@ -1146,6 +1180,7 @@ export class IssuedCredentialRepository {
     options?: {
       standardType?: CredentialStandard;
       excludeFutureValidFrom?: boolean;
+      excludeOwnerOtpOnly?: boolean;
     },
   ): Promise<IssuedCredentialLearnerRecord[]> {
     return db.issuedCredential.findMany({
@@ -1156,6 +1191,7 @@ export class IssuedCredentialRepository {
         organization: { deletedAt: null },
         ...(options?.standardType ? { standardType: options.standardType } : {}),
         ...(options?.excludeFutureValidFrom ? { validFrom: { lte: new Date() } } : {}),
+        ...(options?.excludeOwnerOtpOnly ? { visibility: { not: "OWNER_OTP_ONLY" } } : {}),
       },
       orderBy: { issuedAt: "desc" },
       select: ISSUED_CREDENTIAL_LEARNER_SELECT,

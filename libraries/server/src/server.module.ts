@@ -32,9 +32,11 @@ import { BillingWebhookEventRepository } from "./database/repositories/billing-w
 import { OrganizationKeyRepository } from "./database/repositories/organization-key.repository.js";
 import { StatusListRepository } from "./database/repositories/status-list.repository.js";
 import { IssuedCredentialRepository } from "./database/repositories/issued-credential.repository.js";
+import { IssuedCredentialArtifactRepository } from "./database/repositories/issued-credential-artifact.repository.js";
 import { IssuedEndorsementRepository } from "./database/repositories/issued-endorsement.repository.js";
 import { DesignTemplateRepository } from "./database/repositories/design-template.repository.js";
 import { AchievementRepository } from "./database/repositories/achievement.repository.js";
+import { AchievementDesignAttachmentRepository } from "./database/repositories/achievement-design-attachment.repository.js";
 import { ApiKeyRepository } from "./database/repositories/api-key.repository.js";
 import { WebhookEndpointRepository } from "./database/repositories/webhook-endpoint.repository.js";
 import { WebhookDeliveryRepository } from "./database/repositories/webhook-delivery.repository.js";
@@ -42,6 +44,7 @@ import { IssuanceBatchRepository } from "./database/repositories/issuance-batch.
 import { IdempotencyRecordRepository } from "./database/repositories/idempotency-record.repository.js";
 import { CustomDomainRepository } from "./database/repositories/custom-domain.repository.js";
 import { OrgEmailConfigRepository } from "./database/repositories/org-email-config.repository.js";
+import { EmailDeliveryRepository } from "./database/repositories/email-delivery.repository.js";
 import { LocalScryptProvider } from "./providers/auth/local-scrypt.provider.js";
 import { GoogleOidcProvider } from "./providers/auth/google-oidc.provider.js";
 import { GitHubOAuthProvider } from "./providers/auth/github-oauth.provider.js";
@@ -170,6 +173,7 @@ const REPOSITORIES = [
   PasswordResetTokenRepository,
   EmailVerificationTokenRepository,
   EmailSuppressionRepository,
+  EmailDeliveryRepository,
   OrganizationRepository,
   OrgMemberRepository,
   OrgInviteRepository,
@@ -179,9 +183,11 @@ const REPOSITORIES = [
   OrganizationKeyRepository,
   StatusListRepository,
   IssuedCredentialRepository,
+  IssuedCredentialArtifactRepository,
   IssuedEndorsementRepository,
   DesignTemplateRepository,
   AchievementRepository,
+  AchievementDesignAttachmentRepository,
   ApiKeyRepository,
   WebhookEndpointRepository,
   WebhookDeliveryRepository,

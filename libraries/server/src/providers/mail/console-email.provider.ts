@@ -23,6 +23,8 @@ export class ConsoleEmailProvider implements EmailProvider {
         provider: this.id,
         messageId,
         to: message.to,
+        ...(message.cc && message.cc.length > 0 ? { cc: message.cc } : {}),
+        ...(message.bcc && message.bcc.length > 0 ? { bcc: message.bcc } : {}),
         from,
         subject: message.subject,
         ...(isProd ? { textPreviewRedacted: true } : { textPreview }),

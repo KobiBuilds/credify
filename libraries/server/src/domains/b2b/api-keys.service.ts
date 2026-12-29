@@ -269,6 +269,7 @@ export class ApiKeysService {
 
     const syntheticRole = {
       id: `api-key:${record.id}`,
+      organizationId: null,
       key: "API_KEY",
       displayName: "Scoped API Key",
       description: null,

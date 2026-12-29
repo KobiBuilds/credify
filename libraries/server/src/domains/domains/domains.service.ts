@@ -21,6 +21,7 @@ import {
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { IssuedEndorsementRepository } from "../../database/repositories/issued-endorsement.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
+import { WorkspaceRepository } from "../../database/repositories/workspace.repository.js";
 import type { CreateCustomDomainDto } from "../../dtos/domains/create-custom-domain.dto.js";
 import { DomainProviderManager } from "../../providers/domains/domain-provider.manager.js";
 import { BillingService } from "../billing/billing.service.js";
@@ -48,6 +49,7 @@ function toDomainDto(row: CustomDomainRecord): CustomDomainDto {
   return {
     id: row.id,
     organizationId: row.organizationId,
+    workspaceId: row.workspaceId ?? null,
     hostname: row.hostname,
     isPrimary: row.isPrimary,
     provider: row.provider,
@@ -78,6 +80,7 @@ export class DomainsService {
     @Optional() private readonly organizationRepository?: OrganizationRepository,
     @Optional() private readonly issuedCredentialRepository?: IssuedCredentialRepository,
     @Optional() private readonly issuedEndorsementRepository?: IssuedEndorsementRepository,
+    @Optional() private readonly workspaceRepository?: WorkspaceRepository,
   ) {}
 
   async listDomains(organizationId: string): Promise<ListOrgDomainsResponseDto> {
@@ -97,6 +100,28 @@ export class DomainsService {
     const hostname = normalizeAndValidateCustomDomainHostname(dto.hostname, {
       rejectPlatformHosts: true,
     });
+
+    const targetWorkspaceId =
+      typeof dto.workspaceId === "string" && dto.workspaceId.trim().length > 0
+        ? dto.workspaceId.trim()
+        : null;
+
+    if (targetWorkspaceId) {
+      const ws = this.workspaceRepository
+        ? await this.workspaceRepository.findActiveByIdInOrg(organizationId, targetWorkspaceId)
+        : this.prisma?.workspace?.findFirst
+          ? await this.prisma.workspace.findFirst({
+              where: { id: targetWorkspaceId, organizationId, deletedAt: null },
+              select: { id: true },
+            })
+          : null;
+      if (!ws) {
+        throw new NotFoundException({
+          code: "WORKSPACE_NOT_FOUND",
+          message: `Workspace "${targetWorkspaceId}" was not found in this organization.`,
+        });
+      }
+    }
 
     if (this.billingService) {
       await this.billingService.assertPlanLimit(organizationId, "customDomains", 1);
@@ -122,6 +147,7 @@ export class DomainsService {
               return this.customDomainRepository.create(
                 {
                   organizationId,
+                  workspaceId: targetWorkspaceId,
                   hostname,
                   provider: provider.id,
                   providerExternalId: provisioned.providerExternalId,
@@ -135,6 +161,7 @@ export class DomainsService {
             })
           : await this.customDomainRepository.create({
               organizationId,
+              workspaceId: targetWorkspaceId,
               hostname,
               provider: provider.id,
               providerExternalId: provisioned.providerExternalId,
@@ -146,13 +173,14 @@ export class DomainsService {
 
       await this.auditLogService?.recordBestEffort({
         organizationId,
-        workspaceId: null,
+        workspaceId: targetWorkspaceId,
         action: AUDIT_ACTIONS.DOMAIN_CREATED,
         resourceType: "custom_domain",
         resourceId: created.id,
         metadata: {
           hostname: created.hostname,
           provider: created.provider,
+          workspaceId: created.workspaceId,
         },
       });
 
@@ -200,7 +228,11 @@ export class DomainsService {
       lastError: result.errorMessage,
     });
 
-    await this.domainsResolverAdapter.invalidateDomainCache(organizationId, [domain.hostname]);
+    await this.domainsResolverAdapter.invalidateDomainCache(
+      organizationId,
+      [domain.hostname],
+      domain.workspaceId,
+    );
 
     if (
       updated.status === "ACTIVE" &&
@@ -217,13 +249,14 @@ export class DomainsService {
 
     await this.auditLogService?.recordBestEffort({
       organizationId,
-      workspaceId: null,
+      workspaceId: domain.workspaceId,
       action: AUDIT_ACTIONS.DOMAIN_VERIFIED,
       resourceType: "custom_domain",
       resourceId: updated.id,
       metadata: {
         hostname: updated.hostname,
         status: updated.status,
+        workspaceId: updated.workspaceId,
       },
     });
 
@@ -251,6 +284,7 @@ export class DomainsService {
     await this.domainsResolverAdapter.invalidateDomainCache(
       organizationId,
       allOrgDomains.map((d) => d.hostname),
+      domain.workspaceId,
     );
 
     return { domain: toDomainDto(updated) };
@@ -303,7 +337,11 @@ export class DomainsService {
     });
 
     await this.customDomainRepository.softDelete(organizationId, domain.id);
-    await this.domainsResolverAdapter.invalidateDomainCache(organizationId, [domain.hostname]);
+    await this.domainsResolverAdapter.invalidateDomainCache(
+      organizationId,
+      [domain.hostname],
+      domain.workspaceId,
+    );
 
     if (
       this.organizationRepository &&

@@ -504,6 +504,7 @@ export class McpOAuthService {
           org.id,
           userId,
           orgCtx.role.key,
+          orgCtx.permissions,
         );
 
         const wsTargets: McpAuthorizeOrgTargetDto["workspaces"] = [];
