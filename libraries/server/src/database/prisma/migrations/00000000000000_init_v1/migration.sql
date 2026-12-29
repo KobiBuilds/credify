@@ -26,6 +26,12 @@ CREATE TYPE "status_list_purpose" AS ENUM ('REVOCATION', 'SUSPENSION');
 CREATE TYPE "credential_status_mode" AS ENUM ('REVOCATION_ONLY', 'SUSPENSION_ONLY', 'REVOCATION_AND_SUSPENSION', 'NONE');
 
 -- CreateEnum
+CREATE TYPE "artifact_kind" AS ENUM ('CERTIFICATE', 'BADGE', 'TRANSCRIPT', 'LETTER', 'SYLLABUS', 'TRAINING_RECORD', 'ASSESSMENT', 'TRANSLATION', 'ATTACHMENT');
+
+-- CreateEnum
+CREATE TYPE "credential_visibility" AS ENUM ('PUBLIC', 'UNLISTED_NOINDEX', 'OWNER_OTP_ONLY');
+
+-- CreateEnum
 CREATE TYPE "design_kind" AS ENUM ('CERTIFICATE', 'BADGE');
 
 -- CreateEnum
@@ -54,6 +60,12 @@ CREATE TYPE "email_config_mode" AS ENUM ('PLATFORM_DEFAULT', 'CUSTOM_SMTP', 'SES
 
 -- CreateEnum
 CREATE TYPE "email_verification_status" AS ENUM ('UNVERIFIED', 'PENDING', 'VERIFIED', 'FAILED');
+
+-- CreateEnum
+CREATE TYPE "email_delivery_kind" AS ENUM ('INITIAL_CLAIM', 'RESEND', 'REMINDER_OPEN', 'REMINDER_SHARE', 'REMINDER_EXPIRY', 'REMINDER_EXPIRED', 'TEST');
+
+-- CreateEnum
+CREATE TYPE "email_delivery_status" AS ENUM ('QUEUED', 'SENT', 'DELIVERED', 'OPENED', 'CLICKED', 'SOFT_BOUNCED', 'HARD_BOUNCED', 'COMPLAINED', 'FAILED', 'SUPPRESSED');
 
 -- CreateEnum
 CREATE TYPE "roster_preflight_status" AS ENUM ('STAGED', 'DISPATCHED', 'EXPIRED');
@@ -94,6 +106,7 @@ CREATE TABLE "system_meta" (
 -- CreateTable
 CREATE TABLE "roles" (
     "id" TEXT NOT NULL,
+    "organization_id" TEXT,
     "key" TEXT NOT NULL,
     "display_name" TEXT NOT NULL,
     "description" TEXT,
@@ -207,6 +220,8 @@ CREATE TABLE "organizations" (
     "portal_support_email" TEXT,
     "portal_footer_text" TEXT,
     "linkedin_organization_id" TEXT,
+    "default_locale" TEXT NOT NULL DEFAULT 'en',
+    "search_engine_indexing" BOOLEAN NOT NULL DEFAULT true,
     "verified_domain" TEXT,
     "verified_domain_source" TEXT,
     "domain_verified_at" TIMESTAMP(3),
@@ -276,6 +291,18 @@ CREATE TABLE "workspaces" (
     "name" TEXT NOT NULL,
     "slug" TEXT NOT NULL,
     "is_default" BOOLEAN NOT NULL DEFAULT false,
+    "display_name" TEXT,
+    "logo_url" TEXT,
+    "logo_storage_key" TEXT,
+    "brand_primary_color" TEXT,
+    "favicon_url" TEXT,
+    "issuer_website_url" TEXT,
+    "portal_support_email" TEXT,
+    "portal_footer_text" TEXT,
+    "linkedin_organization_id" TEXT,
+    "default_locale" TEXT,
+    "search_engine_indexing" BOOLEAN,
+    "monthly_issued_cap" INTEGER,
     "deleted_at" TIMESTAMP(3),
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMP(3) NOT NULL,
@@ -367,6 +394,7 @@ CREATE TABLE "issued_credentials" (
     "proof_format" TEXT NOT NULL DEFAULT 'DATA_INTEGRITY',
     "status" "credential_status" NOT NULL DEFAULT 'ACTIVE',
     "status_mode" "credential_status_mode" NOT NULL DEFAULT 'REVOCATION_ONLY',
+    "visibility" "credential_visibility" NOT NULL DEFAULT 'PUBLIC',
     "revision" INTEGER NOT NULL DEFAULT 1,
     "recipient_name" TEXT NOT NULL,
     "recipient_email" TEXT NOT NULL,
@@ -465,6 +493,12 @@ CREATE TABLE "achievements" (
     "default_mandatory_pointers_json" JSONB,
     "default_status_mode" "credential_status_mode" NOT NULL DEFAULT 'REVOCATION_ONLY',
     "default_expires_in_days" INTEGER,
+    "default_locale" TEXT,
+    "search_engine_indexing" BOOLEAN,
+    "default_visibility" "credential_visibility" NOT NULL DEFAULT 'PUBLIC',
+    "prevent_duplicate_recipient_email" BOOLEAN NOT NULL DEFAULT false,
+    "is_public_catalog" BOOLEAN NOT NULL DEFAULT false,
+    "enroll_url" TEXT,
     "email_subject_template" TEXT,
     "email_intro_text" TEXT,
     "deleted_at" TIMESTAMP(3),
@@ -472,6 +506,46 @@ CREATE TABLE "achievements" (
     "updated_at" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "achievements_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "achievement_design_attachments" (
+    "id" TEXT NOT NULL,
+    "organization_id" TEXT NOT NULL,
+    "workspace_id" TEXT NOT NULL,
+    "achievement_id" TEXT NOT NULL,
+    "design_template_id" TEXT NOT NULL,
+    "kind" "artifact_kind" NOT NULL,
+    "label" TEXT NOT NULL,
+    "locale" TEXT,
+    "sort_order" INTEGER NOT NULL DEFAULT 0,
+    "visibility" "credential_visibility" NOT NULL DEFAULT 'PUBLIC',
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "achievement_design_attachments_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "issued_credential_artifacts" (
+    "id" TEXT NOT NULL,
+    "organization_id" TEXT NOT NULL,
+    "workspace_id" TEXT NOT NULL,
+    "credential_id" TEXT NOT NULL,
+    "design_template_id" TEXT,
+    "kind" "artifact_kind" NOT NULL,
+    "label" TEXT NOT NULL,
+    "locale" TEXT,
+    "sort_order" INTEGER NOT NULL DEFAULT 0,
+    "visibility" "credential_visibility" NOT NULL DEFAULT 'PUBLIC',
+    "pdf_storage_key" TEXT,
+    "png_storage_key" TEXT,
+    "svg_storage_key" TEXT,
+    "design_snapshot_json" JSONB,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "issued_credential_artifacts_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -613,6 +687,7 @@ CREATE TABLE "idempotency_records" (
 CREATE TABLE "custom_domains" (
     "id" TEXT NOT NULL,
     "organization_id" TEXT NOT NULL,
+    "workspace_id" TEXT,
     "hostname" TEXT NOT NULL,
     "is_primary" BOOLEAN NOT NULL DEFAULT false,
     "provider" TEXT NOT NULL,
@@ -632,9 +707,19 @@ CREATE TABLE "custom_domains" (
 );
 
 -- CreateTable
+CREATE TABLE "organization_ses_domains" (
+    "ses_domain" TEXT NOT NULL,
+    "organization_id" TEXT NOT NULL,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "organization_ses_domains_pkey" PRIMARY KEY ("ses_domain")
+);
+
+-- CreateTable
 CREATE TABLE "smtp_configs" (
     "id" TEXT NOT NULL,
     "organization_id" TEXT NOT NULL,
+    "workspace_id" TEXT,
     "active_mode" "email_config_mode" NOT NULL DEFAULT 'PLATFORM_DEFAULT',
     "configured_mode" "email_config_mode" NOT NULL DEFAULT 'PLATFORM_DEFAULT',
     "verification_status" "email_verification_status" NOT NULL DEFAULT 'UNVERIFIED',
@@ -658,6 +743,32 @@ CREATE TABLE "smtp_configs" (
     "updated_at" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "smtp_configs_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "email_deliveries" (
+    "id" TEXT NOT NULL,
+    "organization_id" TEXT NOT NULL,
+    "workspace_id" TEXT,
+    "credential_id" TEXT,
+    "recipient_email_hash" TEXT NOT NULL,
+    "kind" "email_delivery_kind" NOT NULL DEFAULT 'INITIAL_CLAIM',
+    "provider" TEXT NOT NULL,
+    "provider_message_id" TEXT,
+    "status" "email_delivery_status" NOT NULL DEFAULT 'QUEUED',
+    "bounce_type" TEXT,
+    "bounce_reason" TEXT,
+    "error_summary" TEXT,
+    "sent_at" TIMESTAMP(3),
+    "delivered_at" TIMESTAMP(3),
+    "opened_at" TIMESTAMP(3),
+    "clicked_at" TIMESTAMP(3),
+    "bounced_at" TIMESTAMP(3),
+    "complained_at" TIMESTAMP(3),
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "email_deliveries_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -707,8 +818,15 @@ CREATE TABLE "credential_analytics_daily" (
     "downloads_svg_count" INTEGER NOT NULL DEFAULT 0,
     "downloads_jsonld_count" INTEGER NOT NULL DEFAULT 0,
     "shares_linkedin_count" INTEGER NOT NULL DEFAULT 0,
+    "shares_linkedin_profile_count" INTEGER NOT NULL DEFAULT 0,
+    "shares_linkedin_feed_count" INTEGER NOT NULL DEFAULT 0,
     "shares_copy_link_count" INTEGER NOT NULL DEFAULT 0,
+    "shares_x_count" INTEGER NOT NULL DEFAULT 0,
+    "shares_email_count" INTEGER NOT NULL DEFAULT 0,
+    "shares_wallet_count" INTEGER NOT NULL DEFAULT 0,
+    "shares_embed_count" INTEGER NOT NULL DEFAULT 0,
     "shares_other_count" INTEGER NOT NULL DEFAULT 0,
+    "cta_clicks_count" INTEGER NOT NULL DEFAULT 0,
     "verifies_count" INTEGER NOT NULL DEFAULT 0,
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMP(3) NOT NULL,
@@ -1115,7 +1233,7 @@ CREATE TABLE "storage_object_stats" (
 );
 
 -- CreateIndex
-CREATE UNIQUE INDEX "roles_key_key" ON "roles"("key");
+CREATE INDEX "roles_organization_id_idx" ON "roles"("organization_id");
 
 -- CreateIndex
 CREATE INDEX "users_email_deleted_at_idx" ON "users"("email", "deleted_at");
@@ -1262,6 +1380,9 @@ CREATE INDEX "issued_credentials_organization_id_issuer_did_deleted_at_idx" ON "
 CREATE INDEX "issued_credentials_achievement_id_deleted_at_idx" ON "issued_credentials"("achievement_id", "deleted_at");
 
 -- CreateIndex
+CREATE INDEX "issued_credentials_workspace_id_achievement_id_recipient_em_idx" ON "issued_credentials"("workspace_id", "achievement_id", "recipient_email_hash", "deleted_at");
+
+-- CreateIndex
 CREATE INDEX "issued_credentials_certificate_design_id_idx" ON "issued_credentials"("certificate_design_id");
 
 -- CreateIndex
@@ -1319,6 +1440,21 @@ CREATE INDEX "achievements_certificate_design_id_idx" ON "achievements"("certifi
 CREATE INDEX "achievements_badge_design_id_idx" ON "achievements"("badge_design_id");
 
 -- CreateIndex
+CREATE INDEX "achievement_design_attachments_achievement_id_sort_order_idx" ON "achievement_design_attachments"("achievement_id", "sort_order");
+
+-- CreateIndex
+CREATE INDEX "achievement_design_attachments_design_template_id_idx" ON "achievement_design_attachments"("design_template_id");
+
+-- CreateIndex
+CREATE INDEX "achievement_design_attachments_organization_id_workspace_id_idx" ON "achievement_design_attachments"("organization_id", "workspace_id");
+
+-- CreateIndex
+CREATE INDEX "issued_credential_artifacts_credential_id_sort_order_idx" ON "issued_credential_artifacts"("credential_id", "sort_order");
+
+-- CreateIndex
+CREATE INDEX "issued_credential_artifacts_organization_id_workspace_id_cr_idx" ON "issued_credential_artifacts"("organization_id", "workspace_id", "credential_id");
+
+-- CreateIndex
 CREATE INDEX "issued_endorsements_organization_id_workspace_id_deleted_at_idx" ON "issued_endorsements"("organization_id", "workspace_id", "deleted_at", "created_at", "id");
 
 -- CreateIndex
@@ -1373,10 +1509,34 @@ CREATE UNIQUE INDEX "idempotency_records_workspace_id_method_path_idempotency_ke
 CREATE INDEX "custom_domains_organization_id_deleted_at_idx" ON "custom_domains"("organization_id", "deleted_at");
 
 -- CreateIndex
+CREATE INDEX "custom_domains_organization_id_workspace_id_deleted_at_idx" ON "custom_domains"("organization_id", "workspace_id", "deleted_at");
+
+-- CreateIndex
 CREATE INDEX "custom_domains_hostname_status_deleted_at_idx" ON "custom_domains"("hostname", "status", "deleted_at");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "smtp_configs_organization_id_key" ON "smtp_configs"("organization_id");
+CREATE INDEX "organization_ses_domains_organization_id_idx" ON "organization_ses_domains"("organization_id");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "organization_ses_domains_organization_id_ses_domain_key" ON "organization_ses_domains"("organization_id", "ses_domain");
+
+-- CreateIndex
+CREATE INDEX "smtp_configs_organization_id_workspace_id_idx" ON "smtp_configs"("organization_id", "workspace_id");
+
+-- CreateIndex
+CREATE INDEX "email_deliveries_organization_id_workspace_id_created_at_idx" ON "email_deliveries"("organization_id", "workspace_id", "created_at");
+
+-- CreateIndex
+CREATE INDEX "email_deliveries_credential_id_created_at_idx" ON "email_deliveries"("credential_id", "created_at");
+
+-- CreateIndex
+CREATE INDEX "email_deliveries_provider_provider_message_id_idx" ON "email_deliveries"("provider", "provider_message_id");
+
+-- CreateIndex
+CREATE INDEX "email_deliveries_organization_id_recipient_email_hash_creat_idx" ON "email_deliveries"("organization_id", "recipient_email_hash", "created_at");
+
+-- CreateIndex
+CREATE INDEX "email_deliveries_created_at_idx" ON "email_deliveries"("created_at");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "roster_preflights_dispatched_batch_id_key" ON "roster_preflights"("dispatched_batch_id");
@@ -1579,6 +1739,12 @@ CREATE INDEX "data_subject_requests_organization_id_subject_email_hash_idx" ON "
 -- CreateIndex
 CREATE INDEX "storage_object_stats_organization_id_category_idx" ON "storage_object_stats"("organization_id", "category");
 
+-- CreateIndex
+CREATE INDEX "storage_object_stats_category_created_at_idx" ON "storage_object_stats"("category", "created_at");
+
+-- AddForeignKey
+ALTER TABLE "roles" ADD CONSTRAINT "roles_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
 -- AddForeignKey
 ALTER TABLE "oauth_identities" ADD CONSTRAINT "oauth_identities_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
@@ -1682,6 +1848,30 @@ ALTER TABLE "achievements" ADD CONSTRAINT "achievements_certificate_design_id_fk
 ALTER TABLE "achievements" ADD CONSTRAINT "achievements_badge_design_id_fkey" FOREIGN KEY ("badge_design_id") REFERENCES "design_templates"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "achievement_design_attachments" ADD CONSTRAINT "achievement_design_attachments_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "achievement_design_attachments" ADD CONSTRAINT "achievement_design_attachments_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "achievement_design_attachments" ADD CONSTRAINT "achievement_design_attachments_achievement_id_fkey" FOREIGN KEY ("achievement_id") REFERENCES "achievements"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "achievement_design_attachments" ADD CONSTRAINT "achievement_design_attachments_design_template_id_fkey" FOREIGN KEY ("design_template_id") REFERENCES "design_templates"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "issued_credential_artifacts" ADD CONSTRAINT "issued_credential_artifacts_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "issued_credential_artifacts" ADD CONSTRAINT "issued_credential_artifacts_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "issued_credential_artifacts" ADD CONSTRAINT "issued_credential_artifacts_credential_id_fkey" FOREIGN KEY ("credential_id") REFERENCES "issued_credentials"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "issued_credential_artifacts" ADD CONSTRAINT "issued_credential_artifacts_design_template_id_fkey" FOREIGN KEY ("design_template_id") REFERENCES "design_templates"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "issued_endorsements" ADD CONSTRAINT "issued_endorsements_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
@@ -1742,7 +1932,28 @@ ALTER TABLE "idempotency_records" ADD CONSTRAINT "idempotency_records_workspace_
 ALTER TABLE "custom_domains" ADD CONSTRAINT "custom_domains_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "custom_domains" ADD CONSTRAINT "custom_domains_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "organization_ses_domains" ADD CONSTRAINT "organization_ses_domains_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "smtp_configs" ADD CONSTRAINT "smtp_configs_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "smtp_configs" ADD CONSTRAINT "smtp_configs_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "smtp_configs" ADD CONSTRAINT "smtp_configs_organization_id_ses_domain_fkey" FOREIGN KEY ("organization_id", "ses_domain") REFERENCES "organization_ses_domains"("organization_id", "ses_domain") ON DELETE NO ACTION ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "email_deliveries" ADD CONSTRAINT "email_deliveries_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "email_deliveries" ADD CONSTRAINT "email_deliveries_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "email_deliveries" ADD CONSTRAINT "email_deliveries_credential_id_fkey" FOREIGN KEY ("credential_id") REFERENCES "issued_credentials"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "roster_preflights" ADD CONSTRAINT "roster_preflights_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
@@ -1885,7 +2096,7 @@ ALTER TABLE "storage_object_stats" ADD CONSTRAINT "storage_object_stats_organiza
 
 
 -- ============================================================================
--- F031 §3.4 / F039 §3.2 — Partial Unique Indexes (Operational Soft-Delete & Active-Only)
+-- F031 §3.4 / F039 §3.2 / F043 §3 — Partial Unique Indexes & Scope Invariants
 -- ============================================================================
 
 -- 1. Operational active-only User email uniqueness (allows clean soft-delete & re-registration)
@@ -1903,52 +2114,61 @@ CREATE UNIQUE INDEX "workspaces_active_org_slug_uidx"
   ON "workspaces" ("organization_id", "slug")
   WHERE "deleted_at" IS NULL;
 
--- 4. Single ACTIVE OrganizationKey per (organization_id, algorithm, key_usage) (F039 §3.2)
+-- 4. Scoped Role key uniqueness & system-role shadowing protection (F043 §3.4)
+CREATE UNIQUE INDEX "roles_scope_key_uidx"
+  ON "roles" (COALESCE("organization_id", ''), "key");
+
+ALTER TABLE "roles"
+  ADD CONSTRAINT "roles_org_scope_chk" CHECK (
+    ("organization_id" IS NULL)
+    OR ("is_system" = false AND "key" NOT IN ('OWNER', 'ADMIN', 'MEMBER', 'VIEWER'))
+  );
+
+-- 5. Single ACTIVE OrganizationKey per (organization_id, algorithm, key_usage) (F039 §3.2)
 CREATE UNIQUE INDEX "organization_keys_single_active_per_alg_idx"
   ON "organization_keys" ("organization_id", "algorithm", "key_usage")
   WHERE "status" = 'ACTIVE' AND "deleted_at" IS NULL;
 
--- 5. Active-only workspace externalId deduplication on IssuedCredential (preserved from F015)
+-- 6. Active-only workspace externalId deduplication on IssuedCredential (preserved from F015)
 CREATE UNIQUE INDEX "issued_credentials_active_workspace_external_id_uidx"
   ON "issued_credentials" ("workspace_id", "external_id")
   WHERE "external_id" IS NOT NULL AND "deleted_at" IS NULL;
 
--- 6. Active-only workspace externalId deduplication on IssuedEndorsement (F031 §3.4)
+-- 7. Active-only workspace externalId deduplication on IssuedEndorsement (F031 §3.4)
 CREATE UNIQUE INDEX "issued_endorsements_active_workspace_external_id_uidx"
   ON "issued_endorsements" ("workspace_id", "external_id")
   WHERE "external_id" IS NOT NULL AND "deleted_at" IS NULL;
 
--- 7. Active-only CustomDomain hostname uniqueness (preserved from F009)
+-- 8. Active-only CustomDomain hostname uniqueness (preserved from F009)
 CREATE UNIQUE INDEX "custom_domains_active_hostname_uidx"
   ON "custom_domains" ("hostname")
   WHERE "deleted_at" IS NULL;
 
--- 8. Single primary active CustomDomain per organization (preserved from F009)
-CREATE UNIQUE INDEX "custom_domains_org_primary_uidx"
-  ON "custom_domains" ("organization_id")
+-- 9. Single primary active CustomDomain per (organization_id, workspace_id scope) (F043 §3.2)
+CREATE UNIQUE INDEX "custom_domains_scope_primary_uidx"
+  ON "custom_domains" ("organization_id", COALESCE("workspace_id", ''))
   WHERE "is_primary" = true AND "deleted_at" IS NULL;
 
--- 9. Unique SES DKIM domain across SmtpConfig (preserved from F009)
-CREATE UNIQUE INDEX "smtp_configs_ses_domain_uidx"
-  ON "smtp_configs" ("ses_domain")
-  WHERE "ses_domain" IS NOT NULL;
+-- 10. Single SmtpConfig per (organization_id, workspace_id scope) (F043 §3.2)
+CREATE UNIQUE INDEX "smtp_configs_scope_uidx"
+  ON "smtp_configs" ("organization_id", COALESCE("workspace_id", ''));
 
--- 10. Active-only LearnerProfile email uniqueness (preserved from F012)
+-- 11. Active-only LearnerProfile email uniqueness (preserved from F012)
 CREATE UNIQUE INDEX "learner_profiles_active_email_uidx"
   ON "learner_profiles" ("email")
   WHERE "deleted_at" IS NULL;
 
--- 11. Active-only LearnerProfile username uniqueness (preserved from F012)
+-- 12. Active-only LearnerProfile username uniqueness (preserved from F012)
 CREATE UNIQUE INDEX "learner_profiles_active_username_uidx"
   ON "learner_profiles" ("username")
   WHERE "username" IS NOT NULL AND "deleted_at" IS NULL;
 
--- 12. Active-only LearnerExternalCredential deduplication (preserved from F028)
+-- 13. Active-only LearnerExternalCredential deduplication (preserved from F028)
 CREATE UNIQUE INDEX "learner_external_credentials_active_uidx"
   ON "learner_external_credentials" ("learner_profile_id", "credential_uri", "issuer_id")
   WHERE "deleted_at" IS NULL;
 
--- 13. Active-only LmsRegistration deduplication per workspace & deployment (preserved from F016)
+-- 14. Active-only LmsRegistration deduplication per workspace & deployment (preserved from F016)
 CREATE UNIQUE INDEX "lms_registrations_active_workspace_platform_uidx"
   ON "lms_registrations" ("workspace_id", "issuer", "client_id", COALESCE("deployment_id", ''))
   WHERE "deleted_at" IS NULL;

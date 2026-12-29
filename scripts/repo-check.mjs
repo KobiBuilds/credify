@@ -51,6 +51,8 @@ const SENSITIVE_PRISMA_MODELS = new Set([
   "obv3OAuthClient",
   "obv3OAuthAuthorizationCode",
   "obv3OAuthToken",
+  "emailDelivery",
+  "issuedCredentialArtifact",
 ]);
 
 const RETURNING_PRISMA_METHODS = new Set([
