@@ -97,8 +97,16 @@ test.describe("Milestone 12 — F043 Portal Privacy (403 Shell & noindex) and Li
         "click",
         (ev) => {
           const anchor = (ev.target as HTMLElement | null)?.closest("a");
-          if (anchor && anchor.href.includes("linkedin.com")) {
-            ev.preventDefault();
+          if (!anchor?.href) {
+            return;
+          }
+          try {
+            const { hostname } = new URL(anchor.href);
+            if (hostname === "linkedin.com" || hostname.endsWith(".linkedin.com")) {
+              ev.preventDefault();
+            }
+          } catch {
+            // Ignore invalid or non-URL hrefs
           }
         },
         false,
