@@ -145,6 +145,50 @@ export interface CredentialEvidenceItem {
   narrative?: string;
 }
 
+export type ArtifactKind =
+  | "CERTIFICATE"
+  | "BADGE"
+  | "TRANSCRIPT"
+  | "LETTER"
+  | "SYLLABUS"
+  | "TRAINING_RECORD"
+  | "ASSESSMENT"
+  | "TRANSLATION"
+  | "ATTACHMENT";
+
+export const ALL_ARTIFACT_KINDS: readonly ArtifactKind[] = [
+  "CERTIFICATE",
+  "BADGE",
+  "TRANSCRIPT",
+  "LETTER",
+  "SYLLABUS",
+  "TRAINING_RECORD",
+  "ASSESSMENT",
+  "TRANSLATION",
+  "ATTACHMENT",
+] as const;
+
+export type CredentialVisibility = "PUBLIC" | "UNLISTED_NOINDEX" | "OWNER_OTP_ONLY";
+
+export const ALL_CREDENTIAL_VISIBILITIES: readonly CredentialVisibility[] = [
+  "PUBLIC",
+  "UNLISTED_NOINDEX",
+  "OWNER_OTP_ONLY",
+] as const;
+
+export interface IssuedCredentialArtifactDto {
+  id: string;
+  kind: ArtifactKind;
+  label: string;
+  locale: string | null;
+  sortOrder: number;
+  visibility: CredentialVisibility;
+  hasPdf: boolean;
+  hasPng: boolean;
+  hasSvg: boolean;
+  createdAt: string;
+}
+
 export type ReRenderDesignSource = "live" | "snapshot";
 
 export interface ReRenderCredentialResponseDto {
@@ -167,6 +211,7 @@ export interface IssuedCredentialDto {
   mandatoryPointers?: string[] | null;
   status: CredentialStatusKey;
   statusMode: CredentialStatusMode;
+  visibility?: CredentialVisibility;
   effectiveStatus: EffectiveCredentialStatusKey;
   revision: number;
   recipientName: string;
@@ -198,6 +243,7 @@ export interface IssuedCredentialDto {
   badgePngKey: string | null;
   badgeSvgKey: string | null;
   ogImageKey: string | null;
+  artifacts?: IssuedCredentialArtifactDto[];
   achievementId?: string | null;
   certificateDesignId?: string | null;
   badgeDesignId?: string | null;
@@ -231,6 +277,7 @@ export interface PublicCredentialResponseDto {
   cryptosuite?: CredentialCryptosuiteKey;
   status: CredentialStatusKey;
   statusMode: CredentialStatusMode;
+  visibility?: CredentialVisibility;
   effectiveStatus: EffectiveCredentialStatusKey;
   revision: number;
   recipientName: string;
@@ -260,6 +307,7 @@ export interface PublicCredentialResponseDto {
   badgePngKey: string | null;
   badgeSvgKey: string | null;
   ogImageKey: string | null;
+  artifacts?: IssuedCredentialArtifactDto[];
   achievementId?: string | null;
   certificateDesignId?: string | null;
   badgeDesignId?: string | null;

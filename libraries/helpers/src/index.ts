@@ -24,7 +24,10 @@ export {
   sanitizeRelativeReturnTo,
 } from "./utils/safe-return-to.util.js";
 
-export { getContrastingTextColor } from "./utils/color-contrast.util.js";
+export {
+  computeContrastRatio,
+  getContrastingTextColor,
+} from "./utils/color-contrast.util.js";
 
 export {
   ENTITY_ID_PREFIXES,
@@ -38,10 +41,13 @@ export {
 } from "./utils/prefixed-id.util.js";
 
 export {
+  ALL_ARTIFACT_KINDS,
   ALL_CREDENTIAL_STATUS_FILTERS,
   ALL_CREDENTIAL_STATUS_MODES,
+  ALL_CREDENTIAL_VISIBILITIES,
   SLUG_REGEX,
   computeEffectiveCredentialStatus,
+  type ArtifactKind,
   type CredentialCryptosuiteKey,
   type CredentialEvidenceItem,
   type CredentialProofFormat,
@@ -49,9 +55,11 @@ export {
   type CredentialStatusFilter,
   type CredentialStatusKey,
   type CredentialStatusMode,
+  type CredentialVisibility,
   type Ed25519PublicJwk,
   type EffectiveCredentialStatusInput,
   type EffectiveCredentialStatusKey,
+  type IssuedCredentialArtifactDto,
   type IssuedCredentialDto,
   type Obv3CredentialStatusMode,
   type OrgKeyOriginKey,
@@ -78,9 +86,13 @@ export {
   ALL_DESIGN_STARTER_KEYS,
   ALL_DESIGN_TINT_MODES,
   DESIGN_PRESET_DIMENSIONS,
+  IMAGE_BINDING_REGEX,
+  ORG_FONT_FAMILY_REGEX,
+  type BuiltInDesignFontFamily,
   type DesignElementAlign,
   type DesignFontFamily,
   type DesignImageElement,
+  type DesignImageSource,
   type DesignKindValue,
   type DesignLogoElement,
   type DesignOverlayElement,
@@ -132,6 +144,8 @@ export {
   type DnsRecordPurpose,
   type DomainProviderId,
   type EmailConfigModeValue,
+  type EmailDeliveryKindValue,
+  type EmailDeliveryStatusValue,
   type EmailSuppressionDto,
   type EmailSuppressionReasonValue,
   type EmailVerificationStatusValue,

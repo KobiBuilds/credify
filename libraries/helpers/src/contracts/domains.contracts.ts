@@ -15,6 +15,7 @@ export interface DnsInstructionRecord {
 export interface CustomDomainDto {
   id: string;
   organizationId: string;
+  workspaceId: string | null;
   hostname: string;
   isPrimary: boolean;
   provider: DomainProviderId;
@@ -44,15 +45,39 @@ export interface OrganizationBrandingDto {
   portalSupportEmail: string | null;
   portalFooterText: string | null;
   linkedinOrganizationId: string | null;
+  defaultLocale?: string;
+  searchEngineIndexing?: boolean;
 }
 
 export type EmailConfigModeValue = "PLATFORM_DEFAULT" | "CUSTOM_SMTP" | "SES_DKIM";
 
 export type EmailVerificationStatusValue = "UNVERIFIED" | "PENDING" | "VERIFIED" | "FAILED";
 
+export type EmailDeliveryKindValue =
+  | "INITIAL_CLAIM"
+  | "RESEND"
+  | "REMINDER_OPEN"
+  | "REMINDER_SHARE"
+  | "REMINDER_EXPIRY"
+  | "REMINDER_EXPIRED"
+  | "TEST";
+
+export type EmailDeliveryStatusValue =
+  | "QUEUED"
+  | "SENT"
+  | "DELIVERED"
+  | "OPENED"
+  | "CLICKED"
+  | "SOFT_BOUNCED"
+  | "HARD_BOUNCED"
+  | "COMPLAINED"
+  | "FAILED"
+  | "SUPPRESSED";
+
 export interface OrgEmailConfigDto {
   id: string | null;
   organizationId: string;
+  workspaceId?: string | null;
   activeMode: EmailConfigModeValue;
   configuredMode: EmailConfigModeValue;
   verificationStatus: EmailVerificationStatusValue;

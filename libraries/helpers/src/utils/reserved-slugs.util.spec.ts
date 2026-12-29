@@ -22,10 +22,16 @@ describe("F036 reserved-slugs & deliverability helpers", () => {
       "webhooks",
       "workspaces",
       "www",
+      "f",
+      "forms",
+      "retrieve",
+      "directory",
+      "pathways",
+      "catalog",
     ]) {
       expect(isReservedOrgSlug(slug)).toBe(true);
     }
-    expect(RESERVED_ORG_SLUGS.size).toBeGreaterThanOrEqual(55);
+    expect(RESERVED_ORG_SLUGS.size).toBeGreaterThanOrEqual(61);
     expect(isReservedOrgSlug("acme-academy")).toBe(false);
     expect(isReservedOrgSlug("mit-ocw-2026")).toBe(false);
   });

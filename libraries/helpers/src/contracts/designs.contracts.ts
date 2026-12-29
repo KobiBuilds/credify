@@ -61,7 +61,7 @@ export const DESIGN_PRESET_DIMENSIONS: Record<
 
 export type DesignElementAlign = "left" | "center" | "right";
 
-export type DesignFontFamily =
+export type BuiltInDesignFontFamily =
   | "NotoSans"
   | "NotoSerif"
   | "DancingScript"
@@ -69,7 +69,12 @@ export type DesignFontFamily =
   | "NotoSansArabic"
   | "NotoSansCJK";
 
-export const ALL_DESIGN_FONT_FAMILIES: readonly DesignFontFamily[] = [
+export type DesignFontFamily = BuiltInDesignFontFamily | (string & {});
+
+export const ORG_FONT_FAMILY_REGEX = /^org_font:[a-z0-9_-]{4,64}$/;
+export const IMAGE_BINDING_REGEX = /^\{\{custom\.[a-zA-Z0-9_.-]+\}\}$/;
+
+export const ALL_DESIGN_FONT_FAMILIES: readonly BuiltInDesignFontFamily[] = [
   "NotoSans",
   "NotoSerif",
   "DancingScript",
@@ -106,15 +111,20 @@ export interface DesignQrElement {
   backgroundColor?: string;
 }
 
+export type DesignImageSource = "storage" | "binding";
+
 export interface DesignImageElement {
   id: string;
   type: "image";
-  storageKey: string;
+  source?: DesignImageSource;
+  storageKey?: string;
+  binding?: string;
   x: number;
   y: number;
   width: number;
   height: number;
   objectFit?: "contain" | "cover";
+  borderRadius?: number;
 }
 
 export interface DesignLogoElement {

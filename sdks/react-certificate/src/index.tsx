@@ -33,7 +33,12 @@ export const ALL_DESIGN_STARTER_KEYS = [
 export type DesignStarterKey = (typeof ALL_DESIGN_STARTER_KEYS)[number];
 
 export type CertificateFontFamily =
-  "NotoSans" | "NotoSansGeorgian" | "NotoSansArabic" | "NotoSansCJK";
+  | "NotoSans"
+  | "NotoSerif"
+  | "DancingScript"
+  | "NotoSansGeorgian"
+  | "NotoSansArabic"
+  | "NotoSansCJK";
 
 export type CertificateTextAlign = "left" | "center" | "right";
 export type CertificateTextDirection = "ltr" | "rtl" | "auto";
