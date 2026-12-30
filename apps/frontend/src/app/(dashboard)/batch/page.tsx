@@ -155,6 +155,17 @@ function BatchStudioPageContent() {
     Boolean(orgId && workspaceId && preflightId && activeStep >= 3),
   );
 
+  const rowsTotal = rowsQuery.data?.total ?? 0;
+  const rowsLimit = rowsQuery.data?.limit ?? 25;
+  const rowsTotalPages = Math.max(1, Math.ceil(rowsTotal / rowsLimit));
+
+  // Automatically clamp rowsPage whenever inline fixes or filter changes shrink totalPages (F045 AC-1)
+  useEffect(() => {
+    if (rowsQuery.data && rowsPage > rowsTotalPages) {
+      setRowsPage(rowsTotalPages);
+    }
+  }, [rowsPage, rowsTotalPages, rowsQuery.data]);
+
   // Step 2: Mapping overrides
   const [updatingMapping, setUpdatingMapping] = useState(false);
 
@@ -953,6 +964,43 @@ function BatchStudioPageContent() {
                 />
               }
             />
+
+            {rowsTotal > 0 ? (
+              <div
+                data-testid="batch-rows-pagination"
+                className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs text-muted"
+              >
+                <span>
+                  Showing {(rowsPage - 1) * rowsLimit + 1}–
+                  {Math.min(rowsPage * rowsLimit, rowsTotal)} of {rowsTotal} rows
+                </span>
+                {rowsTotalPages > 1 ? (
+                  <div className="flex items-center gap-2">
+                    <span data-testid="batch-rows-page-indicator" className="font-medium text-fg">
+                      Page {rowsPage} of {rowsTotalPages}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      data-testid="batch-rows-prev-button"
+                      disabled={rowsPage <= 1 || rowsQuery.isLoading}
+                      onClick={() => setRowsPage((p) => Math.max(1, p - 1))}
+                    >
+                      Previous
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      data-testid="batch-rows-next-button"
+                      disabled={rowsPage >= rowsTotalPages || rowsQuery.isLoading}
+                      onClick={() => setRowsPage((p) => Math.min(rowsTotalPages, p + 1))}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         </section>
       ) : null}

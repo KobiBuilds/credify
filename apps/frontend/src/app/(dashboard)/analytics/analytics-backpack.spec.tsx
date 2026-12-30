@@ -182,6 +182,102 @@ describe("F012 Analytics & Learner Backpack UI", () => {
     const svgChart = el.querySelector('svg[role="img"]');
     expect(svgChart).not.toBeNull();
     expect(svgChart?.querySelectorAll("polyline").length).toBeGreaterThanOrEqual(4);
+    const topLink = el.querySelector('a[data-testid="top-credential-link-cred-1"]');
+    expect(topLink?.getAttribute("href")).toBe("/issued?credentialId=cred-1");
+  });
+
+  it("renders F045 emailFunnel, period-over-period delta pills, CTA Clicks card, and non-double-counted share channels", async () => {
+    const overview: WorkspaceAnalyticsOverviewDto = {
+      from: "2026-11-23",
+      to: "2026-11-29",
+      achievementId: null,
+      kpis: {
+        totalIssued: 10,
+        totalClaimed: 6,
+        claimRatePct: 60,
+        totalViews: 50,
+        totalUniqueViews: 30,
+        totalDownloads: 12,
+        totalShares: 20,
+        totalVerifies: 5,
+        totalCtaClicks: 9,
+        downloadsByFormat: { pdf: 6, png: 3, svg: 2, jsonld: 1 },
+        sharesByChannel: {
+          linkedin: 8,
+          linkedinProfile: 5,
+          linkedinFeed: 3,
+          copyLink: 4,
+          x: 2,
+          email: 1,
+          wallet: 3,
+          embed: 1,
+          // legacy `other` stores sum(x + email + wallet + embed + legacy_other) = 8 -> residual Other MUST be 1
+          other: 8,
+        },
+      },
+      previousPeriodKpis: {
+        totalIssued: 5,
+        totalClaimed: 3,
+        claimRatePct: 60,
+        totalViews: 0,
+        totalUniqueViews: 0,
+        totalDownloads: 12,
+        totalShares: 10,
+        totalVerifies: 0,
+        totalCtaClicks: 0,
+      },
+      emailFunnel: {
+        total: 10,
+        sent: 10,
+        delivered: 9,
+        opened: 6,
+        clicked: 4,
+        softBounced: 1,
+        hardBounced: 0,
+        complained: 0,
+        suppressed: 0,
+        failed: 0,
+      },
+      series: [
+        {
+          date: "2026-11-29",
+          views: 50,
+          uniqueViews: 30,
+          claims: 6,
+          downloads: 12,
+          shares: 20,
+          verifies: 5,
+          ctaClicks: 9,
+        },
+      ],
+      topCredentials: [],
+    };
+
+    mockUseAnalyticsOverview.mockReturnValue({
+      data: overview,
+      error: undefined,
+      isLoading: false,
+    });
+
+    const el = await mountWithProviders(<AnalyticsPage />);
+
+    // Email funnel renders with monotonic counts
+    const funnelEl = el.querySelector('[data-testid="analytics-email-funnel"]');
+    expect(funnelEl?.textContent).toContain("Email Delivery Funnel");
+    expect(funnelEl?.textContent).toContain("10 total attempts");
+    expect(funnelEl?.textContent).toContain("Soft Bounced: 1");
+
+    // Dedicated CTA Clicks KPI card with "New" zero-baseline delta
+    const ctaCard = el.querySelector('[data-testid="analytics-kpi-cta-clicks"]');
+    expect(ctaCard?.textContent).toContain("9");
+    expect(ctaCard?.textContent).toContain("New");
+
+    // Non-double-counted share breakdown: residual Other = 8 - (2 + 1 + 3 + 1) = 1
+    const sharesSection = el.querySelector('[data-testid="analytics-shares-by-channel"]');
+    expect(sharesSection?.textContent).toContain("LinkedIn Profile5");
+    expect(sharesSection?.textContent).toContain("LinkedIn Feed3");
+    expect(sharesSection?.textContent).toContain("Apple & Google Wallets3");
+    expect(sharesSection?.textContent).toContain("Other1");
   });
 
   it("renders signed-out /backpack magic-link form and signed-in visibility toggle (AC-6, AC-8)", async () => {

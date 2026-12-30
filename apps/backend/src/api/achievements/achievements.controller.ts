@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Req,
   UseGuards,
 } from "@nestjs/common";
 import type {
@@ -19,6 +20,7 @@ import type {
 import {
   AchievementsService,
   AttachEndorsementDto,
+  CloneAchievementDto,
   CreateAchievementDto,
   EndorsementsService,
   UpdateAchievementDto,
@@ -33,6 +35,7 @@ import { OrgContextGuard } from "../../common/guards/org-context.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
 import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
+import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 
 @Controller("achievements")
 @UseGuards(JwtAuthGuard, OrgContextGuard, WorkspaceContextGuard, WorkspaceRolesGuard)
@@ -91,6 +94,21 @@ export class AchievementsController {
     @Param("id", new ParseEntityIdPipe("ach")) id: string,
   ): Promise<{ deleted: true }> {
     return this.achievementsService.deleteAchievement(orgId, workspaceId, id);
+  }
+
+  @Post(":id/clone")
+  @HttpCode(HttpStatus.CREATED)
+  @RequireWorkspacePermissions("workspace:achievements:manage")
+  async clone(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", new ParseEntityIdPipe("ach")) id: string,
+    @Body() dto: CloneAchievementDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<AchievementDto> {
+    return this.achievementsService.cloneAchievement(orgId, workspaceId, id, dto, {
+      actorUserId: req.user?.id ?? null,
+    });
   }
 
   @Post(":id/endorsements")

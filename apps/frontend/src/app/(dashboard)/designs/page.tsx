@@ -3,7 +3,17 @@
 import { type ChangeEvent, type FormEvent, Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Award, Check, FileText, Palette, Plus, Sparkles, Trash2, Upload } from "lucide-react";
+import {
+  Award,
+  Check,
+  Copy,
+  FileText,
+  Palette,
+  Plus,
+  Sparkles,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import {
   ApiError,
   Badge,
@@ -13,6 +23,7 @@ import {
   EmptyState,
   Input,
   Select,
+  cloneDesign,
   createDesign,
   deleteDesign,
   useDesignStarters,
@@ -120,9 +131,10 @@ function DesignsPageContent() {
   const [uploadedPngBase64, setUploadedPngBase64] = useState<string | undefined>(undefined);
   const [creating, setCreating] = useState(false);
 
-  // Delete confirmation modal
+  // Delete confirmation & clone state
   const [deletingTarget, setDeletingTarget] = useState<DesignTemplateDto | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
 
   const allowLoopbackHttp = isLoopbackOriginUrl(mainUrl) || isLoopbackOriginUrl(apiBaseUrl);
   const urlOptions = {
@@ -338,6 +350,32 @@ function DesignsPageContent() {
       });
     } finally {
       setDeleting(false);
+    }
+  }
+
+  async function handleDuplicateDesign(design: DesignTemplateDto) {
+    if (!orgId || !workspaceId) return;
+    setDuplicatingId(design.id);
+    try {
+      const cloned = await cloneDesign(orgId, workspaceId, design.id, undefined, apiBaseUrl);
+      await designsQuery.mutate();
+      toast({
+        variant: "success",
+        title: `Duplicated "${design.name}"`,
+        description: `Created "${cloned.name}".`,
+      });
+    } catch (err) {
+      toast({
+        variant: "error",
+        title: "Could not duplicate design",
+        description: err instanceof ApiError ? err.message : "Unable to clone design.",
+        action:
+          err instanceof ApiError && err.statusCode === 402
+            ? { label: "View Billing", href: "/billing" }
+            : undefined,
+      });
+    } finally {
+      setDuplicatingId(null);
     }
   }
 
@@ -813,14 +851,26 @@ function DesignsPageContent() {
                           Open {isBadge ? "Badge" : "Certificate"} Studio
                         </Link>
                         {canManage && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            aria-label={`Delete ${design.name}`}
-                            onClick={() => setDeletingTarget(design)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5 text-danger" aria-hidden="true" />
-                          </Button>
+                          <div className="flex items-center gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Duplicate ${design.name}`}
+                              data-testid={`duplicate-design-${design.id}`}
+                              loading={duplicatingId === design.id}
+                              onClick={() => void handleDuplicateDesign(design)}
+                            >
+                              <Copy className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Delete ${design.name}`}
+                              onClick={() => setDeletingTarget(design)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-danger" aria-hidden="true" />
+                            </Button>
+                          </div>
                         )}
                       </div>
                     </div>

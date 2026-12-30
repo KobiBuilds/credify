@@ -462,7 +462,10 @@ export function createCredential(
     subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto;
     validFrom?: string | null;
     statusMode?: import("./types.js").CredentialStatusMode;
+    visibility?: import("./types.js").CredentialVisibility;
     expiresAt?: string | null;
+    sendRecipientEmail?: boolean;
+    externalId?: string;
     customFields?: Record<string, string | number | boolean>;
     cryptosuite?: import("./types.js").CredentialCryptosuiteKey;
     mandatoryPointers?: string[];
@@ -494,6 +497,7 @@ export function patchCredential(
     subjectMetadata?: import("./types.js").AchievementSubjectMetadataDto | null;
     validFrom?: string;
     expiresAt?: string | null;
+    visibility?: import("./types.js").CredentialVisibility;
     customFields?: Record<string, string | number | boolean> | null;
   },
   baseUrl?: string,
@@ -749,6 +753,25 @@ export function deleteDesign(
   });
 }
 
+export function cloneDesign(
+  orgId: string,
+  workspaceId: string,
+  designId: string,
+  input?: { name?: string },
+  baseUrl?: string,
+): Promise<import("./types.js").DesignTemplateDto> {
+  return apiFetch<import("./types.js").DesignTemplateDto>(
+    `/designs/${encodeURIComponent(designId)}/clone`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: input ?? {},
+      baseUrl,
+    },
+  );
+}
+
 export function previewDesign(
   orgId: string,
   workspaceId: string,
@@ -853,6 +876,12 @@ export function createAchievement(
     defaultMandatoryPointers?: string[];
     defaultStatusMode?: import("./types.js").CredentialStatusMode;
     defaultExpiresInDays?: number | null;
+    defaultLocale?: string | null;
+    searchEngineIndexing?: boolean | null;
+    defaultVisibility?: import("./types.js").CredentialVisibility;
+    preventDuplicateRecipientEmail?: boolean;
+    isPublicCatalog?: boolean;
+    enrollUrl?: string | null;
     emailSubjectTemplate?: string | null;
     emailIntroText?: string | null;
   },
@@ -883,6 +912,12 @@ export function updateAchievement(
     defaultMandatoryPointers?: string[] | null;
     defaultStatusMode?: import("./types.js").CredentialStatusMode;
     defaultExpiresInDays?: number | null;
+    defaultLocale?: string | null;
+    searchEngineIndexing?: boolean | null;
+    defaultVisibility?: import("./types.js").CredentialVisibility;
+    preventDuplicateRecipientEmail?: boolean;
+    isPublicCatalog?: boolean;
+    enrollUrl?: string | null;
     emailSubjectTemplate?: string | null;
     emailIntroText?: string | null;
   },
@@ -912,6 +947,25 @@ export function deleteAchievement(
     workspaceId,
     baseUrl,
   });
+}
+
+export function cloneAchievement(
+  orgId: string,
+  workspaceId: string,
+  achievementId: string,
+  input?: { name?: string },
+  baseUrl?: string,
+): Promise<import("./types.js").AchievementDto> {
+  return apiFetch<import("./types.js").AchievementDto>(
+    `/achievements/${encodeURIComponent(achievementId)}/clone`,
+    {
+      method: "POST",
+      orgId,
+      workspaceId,
+      body: input ?? {},
+      baseUrl,
+    },
+  );
 }
 
 export function createApiKey(
@@ -1062,9 +1116,12 @@ export function issueV1Credential(
     mandatoryPointers?: string[];
     validFrom?: string | null;
     statusMode?: import("./types.js").CredentialStatusMode;
+    visibility?: import("./types.js").CredentialVisibility;
     expiresAt?: string | null;
     isTest?: boolean;
     sendRecipientEmail?: boolean;
+    externalId?: string;
+    customFields?: Record<string, string | number | boolean>;
   },
   options?: { idempotencyKey?: string; baseUrl?: string },
 ): Promise<import("./types.js").IssuedCredentialDto> {
@@ -1097,8 +1154,12 @@ export function dryRunV1Credential(
     mandatoryPointers?: string[];
     validFrom?: string | null;
     statusMode?: import("./types.js").CredentialStatusMode;
+    visibility?: import("./types.js").CredentialVisibility;
     expiresAt?: string | null;
     isTest?: boolean;
+    sendRecipientEmail?: boolean;
+    externalId?: string;
+    customFields?: Record<string, string | number | boolean>;
   },
   baseUrl?: string,
 ): Promise<import("./types.js").DryRunCredentialResponseDto> {

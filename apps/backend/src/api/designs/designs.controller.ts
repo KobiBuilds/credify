@@ -9,6 +9,7 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   Res,
   UseGuards,
 } from "@nestjs/common";
@@ -19,6 +20,7 @@ import type {
   UploadDesignAssetResponseDto,
 } from "@credify/helpers";
 import {
+  CloneDesignDto,
   CreateDesignDto,
   DesignsService,
   PreviewDesignDto,
@@ -38,6 +40,7 @@ import { PlanGateGuard } from "../../common/guards/plan-gate.guard.js";
 import { WorkspaceContextGuard } from "../../common/guards/workspace-context.guard.js";
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
 import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
+import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 
 @Controller("designs")
 @UseGuards(JwtAuthGuard, OrgContextGuard, WorkspaceContextGuard, WorkspaceRolesGuard)
@@ -138,6 +141,23 @@ export class DesignsController {
     @Param("id", new ParseEntityIdPipe("dsn")) id: string,
   ): Promise<{ deleted: true }> {
     return this.designsService.deleteDesign(orgId, workspaceId, id);
+  }
+
+  @Post(":id/clone")
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(PlanGateGuard)
+  @RequireWorkspacePermissions("workspace:designs:manage")
+  @RequiresPlanLimit("designs")
+  async clone(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", new ParseEntityIdPipe("dsn")) id: string,
+    @Body() dto: CloneDesignDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<DesignTemplateDto> {
+    return this.designsService.cloneDesign(orgId, workspaceId, id, dto, {
+      actorUserId: req.user?.id ?? null,
+    });
   }
 
   @Post(":id/preview")

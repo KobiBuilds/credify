@@ -51,6 +51,7 @@ import {
 } from "../../database/repositories/design-template.repository.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
+import type { CloneDesignDto } from "../../dtos/common/clone-resource.dto.js";
 import type { CreateDesignDto } from "../../dtos/designs/create-design.dto.js";
 import type { PreviewDesignDto } from "../../dtos/designs/preview-design.dto.js";
 import type { UpdateDesignDto } from "../../dtos/designs/update-design.dto.js";
@@ -697,6 +698,71 @@ export class DesignsService {
         kind: created.kind,
         preset: created.preset,
         starterKey: created.starterKey,
+      },
+    });
+
+    return this.toDto(created);
+  }
+
+  async cloneDesign(
+    organizationId: string,
+    workspaceId: string,
+    designId: string,
+    dto?: CloneDesignDto,
+    actor?: { actorUserId?: string | null },
+  ): Promise<DesignTemplateDto> {
+    const source = await this.designRepository.findActiveByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      designId,
+    );
+    if (!source) {
+      throw new NotFoundException("Design not found.");
+    }
+
+    const requestedName = dto?.name?.trim();
+    const clonedName = requestedName
+      ? requestedName.slice(0, 160)
+      : `${source.name.slice(0, 153)} (Copy)`;
+    const clonedId = generatePrefixedId("dsn");
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      await this.billingService.reserveDesignsQuota(tx, organizationId, 1);
+      return this.designRepository.create(
+        {
+          id: clonedId,
+          organizationId,
+          workspaceId,
+          name: clonedName,
+          description: source.description,
+          kind: source.kind,
+          preset: source.preset,
+          widthPx: source.widthPx,
+          heightPx: source.heightPx,
+          transparentBg: source.transparentBg,
+          starterKey: source.starterKey,
+          tintMode: source.tintMode,
+          accentColorHex: source.accentColorHex,
+          backgroundStorageKey: source.backgroundStorageKey,
+          backgroundContentType: source.backgroundContentType,
+          elementsJson: (source.elementsJson ?? []) as unknown as Prisma.InputJsonValue,
+        },
+        tx,
+      );
+    });
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId,
+      ...(actor?.actorUserId ? { actorType: "USER", actorId: actor.actorUserId } : {}),
+      action: AUDIT_ACTIONS.DESIGN_CREATED,
+      resourceType: "design",
+      resourceId: created.id,
+      metadata: {
+        kind: created.kind,
+        preset: created.preset,
+        starterKey: created.starterKey,
+        clonedFromId: source.id,
       },
     });
 

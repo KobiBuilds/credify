@@ -81,6 +81,19 @@ export interface AnalyticsTopCredentialDto {
   verifies: number;
 }
 
+export interface AnalyticsEmailFunnelDto {
+  total: number;
+  sent: number;
+  delivered: number;
+  opened: number;
+  clicked: number;
+  softBounced: number;
+  hardBounced: number;
+  complained: number;
+  suppressed: number;
+  failed: number;
+}
+
 export interface WorkspaceAnalyticsOverviewDto {
   from: string;
   to: string;
@@ -88,6 +101,18 @@ export interface WorkspaceAnalyticsOverviewDto {
   kpis: AnalyticsSummaryKpisDto;
   series: AnalyticsDailyPointDto[];
   topCredentials: AnalyticsTopCredentialDto[];
+  emailFunnel?: AnalyticsEmailFunnelDto;
+  previousPeriodKpis?: {
+    totalIssued: number;
+    totalClaimed: number;
+    claimRatePct: number;
+    totalViews: number;
+    totalUniqueViews: number;
+    totalDownloads: number;
+    totalShares: number;
+    totalVerifies: number;
+    totalCtaClicks: number;
+  };
 }
 
 export interface CredentialAnalyticsDetailDto {

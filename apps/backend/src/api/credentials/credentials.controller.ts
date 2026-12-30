@@ -12,6 +12,7 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import type {
+  EmailDeliverySummaryDto,
   IssuedCredentialDto,
   PaginatedCredentialsDto,
   ReRenderCredentialResponseDto,
@@ -42,6 +43,11 @@ import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.j
 import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
 
+function hasSingleExternalId(req: AuthenticatedRequest): boolean {
+  const body = req.body as Record<string, unknown> | undefined;
+  return typeof body?.["externalId"] === "string" && body["externalId"].trim().length > 0;
+}
+
 @Controller("credentials")
 @UseGuards(JwtAuthGuard, OrgContextGuard, WorkspaceContextGuard, WorkspaceRolesGuard)
 export class CredentialsController {
@@ -64,7 +70,7 @@ export class CredentialsController {
   @HttpCode(HttpStatus.CREATED)
   @UseGuards(PlanGateGuard)
   @RequireWorkspacePermissions("workspace:credentials:write")
-  @RequiresPlanLimit("credentials")
+  @RequiresPlanLimit("credentials", () => 1, (req) => hasSingleExternalId(req))
   async create(
     @GetOrgId() orgId: string,
     @GetWorkspaceId() workspaceId: string,
@@ -85,6 +91,16 @@ export class CredentialsController {
     @Param("id", new ParseEntityIdPipe("crd")) id: string,
   ): Promise<IssuedCredentialDto> {
     return this.credentialsService.getCredential(orgId, workspaceId, id);
+  }
+
+  @Get(":id/email-deliveries")
+  @RequireWorkspacePermissions("workspace:credentials:read")
+  async listEmailDeliveries(
+    @GetOrgId() orgId: string,
+    @GetWorkspaceId() workspaceId: string,
+    @Param("id", new ParseEntityIdPipe("crd")) id: string,
+  ): Promise<{ items: EmailDeliverySummaryDto[] }> {
+    return this.credentialsService.listCredentialEmailDeliveries(orgId, workspaceId, id);
   }
 
   @Patch(":id")

@@ -21,6 +21,7 @@ import {
 } from "@credify/helpers";
 import { RedisClientService } from "../../common/redis-client.service.js";
 import { AnalyticsRepository } from "../../database/repositories/analytics.repository.js";
+import { EmailDeliveryRepository } from "../../database/repositories/email-delivery.repository.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import type { RecordAnalyticsEventDto } from "../../dtos/analytics/analytics.dto.js";
 import { serializeCsvRows } from "../rosters/csv-escape.util.js";
@@ -76,6 +77,7 @@ export class AnalyticsService implements OnModuleDestroy {
     private readonly analyticsRepository: AnalyticsRepository,
     private readonly issuedCredentialRepository: IssuedCredentialRepository,
     @Optional() private readonly redisClientService?: RedisClientService,
+    @Optional() private readonly emailDeliveryRepository?: EmailDeliveryRepository,
   ) {}
 
   async onModuleDestroy(): Promise<void> {
@@ -570,7 +572,17 @@ export class AnalyticsService implements OnModuleDestroy {
     const range = this.resolveDateRange(query.from, query.to);
     const achievementId = query.achievementId?.trim() || null;
 
-    const [cohort, rows] = await Promise.all([
+    const spanDays =
+      Math.round((range.toDateUtc.getTime() - range.fromDateUtc.getTime()) / 86_400_000) + 1;
+    const prevFromDateUtc = new Date(range.fromDateUtc.getTime() - spanDays * 86_400_000);
+    const prevToDateUtc = new Date(range.fromDateUtc.getTime() - 86_400_000);
+    const prevToEndOfDayUtc = new Date(range.fromDateUtc.getTime() - 1);
+    const toUtcExclusive = new Date(range.toDateUtc.getTime() + 86_400_000);
+
+    const canAggregatePrevious =
+      typeof this.analyticsRepository.aggregateWorkspaceDailyTotals === "function";
+
+    const [cohort, rows, emailFunnel, prevCohort, prevDailyTotals] = await Promise.all([
       this.issuedCredentialRepository.countCohortInWorkspace({
         organizationId,
         workspaceId,
@@ -585,6 +597,33 @@ export class AnalyticsService implements OnModuleDestroy {
         fromDateUtc: range.fromDateUtc,
         toDateUtc: range.toDateUtc,
       }),
+      this.emailDeliveryRepository
+        ? this.emailDeliveryRepository.summarizeFunnelForWorkspace({
+            organizationId,
+            workspaceId,
+            fromUtc: range.fromDateUtc,
+            toUtcExclusive,
+            achievementId,
+          })
+        : Promise.resolve(undefined),
+      canAggregatePrevious
+        ? this.issuedCredentialRepository.countCohortInWorkspace({
+            organizationId,
+            workspaceId,
+            achievementId,
+            fromUtc: prevFromDateUtc,
+            toUtc: prevToEndOfDayUtc,
+          })
+        : Promise.resolve(undefined),
+      canAggregatePrevious
+        ? this.analyticsRepository.aggregateWorkspaceDailyTotals({
+            organizationId,
+            workspaceId,
+            achievementId,
+            fromDateUtc: prevFromDateUtc,
+            toDateUtc: prevToDateUtc,
+          })
+        : Promise.resolve(undefined),
     ]);
 
     const seriesMap = new Map<string, AnalyticsDailyPointDto>();
@@ -700,6 +739,24 @@ export class AnalyticsService implements OnModuleDestroy {
         ? 0
         : Number(((cohort.totalClaimed / cohort.totalIssued) * 100).toFixed(1));
 
+    const previousPeriodKpis =
+      prevCohort && prevDailyTotals
+        ? {
+            totalIssued: prevCohort.totalIssued,
+            totalClaimed: prevCohort.totalClaimed,
+            claimRatePct:
+              prevCohort.totalIssued === 0
+                ? 0
+                : Number(((prevCohort.totalClaimed / prevCohort.totalIssued) * 100).toFixed(1)),
+            totalViews: prevDailyTotals.totalViews,
+            totalUniqueViews: prevDailyTotals.totalUniqueViews,
+            totalDownloads: prevDailyTotals.totalDownloads,
+            totalShares: prevDailyTotals.totalShares,
+            totalVerifies: prevDailyTotals.totalVerifies,
+            totalCtaClicks: prevDailyTotals.totalCtaClicks,
+          }
+        : undefined;
+
     return {
       from: range.fromKey,
       to: range.toKey,
@@ -719,6 +776,8 @@ export class AnalyticsService implements OnModuleDestroy {
       },
       series: Array.from(seriesMap.values()),
       topCredentials,
+      ...(emailFunnel ? { emailFunnel } : {}),
+      ...(previousPeriodKpis ? { previousPeriodKpis } : {}),
     };
   }
 

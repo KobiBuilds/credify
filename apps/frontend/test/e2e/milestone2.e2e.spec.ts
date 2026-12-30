@@ -181,10 +181,12 @@ test.describe("Milestone 2 (F009–F012) Full-Stack Browser E2E", () => {
       .getAttribute("href");
     expect(linkedInHref).toContain("organizationId=1441");
 
-    // F011 AC-5 + F012: Open Proof Drawer and click Re-verify Live
+    // F011 AC-5 + F012 + F045: Open Proof Drawer, expand technical details, and click Re-verify Live
     await publicPage.getByRole("button", { name: "Inspect Cryptographic Proof" }).click();
     const proofDialog = publicPage.locator("dialog[open]");
     await expect(proofDialog).toBeVisible();
+    await expect(proofDialog.getByTestId("portal-verification-story")).toBeVisible();
+    await proofDialog.getByTestId("proof-technical-details").locator("summary").click();
     await expect(proofDialog.getByText("proof_signature")).toBeVisible();
     await proofDialog.getByRole("button", { name: "Re-verify Live" }).click();
     await expect(proofDialog.getByText("VALID", { exact: true }).first()).toBeVisible();

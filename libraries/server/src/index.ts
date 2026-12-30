@@ -1243,10 +1243,13 @@ export {
   EMAIL_DELIVERY_DSAR_SELECT,
   EMAIL_DELIVERY_SELECT,
   EMAIL_DELIVERY_STATUS_RANK,
+  EMAIL_DELIVERY_SUMMARY_SELECT,
   EmailDeliveryRepository,
   type EmailDeliveryDsarRecord,
   type EmailDeliveryRecord,
+  type EmailDeliverySummaryRecord,
 } from "./database/repositories/email-delivery.repository.js";
+export { CloneAchievementDto, CloneDesignDto } from "./dtos/common/clone-resource.dto.js";
 export {
   ISSUED_CREDENTIAL_ARTIFACT_SELECT,
   IssuedCredentialArtifactRepository,

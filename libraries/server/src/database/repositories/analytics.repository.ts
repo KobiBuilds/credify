@@ -256,4 +256,68 @@ export class AnalyticsRepository {
       },
     });
   }
+
+  async aggregateWorkspaceDailyTotals(input: {
+    organizationId: string;
+    workspaceId: string;
+    achievementId?: string | null;
+    fromDateUtc: Date;
+    toDateUtc: Date;
+  }): Promise<{
+    totalViews: number;
+    totalUniqueViews: number;
+    totalDownloads: number;
+    totalShares: number;
+    totalVerifies: number;
+    totalCtaClicks: number;
+  }> {
+    const agg = await this.prisma.credentialAnalyticsDaily.aggregate({
+      where: {
+        organizationId: input.organizationId,
+        workspaceId: input.workspaceId,
+        ...(input.achievementId ? { achievementId: input.achievementId } : {}),
+        date: {
+          gte: input.fromDateUtc,
+          lte: input.toDateUtc,
+        },
+        credential: {
+          deletedAt: null,
+          isTest: false,
+        },
+      },
+      _sum: {
+        viewsCount: true,
+        uniqueViewsCount: true,
+        downloadsPdfCount: true,
+        downloadsPngCount: true,
+        downloadsSvgCount: true,
+        downloadsJsonLdCount: true,
+        sharesLinkedinCount: true,
+        sharesCopyLinkCount: true,
+        sharesOtherCount: true,
+        verifiesCount: true,
+        ctaClicksCount: true,
+      },
+    });
+
+    const sums = agg._sum;
+    const totalDownloads =
+      (sums.downloadsPdfCount ?? 0) +
+      (sums.downloadsPngCount ?? 0) +
+      (sums.downloadsSvgCount ?? 0) +
+      (sums.downloadsJsonLdCount ?? 0);
+    const totalShares =
+      (sums.sharesLinkedinCount ?? 0) +
+      (sums.sharesCopyLinkCount ?? 0) +
+      (sums.sharesOtherCount ?? 0);
+
+    return {
+      totalViews: sums.viewsCount ?? 0,
+      totalUniqueViews: sums.uniqueViewsCount ?? 0,
+      totalDownloads,
+      totalShares,
+      totalVerifies: sums.verifiesCount ?? 0,
+      totalCtaClicks: sums.ctaClicksCount ?? 0,
+    };
+  }
 }

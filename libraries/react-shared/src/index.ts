@@ -28,6 +28,7 @@ export {
 export {
   ALL_API_KEY_SCOPES,
   ALL_CREDENTIAL_STATUS_MODES,
+  ALL_CREDENTIAL_VISIBILITIES,
   ALL_DESIGN_DATE_FORMATS,
   ALL_DESIGN_FONT_FAMILIES,
   ALL_DESIGN_KINDS,
@@ -79,6 +80,7 @@ export {
   type CredentialStatusFilter,
   type CredentialStatusKey,
   type CredentialStatusMode,
+  type CredentialVisibility,
   type DesignDateFormat,
   type DesignElementAlign,
   type DesignFontFamily,
@@ -99,6 +101,9 @@ export {
   type DryRunCredentialResponseDto,
   type Ed25519PublicJwk,
   type EffectiveCredentialStatusKey,
+  type EmailDeliveryKindKey,
+  type EmailDeliveryStatusKey,
+  type EmailDeliverySummaryDto,
   type EnqueueBatchResponseDto,
   type InspectOrgInviteResultDto,
   type IssuanceBatchDto,
@@ -196,6 +201,7 @@ export {
   type AnalyticsDailyPointDto,
   type AnalyticsDownloadFormat,
   type AnalyticsDownloadsByFormatDto,
+  type AnalyticsEmailFunnelDto,
   type AnalyticsEventType,
   type AnalyticsShareChannel,
   type AnalyticsSharesByChannelDto,
@@ -260,6 +266,8 @@ export {
   addWorkspaceMember,
   attachAchievementEndorsement,
   attachOrgEndorsement,
+  cloneAchievement,
+  cloneDesign,
   createAchievement,
   createApiKey,
   createBillingCheckout,
@@ -380,6 +388,7 @@ export {
 export { usePublicPlaygroundStarters } from "./hooks/playground.hooks.js";
 export {
   useCredential,
+  useCredentialEmailDeliveries,
   useCredentials,
   type UseCredentialsParams,
 } from "./hooks/credentials.hooks.js";

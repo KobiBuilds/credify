@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   Award,
   Check,
+  Copy,
   FileSpreadsheet,
   FileText,
   Layers,
@@ -23,6 +24,7 @@ import {
   EmptyState,
   Input,
   Select,
+  cloneAchievement,
   createAchievement,
   createCredential,
   createDesign,
@@ -35,6 +37,12 @@ import {
   type DesignStarterKey,
 } from "@credify/react-shared";
 import { StarterPreviewImage } from "../../../components/starter-preview-image";
+import {
+  INITIAL_SINGLE_ISSUE_EXTRA_STATE,
+  SingleIssueExtraFields,
+  parseSingleIssueExtraPayload,
+  type SingleIssueExtraState,
+} from "../../../components/single-issue-extra-fields";
 import { useTenant } from "../../../context/tenant-context";
 import { isLoopbackOriginUrl, sanitizeExternalUrl } from "../../../lib/navigation";
 
@@ -107,11 +115,15 @@ function CredentialsHubContent() {
 
   const [creating, setCreating] = useState(false);
 
-  // Quick Issue modal state
+  // Quick Issue & clone state
   const [issueTarget, setIssueTarget] = useState<AchievementDto | null>(null);
   const [recipientName, setRecipientName] = useState("");
   const [recipientEmail, setRecipientEmail] = useState("");
+  const [issueExtra, setIssueExtra] = useState<SingleIssueExtraState>(
+    INITIAL_SINGLE_ISSUE_EXTRA_STATE,
+  );
   const [issuing, setIssuing] = useState(false);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
 
   const allowLoopbackHttp = isLoopbackOriginUrl(mainUrl) || isLoopbackOriginUrl(apiBaseUrl);
   const urlOptions = {
@@ -354,6 +366,12 @@ function CredentialsHubContent() {
   async function handleQuickIssue(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!orgId || !workspaceId || !issueTarget) return;
+    const parsedExtra = parseSingleIssueExtraPayload(issueExtra);
+    if (!parsedExtra.valid) {
+      toast({ variant: "error", title: "Invalid field", description: parsedExtra.error });
+      return;
+    }
+
     setIssuing(true);
     try {
       const issued = await createCredential(
@@ -363,6 +381,7 @@ function CredentialsHubContent() {
           achievementId: issueTarget.id,
           recipientName: recipientName.trim(),
           recipientEmail: recipientEmail.trim(),
+          ...parsedExtra.payload,
         },
         apiBaseUrl,
       );
@@ -370,6 +389,7 @@ function CredentialsHubContent() {
       setIssueTarget(null);
       setRecipientName("");
       setRecipientEmail("");
+      setIssueExtra(INITIAL_SINGLE_ISSUE_EXTRA_STATE);
       toast({
         variant: "success",
         title: `Issued to ${issued.recipientName}`,
@@ -383,6 +403,32 @@ function CredentialsHubContent() {
       });
     } finally {
       setIssuing(false);
+    }
+  }
+
+  async function handleDuplicateAchievement(ach: AchievementDto) {
+    if (!orgId || !workspaceId) return;
+    setDuplicatingId(ach.id);
+    try {
+      const cloned = await cloneAchievement(orgId, workspaceId, ach.id, undefined, apiBaseUrl);
+      await achievementsQuery.mutate();
+      toast({
+        variant: "success",
+        title: `Duplicated "${ach.name}"`,
+        description: `Created "${cloned.name}".`,
+      });
+    } catch (err) {
+      toast({
+        variant: "error",
+        title: "Could not duplicate credential",
+        description: err instanceof ApiError ? err.message : "Unable to clone credential.",
+        action:
+          err instanceof ApiError && err.statusCode === 402
+            ? { label: "View Billing", href: "/billing" }
+            : undefined,
+      });
+    } finally {
+      setDuplicatingId(null);
     }
   }
 
@@ -523,6 +569,7 @@ function CredentialsHubContent() {
                             setIssueTarget(ach);
                             setRecipientName("");
                             setRecipientEmail("");
+                            setIssueExtra(INITIAL_SINGLE_ISSUE_EXTRA_STATE);
                           }}
                           data-testid={`quick-issue-${ach.id}`}
                         >
@@ -538,13 +585,27 @@ function CredentialsHubContent() {
                         Batch
                       </Link>
                     </div>
-                    <Link
-                      href={`/credentials/${ach.id}`}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline"
-                    >
-                      <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      Manage
-                    </Link>
+                    <div className="flex items-center gap-2">
+                      {canManage && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Duplicate ${ach.name}`}
+                          data-testid={`duplicate-achievement-${ach.id}`}
+                          loading={duplicatingId === ach.id}
+                          onClick={() => void handleDuplicateAchievement(ach)}
+                        >
+                          <Copy className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+                        </Button>
+                      )}
+                      <Link
+                        href={`/credentials/${ach.id}`}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline"
+                      >
+                        <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Manage
+                      </Link>
+                    </div>
                   </div>
                 </div>
               </article>
@@ -854,8 +915,9 @@ function CredentialsHubContent() {
         onClose={() => setIssueTarget(null)}
         title={`Issue "${issueTarget?.name ?? ""}"`}
         description="Sign an Open Badges 3.0 credential and render its linked deliverables automatically."
+        maxWidthClass="max-w-lg"
       >
-        <form onSubmit={handleQuickIssue} className="space-y-4">
+        <form onSubmit={handleQuickIssue} className="max-h-[75vh] space-y-4 overflow-y-auto pr-1">
           <Input
             label="Recipient full name"
             required
@@ -871,6 +933,7 @@ function CredentialsHubContent() {
             onChange={(e) => setRecipientEmail(e.target.value)}
             placeholder="ada@example.org"
           />
+          <SingleIssueExtraFields value={issueExtra} onChange={setIssueExtra} />
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="secondary" onClick={() => setIssueTarget(null)}>
               Cancel

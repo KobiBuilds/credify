@@ -361,3 +361,41 @@ export interface ResendCredentialEmailResponseDto {
   jobId: string;
   status: "QUEUED";
 }
+
+export type EmailDeliveryKindKey =
+  | "INITIAL_CLAIM"
+  | "RESEND"
+  | "REMINDER_OPEN"
+  | "REMINDER_SHARE"
+  | "REMINDER_EXPIRY"
+  | "REMINDER_EXPIRED"
+  | "TEST";
+
+export type EmailDeliveryStatusKey =
+  | "QUEUED"
+  | "SENT"
+  | "DELIVERED"
+  | "OPENED"
+  | "CLICKED"
+  | "SOFT_BOUNCED"
+  | "HARD_BOUNCED"
+  | "COMPLAINED"
+  | "FAILED"
+  | "SUPPRESSED";
+
+export interface EmailDeliverySummaryDto {
+  id: string;
+  kind: EmailDeliveryKindKey;
+  provider: string;
+  status: EmailDeliveryStatusKey;
+  bounceType: string | null;
+  bounceReason: string | null;
+  errorSummary: string | null;
+  sentAt: string | null;
+  deliveredAt: string | null;
+  openedAt: string | null;
+  clickedAt: string | null;
+  bouncedAt: string | null;
+  complainedAt: string | null;
+  createdAt: string;
+}

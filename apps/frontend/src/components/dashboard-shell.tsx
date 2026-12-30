@@ -22,6 +22,7 @@ import {
   Palette,
   PanelLeft,
   Plus,
+  Search,
   Settings,
   ShieldCheck,
   Users,
@@ -46,6 +47,7 @@ import {
 import { persistActiveTenantSelection, useTenant } from "../context/tenant-context";
 import { slugifyName } from "../lib/navigation";
 import { AccountMenu } from "./account-menu";
+import { CommandPalette } from "./command-palette";
 
 export interface NavItem {
   href: string;
@@ -130,6 +132,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const isDesignStudioRoute = /^\/designs\/[^/]+$/.test(pathname);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(isDesignStudioRoute);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
   // Auto-enter Focus Mode on /designs/[id] and auto-exit when navigating off studio
   useEffect(() => {
@@ -444,7 +447,20 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             <span className="truncate font-semibold text-fg lg:hidden">{activeOrg.name}</span>
           </div>
 
-          <div className="flex shrink-0 items-center">
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              data-testid="command-palette-trigger"
+              aria-label="Open quick command palette (Command+K)"
+              onClick={() => setCommandPaletteOpen(true)}
+              className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-bg px-2.5 text-xs font-medium text-muted transition-colors hover:border-brand hover:text-fg cursor-pointer"
+            >
+              <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Search…</span>
+              <kbd className="hidden rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted sm:inline">
+                ⌘K
+              </kbd>
+            </button>
             <AccountMenu user={user} signingOut={signingOut} onSignOut={handleSignOut} />
           </div>
         </header>
@@ -488,6 +504,16 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           {children}
         </main>
       </div>
+
+      {/* Global Command Palette (⌘K / Ctrl+K) */}
+      <CommandPalette
+        open={commandPaletteOpen}
+        onOpenChange={setCommandPaletteOpen}
+        orgId={activeOrg.id}
+        workspaceId={activeWorkspace.id}
+        navSections={NAV_SECTIONS}
+        isOrgAdmin={isOrgAdmin}
+      />
 
       {/* Mobile Navigation Drawer built on owned native <dialog> */}
       <Dialog

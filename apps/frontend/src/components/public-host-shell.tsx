@@ -79,7 +79,7 @@ export async function PublicHostShell({
 
   return (
     <div className="min-h-screen bg-bg text-fg flex flex-col" style={themeOverrideStyle}>
-      <header className="border-b border-border bg-surface/80 backdrop-blur">
+      <header className="border-b border-border bg-surface/80 backdrop-blur print:hidden">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4 sm:px-6">
           {issuer ? (
             <Link href="/" className="flex items-center gap-2.5 font-semibold text-fg">
@@ -123,7 +123,7 @@ export async function PublicHostShell({
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6">{children}</main>
 
       {showStaticFooter ? (
-        <footer className="border-t border-border bg-surface/60">
+        <footer className="border-t border-border bg-surface/60 print:hidden">
           <div className="mx-auto flex max-w-5xl flex-col items-center justify-between gap-2 px-4 py-5 text-xs text-muted sm:flex-row sm:px-6">
             <div className="flex flex-wrap items-center gap-3">
               {issuer?.portalFooterText ? <span>{issuer.portalFooterText}</span> : null}
