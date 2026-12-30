@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw, Sparkles } from "lucide-react";
 import {
   ApiError,
@@ -15,11 +15,7 @@ import {
   type DesignPreviewResponseDto,
   type PreviewDesignDraftInput,
 } from "@credify/react-shared";
-import {
-  CHECKERBOARD_STYLE,
-  DEFAULT_STUDIO_SAMPLE_DATA,
-  type StudioSampleData,
-} from "./studio-types";
+import { CHECKERBOARD_STYLE, type StudioSampleData } from "./studio-types";
 
 export interface LivePreviewDialogProps {
   open: boolean;
@@ -53,6 +49,7 @@ export function LivePreviewDialog({
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<DesignPreviewResponseDto | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   useEffect(() => {
     if (isBadge && format === "pdf") {
@@ -63,6 +60,7 @@ export function LivePreviewDialog({
   const runPreview = useCallback(
     async (nextFormat: "png" | "svg" | "pdf", nextSample: StudioSampleData) => {
       if (!orgId || !workspaceId || !designId) return;
+      const reqId = ++requestSeqRef.current;
       const effectiveFormat = isBadge && nextFormat === "pdf" ? "png" : nextFormat;
       setLoading(true);
       setErrorMessage(null);
@@ -95,13 +93,17 @@ export function LivePreviewDialog({
           },
           apiBaseUrl,
         );
+        if (reqId !== requestSeqRef.current) return;
         setResult(res);
       } catch (err) {
+        if (reqId !== requestSeqRef.current) return;
         const msg = err instanceof ApiError ? err.message : "Failed to render preview.";
         setErrorMessage(msg);
         toast({ variant: "error", title: "Preview failed", description: msg });
       } finally {
-        setLoading(false);
+        if (reqId === requestSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [apiBaseUrl, buildDraftPayload, designId, isBadge, orgId, toast, workspaceId],
@@ -109,7 +111,13 @@ export function LivePreviewDialog({
 
   // Auto-render immediately when opened so data-testid="design-preview-output" becomes visible in 1 click
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      requestSeqRef.current += 1;
+      setLoading(false);
+      return;
+    }
+    setResult(null);
+    setErrorMessage(null);
     setSample(defaultSampleData);
     const initialFmt = isBadge && format === "pdf" ? "png" : format;
     void runPreview(initialFmt, defaultSampleData);
@@ -190,8 +198,8 @@ export function LivePreviewDialog({
                 variant="ghost"
                 size="sm"
                 onClick={() => {
-                  setSample(DEFAULT_STUDIO_SAMPLE_DATA);
-                  void runPreview(format, DEFAULT_STUDIO_SAMPLE_DATA);
+                  setSample(defaultSampleData);
+                  void runPreview(format, defaultSampleData);
                 }}
               >
                 Reset Defaults

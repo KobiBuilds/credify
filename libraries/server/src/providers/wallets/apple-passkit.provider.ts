@@ -194,7 +194,13 @@ export class ApplePassKitProvider implements WalletProvider {
     height: number,
     element: Record<string, unknown>,
   ): Promise<Buffer> {
-    const fonts = this.fontRegistry.getFonts().filter((f) => f.name === "NotoSans");
+    const passFontFamilies = new Set([
+      "NotoSans",
+      "NotoSansGeorgian",
+      "NotoSansArabic",
+      "NotoSansCJK",
+    ]);
+    const fonts = this.fontRegistry.getFonts().filter((f) => passFontFamilies.has(f.name));
     const svg = await satori(element as unknown as Parameters<typeof satori>[0], {
       width,
       height,

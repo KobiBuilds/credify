@@ -616,9 +616,18 @@ export function StudioCanvasStage({
                   <span
                     aria-hidden="true"
                     onPointerDown={(e) => startPointerInteraction(e, el, "resize")}
-                    onPointerMove={handlePointerMove}
-                    onPointerUp={handlePointerUp}
-                    onPointerCancel={handlePointerUp}
+                    onPointerMove={(e) => {
+                      e.stopPropagation();
+                      handlePointerMove(e);
+                    }}
+                    onPointerUp={(e) => {
+                      e.stopPropagation();
+                      handlePointerUp();
+                    }}
+                    onPointerCancel={(e) => {
+                      e.stopPropagation();
+                      handlePointerUp();
+                    }}
                     className={`absolute -right-1.5 -bottom-1.5 h-3 w-3 rounded-full border-2 bg-surface cursor-nwse-resize ${
                       isDynamicAttr ? "border-success" : "border-brand"
                     }`}

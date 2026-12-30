@@ -279,13 +279,33 @@ describe("F044 — Static OFL Fonts (Cinzel/GreatVibes), UTC dateFormat & Sample
       response: expect.objectContaining({ code: "INVALID_DESIGN_DATE_FORMAT" }),
     });
 
-    // Calendar rollover "2026-02-30" -> 400 BadRequestException
+    // Calendar rollover "2026-02-30" & "2026-02-30T00:00:00Z" -> 400 BadRequestException
     await expect(
       designsService.previewDesign("org_1", "ws_1", "dsn_f044_1", {
         format: "png",
         sampleData: { issuedAt: "2026-02-30" },
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
+
+    await expect(
+      designsService.previewDesign("org_1", "ws_1", "dsn_f044_1", {
+        format: "png",
+        sampleData: { issuedAt: "2026-02-30T00:00:00Z" },
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    // Valid ISO timestamp with non-UTC offset crossing UTC midnight succeeds cleanly
+    await designsService.previewDesign("org_1", "ws_1", "dsn_f044_1", {
+      format: "png",
+      sampleData: { issuedAt: "2026-01-05T23:30:00-05:00" },
+    });
+    expect(renderPreviewSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          issuedAt: new Date("2026-01-06T04:30:00.000Z"),
+        }),
+      }),
+    );
 
     // Non-string sampleData.validFrom -> 400 BadRequestException
     await expect(

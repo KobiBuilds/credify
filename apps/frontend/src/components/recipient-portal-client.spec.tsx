@@ -611,6 +611,7 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
     expect(el.textContent).not.toContain("PDF Certificate");
     expect(el.querySelector('[data-testid="wallet-apple-button"]')).toBeNull();
     expect(el.querySelector('[data-testid="wallet-google-button"]')).toBeNull();
+    expect(el.querySelector('[data-testid="portal-print-button"]')).toBeNull();
 
     const jsonLdLink = Array.from(el.querySelectorAll("a")).find((a) =>
       a.textContent?.includes("Raw OBv3 JSON-LD"),
@@ -662,6 +663,7 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
     expect(el.textContent).not.toContain("PDF Certificate");
     expect(el.querySelector('[data-testid="wallet-apple-button"]')).toBeNull();
     expect(el.querySelector('[data-testid="wallet-google-button"]')).toBeNull();
+    expect(el.querySelector('[data-testid="portal-print-button"]')).toBeNull();
 
     const jsonLdLink = Array.from(el.querySelectorAll("a")).find((a) =>
       a.textContent?.includes("Raw OBv3 JSON-LD"),
@@ -890,5 +892,46 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
     );
     expect(revokedEl.querySelector('[data-testid="portal-print-button"]')).toBeNull();
     printSpy.mockRestore();
+  });
+
+  it("never reports Step 1 Cryptographic Signature as Verified when verification fails with UNTRUSTED_ISSUER before signature evaluation", async () => {
+    const base = makePortalFixture();
+    const untrustedEl = await mountPortal(
+      <RecipientPortalClient
+        portal={makePortalFixture({
+          verification: {
+            ...base.verification,
+            valid: false,
+            status: "UNTRUSTED_ISSUER",
+            checks: [
+              { name: "proof_structure", passed: true, detail: "Proof structure valid." },
+              {
+                name: "verification_method_status",
+                passed: false,
+                detail: "Signing key revoked.",
+              },
+            ],
+          },
+        })}
+      />,
+    );
+
+    const proofBtn = Array.from(untrustedEl.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Inspect Cryptographic Proof"),
+    );
+    await act(async () => {
+      proofBtn!.click();
+    });
+
+    const story = document.body.querySelector('[data-testid="portal-verification-story"]');
+    expect(story).not.toBeNull();
+    const steps = story!.querySelectorAll("li");
+    expect(steps.length).toBe(4);
+    expect(steps[0]!.textContent).toContain("1. Cryptographic Signature");
+    expect(steps[0]!.textContent).toContain("Not Verified");
+    expect(steps[0]!.textContent).not.toMatch(/(?<!Not )Verified/);
+    expect(steps[0]!.textContent).toContain("issuer's signing key failed verification");
+    expect(steps[1]!.textContent).toContain("Untrusted");
+    expect(steps[1]!.textContent).toContain("Signing key revoked.");
   });
 });

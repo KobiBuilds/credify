@@ -1096,11 +1096,8 @@ export class DesignsService {
         const y = Number(ymdMatch[1]);
         const m = Number(ymdMatch[2]);
         const d = Number(ymdMatch[3]);
-        if (
-          parsed.getUTCFullYear() !== y ||
-          parsed.getUTCMonth() + 1 !== m ||
-          parsed.getUTCDate() !== d
-        ) {
+        const cal = new Date(Date.UTC(y, m - 1, d));
+        if (cal.getUTCFullYear() !== y || cal.getUTCMonth() + 1 !== m || cal.getUTCDate() !== d) {
           throw new BadRequestException(
             `sampleData.${field} "${trimmed}" is not a valid calendar date.`,
           );

@@ -379,9 +379,9 @@ export function IssuedDetailDrawer({
                     aria-selected={active}
                     data-testid={`drawer-tab-${tab.id}`}
                     onClick={() => setActiveTab(tab.id)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
                       active
-                        ? "bg-brand text-white"
+                        ? "bg-brand text-brand-fg"
                         : "border border-border bg-surface text-muted hover:text-fg"
                     }`}
                   >
@@ -786,8 +786,10 @@ export function IssuedDetailDrawer({
                         <div className="flex justify-between text-muted">
                           <span>LinkedIn Profile</span>
                           <span className="font-mono text-fg">
-                            {engagement.totals.sharesByChannel.linkedinProfile ??
-                              engagement.totals.sharesByChannel.linkedin}
+                            {(engagement.totals.sharesByChannel.linkedinProfile ?? 0) === 0 &&
+                            (engagement.totals.sharesByChannel.linkedinFeed ?? 0) === 0
+                              ? engagement.totals.sharesByChannel.linkedin
+                              : (engagement.totals.sharesByChannel.linkedinProfile ?? 0)}
                           </span>
                         </div>
                         <div className="flex justify-between text-muted">

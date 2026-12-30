@@ -74,7 +74,7 @@ export interface StudioBuilderRailProps {
   onUploadBackground: (e: ChangeEvent<HTMLInputElement>) => void;
   // Signatures
   onInsertTypedSignature: (name: string, fontFamily: DesignFontFamily, color: string) => void;
-  onInsertDrawnSignatureSvg: (svgMarkup: string) => Promise<void>;
+  onInsertDrawnSignatureSvg: (svgMarkup: string) => Promise<boolean>;
   // Text / Attributes / QR
   onAddTextPreset: (preset: "heading" | "subheading" | "body") => void;
   onInsertBinding: (label: string, binding: string) => void;
@@ -242,8 +242,10 @@ export function StudioBuilderRail({
     const svg = buildDrawnSignatureSvg(sigStrokes, w, h, sigDrawColor);
     setSubmittingDrawnSig(true);
     try {
-      await onInsertDrawnSignatureSvg(svg);
-      setSigStrokes([]);
+      const inserted = await onInsertDrawnSignatureSvg(svg);
+      if (inserted) {
+        setSigStrokes([]);
+      }
     } finally {
       setSubmittingDrawnSig(false);
     }

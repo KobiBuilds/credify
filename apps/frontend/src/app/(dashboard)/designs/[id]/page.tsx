@@ -107,6 +107,14 @@ export default function DesignStudioPage() {
   const overlayAssetInputRef = useRef<HTMLInputElement | null>(null);
   const replaceAssetInputRef = useRef<HTMLInputElement | null>(null);
   const bgUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const popoverTriggerRef = useRef<HTMLElement | null>(null);
+
+  const handleTogglePopover = useCallback((next: StudioPopoverId) => {
+    if (next !== null && document.activeElement instanceof HTMLElement) {
+      popoverTriggerRef.current = document.activeElement;
+    }
+    setOpenPopover(next);
+  }, []);
 
   const currentSnapshot = useMemo(
     () =>
@@ -219,38 +227,36 @@ export default function DesignStudioPage() {
   }, [captureSnapshot]);
 
   const handleUndo = useCallback(() => {
-    setUndoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const last = prev[prev.length - 1]!;
-      const cur = captureSnapshot();
-      setRedoStack((r) => [...r.slice(-(MAX_UNDO_HISTORY - 1)), cur]);
-      setStarterKey(last.starterKey);
-      setPreset(last.preset);
-      setWidthPx(last.widthPx);
-      setHeightPx(last.heightPx);
-      setTransparentBg(last.transparentBg);
-      setElements(last.elements);
-      setOpenPopover(null);
-      return prev.slice(0, -1);
-    });
-  }, [captureSnapshot]);
+    if (undoStack.length === 0) return;
+    const last = undoStack[undoStack.length - 1]!;
+    const cur = captureSnapshot();
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((r) => [...r.slice(-(MAX_UNDO_HISTORY - 1)), cur]);
+    setStarterKey(last.starterKey);
+    setPreset(last.preset);
+    setWidthPx(last.widthPx);
+    setHeightPx(last.heightPx);
+    setTransparentBg(last.transparentBg);
+    setElements(last.elements);
+    setSelectedId((prev) => (prev && last.elements.some((e) => e.id === prev) ? prev : null));
+    setOpenPopover(null);
+  }, [captureSnapshot, undoStack]);
 
   const handleRedo = useCallback(() => {
-    setRedoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const next = prev[prev.length - 1]!;
-      const cur = captureSnapshot();
-      setUndoStack((u) => [...u.slice(-(MAX_UNDO_HISTORY - 1)), cur]);
-      setStarterKey(next.starterKey);
-      setPreset(next.preset);
-      setWidthPx(next.widthPx);
-      setHeightPx(next.heightPx);
-      setTransparentBg(next.transparentBg);
-      setElements(next.elements);
-      setOpenPopover(null);
-      return prev.slice(0, -1);
-    });
-  }, [captureSnapshot]);
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1]!;
+    const cur = captureSnapshot();
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((u) => [...u.slice(-(MAX_UNDO_HISTORY - 1)), cur]);
+    setStarterKey(next.starterKey);
+    setPreset(next.preset);
+    setWidthPx(next.widthPx);
+    setHeightPx(next.heightPx);
+    setTransparentBg(next.transparentBg);
+    setElements(next.elements);
+    setSelectedId((prev) => (prev && next.elements.some((e) => e.id === prev) ? prev : null));
+    setOpenPopover(null);
+  }, [captureSnapshot, redoStack]);
 
   const updateElement = useCallback(
     (
@@ -321,6 +327,10 @@ export default function DesignStudioPage() {
         if (openPopover) {
           e.preventDefault();
           setOpenPopover(null);
+          const trigger = popoverTriggerRef.current;
+          if (trigger && trigger.isConnected) {
+            queueMicrotask(() => trigger.focus());
+          }
           return;
         }
         if (!inEditable && selectedId) {
@@ -463,7 +473,25 @@ export default function DesignStudioPage() {
       const payload = buildSavePayload();
       const updated = await updateDesign(orgId, workspaceId, design.id, payload, apiBaseUrl);
       hydratedDesignKeyRef.current = `${updated.id}:${updated.updatedAt}`;
-      setSavedSnapshot(currentSnapshot);
+      const syncedAccent = updated.accentColorHex ?? accentColorHex;
+      setName(updated.name);
+      setDescription(updated.description ?? "");
+      setServerBgUrl(updated.backgroundUrl);
+      setHasServerCustomBg(Boolean(updated.backgroundStorageKey));
+      setSavedSnapshot(
+        buildNormalizedDirtySnapshot({
+          name: updated.name,
+          description: updated.description ?? "",
+          preset: updated.preset,
+          widthPx: updated.widthPx,
+          heightPx: updated.heightPx,
+          transparentBg: updated.transparentBg,
+          starterKey: updated.starterKey,
+          tintMode: updated.tintMode,
+          accentColorHex: syncedAccent,
+          elements: updated.elements,
+        }),
+      );
       await designQuery.mutate(updated, { revalidate: false });
       toast({ variant: "success", title: "Design saved" });
     } catch (err) {
@@ -628,8 +656,8 @@ export default function DesignStudioPage() {
     }
   }
 
-  async function handleInsertDrawnSignatureSvg(svgMarkup: string) {
-    if (!orgId || !workspaceId || !design || !canManage) return;
+  async function handleInsertDrawnSignatureSvg(svgMarkup: string): Promise<boolean> {
+    if (!orgId || !workspaceId || !design || !canManage) return false;
     try {
       const bytes = new TextEncoder().encode(svgMarkup);
       let binary = "";
@@ -662,12 +690,14 @@ export default function DesignStudioPage() {
       setElements((prev) => [...prev, newEl]);
       setSelectedId(newEl.id);
       toast({ variant: "success", title: "Drawn SVG signature added" });
+      return true;
     } catch (err) {
       toast({
         variant: "error",
         title: "Signature upload failed",
         description: err instanceof ApiError ? err.message : "Upload rejected.",
       });
+      return false;
     }
   }
 
@@ -1038,7 +1068,7 @@ export default function DesignStudioPage() {
             uploadingAsset={uploadingAsset}
             selectedElement={selectedElement}
             openPopover={openPopover}
-            onTogglePopover={setOpenPopover}
+            onTogglePopover={handleTogglePopover}
             onDeselectToCanvas={() => {
               setSelectedId(null);
               setOpenPopover(null);
@@ -1096,9 +1126,9 @@ export default function DesignStudioPage() {
             }}
             onDoubleClickText={(id) => {
               setSelectedId(id);
-              setOpenPopover("textedit");
+              handleTogglePopover("textedit");
             }}
-            onTogglePopover={setOpenPopover}
+            onTogglePopover={handleTogglePopover}
             onZoomChange={setZoomPct}
             onPushUndoSnapshot={pushUndoSnapshot}
             onUpdateElementLive={updateElementLive}

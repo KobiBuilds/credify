@@ -509,8 +509,11 @@ export default function AnalyticsPage() {
         ["Other", 0],
       ] as const;
     }
-    const linkedinProfile = sc.linkedinProfile ?? sc.linkedin ?? 0;
     const linkedinFeed = sc.linkedinFeed ?? 0;
+    const linkedinProfile =
+      (sc.linkedinProfile ?? 0) === 0 && linkedinFeed === 0
+        ? (sc.linkedin ?? 0)
+        : (sc.linkedinProfile ?? 0);
     const xCount = sc.x ?? 0;
     const emailCount = sc.email ?? 0;
     const walletCount = sc.wallet ?? 0;

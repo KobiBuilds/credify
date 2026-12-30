@@ -329,6 +329,11 @@ export default function CredentialHubPage() {
     }
   }
 
+  function openIssueModal() {
+    setIssueExtra(INITIAL_SINGLE_ISSUE_EXTRA_STATE);
+    setIssueOpen(true);
+  }
+
   async function handleIssue(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!orgId || !workspaceId || !achievement) return;
@@ -497,13 +502,7 @@ export default function CredentialHubPage() {
           </Link>
           {canManage && (
             <>
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  setIssueExtra(INITIAL_SINGLE_ISSUE_EXTRA_STATE);
-                  setIssueOpen(true);
-                }}
-              >
+              <Button variant="secondary" onClick={openIssueModal}>
                 <Send className="h-4 w-4" aria-hidden="true" />
                 Issue to Recipient
               </Button>
@@ -731,7 +730,7 @@ export default function CredentialHubPage() {
               />
             </div>
             {canManage && (
-              <Button onClick={() => setIssueOpen(true)}>
+              <Button onClick={openIssueModal}>
                 <Send className="h-4 w-4" aria-hidden="true" />
                 Issue to Recipient
               </Button>

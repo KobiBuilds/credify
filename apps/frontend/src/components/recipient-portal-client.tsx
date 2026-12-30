@@ -101,6 +101,16 @@ export function RecipientPortalClient({
   const [storyRevealCount, setStoryRevealCount] = useState(4);
   const [claimedBanner, setClaimedBanner] = useState(false);
   const didFireMountBeacons = useRef(false);
+  const revealTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const timerId of revealTimersRef.current) {
+        window.clearTimeout(timerId);
+      }
+      revealTimersRef.current = [];
+    };
+  }, []);
 
   const { credential, issuer, deliverables, downloads, shareActions, canonicalPortalUrl } = portal;
   const isRevoked =
@@ -337,13 +347,19 @@ export function RecipientPortalClient({
         typeof window !== "undefined" &&
         typeof window.matchMedia === "function" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      for (const timerId of revealTimersRef.current) {
+        window.clearTimeout(timerId);
+      }
+      revealTimersRef.current = [];
       if (prefersReducedMotion) {
         setStoryRevealCount(4);
       } else {
         setStoryRevealCount(1);
-        window.setTimeout(() => setStoryRevealCount(2), 120);
-        window.setTimeout(() => setStoryRevealCount(3), 240);
-        window.setTimeout(() => setStoryRevealCount(4), 360);
+        revealTimersRef.current = [
+          window.setTimeout(() => setStoryRevealCount(2), 120),
+          window.setTimeout(() => setStoryRevealCount(3), 240),
+          window.setTimeout(() => setStoryRevealCount(4), 360),
+        ];
       }
       onVerify?.();
       void recordPublicAnalyticsEvent(
@@ -1419,23 +1435,45 @@ export function RecipientPortalClient({
                 return names.some((n) => lower === n || lower.includes(n));
               });
 
+            const issuerChecks = matchChecks([
+              "issuer_did",
+              "verification_method_status",
+              "verification_method_controller",
+              "verification_method",
+              "did",
+            ]);
+            const issuerDidPassed =
+              verification.status !== "UNTRUSTED_ISSUER" &&
+              (issuerChecks.length === 0 || issuerChecks.every((c) => c.passed));
+
             const sigChecks = matchChecks([
               "proof_signature",
               "proof_presence",
+              "proof_structure",
+              "proof_purpose",
+              "public_key_decode",
+              "canonicalization",
               "jwt_structure",
+              "jwt_header",
+              "jwt_claims",
+              "jwt_claim_consistency",
+              "jwt_key_reference",
               "signature",
             ]);
+            const explicitSigChecks = matchChecks([
+              "proof_signature",
+              "signature",
+              "jwt_signature",
+            ]);
+            const sigBlockedByUntrustedIssuer =
+              verification.status === "UNTRUSTED_ISSUER" && explicitSigChecks.length === 0;
             const sigPassed =
-              sigChecks.length > 0
+              !sigBlockedByUntrustedIssuer &&
+              verification.status !== "INVALID_SIGNATURE" &&
+              verification.status !== "MALFORMED" &&
+              (sigChecks.length > 0
                 ? sigChecks.every((c) => c.passed)
-                : verification.status !== "INVALID_SIGNATURE" &&
-                  verification.status !== "MALFORMED";
-
-            const issuerChecks = matchChecks(["issuer_did", "verification_method_status", "did"]);
-            const issuerDidPassed =
-              issuerChecks.length > 0
-                ? issuerChecks.every((c) => c.passed)
-                : verification.status !== "UNTRUSTED_ISSUER";
+                : verification.status !== "UNTRUSTED_ISSUER");
 
             const statusChecks = matchChecks([
               "revocation_status",
@@ -1463,13 +1501,20 @@ export function RecipientPortalClient({
               {
                 id: "signature",
                 title: "1. Cryptographic Signature",
-                statusLabel: sigPassed ? "Verified" : "Failed",
+                statusLabel: sigPassed
+                  ? "Verified"
+                  : sigBlockedByUntrustedIssuer
+                    ? "Not Verified"
+                    : "Failed",
                 tone: sigPassed ? "pass" : "fail",
-                detail:
-                  sigChecks[0]?.detail ||
-                  (sigPassed
-                    ? "Digital signature matches the issuer's published public key and has not been tampered with."
-                    : "The cryptographic signature could not be verified."),
+                detail: sigBlockedByUntrustedIssuer
+                  ? "Cryptographic signature verification could not complete because the issuer's signing key failed verification."
+                  : sigChecks.find((c) => !c.passed)?.detail ||
+                    explicitSigChecks[0]?.detail ||
+                    sigChecks[0]?.detail ||
+                    (sigPassed
+                      ? "Digital signature matches the issuer's published public key and has not been tampered with."
+                      : "The cryptographic signature could not be verified."),
               },
               {
                 id: "issuer-domain",

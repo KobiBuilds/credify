@@ -128,7 +128,7 @@ export function SingleIssueExtraFields({
           data-testid="single-issue-expires-at"
           value={value.expiresAt}
           onChange={(e) => updateField("expiresAt", e.target.value)}
-          hint="Leave blank for no expiration. Interpreted in UTC."
+          hint="Leave blank to use Credential default (or no expiration). Interpreted in UTC."
         />
         <Select
           label="Visibility"

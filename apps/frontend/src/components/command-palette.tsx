@@ -215,43 +215,44 @@ export function CommandPalette({
           />
         </div>
 
-        <ul
-          role="listbox"
-          aria-label="Command palette results"
-          className="max-h-80 space-y-1 overflow-y-auto pr-1"
-        >
-          {items.length === 0 ? (
-            <li className="py-6 text-center text-xs text-muted">
-              No matching routes, credentials, or designs found.
-            </li>
-          ) : (
-            items.map((item, idx) => {
+        {items.length === 0 ? (
+          <p role="status" className="py-6 text-center text-xs text-muted">
+            No matching routes, credentials, or designs found.
+          </p>
+        ) : (
+          <div
+            role="listbox"
+            aria-label="Command palette results"
+            className="max-h-80 space-y-1 overflow-y-auto pr-1"
+          >
+            {items.map((item, idx) => {
               const selected = idx === activeIndex;
               return (
-                <li key={item.id} role="option" aria-selected={selected}>
-                  <button
-                    type="button"
-                    onMouseEnter={() => setActiveIndex(idx)}
-                    onClick={() => selectItem(item)}
-                    className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors cursor-pointer ${
-                      selected
-                        ? "bg-brand/10 text-fg ring-1 ring-brand/40"
-                        : "text-fg hover:bg-surface-elevated"
-                    }`}
-                  >
-                    <span className="flex min-w-0 items-center gap-2.5">
-                      {groupIcon(item.group)}
-                      <span className="truncate font-medium">{item.label}</span>
-                    </span>
-                    <span className="shrink-0 text-[11px] text-muted">
-                      {item.subtitle ?? item.group}
-                    </span>
-                  </button>
-                </li>
+                <button
+                  key={item.id}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  onClick={() => selectItem(item)}
+                  className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors cursor-pointer ${
+                    selected
+                      ? "bg-brand/10 text-fg ring-1 ring-brand/40"
+                      : "text-fg hover:bg-surface-elevated"
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    {groupIcon(item.group)}
+                    <span className="truncate font-medium">{item.label}</span>
+                  </span>
+                  <span className="shrink-0 text-[11px] text-muted">
+                    {item.subtitle ?? item.group}
+                  </span>
+                </button>
               );
-            })
-          )}
-        </ul>
+            })}
+          </div>
+        )}
 
         <div className="flex items-center justify-between border-t border-border pt-2 text-[11px] text-muted">
           <span>Use ↑↓ to navigate, Enter to jump</span>

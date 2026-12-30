@@ -229,10 +229,22 @@ test.describe("Milestone 13 — F044 Design Studio v2 & F045 Day-1 Ops, Analytic
     await expect(page.getByText("Showing 26–30 of 30 rows")).toBeVisible();
     await expect(page.getByText("Learner 30")).toBeVisible();
 
-    // 6. F045 AC-4: Cmd+K Command Palette navigates to /analytics
+    // 6. F045 AC-4: Cmd+K Command Palette WCAG 2.1 AA (populated & empty states) + navigation to /analytics
     await page.getByTestId("command-palette-trigger").click();
     const paletteInput = page.getByTestId("command-palette-input");
     await expect(paletteInput).toBeVisible();
+    const palettePopulatedAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+      .analyze();
+    expect(palettePopulatedAxe.violations).toEqual([]);
+    await paletteInput.fill("zzzz-no-matching-route-or-record");
+    await expect(
+      page.getByText("No matching routes, credentials, or designs found."),
+    ).toBeVisible();
+    const paletteEmptyAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+      .analyze();
+    expect(paletteEmptyAxe.violations).toEqual([]);
     await paletteInput.fill("Analytics");
     await paletteInput.press("Enter");
     await expect(page).toHaveURL(/\/analytics$/);
@@ -243,13 +255,21 @@ test.describe("Milestone 13 — F044 Design Studio v2 & F045 Day-1 Ops, Analytic
     await page.getByTestId(`top-credential-link-${issuedCredId}`).click();
     await expect(page).toHaveURL(new RegExp(`/issued\\?credentialId=${issuedCredId}`));
 
-    // Shared 3-Tab Issued Detail Drawer opens automatically via deep link
+    // Shared 3-Tab Issued Detail Drawer opens automatically via deep link + WCAG 2.1 AA scan
     const drawer = page.getByTestId("issued-detail-drawer");
     await expect(drawer).toBeVisible({ timeout: 10_000 });
+    const drawerOverviewAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+      .analyze();
+    expect(drawerOverviewAxe.violations).toEqual([]);
     await drawer.getByTestId("drawer-tab-email").click();
     await expect(drawer.getByTestId("drawer-email-timeline")).toContainText("OPENED");
     await drawer.getByTestId("drawer-tab-engagement").click();
     await expect(drawer.getByTestId("drawer-engagement-panel")).toContainText("12");
+    const drawerEngagementAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+      .analyze();
+    expect(drawerEngagementAxe.violations).toEqual([]);
     await page.locator("dialog[open]").getByRole("button", { name: "Close dialog" }).click();
 
     // 8. F045 AC-5: Recipient Portal 4-step Verification Story & Print button on /c/[id]
