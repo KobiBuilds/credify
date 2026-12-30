@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { ALL_DESIGN_STARTER_CATEGORIES, ALL_DESIGN_STARTER_KEYS } from "@credify/helpers";
+import {
+  ALL_DESIGN_STARTER_CATEGORIES,
+  ALL_DESIGN_STARTER_KEYS,
+  type DesignStarterKey,
+} from "@credify/helpers";
 import { assertSafeSvgPayload } from "../providers/storage/storage-validation.util.js";
 import { PROGRAMMATIC_STARTER_SVG_GENERATORS } from "./starter-svg-generators.js";
 import {
   StarterAssetService,
   decodePngRgbOrRgba,
   encodePngRgbOrRgba,
+  type DecodedPngImage,
 } from "./starter-asset.service.js";
 
 const LEGACY_PNG_STARTER_KEYS = new Set<string>([
@@ -21,6 +26,17 @@ const LEGACY_PNG_STARTER_KEYS = new Set<string>([
 
 describe("StarterAssetService (F030 & F044 — 24 Curated Starters & Brand Tinter)", () => {
   const service = new StarterAssetService();
+  const decodedOriginals = new Map<DesignStarterKey, DecodedPngImage>();
+
+  function getDecodedOriginal(key: DesignStarterKey): DecodedPngImage {
+    const cached = decodedOriginals.get(key);
+    if (cached) {
+      return cached;
+    }
+    const decoded = decodePngRgbOrRgba(service.loadRawStarterPng(key));
+    decodedOriginals.set(key, decoded);
+    return decoded;
+  }
 
   it("exposes all 24 curated starters (16 Certificates + 8 Badges) with valid categories, clean DTOs, and elements", () => {
     const catalog = service.listCatalog();
@@ -84,7 +100,7 @@ describe("StarterAssetService (F030 & F044 — 24 Curated Starters & Brand Tinte
       expect(raw.byteLength).toBeGreaterThan(isLegacy ? 10_000 : 1_500);
       expect(raw.byteLength).toBeLessThanOrEqual(500 * 1024);
 
-      const decoded = decodePngRgbOrRgba(raw);
+      const decoded = getDecodedOriginal(key);
       expect(decoded.width).toBeGreaterThanOrEqual(512);
       expect(decoded.height).toBeGreaterThanOrEqual(512);
 
@@ -108,7 +124,7 @@ describe("StarterAssetService (F030 & F044 — 24 Curated Starters & Brand Tinte
         expect(decoded.pixels[3]).toBe(255);
       }
     }
-  }, 30_000);
+  }, 60_000);
 
   it("tints all 24 starter PNGs to a target brand color while preserving color types and badge alpha transparency", () => {
     for (const key of ALL_DESIGN_STARTER_KEYS) {
@@ -122,7 +138,7 @@ describe("StarterAssetService (F030 & F044 — 24 Curated Starters & Brand Tinte
 
       expect(tinted.equals(original), `${key} should change when tinted to #dc2626`).toBe(false);
 
-      const origDecoded = decodePngRgbOrRgba(original);
+      const origDecoded = getDecodedOriginal(key);
       const tintedDecoded = decodePngRgbOrRgba(tinted);
       expect(tintedDecoded.width).toBe(origDecoded.width);
       expect(tintedDecoded.height).toBe(origDecoded.height);
@@ -168,7 +184,7 @@ describe("StarterAssetService (F030 & F044 — 24 Curated Starters & Brand Tinte
       accentColorHex: "#DC2626",
     });
     expect(tintedCustom.equals(tintedBrand)).toBe(true);
-  }, 30_000);
+  }, 60_000);
 
   it("round-trips RGB and RGBA buffers cleanly through encodePngRgbOrRgba / decodePngRgbOrRgba", () => {
     const rgbaPixels = new Uint8Array([

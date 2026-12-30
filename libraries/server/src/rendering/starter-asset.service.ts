@@ -44,16 +44,6 @@ function makePngChunk(type: string, data: Buffer): Buffer {
   return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
 }
 
-function paethPredictor(a: number, b: number, c: number): number {
-  const p = a + b - c;
-  const pa = Math.abs(p - a);
-  const pb = Math.abs(p - b);
-  const pc = Math.abs(p - c);
-  if (pa <= pb && pa <= pc) return a;
-  if (pb <= pc) return b;
-  return c;
-}
-
 export interface DecodedPngImage {
   width: number;
   height: number;
@@ -124,36 +114,79 @@ export function decodePngRgbOrRgba(pngBuffer: Buffer): DecodedPngImage {
   for (let y = 0; y < height; y += 1) {
     const srcRowStart = y * (stride + 1);
     const filter = raw[srcRowStart]!;
+    const src = srcRowStart + 1;
     const dstRowStart = y * stride;
     const prevRowStart = (y - 1) * stride;
 
-    for (let x = 0; x < stride; x += 1) {
-      const val = raw[srcRowStart + 1 + x]!;
-      const left = x >= channels ? pixels[dstRowStart + x - channels]! : 0;
-      const up = y > 0 ? pixels[prevRowStart + x]! : 0;
-      const upLeft = y > 0 && x >= channels ? pixels[prevRowStart + x - channels]! : 0;
-
-      let recon: number;
-      switch (filter) {
-        case 0:
-          recon = val;
-          break;
-        case 1:
-          recon = (val + left) & 0xff;
-          break;
-        case 2:
-          recon = (val + up) & 0xff;
-          break;
-        case 3:
-          recon = (val + ((left + up) >>> 1)) & 0xff;
-          break;
-        case 4:
-          recon = (val + paethPredictor(left, up, upLeft)) & 0xff;
-          break;
-        default:
-          throw new Error(`Unsupported PNG scanline filter type ${filter}.`);
-      }
-      pixels[dstRowStart + x] = recon;
+    switch (filter) {
+      case 0:
+        pixels.set(raw.subarray(src, src + stride), dstRowStart);
+        break;
+      case 1:
+        for (let x = 0; x < channels; x += 1) {
+          pixels[dstRowStart + x] = raw[src + x]!;
+        }
+        for (let x = channels; x < stride; x += 1) {
+          pixels[dstRowStart + x] = (raw[src + x]! + pixels[dstRowStart + x - channels]!) & 0xff;
+        }
+        break;
+      case 2:
+        if (y === 0) {
+          pixels.set(raw.subarray(src, src + stride), dstRowStart);
+        } else {
+          for (let x = 0; x < stride; x += 1) {
+            pixels[dstRowStart + x] = (raw[src + x]! + pixels[prevRowStart + x]!) & 0xff;
+          }
+        }
+        break;
+      case 3:
+        if (y === 0) {
+          for (let x = 0; x < channels; x += 1) {
+            pixels[dstRowStart + x] = raw[src + x]!;
+          }
+          for (let x = channels; x < stride; x += 1) {
+            pixels[dstRowStart + x] =
+              (raw[src + x]! + (pixels[dstRowStart + x - channels]! >>> 1)) & 0xff;
+          }
+        } else {
+          for (let x = 0; x < channels; x += 1) {
+            pixels[dstRowStart + x] = (raw[src + x]! + (pixels[prevRowStart + x]! >>> 1)) & 0xff;
+          }
+          for (let x = channels; x < stride; x += 1) {
+            pixels[dstRowStart + x] =
+              (raw[src + x]! +
+                ((pixels[dstRowStart + x - channels]! + pixels[prevRowStart + x]!) >>> 1)) &
+              0xff;
+          }
+        }
+        break;
+      case 4:
+        if (y === 0) {
+          for (let x = 0; x < channels; x += 1) {
+            pixels[dstRowStart + x] = raw[src + x]!;
+          }
+          for (let x = channels; x < stride; x += 1) {
+            pixels[dstRowStart + x] = (raw[src + x]! + pixels[dstRowStart + x - channels]!) & 0xff;
+          }
+        } else {
+          for (let x = 0; x < channels; x += 1) {
+            pixels[dstRowStart + x] = (raw[src + x]! + pixels[prevRowStart + x]!) & 0xff;
+          }
+          for (let x = channels; x < stride; x += 1) {
+            const a = pixels[dstRowStart + x - channels]!;
+            const b = pixels[prevRowStart + x]!;
+            const c = pixels[prevRowStart + x - channels]!;
+            const p = a + b - c;
+            const pa = p >= a ? p - a : a - p;
+            const pb = p >= b ? p - b : b - p;
+            const pc = p >= c ? p - c : c - p;
+            const pred = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+            pixels[dstRowStart + x] = (raw[src + x]! + pred) & 0xff;
+          }
+        }
+        break;
+      default:
+        throw new Error(`Unsupported PNG scanline filter type ${filter}.`);
     }
   }
 
@@ -173,10 +206,12 @@ export function encodePngRgbOrRgba(img: DecodedPngImage): Buffer {
     const dstStart = y * (stride + 1);
     const srcStart = y * stride;
     raw[dstStart] = 1; // Sub filter
-    for (let x = 0; x < stride; x += 1) {
-      const cur = pixels[srcStart + x]!;
-      const left = x >= channels ? pixels[srcStart + x - channels]! : 0;
-      raw[dstStart + 1 + x] = (cur - left) & 0xff;
+    const dst = dstStart + 1;
+    for (let x = 0; x < channels; x += 1) {
+      raw[dst + x] = pixels[srcStart + x]!;
+    }
+    for (let x = channels; x < stride; x += 1) {
+      raw[dst + x] = (pixels[srcStart + x]! - pixels[srcStart + x - channels]!) & 0xff;
     }
   }
 
@@ -228,21 +263,6 @@ function hueToRgb(p: number, q: number, tInput: number): number {
   if (t < 1 / 2) return q;
   if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
   return p;
-}
-
-function hslToRgb(hDeg: number, s: number, l: number): [number, number, number] {
-  const h = (((hDeg % 360) + 360) % 360) / 360;
-  if (s === 0) {
-    const v = Math.round(l * 255);
-    return [v, v, v];
-  }
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-  const p = 2 * l - q;
-  return [
-    Math.round(hueToRgb(p, q, h + 1 / 3) * 255),
-    Math.round(hueToRgb(p, q, h) * 255),
-    Math.round(hueToRgb(p, q, h - 1 / 3) * 255),
-  ];
 }
 
 function parseHexToRgb(hex: string): [number, number, number] {
@@ -1765,6 +1785,15 @@ export class StarterAssetService {
     const outPixels = new Uint8Array(decoded.pixels.length);
     outPixels.set(decoded.pixels);
 
+    const minHueDeg = rule.minHueDeg;
+    const maxHueDeg = rule.maxHueDeg;
+    const minSaturation = rule.minSaturation;
+    const minLightness = rule.minLightness;
+    const maxLightness = rule.maxLightness;
+    const satBlend = rule.saturationBlend;
+    const keepSat = 1 - satBlend;
+    const targetHNorm = (((targetH % 360) + 360) % 360) / 360;
+
     const step = decoded.channels;
     for (let i = 0; i < outPixels.length; i += step) {
       if (step === 4 && outPixels[i + 3] === 0) {
@@ -1773,20 +1802,50 @@ export class StarterAssetService {
       const r = outPixels[i]!;
       const g = outPixels[i + 1]!;
       const b = outPixels[i + 2]!;
-      const [h, s, l] = rgbToHsl(r, g, b);
+      if (r === g && g === b && minSaturation > 0) {
+        continue;
+      }
+      const rn = r / 255;
+      const gn = g / 255;
+      const bn = b / 255;
+      const max = rn > gn ? (rn > bn ? rn : bn) : gn > bn ? gn : bn;
+      const min = rn < gn ? (rn < bn ? rn : bn) : gn < bn ? gn : bn;
+      const l = (max + min) * 0.5;
+      if (l < minLightness || l > maxLightness) {
+        continue;
+      }
+      let h = 0;
+      let s = 0;
+      if (max !== min) {
+        const d = max - min;
+        s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+        if (s < minSaturation) {
+          continue;
+        }
+        h =
+          (max === rn
+            ? (gn - bn) / d + (gn < bn ? 6 : 0)
+            : max === gn
+              ? (bn - rn) / d + 2
+              : (rn - gn) / d + 4) * 60;
+      } else if (minSaturation > 0) {
+        continue;
+      }
 
-      if (
-        h >= rule.minHueDeg &&
-        h <= rule.maxHueDeg &&
-        s >= rule.minSaturation &&
-        l >= rule.minLightness &&
-        l <= rule.maxLightness
-      ) {
-        const nextS = Math.min(1, s * (1 - rule.saturationBlend) + targetS * rule.saturationBlend);
-        const [nr, ng, nb] = hslToRgb(targetH, nextS, l);
-        outPixels[i] = nr;
-        outPixels[i + 1] = ng;
-        outPixels[i + 2] = nb;
+      if (h >= minHueDeg && h <= maxHueDeg && s >= minSaturation) {
+        const nextS = Math.min(1, s * keepSat + targetS * satBlend);
+        if (nextS === 0) {
+          const v = Math.round(l * 255);
+          outPixels[i] = v;
+          outPixels[i + 1] = v;
+          outPixels[i + 2] = v;
+        } else {
+          const q = l < 0.5 ? l * (1 + nextS) : l + nextS - l * nextS;
+          const p = 2 * l - q;
+          outPixels[i] = Math.round(hueToRgb(p, q, targetHNorm + 1 / 3) * 255);
+          outPixels[i + 1] = Math.round(hueToRgb(p, q, targetHNorm) * 255);
+          outPixels[i + 2] = Math.round(hueToRgb(p, q, targetHNorm - 1 / 3) * 255);
+        }
       }
     }
 
