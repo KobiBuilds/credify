@@ -464,14 +464,23 @@ export function StudioCanvasStage({
                 ? "hover:ring-1 hover:ring-success/80"
                 : "hover:ring-1 hover:ring-brand/70";
 
+            const resolvedText =
+              el.type === "text"
+                ? canvasMode === "tags"
+                  ? el.binding
+                  : resolvePreviewBindingText(el.binding, el.dateFormat ?? "iso", sampleData)
+                : "";
+
             const layerLabel =
               el.type === "text"
-                ? `Text layer: ${el.binding}`
+                ? `Text layer: ${resolvedText || el.binding}`
                 : el.type === "qr"
                   ? "Verification QR Code layer"
                   : el.type === "logo"
-                    ? "Organization Logo layer"
-                    : "Image layer";
+                    ? "Org Logo layer"
+                    : el.binding
+                      ? `Image layer: ${el.binding}`
+                      : "Image layer";
 
             return (
               <div
@@ -510,10 +519,7 @@ export function StudioCanvasStage({
               >
                 {el.type === "text" &&
                   (() => {
-                    const rawText =
-                      canvasMode === "tags"
-                        ? el.binding
-                        : resolvePreviewBindingText(el.binding, el.dateFormat ?? "iso", sampleData);
+                    const rawText = resolvedText;
                     const wide = isWideScriptText(rawText, el.fontFamily);
                     const fit = fitDesignTextToBox(rawText, el, wide);
                     const cssPx = Math.max(8, Math.round(fit.fittedFontSize * canvasScale));
@@ -571,7 +577,7 @@ export function StudioCanvasStage({
                       />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center rounded border border-dashed border-border bg-surface/80 px-2 text-xs font-semibold text-muted">
-                        ORG LOGO
+                        Org Logo
                       </div>
                     )}
                   </div>

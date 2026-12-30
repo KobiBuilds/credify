@@ -76,7 +76,7 @@ test.describe("Milestone 13 — F044 Design Studio v2 & F045 Day-1 Ops, Analytic
     });
 
     // Clone one of the new SVG certificate starters into Canvas-First Design Studio v2
-    await page.getByTestId("use-starter-cert_minimal_editorial").click();
+    await page.getByTestId("use-starter-cert_course_swiss_grid").click();
     await expect(page).toHaveURL(/\/designs\/dsn_/);
     const designId = page.url().split("/designs/")[1]!.split("?")[0]!;
 
@@ -88,11 +88,11 @@ test.describe("Milestone 13 — F044 Design Studio v2 & F045 Day-1 Ops, Analytic
     // Open Signatures rail tab -> insert a Free Typed signature (GreatVibes)
     await page.getByRole("button", { name: "Signatures", exact: true }).click();
     await page.getByLabel("Signer name").fill("Dr. Ada Lovelace");
-    await page.getByTestId("insert-typed-signature-button").click();
-    await expect(page.getByText("Typed signature added").first()).toBeVisible();
+    await page.getByRole("button", { name: "Insert Typed Signature" }).click();
+    await expect(page.getByText("Typed signature inserted").first()).toBeVisible();
 
     // Switch to Draw tab -> draw a stroke on <canvas> and insert drawn SVG signature
-    await page.getByTestId("signature-tab-draw").click();
+    await page.getByRole("button", { name: "draw", exact: true }).click();
     const sigCanvas = page.getByTestId("signature-draw-canvas");
     const box = await sigCanvas.boundingBox();
     expect(box).not.toBeNull();
@@ -101,11 +101,11 @@ test.describe("Milestone 13 — F044 Design Studio v2 & F045 Day-1 Ops, Analytic
     await page.mouse.move(box!.x + 120, box!.y + 55, { steps: 6 });
     await page.mouse.up();
     await page.getByTestId("insert-drawn-signature-button").click();
-    await expect(page.getByText("Drawn signature added").first()).toBeVisible();
+    await expect(page.getByText("Drawn SVG signature added").first()).toBeVisible();
 
     // Undo / Redo works cleanly
-    await page.getByRole("button", { name: "Undo" }).click();
-    await page.getByRole("button", { name: "Redo" }).click();
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await page.getByRole("button", { name: "Redo", exact: true }).click();
 
     // Select a date attribute via Attributes tab and set dateFormat to "long"
     await page.getByRole("button", { name: "Attributes", exact: true }).click();
@@ -115,7 +115,7 @@ test.describe("Milestone 13 — F044 Design Studio v2 & F045 Day-1 Ops, Analytic
     // Open Live Sample Preview dialog and verify server-rendered PNG + Stress-Test Long Name
     await page.getByTestId("render-design-preview-button").click();
     await expect(page.getByTestId("design-preview-output")).toBeVisible({ timeout: 15_000 });
-    await page.getByTestId("preview-stress-test-button").click();
+    await page.getByRole("button", { name: "Stress-Test Long Name" }).click();
     await expect(page.getByTestId("design-preview-output")).toBeVisible({ timeout: 15_000 });
     await page.locator("dialog[open]").getByRole("button", { name: "Close dialog" }).click();
 
@@ -216,7 +216,7 @@ test.describe("Milestone 13 — F044 Design Studio v2 & F045 Day-1 Ops, Analytic
       mimeType: "text/csv",
       buffer: Buffer.from(csvLines.join("\n"), "utf8"),
     });
-    await page.getByRole("button", { name: /Upload & Preflight/i }).click();
+    await page.getByRole("button", { name: "Analyze Roster" }).click();
     await expect(page.getByRole("button", { name: /Continue to Review/i })).toBeVisible({
       timeout: 15_000,
     });

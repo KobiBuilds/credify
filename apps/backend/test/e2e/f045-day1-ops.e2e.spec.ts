@@ -278,7 +278,7 @@ describe("F045 Live E2E: EmailDeliveries API, Clones, Single-Issue Parity & Anal
       .send({
         name: "Guild Badge",
         kind: "BADGE",
-        starterKey: "badge_hex_modern",
+        starterKey: "badge_tech_hex",
       })
       .expect(201);
     const badgeId = String(badgeRes.body.id);

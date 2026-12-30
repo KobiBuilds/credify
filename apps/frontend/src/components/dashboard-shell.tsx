@@ -451,13 +451,16 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             <button
               type="button"
               data-testid="command-palette-trigger"
-              aria-label="Open quick command palette (Command+K)"
+              aria-keyshortcuts="Meta+K Control+K"
               onClick={() => setCommandPaletteOpen(true)}
               className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-bg px-2.5 text-xs font-medium text-muted transition-colors hover:border-brand hover:text-fg cursor-pointer"
             >
               <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Search…</span>
-              <kbd className="hidden rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted sm:inline">
+              <span className="sr-only sm:not-sr-only">Search</span>
+              <kbd
+                aria-hidden="true"
+                className="hidden rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted sm:inline"
+              >
                 ⌘K
               </kbd>
             </button>

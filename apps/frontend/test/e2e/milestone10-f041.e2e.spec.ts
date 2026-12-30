@@ -193,7 +193,16 @@ test.describe("Milestone 10 — F041 Day-1 UX, Design Studio Assets, Issued Draw
     expect(issuedLightAxe.violations).toEqual([]);
 
     // 8. /c/[id] Recipient Portal: LinkedIn Feed / X / Email share, WCAG contrast on #FACC15, visual Embed Preview + Rich Copy, Mobile 390x844 overflow & axe-core
-    await page.goto(portalHref!);
+    // Wait briefly via reload poll if async Temporal Rev 2 badge render is still completing
+    await expect
+      .poll(
+        async () => {
+          await page.goto(portalHref!);
+          return page.getByTestId("copy-badge-embed-button").isVisible();
+        },
+        { timeout: 20_000, intervals: [500, 1000, 1500, 2000] },
+      )
+      .toBe(true);
     await expect(page.getByTestId("portal-share-linkedin-feed")).toBeVisible();
     await expect(page.getByTestId("portal-share-x")).toBeVisible();
     await expect(page.getByTestId("portal-share-email")).toBeVisible();
