@@ -1,12 +1,13 @@
 "use client";
 
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Award,
   ExternalLink,
+  Eye,
   FileSpreadsheet,
   FileText,
   Mail,
@@ -19,6 +20,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  ALL_CREDENTIAL_VISIBILITIES,
   ApiError,
   BRAND_HEX_COLOR_REGEX,
   Badge,
@@ -31,8 +33,6 @@ import {
   deleteAchievement,
   getContrastingTextColor,
   reinstateCredential,
-  revokeCredential,
-  suspendCredential,
   updateAchievement,
   useAchievement,
   useCredentials,
@@ -43,9 +43,20 @@ import {
   type AchievementMetadataDto,
   type CredentialCryptosuiteKey,
   type CredentialStatusMode,
+  type CredentialVisibility,
   type IssuedCredentialDto,
 } from "@credify/react-shared";
 import { AchievementObv3Panel } from "../../../../components/achievement-obv3-panel";
+import {
+  IssuedDetailDrawer,
+  type IssuedQuickAction,
+} from "../../../../components/issued-detail-drawer";
+import {
+  INITIAL_SINGLE_ISSUE_EXTRA_STATE,
+  SingleIssueExtraFields,
+  parseSingleIssueExtraPayload,
+  type SingleIssueExtraState,
+} from "../../../../components/single-issue-extra-fields";
 import { StarterPreviewImage } from "../../../../components/starter-preview-image";
 import { useTenant } from "../../../../context/tenant-context";
 import { isLoopbackOriginUrl, sanitizeExternalUrl } from "../../../../lib/navigation";
@@ -107,6 +118,13 @@ export default function CredentialHubPage() {
   const [defaultExpiresInDays, setDefaultExpiresInDays] = useState("");
   const [emailSubjectTemplate, setEmailSubjectTemplate] = useState("");
   const [emailIntroText, setEmailIntroText] = useState("");
+  const [preventDuplicateRecipientEmail, setPreventDuplicateRecipientEmail] = useState(false);
+  const [defaultVisibility, setDefaultVisibility] = useState<CredentialVisibility>("PUBLIC");
+  const [searchEngineIndexingValue, setSearchEngineIndexingValue] = useState<"" | "true" | "false">(
+    "",
+  );
+  const [enrollUrl, setEnrollUrl] = useState("");
+  const [enrollUrlError, setEnrollUrlError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   // Issue modal
@@ -114,17 +132,17 @@ export default function CredentialHubPage() {
   const [recipientName, setRecipientName] = useState("");
   const [recipientEmail, setRecipientEmail] = useState("");
   const [issueValidFrom, setIssueValidFrom] = useState("");
+  const [issueExtra, setIssueExtra] = useState<SingleIssueExtraState>(
+    INITIAL_SINGLE_ISSUE_EXTRA_STATE,
+  );
   const [issuing, setIssuing] = useState(false);
 
-  // Delete / Revoke / Suspend modals
+  // Delete modal + Shared 3-tab Issued Detail Drawer
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [revokeTarget, setRevokeTarget] = useState<IssuedCredentialDto | null>(null);
-  const [revokeReason, setRevokeReason] = useState("");
-  const [revoking, setRevoking] = useState(false);
-  const [suspendTarget, setSuspendTarget] = useState<IssuedCredentialDto | null>(null);
-  const [suspendReason, setSuspendReason] = useState("");
-  const [suspending, setSuspending] = useState(false);
+  const [detailTargetId, setDetailTargetId] = useState<string | null>(null);
+  const [detailFallback, setDetailFallback] = useState<IssuedCredentialDto | null>(null);
+  const [quickAction, setQuickAction] = useState<IssuedQuickAction | null>(null);
   const [reinstatingId, setReinstatingId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -146,7 +164,91 @@ export default function CredentialHubPage() {
     );
     setEmailSubjectTemplate(achievement.emailSubjectTemplate ?? "");
     setEmailIntroText(achievement.emailIntroText ?? "");
+    setPreventDuplicateRecipientEmail(Boolean(achievement.preventDuplicateRecipientEmail));
+    setDefaultVisibility(achievement.defaultVisibility ?? "PUBLIC");
+    setSearchEngineIndexingValue(
+      achievement.searchEngineIndexing === true
+        ? "true"
+        : achievement.searchEngineIndexing === false
+          ? "false"
+          : "",
+    );
+    setEnrollUrl(achievement.enrollUrl ?? "");
+    setEnrollUrlError(null);
   }, [achievement]);
+
+  const isDirty = useMemo(() => {
+    if (!achievement) return false;
+    const initialSearchIndexing =
+      achievement.searchEngineIndexing === true
+        ? "true"
+        : achievement.searchEngineIndexing === false
+          ? "false"
+          : "";
+    return (
+      name !== achievement.name ||
+      description !== achievement.description ||
+      criteriaNarrative !== (achievement.criteriaNarrative ?? "") ||
+      certificateDesignId !== (achievement.certificateDesignId ?? "") ||
+      badgeDesignId !== (achievement.badgeDesignId ?? "") ||
+      achievementType !== (achievement.achievementType ?? "") ||
+      JSON.stringify(achievementMetadata) !==
+        JSON.stringify(achievement.achievementMetadata ?? {}) ||
+      defaultCryptosuite !==
+        (achievement.defaultCryptosuite === "ecdsa-sd-2023"
+          ? "ecdsa-sd-2023"
+          : "eddsa-rdfc-2022") ||
+      defaultMandatoryPointersText !== (achievement.defaultMandatoryPointers ?? []).join("\n") ||
+      defaultStatusMode !== (achievement.defaultStatusMode ?? "REVOCATION_ONLY") ||
+      defaultExpiresInDays !==
+        (achievement.defaultExpiresInDays !== null
+          ? String(achievement.defaultExpiresInDays)
+          : "") ||
+      emailSubjectTemplate !== (achievement.emailSubjectTemplate ?? "") ||
+      emailIntroText !== (achievement.emailIntroText ?? "") ||
+      preventDuplicateRecipientEmail !== Boolean(achievement.preventDuplicateRecipientEmail) ||
+      defaultVisibility !== (achievement.defaultVisibility ?? "PUBLIC") ||
+      searchEngineIndexingValue !== initialSearchIndexing ||
+      enrollUrl !== (achievement.enrollUrl ?? "")
+    );
+  }, [
+    achievement,
+    name,
+    description,
+    criteriaNarrative,
+    certificateDesignId,
+    badgeDesignId,
+    achievementType,
+    achievementMetadata,
+    defaultCryptosuite,
+    defaultMandatoryPointersText,
+    defaultStatusMode,
+    defaultExpiresInDays,
+    emailSubjectTemplate,
+    emailIntroText,
+    preventDuplicateRecipientEmail,
+    defaultVisibility,
+    searchEngineIndexingValue,
+    enrollUrl,
+  ]);
+
+  function validateEnrollUrlClient(raw: string): string | null {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (trimmed.length > 512) return "Enrollment URL must be at most 512 characters.";
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "https:") {
+        return "Enrollment URL must start with https://";
+      }
+      if (parsed.username || parsed.password) {
+        return "Enrollment URL must not contain embedded credentials.";
+      }
+      return null;
+    } catch {
+      return "Enter a valid https:// URL.";
+    }
+  }
 
   const allowLoopbackHttp = isLoopbackOriginUrl(mainUrl) || isLoopbackOriginUrl(apiBaseUrl);
   const urlOptions = {
@@ -171,6 +273,20 @@ export default function CredentialHubPage() {
       return;
     }
 
+    const urlErr = validateEnrollUrlClient(enrollUrl);
+    setEnrollUrlError(urlErr);
+    if (urlErr) {
+      toast({ variant: "error", title: "Invalid enrollment URL", description: urlErr });
+      return;
+    }
+
+    const serializedSearchIndexing =
+      searchEngineIndexingValue === "true"
+        ? true
+        : searchEngineIndexingValue === "false"
+          ? false
+          : null;
+
     setSaving(true);
     try {
       await updateAchievement(
@@ -193,6 +309,10 @@ export default function CredentialHubPage() {
           defaultExpiresInDays: parsedDays,
           emailSubjectTemplate: emailSubjectTemplate.trim() ? emailSubjectTemplate.trim() : null,
           emailIntroText: emailIntroText.trim() ? emailIntroText.trim() : null,
+          preventDuplicateRecipientEmail,
+          defaultVisibility,
+          searchEngineIndexing: serializedSearchIndexing,
+          enrollUrl: enrollUrl.trim() ? enrollUrl.trim() : null,
         },
         apiBaseUrl,
       );
@@ -207,6 +327,11 @@ export default function CredentialHubPage() {
     } finally {
       setSaving(false);
     }
+  }
+
+  function openIssueModal() {
+    setIssueExtra(INITIAL_SINGLE_ISSUE_EXTRA_STATE);
+    setIssueOpen(true);
   }
 
   async function handleIssue(event: FormEvent<HTMLFormElement>) {
@@ -224,6 +349,11 @@ export default function CredentialHubPage() {
       });
       return;
     }
+    const parsedExtra = parseSingleIssueExtraPayload(issueExtra);
+    if (!parsedExtra.valid) {
+      toast({ variant: "error", title: "Invalid field", description: parsedExtra.error });
+      return;
+    }
 
     setIssuing(true);
     try {
@@ -235,6 +365,7 @@ export default function CredentialHubPage() {
           recipientName: recipientName.trim(),
           recipientEmail: recipientEmail.trim(),
           ...(parsedValidFrom ? { validFrom: parsedValidFrom.toISOString() } : {}),
+          ...parsedExtra.payload,
         },
         apiBaseUrl,
       );
@@ -243,6 +374,7 @@ export default function CredentialHubPage() {
       setRecipientName("");
       setRecipientEmail("");
       setIssueValidFrom("");
+      setIssueExtra(INITIAL_SINGLE_ISSUE_EXTRA_STATE);
       setActiveTab("issued");
       toast({
         variant: "success",
@@ -277,65 +409,18 @@ export default function CredentialHubPage() {
     }
   }
 
-  async function handleRevoke(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!orgId || !workspaceId || !revokeTarget) return;
-    setRevoking(true);
-    try {
-      await revokeCredential(
-        orgId,
-        workspaceId,
-        revokeTarget.id,
-        { reason: revokeReason.trim() || "Revoked by issuer" },
-        apiBaseUrl,
-      );
-      await issuedQuery.mutate();
-      setRevokeTarget(null);
-      setRevokeReason("");
-      toast({ variant: "success", title: "Credential revoked" });
-    } catch (err) {
-      toast({
-        variant: "error",
-        title: "Revocation failed",
-        description: err instanceof ApiError ? err.message : "Could not revoke credential.",
-      });
-    } finally {
-      setRevoking(false);
-    }
-  }
-
-  async function handleSuspend(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!orgId || !workspaceId || !suspendTarget) return;
-    setSuspending(true);
-    try {
-      await suspendCredential(
-        orgId,
-        workspaceId,
-        suspendTarget.id,
-        suspendReason.trim() ? { reason: suspendReason.trim() } : {},
-        apiBaseUrl,
-      );
-      await issuedQuery.mutate();
-      setSuspendTarget(null);
-      setSuspendReason("");
-      toast({ variant: "success", title: "Credential suspended" });
-    } catch (err) {
-      toast({
-        variant: "error",
-        title: "Suspension failed",
-        description: err instanceof ApiError ? err.message : "Could not suspend credential.",
-      });
-    } finally {
-      setSuspending(false);
-    }
-  }
+  const handleClearQuickAction = useCallback(() => {
+    setQuickAction(null);
+  }, []);
 
   async function handleReinstate(target: IssuedCredentialDto) {
     if (!orgId || !workspaceId) return;
     setReinstatingId(target.id);
     try {
-      await reinstateCredential(orgId, workspaceId, target.id, apiBaseUrl);
+      const updated = await reinstateCredential(orgId, workspaceId, target.id, apiBaseUrl);
+      if (detailTargetId === updated.id) {
+        setDetailFallback(updated);
+      }
       await issuedQuery.mutate();
       toast({ variant: "success", title: "Credential reinstated" });
     } catch (err) {
@@ -399,6 +484,11 @@ export default function CredentialHubPage() {
             ) : (
               <Badge variant="neutral">Certificate</Badge>
             )}
+            {isDirty ? (
+              <Badge variant="warning" data-testid="achievement-dirty-indicator">
+                Unsaved changes
+              </Badge>
+            ) : null}
           </div>
         </div>
 
@@ -412,7 +502,7 @@ export default function CredentialHubPage() {
           </Link>
           {canManage && (
             <>
-              <Button variant="secondary" onClick={() => setIssueOpen(true)}>
+              <Button variant="secondary" onClick={openIssueModal}>
                 <Send className="h-4 w-4" aria-hidden="true" />
                 Issue to Recipient
               </Button>
@@ -640,7 +730,7 @@ export default function CredentialHubPage() {
               />
             </div>
             {canManage && (
-              <Button onClick={() => setIssueOpen(true)}>
+              <Button onClick={openIssueModal}>
                 <Send className="h-4 w-4" aria-hidden="true" />
                 Issue to Recipient
               </Button>
@@ -654,7 +744,17 @@ export default function CredentialHubPage() {
                 header: "Recipient",
                 cell: (row) => (
                   <div>
-                    <p className="font-medium text-fg">{row.recipientName}</p>
+                    <button
+                      type="button"
+                      data-testid={`open-credential-detail-${row.id}`}
+                      onClick={() => {
+                        setDetailTargetId(row.id);
+                        setDetailFallback(row);
+                      }}
+                      className="text-left font-medium text-fg hover:text-brand hover:underline cursor-pointer"
+                    >
+                      {row.recipientName}
+                    </button>
                     <p className="text-xs text-muted">{row.recipientEmail}</p>
                   </div>
                 ),
@@ -705,6 +805,18 @@ export default function CredentialHubPage() {
                 header: "Actions",
                 cell: (row) => (
                   <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`View details for ${row.recipientName}`}
+                      data-testid={`credential-details-button-${row.id}`}
+                      onClick={() => {
+                        setDetailTargetId(row.id);
+                        setDetailFallback(row);
+                      }}
+                    >
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Button>
                     <Link
                       href={`/c/${row.publicCode ?? row.id}`}
                       target="_blank"
@@ -720,10 +832,7 @@ export default function CredentialHubPage() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => {
-                            setSuspendTarget(row);
-                            setSuspendReason("");
-                          }}
+                          onClick={() => setQuickAction({ credential: row, kind: "suspend" })}
                         >
                           <PauseCircle className="h-3.5 w-3.5" aria-hidden="true" />
                           Suspend
@@ -746,10 +855,7 @@ export default function CredentialHubPage() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => {
-                            setRevokeTarget(row);
-                            setRevokeReason("");
-                          }}
+                          onClick={() => setQuickAction({ credential: row, kind: "revoke" })}
                         >
                           Revoke
                         </Button>
@@ -873,6 +979,82 @@ export default function CredentialHubPage() {
             </p>
           </div>
 
+          {/* F043 Privacy, Deduplication & Enrollment CTA Controls (F045 §4.4) */}
+          <div className="space-y-4 border-t border-border pt-5">
+            <div>
+              <h3 className="text-sm font-semibold text-fg">
+                Privacy, Deduplication &amp; Portal CTA
+              </h3>
+              <p className="text-xs text-muted">
+                Control default credential visibility, search-engine indexing, duplicate recipient
+                protection, and your public course enrollment link.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Select
+                label="Default Credential Visibility"
+                data-testid="achievement-default-visibility"
+                disabled={!canManage}
+                value={defaultVisibility}
+                onChange={(e) => setDefaultVisibility(e.target.value as CredentialVisibility)}
+                options={ALL_CREDENTIAL_VISIBILITIES.map((vis) => ({
+                  value: vis,
+                  label:
+                    vis === "PUBLIC"
+                      ? "Public (anyone with link)"
+                      : vis === "UNLISTED_NOINDEX"
+                        ? "Unlisted (noindex)"
+                        : "Owner OTP Only (private)",
+                }))}
+              />
+
+              <Select
+                label="Search Engine Indexing"
+                data-testid="achievement-search-indexing"
+                disabled={!canManage}
+                value={searchEngineIndexingValue}
+                onChange={(e) =>
+                  setSearchEngineIndexingValue(e.target.value as "" | "true" | "false")
+                }
+                options={[
+                  { value: "", label: "Inherit Organization/Workspace default" },
+                  { value: "true", label: "Allow search indexing" },
+                  { value: "false", label: "Hide from search engines (noindex)" },
+                ]}
+              />
+            </div>
+
+            <Input
+              label="Program Enrollment / CTA URL (optional)"
+              data-testid="achievement-enroll-url"
+              disabled={!canManage}
+              value={enrollUrl}
+              error={enrollUrlError ?? undefined}
+              onChange={(e) => {
+                setEnrollUrl(e.target.value);
+                setEnrollUrlError(validateEnrollUrlClient(e.target.value));
+              }}
+              placeholder="https://academy.example.org/courses/cloud-architect"
+              hint="Must use https://. Shown as a call-to-action link on recipient credential portals."
+            />
+
+            <label className="flex items-center gap-2 rounded-lg border border-border bg-bg px-3 py-2.5 text-xs text-fg cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="achievement-prevent-duplicate-email"
+                disabled={!canManage}
+                checked={preventDuplicateRecipientEmail}
+                onChange={(e) => setPreventDuplicateRecipientEmail(e.target.checked)}
+                className="h-4 w-4 rounded border-border accent-brand"
+              />
+              <span>
+                Prevent duplicate recipient emails (blocks issuing the same Credential twice to one
+                email address)
+              </span>
+            </label>
+          </div>
+
           {(() => {
             const previewIssuerName = activeOrg?.name ?? "Your Organization";
             const previewAchievementName = name.trim() || achievement.name;
@@ -929,8 +1111,9 @@ export default function CredentialHubPage() {
         open={issueOpen}
         onClose={() => setIssueOpen(false)}
         title={`Issue "${achievement.name}"`}
+        maxWidthClass="max-w-lg"
       >
-        <form onSubmit={handleIssue} className="space-y-4">
+        <form onSubmit={handleIssue} className="max-h-[75vh] space-y-4 overflow-y-auto pr-1">
           <Input
             label="Recipient full name"
             required
@@ -953,6 +1136,7 @@ export default function CredentialHubPage() {
             onChange={(e) => setIssueValidFrom(e.target.value)}
             hint="Leave blank to activate immediately. Interpreted in UTC."
           />
+          <SingleIssueExtraFields value={issueExtra} onChange={setIssueExtra} />
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="secondary" onClick={() => setIssueOpen(false)}>
               Cancel
@@ -986,56 +1170,30 @@ export default function CredentialHubPage() {
         </p>
       </Dialog>
 
-      {/* Suspend Issued Credential Dialog */}
-      <Dialog
-        open={Boolean(suspendTarget)}
-        onClose={() => setSuspendTarget(null)}
-        title="Suspend Issued Credential"
-        description={`Temporarily suspend credential for ${suspendTarget?.recipientName ?? ""}? You can reinstate it later.`}
-      >
-        <form onSubmit={handleSuspend} className="space-y-4">
-          <Input
-            label="Suspension reason (optional)"
-            value={suspendReason}
-            onChange={(e) => setSuspendReason(e.target.value)}
-            placeholder="Pending continuing education renewal"
-          />
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="secondary" onClick={() => setSuspendTarget(null)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" loading={suspending}>
-              Suspend Credential
-            </Button>
-          </div>
-        </form>
-      </Dialog>
-
-      {/* Revoke Issued Credential Dialog */}
-      <Dialog
-        open={Boolean(revokeTarget)}
-        onClose={() => setRevokeTarget(null)}
-        title="Revoke Issued Credential"
-        description={`Revoke credential for ${revokeTarget?.recipientName ?? ""}?`}
-      >
-        <form onSubmit={handleRevoke} className="space-y-4">
-          <Input
-            label="Revocation reason"
-            required
-            value={revokeReason}
-            onChange={(e) => setRevokeReason(e.target.value)}
-            placeholder="Issued in error"
-          />
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="secondary" onClick={() => setRevokeTarget(null)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="danger" loading={revoking}>
-              Revoke Credential
-            </Button>
-          </div>
-        </form>
-      </Dialog>
+      {/* Shared 3-Tab Issued Detail Drawer & Lifecycle Modals */}
+      <IssuedDetailDrawer
+        orgId={orgId}
+        workspaceId={workspaceId}
+        credential={
+          detailTargetId
+            ? ((issuedQuery.data?.items ?? []).find((item) => item.id === detailTargetId) ??
+              detailFallback)
+            : null
+        }
+        quickAction={quickAction}
+        canWrite={canManage}
+        onClose={() => {
+          setDetailTargetId(null);
+          setDetailFallback(null);
+        }}
+        onClearQuickAction={handleClearQuickAction}
+        onCredentialMutated={async (updated) => {
+          if (detailTargetId === updated.id) {
+            setDetailFallback(updated);
+          }
+          await issuedQuery.mutate();
+        }}
+      />
     </div>
   );
 }

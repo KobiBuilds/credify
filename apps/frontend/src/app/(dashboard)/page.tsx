@@ -325,7 +325,7 @@ export default function DashboardOverviewPage() {
                     2. Pick a starter Certificate or Digital Badge
                   </p>
                   <p className="text-xs text-muted">
-                    Choose from 8 curated starter templates or upload custom SVG/PNG artwork.
+                    Choose from 24 curated starter templates or upload custom SVG/PNG artwork.
                   </p>
                 </div>
               </div>

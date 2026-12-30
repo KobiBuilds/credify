@@ -2,6 +2,7 @@ import { Type } from "class-transformer";
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsEmail,
   IsIn,
   IsISO8601,
@@ -153,6 +154,16 @@ export class CreateCredentialDto {
   @ValidateIf((_obj, value) => value !== null && value !== undefined)
   @IsISO8601({}, { message: "expiresAt must be a valid ISO-8601 timestamp." })
   expiresAt?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  sendRecipientEmail?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(255)
+  externalId?: string;
 
   @IsOptional()
   @IsObject()

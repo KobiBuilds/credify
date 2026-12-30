@@ -41,6 +41,7 @@ import {
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
 import { WorkspaceRepository } from "../../database/repositories/workspace.repository.js";
+import type { CloneAchievementDto } from "../../dtos/common/clone-resource.dto.js";
 import type { CreateAchievementDto } from "../../dtos/achievements/create-achievement.dto.js";
 import type { UpdateAchievementDto } from "../../dtos/achievements/update-achievement.dto.js";
 import { validateObv3RichInputs } from "../../dtos/credentials/obv3-rich.dto.js";
@@ -433,6 +434,90 @@ export class AchievementsService {
         name: created.name,
         hasCertificateDesign: Boolean(created.certificateDesignId),
         hasBadgeDesign: Boolean(created.badgeDesignId),
+      },
+    });
+
+    return this.toDto(created, 0);
+  }
+
+  async cloneAchievement(
+    organizationId: string,
+    workspaceId: string,
+    achievementId: string,
+    dto?: CloneAchievementDto,
+    actor?: { actorUserId?: string | null },
+  ): Promise<AchievementDto> {
+    const source = await this.achievementRepository.findActiveByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      achievementId,
+    );
+    if (!source) {
+      throw new NotFoundException("Achievement not found.");
+    }
+
+    if (this.billingService) {
+      await this.billingService.assertPlanLimit(organizationId, "achievements", 1);
+    }
+
+    const requestedName = dto?.name?.trim();
+    const clonedName = requestedName
+      ? requestedName.slice(0, 200)
+      : `${source.name.slice(0, 193)} (Copy)`;
+
+    const activeCertDesignId =
+      source.certificateDesign && source.certificateDesign.deletedAt === null
+        ? source.certificateDesignId
+        : null;
+    const activeBadgeDesignId =
+      source.badgeDesign && source.badgeDesign.deletedAt === null ? source.badgeDesignId : null;
+
+    const created = await this.achievementRepository.create({
+      id: generatePrefixedId("ach"),
+      organizationId,
+      workspaceId,
+      name: clonedName,
+      description: source.description,
+      criteriaNarrative: source.criteriaNarrative,
+      certificateDesignId: activeCertDesignId,
+      badgeDesignId: activeBadgeDesignId,
+      achievementType: source.achievementType ?? null,
+      achievementMetadataJson:
+        source.achievementMetadataJson !== null && source.achievementMetadataJson !== undefined
+          ? (source.achievementMetadataJson as unknown as Prisma.InputJsonValue)
+          : Prisma.JsonNull,
+      // Third-party cryptographic endorsements bind the original achievement.id URI and must not be cloned.
+      attachedEndorsementsJson: Prisma.JsonNull,
+      defaultCryptosuite: source.defaultCryptosuite ?? "eddsa-rdfc-2022",
+      defaultMandatoryPointersJson:
+        source.defaultMandatoryPointersJson !== null &&
+        source.defaultMandatoryPointersJson !== undefined
+          ? (source.defaultMandatoryPointersJson as unknown as Prisma.InputJsonValue)
+          : Prisma.JsonNull,
+      defaultExpiresInDays: source.defaultExpiresInDays ?? null,
+      defaultStatusMode: source.defaultStatusMode ?? "REVOCATION_ONLY",
+      emailSubjectTemplate: source.emailSubjectTemplate ?? null,
+      emailIntroText: source.emailIntroText ?? null,
+      defaultLocale: source.defaultLocale ?? null,
+      searchEngineIndexing: source.searchEngineIndexing ?? null,
+      defaultVisibility: source.defaultVisibility ?? "PUBLIC",
+      preventDuplicateRecipientEmail: source.preventDuplicateRecipientEmail ?? false,
+      isPublicCatalog: source.isPublicCatalog ?? false,
+      enrollUrl: source.enrollUrl ?? null,
+    });
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId,
+      ...(actor?.actorUserId ? { actorType: "USER", actorId: actor.actorUserId } : {}),
+      action: AUDIT_ACTIONS.ACHIEVEMENT_CREATED,
+      resourceType: "achievement",
+      resourceId: created.id,
+      metadata: {
+        name: created.name,
+        hasCertificateDesign: Boolean(created.certificateDesignId),
+        hasBadgeDesign: Boolean(created.badgeDesignId),
+        clonedFromId: source.id,
       },
     });
 

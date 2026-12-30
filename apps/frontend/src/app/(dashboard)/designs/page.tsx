@@ -3,7 +3,17 @@
 import { type ChangeEvent, type FormEvent, Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Award, Check, FileText, Palette, Plus, Sparkles, Trash2, Upload } from "lucide-react";
+import {
+  Award,
+  Check,
+  Copy,
+  FileText,
+  Palette,
+  Plus,
+  Sparkles,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import {
   ApiError,
   Badge,
@@ -13,6 +23,7 @@ import {
   EmptyState,
   Input,
   Select,
+  cloneDesign,
   createDesign,
   deleteDesign,
   useDesignStarters,
@@ -23,6 +34,7 @@ import {
   type DesignKindValue,
   type DesignPresetValue,
   type DesignStarterCatalogItemDto,
+  type DesignStarterCategory,
   type DesignStarterKey,
   type DesignTemplateDto,
   type DesignTintModeValue,
@@ -87,7 +99,7 @@ function DesignsPageContent() {
   const orgBrandHex = brandingQuery.data?.branding?.brandPrimaryColor ?? "#0F766E";
 
   const [activeTab, setActiveTab] = useState<LibraryTab>("ALL");
-  const [starterFilter, setStarterFilter] = useState<"ALL" | DesignKindValue>("ALL");
+  const [starterFilter, setStarterFilter] = useState<"ALL" | DesignStarterCategory>("ALL");
   const [starterTintPreview, setStarterTintPreview] = useState<DesignTintModeValue>("ORG_BRAND");
   const [cloningStarterKey, setCloningStarterKey] = useState<DesignStarterKey | null>(null);
   const [tryDraft, setTryDraft] = useState<TryPlaygroundDraft | null>(null);
@@ -119,9 +131,10 @@ function DesignsPageContent() {
   const [uploadedPngBase64, setUploadedPngBase64] = useState<string | undefined>(undefined);
   const [creating, setCreating] = useState(false);
 
-  // Delete confirmation modal
+  // Delete confirmation & clone state
   const [deletingTarget, setDeletingTarget] = useState<DesignTemplateDto | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
 
   const allowLoopbackHttp = isLoopbackOriginUrl(mainUrl) || isLoopbackOriginUrl(apiBaseUrl);
   const urlOptions = {
@@ -143,7 +156,7 @@ function DesignsPageContent() {
 
   const filteredStarters = useMemo(() => {
     if (starterFilter === "ALL") return starters;
-    return starters.filter((s) => s.kind === starterFilter);
+    return starters.filter((s) => s.category === starterFilter);
   }, [starters, starterFilter]);
 
   const modalKindStarters = useMemo(
@@ -340,6 +353,32 @@ function DesignsPageContent() {
     }
   }
 
+  async function handleDuplicateDesign(design: DesignTemplateDto) {
+    if (!orgId || !workspaceId) return;
+    setDuplicatingId(design.id);
+    try {
+      const cloned = await cloneDesign(orgId, workspaceId, design.id, undefined, apiBaseUrl);
+      await designsQuery.mutate();
+      toast({
+        variant: "success",
+        title: `Duplicated "${design.name}"`,
+        description: `Created "${cloned.name}".`,
+      });
+    } catch (err) {
+      toast({
+        variant: "error",
+        title: "Could not duplicate design",
+        description: err instanceof ApiError ? err.message : "Unable to clone design.",
+        action:
+          err instanceof ApiError && err.statusCode === 402
+            ? { label: "View Billing", href: "/billing" }
+            : undefined,
+      });
+    } finally {
+      setDuplicatingId(null);
+    }
+  }
+
   async function handleCreateFromTryDraft() {
     if (!orgId || !workspaceId || !tryDraft) return;
     const starter = starters.find((s) => s.key === tryDraft.starterKey);
@@ -515,23 +554,30 @@ function DesignsPageContent() {
       {activeTab === "STARTERS" ? (
         <section className="space-y-5" data-testid="starter-gallery-section">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-surface p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              {(["ALL", "CERTIFICATE", "BADGE"] as const).map((filter) => (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { value: "ALL", label: "All" },
+                  { value: "course", label: "Course" },
+                  { value: "certification", label: "Certification" },
+                  { value: "workshop", label: "Workshop" },
+                  { value: "webinar", label: "Webinar" },
+                  { value: "award", label: "Award" },
+                  { value: "event", label: "Event" },
+                  { value: "badge", label: "Badge" },
+                ] as const
+              ).map((filter) => (
                 <button
-                  key={filter}
+                  key={filter.value}
                   type="button"
-                  onClick={() => setStarterFilter(filter)}
+                  onClick={() => setStarterFilter(filter.value)}
                   className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                    starterFilter === filter
+                    starterFilter === filter.value
                       ? "bg-brand/15 text-brand"
                       : "text-muted hover:bg-surface-elevated hover:text-fg"
                   }`}
                 >
-                  {filter === "ALL"
-                    ? "All Starters"
-                    : filter === "CERTIFICATE"
-                      ? "Certificates"
-                      : "Digital Badges"}
+                  {filter.label}
                 </button>
               ))}
             </div>
@@ -594,6 +640,8 @@ function DesignsPageContent() {
                         starterKey={starter.key}
                         tintMode={starterTintPreview}
                         transparentBg={starter.transparentBg}
+                        thumb
+                        lazy
                         alt={starter.name}
                         className={
                           isBadge
@@ -664,7 +712,7 @@ function DesignsPageContent() {
                       </Button>
                       <Button variant="secondary" onClick={() => setActiveTab("STARTERS")}>
                         <Sparkles className="h-4 w-4" aria-hidden="true" />
-                        Browse All 8 Starters
+                        Browse All 24 Starters
                       </Button>
                     </div>
                   ) : undefined
@@ -697,6 +745,8 @@ function DesignsPageContent() {
                             starterKey={starter.key}
                             tintMode="ORG_BRAND"
                             transparentBg={starter.transparentBg}
+                            thumb
+                            lazy
                             alt={starter.name}
                             className="aspect-[4/3] w-full rounded-lg bg-surface-elevated/40"
                           />
@@ -744,6 +794,8 @@ function DesignsPageContent() {
                           tintMode={design.tintMode}
                           accentColorHex={design.accentColorHex}
                           transparentBg={design.transparentBg}
+                          thumb
+                          lazy
                           alt={design.name}
                           className={isBadge ? "h-44 w-44 rounded-lg" : "h-full w-full rounded-lg"}
                         />
@@ -799,14 +851,26 @@ function DesignsPageContent() {
                           Open {isBadge ? "Badge" : "Certificate"} Studio
                         </Link>
                         {canManage && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            aria-label={`Delete ${design.name}`}
-                            onClick={() => setDeletingTarget(design)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5 text-danger" aria-hidden="true" />
-                          </Button>
+                          <div className="flex items-center gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Duplicate ${design.name}`}
+                              data-testid={`duplicate-design-${design.id}`}
+                              loading={duplicatingId === design.id}
+                              onClick={() => void handleDuplicateDesign(design)}
+                            >
+                              <Copy className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Delete ${design.name}`}
+                              onClick={() => setDeletingTarget(design)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-danger" aria-hidden="true" />
+                            </Button>
+                          </div>
                         )}
                       </div>
                     </div>
@@ -946,7 +1010,7 @@ function DesignsPageContent() {
             </div>
 
             {newSource === "STARTER" && (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="grid max-h-64 grid-cols-2 gap-3 overflow-y-auto pr-1 sm:grid-cols-4">
                 {modalKindStarters.map((starter) => {
                   const chosen = selectedStarterKey === starter.key;
                   return (
@@ -969,6 +1033,8 @@ function DesignsPageContent() {
                         starterKey={starter.key}
                         tintMode="ORG_BRAND"
                         transparentBg={starter.transparentBg}
+                        thumb
+                        lazy
                         alt={starter.name}
                         className="aspect-[4/3] w-full rounded-md"
                       />

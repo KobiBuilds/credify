@@ -28,14 +28,35 @@ export const ALL_DESIGN_STARTER_KEYS = [
   "badge_academic_seal",
   "badge_crest_shield",
   "badge_ribbon_medallion",
+  "cert_course_swiss_grid",
+  "cert_course_ribbon_header",
+  "cert_certification_guilloche",
+  "cert_certification_letter_formal",
+  "cert_certification_obsidian_gold",
+  "cert_workshop_geometric_band",
+  "cert_workshop_studio_clean",
+  "cert_webinar_gradient_frame",
+  "cert_webinar_spotlight_dark",
+  "cert_award_laurel_crest",
+  "cert_event_summit_modern",
+  "cert_event_conference_portrait",
+  "badge_course_laurel",
+  "badge_workshop_diamond",
+  "badge_award_starburst",
+  "badge_event_octagon",
 ] as const;
 
 export type DesignStarterKey = (typeof ALL_DESIGN_STARTER_KEYS)[number];
+
+export const ALL_DESIGN_DATE_FORMATS = ["iso", "long", "short", "dmy"] as const;
+export type DesignDateFormat = (typeof ALL_DESIGN_DATE_FORMATS)[number];
 
 export type CertificateFontFamily =
   | "NotoSans"
   | "NotoSerif"
   | "DancingScript"
+  | "Cinzel"
+  | "GreatVibes"
   | "NotoSansGeorgian"
   | "NotoSansArabic"
   | "NotoSansCJK";
@@ -71,6 +92,7 @@ export interface CompiledTextElement {
   align: CertificateTextAlign;
   direction?: CertificateTextDirection;
   maxLines?: number;
+  dateFormat?: DesignDateFormat;
 }
 
 export interface CompiledQrElement {
@@ -162,6 +184,7 @@ export interface TextFieldProps {
   align?: CertificateTextAlign;
   direction?: CertificateTextDirection;
   maxLines?: number;
+  dateFormat?: DesignDateFormat;
 }
 
 export interface AutoShrinkTextProps {
@@ -180,6 +203,7 @@ export interface AutoShrinkTextProps {
   align?: CertificateTextAlign;
   direction?: CertificateTextDirection;
   maxLines?: number;
+  dateFormat?: DesignDateFormat;
 }
 
 export interface QrCodeSlotProps {
@@ -226,6 +250,15 @@ const DOT_TO_SNAKE_BINDINGS: Record<string, string> = {
   "credential.issuedAt": "issued_at",
   "credential.issued_at": "issued_at",
   issued_at: "issued_at",
+  "credential.validFrom": "valid_from",
+  "credential.valid_from": "valid_from",
+  valid_from: "valid_from",
+  "credential.expiresAt": "expires_at",
+  "credential.expires_at": "expires_at",
+  expires_at: "expires_at",
+  "credential.publicCode": "public_code",
+  "credential.public_code": "public_code",
+  public_code: "public_code",
   "credential.id": "credential_id",
   "credential.credential_id": "credential_id",
   credential_id: "credential_id",
@@ -617,6 +650,14 @@ function collectElements(
       assertBoxBounds(p.id, p.width, p.height);
       assertFontBounds(p.id, fontSize, fontSize);
       assertHexColor(color, "color", p.id);
+      if (
+        p.dateFormat !== undefined &&
+        !(ALL_DESIGN_DATE_FORMATS as readonly string[]).includes(p.dateFormat)
+      ) {
+        throw new Error(
+          `Text element "${p.id}" dateFormat "${String(p.dateFormat)}" must be one of: ${ALL_DESIGN_DATE_FORMATS.join(", ")}.`,
+        );
+      }
       out.push({
         id: p.id,
         type: "text",
@@ -633,6 +674,7 @@ function collectElements(
         align: p.align ?? "center",
         direction: p.direction ?? "auto",
         maxLines: p.maxLines ?? 1,
+        ...(p.dateFormat !== undefined ? { dateFormat: p.dateFormat } : {}),
       });
       return;
     }
@@ -646,6 +688,14 @@ function collectElements(
       assertBoxBounds(p.id, p.width, p.height);
       assertFontBounds(p.id, minFontSize, maxFontSize);
       assertHexColor(color, "color", p.id);
+      if (
+        p.dateFormat !== undefined &&
+        !(ALL_DESIGN_DATE_FORMATS as readonly string[]).includes(p.dateFormat)
+      ) {
+        throw new Error(
+          `Text element "${p.id}" dateFormat "${String(p.dateFormat)}" must be one of: ${ALL_DESIGN_DATE_FORMATS.join(", ")}.`,
+        );
+      }
       out.push({
         id: p.id,
         type: "text",
@@ -662,6 +712,7 @@ function collectElements(
         align: p.align ?? "center",
         direction: p.direction ?? "auto",
         maxLines: p.maxLines ?? 2,
+        ...(p.dateFormat !== undefined ? { dateFormat: p.dateFormat } : {}),
       });
       return;
     }

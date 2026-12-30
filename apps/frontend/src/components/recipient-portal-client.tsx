@@ -18,6 +18,7 @@ import {
   FileText,
   FlaskConical,
   Mail,
+  Printer,
   RefreshCw,
   Share2,
   ShieldAlert,
@@ -97,8 +98,19 @@ export function RecipientPortalClient({
   );
   const [verification, setVerification] = useState<VerificationResultDto>(portal.verification);
   const [reVerifying, setReVerifying] = useState(false);
+  const [storyRevealCount, setStoryRevealCount] = useState(4);
   const [claimedBanner, setClaimedBanner] = useState(false);
   const didFireMountBeacons = useRef(false);
+  const revealTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const timerId of revealTimersRef.current) {
+        window.clearTimeout(timerId);
+      }
+      revealTimersRef.current = [];
+    };
+  }, []);
 
   const { credential, issuer, deliverables, downloads, shareActions, canonicalPortalUrl } = portal;
   const isRevoked =
@@ -331,6 +343,24 @@ export function RecipientPortalClient({
       }
       const liveResult = await verifyCredentialJson(verifiablePayload, apiBaseUrl);
       setVerification(liveResult);
+      const prefersReducedMotion =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      for (const timerId of revealTimersRef.current) {
+        window.clearTimeout(timerId);
+      }
+      revealTimersRef.current = [];
+      if (prefersReducedMotion) {
+        setStoryRevealCount(4);
+      } else {
+        setStoryRevealCount(1);
+        revealTimersRef.current = [
+          window.setTimeout(() => setStoryRevealCount(2), 120),
+          window.setTimeout(() => setStoryRevealCount(3), 240),
+          window.setTimeout(() => setStoryRevealCount(4), 360),
+        ];
+      }
       onVerify?.();
       void recordPublicAnalyticsEvent(
         { credentialId: credential.id, eventType: "VERIFY" },
@@ -364,7 +394,7 @@ export function RecipientPortalClient({
         <div
           role="region"
           aria-label="Embedded LMS credential toolbar"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand/30 bg-brand/5 px-4 py-3 text-sm"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand/30 bg-brand/5 px-4 py-3 text-sm print:hidden"
         >
           <span className="font-medium text-fg">
             Viewing embedded credential inside your learning platform.
@@ -499,7 +529,7 @@ export function RecipientPortalClient({
             <div
               role="tablist"
               aria-label="Credential deliverable view"
-              className="inline-flex rounded-xl border border-border bg-surface p-1 shadow-xs"
+              className="inline-flex rounded-xl border border-border bg-surface p-1 shadow-xs print:hidden"
             >
               <button
                 type="button"
@@ -592,7 +622,7 @@ export function RecipientPortalClient({
           </div>
 
           {/* Action Bar */}
-          <div className="rounded-2xl border border-border bg-surface p-5 shadow-sm space-y-4">
+          <div className="rounded-2xl border border-border bg-surface p-5 shadow-sm space-y-4 print:hidden">
             <div className="flex flex-wrap items-center gap-2.5">
               {!isSuspended && !isNotYetValid ? (
                 linkedInAction && safeLinkedInUrl ? (
@@ -628,6 +658,21 @@ export function RecipientPortalClient({
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
                 Inspect Cryptographic Proof
               </Button>
+
+              {!isContained ? (
+                <Button
+                  variant="secondary"
+                  data-testid="portal-print-button"
+                  onClick={() => {
+                    if (typeof window !== "undefined" && typeof window.print === "function") {
+                      window.print();
+                    }
+                  }}
+                >
+                  <Printer className="h-4 w-4" aria-hidden="true" />
+                  Print
+                </Button>
+              ) : null}
 
               {showBackpackButton && safeBackpackHref ? (
                 <a
@@ -1265,7 +1310,7 @@ export function RecipientPortalClient({
               <section
                 aria-label="Issue verifiable credentials with Credify"
                 data-testid="portal-plg-cta-card"
-                className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-surface px-6 py-4 shadow-xs"
+                className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-surface px-6 py-4 shadow-xs print:hidden"
               >
                 <div className="space-y-0.5">
                   <p className="text-sm font-semibold text-fg">
@@ -1381,62 +1426,283 @@ export function RecipientPortalClient({
             </div>
           </div>
 
-          {/* Checks List */}
-          <div>
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">
-              Verification Checks
-            </h3>
-            <ul className="space-y-2">
-              {verification.checks.map((chk, idx) => (
-                <li
-                  key={`${chk.name}-${idx}`}
-                  className="flex items-start gap-2.5 rounded-lg border border-border bg-surface p-3 text-sm"
-                >
-                  {chk.passed ? (
-                    <CheckCircle2
-                      className="mt-0.5 h-4 w-4 shrink-0 text-success"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden="true" />
-                  )}
-                  <div className="min-w-0">
-                    <p className="font-medium text-fg">{chk.name}</p>
-                    <p className="text-xs text-muted">{chk.detail}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
+          {/* 4-Step Verification Story mapped strictly to live verification.checks (F045 AC-5) */}
+          {(() => {
+            const checks = verification.checks ?? [];
+            const matchChecks = (names: string[]) =>
+              checks.filter((c) => {
+                const lower = c.name.toLowerCase();
+                return names.some((n) => lower === n || lower.includes(n));
+              });
 
-          {/* Raw OBv3 JSON-LD */}
-          <div>
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                Signed Open Badges 3.0 JSON-LD
-              </h3>
-              <div className="flex items-center gap-2">
-                <Button size="sm" variant="secondary" onClick={handleCopyJsonLd}>
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                  Copy JSON-LD
-                </Button>
-                {safeJsonLdUrl ? (
-                  <a
-                    href={safeJsonLdUrl}
-                    download={`credential-${credential.id}.json`}
-                    onClick={trackJsonLdDownload}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-fg hover:border-brand hover:text-brand"
-                  >
-                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    Download .json
-                  </a>
-                ) : null}
+            const issuerChecks = matchChecks([
+              "issuer_did",
+              "verification_method_status",
+              "verification_method_controller",
+              "verification_method",
+              "did",
+            ]);
+            const issuerDidPassed =
+              verification.status !== "UNTRUSTED_ISSUER" &&
+              (issuerChecks.length === 0 || issuerChecks.every((c) => c.passed));
+
+            const sigChecks = matchChecks([
+              "proof_signature",
+              "proof_presence",
+              "proof_structure",
+              "proof_purpose",
+              "public_key_decode",
+              "canonicalization",
+              "jwt_structure",
+              "jwt_header",
+              "jwt_claims",
+              "jwt_claim_consistency",
+              "jwt_key_reference",
+              "signature",
+            ]);
+            const explicitSigChecks = matchChecks([
+              "proof_signature",
+              "signature",
+              "jwt_signature",
+            ]);
+            const sigBlockedByUntrustedIssuer =
+              verification.status === "UNTRUSTED_ISSUER" && explicitSigChecks.length === 0;
+            const sigPassed =
+              !sigBlockedByUntrustedIssuer &&
+              verification.status !== "INVALID_SIGNATURE" &&
+              verification.status !== "MALFORMED" &&
+              (sigChecks.length > 0
+                ? sigChecks.every((c) => c.passed)
+                : verification.status !== "UNTRUSTED_ISSUER");
+
+            const statusChecks = matchChecks([
+              "revocation_status",
+              "suspension_status",
+              "bitstring status list",
+            ]);
+            const statusPassed =
+              statusChecks.length > 0
+                ? statusChecks.every((c) => c.passed)
+                : !isRevoked && !isSuspended;
+
+            const validityChecks = matchChecks(["validity_window", "schema_validation"]);
+            const validityPassed =
+              validityChecks.length > 0
+                ? validityChecks.every((c) => c.passed)
+                : !isExpired && !isNotYetValid;
+
+            const storySteps: Array<{
+              id: string;
+              title: string;
+              statusLabel: string;
+              tone: "pass" | "neutral" | "warn" | "fail";
+              detail: string;
+            }> = [
+              {
+                id: "signature",
+                title: "1. Cryptographic Signature",
+                statusLabel: sigPassed
+                  ? "Verified"
+                  : sigBlockedByUntrustedIssuer
+                    ? "Not Verified"
+                    : "Failed",
+                tone: sigPassed ? "pass" : "fail",
+                detail: sigBlockedByUntrustedIssuer
+                  ? "Cryptographic signature verification could not complete because the issuer's signing key failed verification."
+                  : sigChecks.find((c) => !c.passed)?.detail ||
+                    explicitSigChecks[0]?.detail ||
+                    sigChecks[0]?.detail ||
+                    (sigPassed
+                      ? "Digital signature matches the issuer's published public key and has not been tampered with."
+                      : "The cryptographic signature could not be verified."),
+              },
+              {
+                id: "issuer-domain",
+                title: "2. Issuer Identity & Domain Ownership",
+                statusLabel: !issuerDidPassed
+                  ? "Untrusted"
+                  : issuer.isDomainVerified
+                    ? `Verified Domain${issuer.verifiedDomain ? ` · ${issuer.verifiedDomain}` : ""}`
+                    : "Verified DID (Self-Declared Domain)",
+                tone: !issuerDidPassed ? "fail" : issuer.isDomainVerified ? "pass" : "neutral",
+                detail: !issuerDidPassed
+                  ? issuerChecks.find((c) => !c.passed)?.detail ||
+                    "Issuer DID key could not be resolved or is revoked."
+                  : issuer.isDomainVerified
+                    ? `Issuer identity (${verification.issuerDid ?? issuer.activeDidUri}) and DNS domain ownership are verified.`
+                    : `Issuer DID (${verification.issuerDid ?? issuer.activeDidUri}) resolved and verified cleanly; custom domain DNS verification is self-declared.`,
+              },
+              {
+                id: "status-list",
+                title: "3. W3C Bitstring Status List",
+                statusLabel: isRevoked
+                  ? "Revoked"
+                  : isSuspended
+                    ? "Suspended"
+                    : statusPassed
+                      ? "Active & Unrevoked"
+                      : "Flagged",
+                tone: isRevoked ? "fail" : isSuspended ? "warn" : statusPassed ? "pass" : "fail",
+                detail:
+                  statusChecks.find((c) => !c.passed)?.detail ||
+                  statusChecks[0]?.detail ||
+                  (isRevoked
+                    ? "Credential is marked revoked in the issuer's W3C Bitstring Status List."
+                    : isSuspended
+                      ? "Credential is currently suspended in the issuer's W3C Bitstring Status List."
+                      : "Checked live against the issuer's W3C Bitstring Status List with no revocation or suspension."),
+              },
+              {
+                id: "validity-schema",
+                title: "4. Validity Window & OB 3.0 Schema",
+                statusLabel: isExpired
+                  ? "Expired"
+                  : isNotYetValid
+                    ? "Not Yet Valid"
+                    : validityPassed
+                      ? "Valid & Conformant"
+                      : "Issue Detected",
+                tone: isExpired || isNotYetValid ? "warn" : validityPassed ? "pass" : "fail",
+                detail:
+                  validityChecks.find((c) => !c.passed)?.detail ||
+                  validityChecks[0]?.detail ||
+                  (isExpired
+                    ? `Validity period ended on ${formatUtcDate(credential.expiresAt)}.`
+                    : isNotYetValid
+                      ? `Scheduled to activate on ${formatUtcDateTime(credential.validFrom)}.`
+                      : "Credential timestamps and Open Badges 3.0 structure are valid."),
+              },
+            ];
+
+            return (
+              <ol
+                data-testid="portal-verification-story"
+                className="space-y-2.5"
+                aria-label="4-step credential verification summary"
+              >
+                {storySteps.map((step, index) => {
+                  const revealed = index < storyRevealCount;
+                  const badgeVariant =
+                    step.tone === "pass"
+                      ? "success"
+                      : step.tone === "neutral"
+                        ? "neutral"
+                        : step.tone === "warn"
+                          ? "warning"
+                          : "danger";
+                  return (
+                    <li
+                      key={step.id}
+                      data-testid={`verification-story-step-${step.id}`}
+                      className={`flex items-start gap-3 rounded-xl border border-border bg-surface p-3.5 text-sm transition-opacity motion-reduce:transition-none ${
+                        revealed ? "opacity-100" : "opacity-40"
+                      }`}
+                    >
+                      {step.tone === "pass" ? (
+                        <CheckCircle2
+                          className="mt-0.5 h-4 w-4 shrink-0 text-success"
+                          aria-hidden="true"
+                        />
+                      ) : step.tone === "neutral" ? (
+                        <ShieldCheck
+                          className="mt-0.5 h-4 w-4 shrink-0 text-brand"
+                          aria-hidden="true"
+                        />
+                      ) : step.tone === "warn" ? (
+                        <AlertTriangle
+                          className="mt-0.5 h-4 w-4 shrink-0 text-warning"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <XCircle
+                          className="mt-0.5 h-4 w-4 shrink-0 text-danger"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-fg">{step.title}</span>
+                          <Badge variant={badgeVariant}>{step.statusLabel}</Badge>
+                        </div>
+                        <p className="text-xs leading-relaxed text-muted">{step.detail}</p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            );
+          })()}
+
+          {/* Collapsible Technical Verification Checks & Signed JSON-LD */}
+          <details
+            data-testid="proof-technical-details"
+            className="rounded-xl border border-border bg-surface-elevated/40 p-4"
+          >
+            <summary className="cursor-pointer select-none text-xs font-semibold uppercase tracking-wider text-fg">
+              Technical Verification Checks ({verification.checks.length}) &amp; Signed OB 3.0
+              JSON-LD
+            </summary>
+
+            <div className="mt-4 space-y-5">
+              <div>
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">
+                  Verification Checks
+                </h3>
+                <ul className="space-y-2">
+                  {verification.checks.map((chk, idx) => (
+                    <li
+                      key={`${chk.name}-${idx}`}
+                      className="flex items-start gap-2.5 rounded-lg border border-border bg-surface p-3 text-sm"
+                    >
+                      {chk.passed ? (
+                        <CheckCircle2
+                          className="mt-0.5 h-4 w-4 shrink-0 text-success"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <XCircle
+                          className="mt-0.5 h-4 w-4 shrink-0 text-danger"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <p className="font-medium text-fg">{chk.name}</p>
+                        <p className="text-xs text-muted">{chk.detail}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
+                    Signed Open Badges 3.0 JSON-LD
+                  </h3>
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" variant="secondary" onClick={handleCopyJsonLd}>
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      Copy JSON-LD
+                    </Button>
+                    {safeJsonLdUrl ? (
+                      <a
+                        href={safeJsonLdUrl}
+                        download={`credential-${credential.id}.json`}
+                        onClick={trackJsonLdDownload}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-fg hover:border-brand hover:text-brand"
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        Download .json
+                      </a>
+                    ) : null}
+                  </div>
+                </div>
+                <pre className="max-h-72 overflow-auto rounded-xl border border-border bg-bg p-3.5 font-mono text-xs text-fg">
+                  {JSON.stringify(credential.signedPayloadJson, null, 2)}
+                </pre>
               </div>
             </div>
-            <pre className="max-h-72 overflow-auto rounded-xl border border-border bg-bg p-3.5 font-mono text-xs text-fg">
-              {JSON.stringify(credential.signedPayloadJson, null, 2)}
-            </pre>
-          </div>
+          </details>
         </div>
       </Dialog>
 

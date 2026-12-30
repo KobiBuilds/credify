@@ -58,8 +58,9 @@ test.describe("Milestone 1 (F005–F008) Full-Stack Browser E2E", () => {
       await expect(page.getByTestId("design-overlay-canvas")).toBeVisible();
       await page.getByTestId("render-design-preview-button").click();
       await expect(page.getByTestId("design-preview-output")).toBeVisible();
+      await page.locator("dialog[open]").getByRole("button", { name: "Close dialog" }).click();
 
-      // 1-click clone Academic Seal Badge starter -> opens Badge Studio with 64/128/256px legibility strip
+      // 1-click clone Academic Seal Badge starter -> opens Badge Studio with 64/160/512px legibility strip
       await page.getByRole("link", { name: "Designs", exact: true }).click();
       await expect(page).toHaveURL(/\/designs$/);
       await page.getByTestId("designs-tab-starters").click();
@@ -69,6 +70,7 @@ test.describe("Milestone 1 (F005–F008) Full-Stack Browser E2E", () => {
       await expect(page.getByTestId("badge-legibility-strip")).toBeVisible();
       await page.getByTestId("render-design-preview-button").click();
       await expect(page.getByTestId("design-preview-output")).toBeVisible();
+      await page.locator("dialog[open]").getByRole("button", { name: "Close dialog" }).click();
 
       // 4. F030: /credentials — create a Paired Credential linking Certificate + Badge designs
       await page.getByRole("link", { name: "Credentials", exact: true }).click();

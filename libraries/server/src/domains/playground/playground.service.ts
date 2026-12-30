@@ -41,7 +41,7 @@ export class PlaygroundService {
 
   getStarterThumbnail(key: string): Buffer {
     const validKey = this.starterAssetService.assertValidStarterKey(key);
-    return this.starterAssetService.loadRawStarterPng(validKey);
+    return this.starterAssetService.getStarterThumbnailPngBuffer(validKey);
   }
 
   getActiveRenderCount(): number {

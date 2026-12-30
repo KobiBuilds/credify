@@ -88,17 +88,17 @@ describe("F007/F030 Zero-Chromium Renderer, Designs & Starter Gallery, Dual-Arti
       "x-credify-workspace": owner.workspaceId,
     };
 
-    // 0. Starter Gallery lists all 8 starters (4 certs + 4 badges) and renders live brand-tinted PNG preview
+    // 0. Starter Gallery lists all 24 starters (16 certs + 8 badges) and renders live brand-tinted PNG preview
     const startersRes = await fetch(`${live.baseUrl}/api/designs/starters`, {
       headers: authHeaders,
     });
     expect(startersRes.status).toBe(200);
     const startersBody = (await startersRes.json()) as {
-      items: Array<{ key: string; kind: "CERTIFICATE" | "BADGE" }>;
+      items: Array<{ key: string; kind: "CERTIFICATE" | "BADGE"; category: string }>;
     };
-    expect(startersBody.items).toHaveLength(8);
-    expect(startersBody.items.filter((s) => s.kind === "CERTIFICATE")).toHaveLength(4);
-    expect(startersBody.items.filter((s) => s.kind === "BADGE")).toHaveLength(4);
+    expect(startersBody.items).toHaveLength(24);
+    expect(startersBody.items.filter((s) => s.kind === "CERTIFICATE")).toHaveLength(16);
+    expect(startersBody.items.filter((s) => s.kind === "BADGE")).toHaveLength(8);
 
     const tintedStarterRes = await fetch(
       `${live.baseUrl}/api/designs/starters/badge_tech_hex/preview?tintMode=CUSTOM&accentColorHex=%230f766e`,

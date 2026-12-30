@@ -5,6 +5,7 @@ import { useVariables } from "../context/variable-context.js";
 import { apiFetch, type ApiError } from "../api/api-client.js";
 import type {
   CredentialStatusFilter,
+  EmailDeliverySummaryDto,
   IssuedCredentialDto,
   PaginatedCredentialsDto,
 } from "../api/types.js";
@@ -80,6 +81,34 @@ export function useCredential(
       : null,
     ([reqPath, activeOrgId, activeWsId, baseUrl]: [string, string, string, string]) =>
       apiFetch<IssuedCredentialDto>(reqPath, {
+        orgId: activeOrgId,
+        workspaceId: activeWsId,
+        baseUrl,
+      }),
+    {
+      shouldRetryOnError: false,
+    },
+  );
+}
+
+export function useCredentialEmailDeliveries(
+  orgId: string | null | undefined,
+  workspaceId: string | null | undefined,
+  credentialId: string | null | undefined,
+  enabled = true,
+): SWRResponse<{ items: EmailDeliverySummaryDto[] }, ApiError> {
+  const { apiBaseUrl } = useVariables();
+  return useSWR<{ items: EmailDeliverySummaryDto[] }, ApiError>(
+    orgId && workspaceId && credentialId && enabled
+      ? [
+          `/credentials/${encodeURIComponent(credentialId)}/email-deliveries`,
+          orgId,
+          workspaceId,
+          apiBaseUrl,
+        ]
+      : null,
+    ([reqPath, activeOrgId, activeWsId, baseUrl]: [string, string, string, string]) =>
+      apiFetch<{ items: EmailDeliverySummaryDto[] }>(reqPath, {
         orgId: activeOrgId,
         workspaceId: activeWsId,
         baseUrl,

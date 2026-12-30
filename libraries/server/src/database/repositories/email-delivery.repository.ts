@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { generatePrefixedId } from "@credify/helpers";
+import { generatePrefixedId, type AnalyticsEmailFunnelDto } from "@credify/helpers";
 import type { EmailDeliveryKind, EmailDeliveryStatus, Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma.service.js";
 
@@ -39,6 +39,27 @@ export const EMAIL_DELIVERY_DSAR_SELECT = {
   complainedAt: true,
 } as const;
 
+/**
+ * F045 §4.1 defense-in-depth projection for dashboard per-credential email timelines.
+ * Explicitly omits recipientEmailHash, providerMessageId, organizationId, workspaceId, credentialId.
+ */
+export const EMAIL_DELIVERY_SUMMARY_SELECT = {
+  id: true,
+  kind: true,
+  provider: true,
+  status: true,
+  bounceType: true,
+  bounceReason: true,
+  errorSummary: true,
+  sentAt: true,
+  deliveredAt: true,
+  openedAt: true,
+  clickedAt: true,
+  bouncedAt: true,
+  complainedAt: true,
+  createdAt: true,
+} as const;
+
 export interface EmailDeliveryRecord {
   id: string;
   organizationId: string;
@@ -73,6 +94,23 @@ export interface EmailDeliveryDsarRecord {
   openedAt: Date | null;
   bouncedAt: Date | null;
   complainedAt: Date | null;
+}
+
+export interface EmailDeliverySummaryRecord {
+  id: string;
+  kind: EmailDeliveryKind;
+  provider: string;
+  status: EmailDeliveryStatus;
+  bounceType: string | null;
+  bounceReason: string | null;
+  errorSummary: string | null;
+  sentAt: Date | null;
+  deliveredAt: Date | null;
+  openedAt: Date | null;
+  clickedAt: Date | null;
+  bouncedAt: Date | null;
+  complainedAt: Date | null;
+  createdAt: Date;
 }
 
 /**
@@ -147,6 +185,104 @@ export class EmailDeliveryRepository {
       select: EMAIL_DELIVERY_SELECT,
       orderBy: { createdAt: "desc" },
     });
+  }
+
+  async listSummaryByCredentialId(
+    organizationId: string,
+    credentialId: string,
+    take = 100,
+    db: DbClient = this.prisma,
+  ): Promise<EmailDeliverySummaryRecord[]> {
+    const boundedTake = Math.min(Math.max(1, Math.trunc(take)), 100);
+    return db.emailDelivery.findMany({
+      where: { organizationId, credentialId },
+      select: EMAIL_DELIVERY_SUMMARY_SELECT,
+      orderBy: { createdAt: "desc" },
+      take: boundedTake,
+    });
+  }
+
+  async summarizeFunnelForWorkspace(input: {
+    organizationId: string;
+    workspaceId: string;
+    fromUtc: Date;
+    toUtcExclusive: Date;
+    achievementId?: string | null;
+  }): Promise<AnalyticsEmailFunnelDto> {
+    const groups = await this.prisma.emailDelivery.groupBy({
+      by: ["status"],
+      _count: { _all: true },
+      where: {
+        organizationId: input.organizationId,
+        workspaceId: input.workspaceId,
+        createdAt: {
+          gte: input.fromUtc,
+          lt: input.toUtcExclusive,
+        },
+        kind: { not: "TEST" },
+        credential: {
+          is: {
+            deletedAt: null,
+            isTest: false,
+            ...(input.achievementId ? { achievementId: input.achievementId } : {}),
+          },
+        },
+      },
+    });
+
+    const counts: Record<EmailDeliveryStatus, number> = {
+      QUEUED: 0,
+      SENT: 0,
+      DELIVERED: 0,
+      OPENED: 0,
+      CLICKED: 0,
+      SOFT_BOUNCED: 0,
+      HARD_BOUNCED: 0,
+      COMPLAINED: 0,
+      FAILED: 0,
+      SUPPRESSED: 0,
+    };
+
+    for (const group of groups) {
+      counts[group.status] = (counts[group.status] ?? 0) + group._count._all;
+    }
+
+    const total =
+      counts.QUEUED +
+      counts.SENT +
+      counts.DELIVERED +
+      counts.OPENED +
+      counts.CLICKED +
+      counts.SOFT_BOUNCED +
+      counts.HARD_BOUNCED +
+      counts.COMPLAINED +
+      counts.FAILED +
+      counts.SUPPRESSED;
+
+    const sent =
+      counts.SENT +
+      counts.SOFT_BOUNCED +
+      counts.DELIVERED +
+      counts.OPENED +
+      counts.CLICKED +
+      counts.HARD_BOUNCED +
+      counts.COMPLAINED;
+    const delivered = counts.DELIVERED + counts.OPENED + counts.CLICKED;
+    const opened = counts.OPENED + counts.CLICKED;
+    const clicked = counts.CLICKED;
+
+    return {
+      total,
+      sent,
+      delivered,
+      opened,
+      clicked,
+      softBounced: counts.SOFT_BOUNCED,
+      hardBounced: counts.HARD_BOUNCED,
+      complained: counts.COMPLAINED,
+      suppressed: counts.SUPPRESSED,
+      failed: counts.FAILED,
+    };
   }
 
   async updateFromWebhookMonotonic(input: {

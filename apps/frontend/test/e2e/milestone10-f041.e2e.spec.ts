@@ -74,7 +74,8 @@ test.describe("Milestone 10 — F041 Day-1 UX, Design Studio Assets, Issued Draw
     await expect(page).toHaveURL(/\/designs\/dsn_/);
     const designUrl = page.url();
 
-    // Upload real PNG overlay image and verify live canvas thumbnail loads with real dimensions
+    // Upload real PNG overlay image via Uploads rail tab and verify live canvas thumbnail loads
+    await page.getByRole("button", { name: "Uploads", exact: true }).click();
     await page.getByTestId("upload-image-layer-input").setInputFiles({
       name: "seal-signature.png",
       mimeType: "image/png",
@@ -87,9 +88,11 @@ test.describe("Milestone 10 — F041 Day-1 UX, Design Studio Assets, Issued Draw
       .poll(async () => canvasImageLayer.evaluate((el) => (el as HTMLImageElement).naturalWidth))
       .toBeGreaterThan(0);
 
-    // Add Text layer, pick NotoSerif + Bold + {{public_code}} chip, rename draft, and Preview WITHOUT saving
+    // Add Text layer via Text rail tab, append {{public_code}} via Attributes tab, pick NotoSerif + Bold, rename draft, and Preview WITHOUT saving
     await page.getByRole("button", { name: "Text", exact: true }).click();
-    await page.getByRole("button", { name: "Public Code", exact: true }).click();
+    await page.getByRole("button", { name: "Add Heading" }).click();
+    await page.getByRole("button", { name: "Attributes", exact: true }).click();
+    await page.getByRole("button", { name: /Public Code/ }).click();
     await page.getByLabel("Font family").selectOption("NotoSerif");
     await page.getByLabel("Font weight").selectOption("700");
     await page.getByLabel("Design name").fill("Unsaved Draft Title");
@@ -97,13 +100,20 @@ test.describe("Milestone 10 — F041 Day-1 UX, Design Studio Assets, Issued Draw
     await page.getByTestId("render-design-preview-button").click();
     await expect(page.getByTestId("design-preview-output")).toBeVisible({ timeout: 15_000 });
 
-    // WCAG 2.1 AA on Design Studio (desktop light)
+    // WCAG 2.1 AA on Design Studio with Preview Dialog open AND after closing (audits contextual bar + sibling floating pill)
+    const previewOpenAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+      .analyze();
+    expect(previewOpenAxe.violations).toEqual([]);
+
+    await page.locator("dialog[open]").getByRole("button", { name: "Close dialog" }).click();
     const studioAxe = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
       .analyze();
     expect(studioAxe.violations).toEqual([]);
 
-    // Reload WITHOUT saving -> persisted title MUST still be the original starter name (non-destructive preview!)
+    // Reload WITHOUT saving -> accept beforeunload guard and verify persisted title is unchanged
+    page.once("dialog", (d) => d.accept());
     await page.goto(designUrl);
     await expect(page.getByLabel("Design name")).not.toHaveValue("Unsaved Draft Title");
 
@@ -183,7 +193,16 @@ test.describe("Milestone 10 — F041 Day-1 UX, Design Studio Assets, Issued Draw
     expect(issuedLightAxe.violations).toEqual([]);
 
     // 8. /c/[id] Recipient Portal: LinkedIn Feed / X / Email share, WCAG contrast on #FACC15, visual Embed Preview + Rich Copy, Mobile 390x844 overflow & axe-core
-    await page.goto(portalHref!);
+    // Wait briefly via reload poll if async Temporal Rev 2 badge render is still completing
+    await expect
+      .poll(
+        async () => {
+          await page.goto(portalHref!);
+          return page.getByTestId("copy-badge-embed-button").isVisible();
+        },
+        { timeout: 20_000, intervals: [500, 1000, 1500, 2000] },
+      )
+      .toBe(true);
     await expect(page.getByTestId("portal-share-linkedin-feed")).toBeVisible();
     await expect(page.getByTestId("portal-share-x")).toBeVisible();
     await expect(page.getByTestId("portal-share-email")).toBeVisible();

@@ -1,25 +1,60 @@
 import { describe, expect, it } from "vitest";
-import { ALL_DESIGN_STARTER_KEYS } from "@credify/helpers";
+import {
+  ALL_DESIGN_STARTER_CATEGORIES,
+  ALL_DESIGN_STARTER_KEYS,
+  type DesignStarterKey,
+} from "@credify/helpers";
+import { assertSafeSvgPayload } from "../providers/storage/storage-validation.util.js";
+import { PROGRAMMATIC_STARTER_SVG_GENERATORS } from "./starter-svg-generators.js";
 import {
   StarterAssetService,
   decodePngRgbOrRgba,
   encodePngRgbOrRgba,
+  type DecodedPngImage,
 } from "./starter-asset.service.js";
 
-describe("StarterAssetService (F030 Curated Starter Gallery & Pure-Node PNG Tinter)", () => {
-  const service = new StarterAssetService();
+const LEGACY_PNG_STARTER_KEYS = new Set<string>([
+  "cert_classic_academic",
+  "cert_modern_minimal",
+  "cert_executive_dark",
+  "cert_portrait_diploma",
+  "badge_tech_hex",
+  "badge_academic_seal",
+  "badge_crest_shield",
+  "badge_ribbon_medallion",
+]);
 
-  it("exposes all 8 curated starters (4 Certificates + 4 Badges) with valid metadata and elements", () => {
+describe("StarterAssetService (F030 & F044 — 24 Curated Starters & Brand Tinter)", () => {
+  const service = new StarterAssetService();
+  const decodedOriginals = new Map<DesignStarterKey, DecodedPngImage>();
+
+  function getDecodedOriginal(key: DesignStarterKey): DecodedPngImage {
+    const cached = decodedOriginals.get(key);
+    if (cached) {
+      return cached;
+    }
+    const decoded = decodePngRgbOrRgba(service.loadRawStarterPng(key));
+    decodedOriginals.set(key, decoded);
+    return decoded;
+  }
+
+  it("exposes all 24 curated starters (16 Certificates + 8 Badges) with valid categories, clean DTOs, and elements", () => {
     const catalog = service.listCatalog();
-    expect(catalog).toHaveLength(8);
+    expect(catalog).toHaveLength(24);
     expect(catalog.map((s) => s.key).sort()).toEqual([...ALL_DESIGN_STARTER_KEYS].sort());
 
     const certs = catalog.filter((s) => s.kind === "CERTIFICATE");
     const badges = catalog.filter((s) => s.kind === "BADGE");
-    expect(certs).toHaveLength(4);
-    expect(badges).toHaveLength(4);
+    expect(certs).toHaveLength(16);
+    expect(badges).toHaveLength(8);
 
     for (const item of catalog) {
+      expect(ALL_DESIGN_STARTER_CATEGORIES).toContain(item.category);
+      expect(item).not.toHaveProperty("source");
+      expect(item).not.toHaveProperty("renderSvg");
+      expect(item).not.toHaveProperty("fileName");
+      expect(item).not.toHaveProperty("tintRule");
+      expect(item.defaultAccentColorHex.toLowerCase()).not.toBe("#dc2626");
       expect(item.widthPx).toBeGreaterThanOrEqual(512);
       expect(item.heightPx).toBeGreaterThanOrEqual(512);
       expect(item.defaultElements.length).toBeGreaterThan(0);
@@ -27,21 +62,45 @@ describe("StarterAssetService (F030 Curated Starter Gallery & Pure-Node PNG Tint
       if (item.kind === "BADGE") {
         expect(item.transparentBg).toBe(true);
         expect(item.preset).toBe("BADGE_SQUARE");
+        expect(item.category).toBe("badge");
       } else {
         expect(item.transparentBg).toBe(false);
+        expect(item.category).not.toBe("badge");
       }
     }
   });
+
+  it("validates all 16 programmatic SVG starter generators are safe, text-free, and rasterize bounded <=480px thumbnails", () => {
+    const entries = Object.entries(PROGRAMMATIC_STARTER_SVG_GENERATORS);
+    expect(entries).toHaveLength(16);
+    for (const [key, renderSvg] of entries) {
+      const svg = renderSvg("#4338ca");
+      expect(() =>
+        assertSafeSvgPayload(`starters/${key}.svg`, "image/svg+xml", Buffer.from(svg, "utf8"), {
+          blockExternalUris: true,
+        }),
+      ).not.toThrow();
+      expect(svg.toLowerCase()).not.toContain("<text");
+      const thumb = service.getStarterThumbnailPngBuffer(key as never, {
+        tintMode: "CUSTOM",
+        accentColorHex: "#0f766e",
+      });
+      const decodedThumb = decodePngRgbOrRgba(thumb);
+      expect(decodedThumb.width).toBeLessThanOrEqual(480);
+      expect(decodedThumb.height).toBeGreaterThan(0);
+    }
+  }, 20_000);
 
   it("loads and decodes every bundled starter PNG via pure-Node decoder with expected RGB/RGBA channels", () => {
     for (const key of ALL_DESIGN_STARTER_KEYS) {
       const def = service.getStarterDefinition(key);
       expect(def).not.toBeNull();
       const raw = service.loadRawStarterPng(key);
-      expect(raw.byteLength).toBeGreaterThan(10_000);
+      const isLegacy = LEGACY_PNG_STARTER_KEYS.has(key);
+      expect(raw.byteLength).toBeGreaterThan(isLegacy ? 10_000 : 1_500);
       expect(raw.byteLength).toBeLessThanOrEqual(500 * 1024);
 
-      const decoded = decodePngRgbOrRgba(raw);
+      const decoded = getDecodedOriginal(key);
       expect(decoded.width).toBeGreaterThanOrEqual(512);
       expect(decoded.height).toBeGreaterThanOrEqual(512);
 
@@ -55,16 +114,22 @@ describe("StarterAssetService (F030 Curated Starter Gallery & Pure-Node PNG Tint
         const cy = Math.floor(decoded.height / 2);
         const centerAlpha = decoded.pixels[(cy * decoded.width + cx) * 4 + 3];
         expect(centerAlpha).toBeGreaterThan(200);
-      } else {
+      } else if (isLegacy) {
         expect(decoded.colorType).toBe(2);
         expect(decoded.channels).toBe(3);
+      } else {
+        // Programmatic SVG starters rasterized via Resvg emit 8-bit RGBA with opaque corners
+        expect(decoded.colorType).toBe(6);
+        expect(decoded.channels).toBe(4);
+        expect(decoded.pixels[3]).toBe(255);
       }
     }
-  });
+  }, 60_000);
 
-  it("selectively tints all 8 bundled starter PNGs to a target brand color while preserving color types and badge alpha transparency", () => {
+  it("tints all 24 starter PNGs to a target brand color while preserving color types and badge alpha transparency", () => {
     for (const key of ALL_DESIGN_STARTER_KEYS) {
       const def = service.getStarterDefinition(key)!;
+      const isLegacy = LEGACY_PNG_STARTER_KEYS.has(key);
       const original = service.getStarterPngBuffer(key, { tintMode: "ORIGINAL" });
       const tinted = service.getStarterPngBuffer(key, {
         tintMode: "ORG_BRAND",
@@ -73,12 +138,13 @@ describe("StarterAssetService (F030 Curated Starter Gallery & Pure-Node PNG Tint
 
       expect(tinted.equals(original), `${key} should change when tinted to #dc2626`).toBe(false);
 
-      const origDecoded = decodePngRgbOrRgba(original);
+      const origDecoded = getDecodedOriginal(key);
       const tintedDecoded = decodePngRgbOrRgba(tinted);
       expect(tintedDecoded.width).toBe(origDecoded.width);
       expect(tintedDecoded.height).toBe(origDecoded.height);
-      expect(tintedDecoded.colorType).toBe(def.transparentBg ? 6 : 2);
-      expect(tintedDecoded.channels).toBe(def.transparentBg ? 4 : 3);
+      const expectedColorType = def.transparentBg || !isLegacy ? 6 : 2;
+      expect(tintedDecoded.colorType).toBe(expectedColorType);
+      expect(tintedDecoded.channels).toBe(expectedColorType === 6 ? 4 : 3);
 
       let transparentCount = 0;
       let brokenAlphaCount = 0;
@@ -118,7 +184,7 @@ describe("StarterAssetService (F030 Curated Starter Gallery & Pure-Node PNG Tint
       accentColorHex: "#DC2626",
     });
     expect(tintedCustom.equals(tintedBrand)).toBe(true);
-  }, 30_000);
+  }, 60_000);
 
   it("round-trips RGB and RGBA buffers cleanly through encodePngRgbOrRgba / decodePngRgbOrRgba", () => {
     const rgbaPixels = new Uint8Array([

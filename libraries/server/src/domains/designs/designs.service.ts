@@ -7,6 +7,7 @@ import {
   Optional,
 } from "@nestjs/common";
 import {
+  ALL_DESIGN_DATE_FORMATS,
   ALL_DESIGN_FONT_FAMILIES,
   ALL_DESIGN_KINDS,
   ALL_DESIGN_TINT_MODES,
@@ -50,6 +51,7 @@ import {
 } from "../../database/repositories/design-template.repository.js";
 import { IssuedCredentialRepository } from "../../database/repositories/issued-credential.repository.js";
 import { OrganizationRepository } from "../../database/repositories/organization.repository.js";
+import type { CloneDesignDto } from "../../dtos/common/clone-resource.dto.js";
 import type { CreateDesignDto } from "../../dtos/designs/create-design.dto.js";
 import type { PreviewDesignDto } from "../../dtos/designs/preview-design.dto.js";
 import type { UpdateDesignDto } from "../../dtos/designs/update-design.dto.js";
@@ -147,6 +149,17 @@ function validateDesignElements(elements: unknown, organizationId: string): Desi
           throw new BadRequestException(
             `Text element fontFamily "${String(el.fontFamily)}" must be a built-in font family or match org_font:<id>.`,
           );
+        }
+      }
+      if (el.dateFormat !== undefined) {
+        if (
+          typeof el.dateFormat !== "string" ||
+          !(ALL_DESIGN_DATE_FORMATS as readonly string[]).includes(el.dateFormat)
+        ) {
+          throw new BadRequestException({
+            code: "INVALID_DESIGN_DATE_FORMAT",
+            message: `Text element dateFormat "${String(el.dateFormat)}" must be one of: ${ALL_DESIGN_DATE_FORMATS.join(", ")}.`,
+          });
         }
       }
       validated.push(el as unknown as DesignOverlayElement);
@@ -348,6 +361,7 @@ export class DesignsService {
     key: string,
     tintModeRaw?: string,
     accentColorHex?: string,
+    thumb = false,
   ): Promise<{ body: Buffer; contentType: string }> {
     const starter = this.starterAssetService.getStarterDefinition(key);
     if (!starter) {
@@ -374,11 +388,14 @@ export class DesignsService {
     }
 
     const orgBranding = await this.organizationRepository.findBrandingById(organizationId);
-    const pngBuf = this.starterAssetService.getStarterPngBuffer(starter.key, {
+    const tintOptions = {
       tintMode,
       accentColorHex: accentColorHex?.trim() ?? null,
       orgBrandPrimaryColor: orgBranding?.brandPrimaryColor ?? null,
-    });
+    };
+    const pngBuf = thumb
+      ? this.starterAssetService.getStarterThumbnailPngBuffer(starter.key, tintOptions)
+      : this.starterAssetService.getStarterPngBuffer(starter.key, tintOptions);
 
     return {
       body: pngBuf,
@@ -681,6 +698,71 @@ export class DesignsService {
         kind: created.kind,
         preset: created.preset,
         starterKey: created.starterKey,
+      },
+    });
+
+    return this.toDto(created);
+  }
+
+  async cloneDesign(
+    organizationId: string,
+    workspaceId: string,
+    designId: string,
+    dto?: CloneDesignDto,
+    actor?: { actorUserId?: string | null },
+  ): Promise<DesignTemplateDto> {
+    const source = await this.designRepository.findActiveByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      designId,
+    );
+    if (!source) {
+      throw new NotFoundException("Design not found.");
+    }
+
+    const requestedName = dto?.name?.trim();
+    const clonedName = requestedName
+      ? requestedName.slice(0, 160)
+      : `${source.name.slice(0, 153)} (Copy)`;
+    const clonedId = generatePrefixedId("dsn");
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      await this.billingService.reserveDesignsQuota(tx, organizationId, 1);
+      return this.designRepository.create(
+        {
+          id: clonedId,
+          organizationId,
+          workspaceId,
+          name: clonedName,
+          description: source.description,
+          kind: source.kind,
+          preset: source.preset,
+          widthPx: source.widthPx,
+          heightPx: source.heightPx,
+          transparentBg: source.transparentBg,
+          starterKey: source.starterKey,
+          tintMode: source.tintMode,
+          accentColorHex: source.accentColorHex,
+          backgroundStorageKey: source.backgroundStorageKey,
+          backgroundContentType: source.backgroundContentType,
+          elementsJson: (source.elementsJson ?? []) as unknown as Prisma.InputJsonValue,
+        },
+        tx,
+      );
+    });
+
+    await this.auditLogService?.recordBestEffort({
+      organizationId,
+      workspaceId,
+      ...(actor?.actorUserId ? { actorType: "USER", actorId: actor.actorUserId } : {}),
+      action: AUDIT_ACTIONS.DESIGN_CREATED,
+      resourceType: "design",
+      resourceId: created.id,
+      metadata: {
+        kind: created.kind,
+        preset: created.preset,
+        starterKey: created.starterKey,
+        clonedFromId: source.id,
       },
     });
 
@@ -992,6 +1074,45 @@ export class DesignsService {
         : org.name;
     const now = new Date();
     const defaultExpiresAt = new Date(now.getTime() + 730 * 86_400_000);
+    const parseOptionalSampleDate = (raw: unknown, field: string, fallback: Date): Date => {
+      if (raw === undefined || raw === null) {
+        return fallback;
+      }
+      if (typeof raw !== "string") {
+        throw new BadRequestException(`sampleData.${field} must be a valid ISO date string.`);
+      }
+      const trimmed = raw.trim();
+      if (trimmed.length === 0) {
+        return fallback;
+      }
+      const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T\s])/.exec(trimmed);
+      const parsed = new Date(
+        ymdMatch && trimmed.length === 10 ? `${trimmed}T00:00:00.000Z` : trimmed,
+      );
+      if (Number.isNaN(parsed.getTime())) {
+        throw new BadRequestException(`sampleData.${field} "${trimmed}" is not a valid date.`);
+      }
+      if (ymdMatch) {
+        const y = Number(ymdMatch[1]);
+        const m = Number(ymdMatch[2]);
+        const d = Number(ymdMatch[3]);
+        const cal = new Date(Date.UTC(y, m - 1, d));
+        if (cal.getUTCFullYear() !== y || cal.getUTCMonth() + 1 !== m || cal.getUTCDate() !== d) {
+          throw new BadRequestException(
+            `sampleData.${field} "${trimmed}" is not a valid calendar date.`,
+          );
+        }
+      }
+      return parsed;
+    };
+
+    const sampleIssuedAt = parseOptionalSampleDate(sample.issuedAt, "issuedAt", now);
+    const sampleValidFrom = parseOptionalSampleDate(sample.validFrom, "validFrom", sampleIssuedAt);
+    const sampleExpiresAt = parseOptionalSampleDate(
+      sample.expiresAt,
+      "expiresAt",
+      defaultExpiresAt,
+    );
     const samplePublicCode =
       typeof sample.publicCode === "string" && sample.publicCode.trim().length > 0
         ? sample.publicCode.trim()
@@ -1012,9 +1133,9 @@ export class DesignsService {
         achievementName,
         achievementDescription,
         issuerName,
-        issuedAt: now,
-        validFrom: sample.validFrom ?? now,
-        expiresAt: sample.expiresAt ?? defaultExpiresAt,
+        issuedAt: sampleIssuedAt,
+        validFrom: sampleValidFrom,
+        expiresAt: sampleExpiresAt,
         verificationUrl: `${this.didService.getConfiguredBaseOrigin()}/verify`,
         customFields:
           typeof sample.customFields === "object" && sample.customFields !== null

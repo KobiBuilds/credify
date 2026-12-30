@@ -114,8 +114,8 @@
 
 | Spec | Title | Wedge | License Zone | Depends On | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [F044](./features/F044-design-studio-v2-wysiwyg-signatures-and-starters.md) | Design Studio v2: Pixel-Accurate Local WYSIWYG, Free Signature Studio, Canvas Ergonomics, Human Date Formats & 24 Categorized Starters | W2 / Cloud | `AGPL-3.0` + `MIT` | `F007`, `F030`, `F037`, `F041`, `F043` | `approved` |
-| [F045](./features/F045-day1-ops-analytics-and-portal-ux-polish.md) | Day-1 Ops, Analytics & Portal UX Polish: Batch Pagination Fix, `EmailDelivery` & Engagement Drawer, Interactive Analytics Funnel, Clone Actions, `⌘K` & Verification Story | W2 / Cloud | `AGPL-3.0` | `F010`, `F011`, `F012`, `F030`, `F041`, `F043` | `approved` |
+| [F044](./features/F044-design-studio-v2-wysiwyg-signatures-and-starters.md) | Design Studio v2: Pixel-Accurate Local WYSIWYG, Free Signature Studio, Canvas Ergonomics, Human Date Formats & 24 Categorized Starters | W2 / Cloud | `AGPL-3.0` + `MIT` | `F007`, `F030`, `F037`, `F041`, `F043` | `verified` |
+| [F045](./features/F045-day1-ops-analytics-and-portal-ux-polish.md) | Day-1 Ops, Analytics & Portal UX Polish: Batch Pagination Fix, `EmailDelivery` & Engagement Drawer, Interactive Analytics Funnel, Clone Actions, `⌘K` & Verification Story | W2 / Cloud | `AGPL-3.0` | `F010`, `F011`, `F012`, `F030`, `F041`, `F043` | `verified` |
 
 ## Milestone 14 — Post-`v1.0.0` PLG & Viral Growth Loop
 

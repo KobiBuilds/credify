@@ -25,6 +25,9 @@ import {
   type CredentialStatusMode,
   type CredentialVisibility,
   type CursorPaginatedResponseDto,
+  type EmailDeliveryKindKey,
+  type EmailDeliveryStatusKey,
+  type EmailDeliverySummaryDto,
   type IssuedCredentialDto,
   type PaginatedCredentialsDto,
   type PublicCredentialResponseDto,
@@ -44,6 +47,7 @@ import {
   DesignTemplateRepository,
   type DesignTemplateRecord,
 } from "../../database/repositories/design-template.repository.js";
+import { EmailDeliveryRepository } from "../../database/repositories/email-delivery.repository.js";
 import {
   IssuedCredentialArtifactRepository,
   toIssuedCredentialArtifactDto,
@@ -197,6 +201,8 @@ export class CredentialsService {
     private readonly workspaceRepository?: WorkspaceRepository,
     @Optional()
     private readonly issuedCredentialArtifactRepository?: IssuedCredentialArtifactRepository,
+    @Optional()
+    private readonly emailDeliveryRepository?: EmailDeliveryRepository,
   ) {}
 
   buildPublicCredentialUrl(credentialId: string): string {
@@ -564,7 +570,7 @@ export class CredentialsService {
 
     const isTest = options?.isTest === true;
     const historical = this.parseHistoricalImportFields({
-      externalId: options?.externalId,
+      externalId: options?.externalId ?? dto.externalId,
       issuedAt: options?.issuedAt,
       validFrom: options?.validFrom ?? dto.validFrom,
       expiresAt: dto.expiresAt,
@@ -572,7 +578,9 @@ export class CredentialsService {
       revocationReason: options?.revocationReason,
     });
     const isPreRevoked = historical.revokedAt !== null && historical.revocationReason !== null;
-    const sendRecipientEmail = isPreRevoked ? false : (options?.sendRecipientEmail ?? !isTest);
+    const sendRecipientEmail = isPreRevoked
+      ? false
+      : (options?.sendRecipientEmail ?? dto.sendRecipientEmail ?? !isTest);
 
     if (options?.batchId) {
       RequestContextStore.patch({ batchId: options.batchId });
@@ -1349,6 +1357,47 @@ export class CredentialsService {
         })
       : undefined;
     return this.toIssuerDto(row, portalOrigin, artifacts);
+  }
+
+  async listCredentialEmailDeliveries(
+    organizationId: string,
+    workspaceId: string,
+    credentialId: string,
+  ): Promise<{ items: EmailDeliverySummaryDto[] }> {
+    const credential = await this.issuedCredentialRepository.findIssuerByIdInWorkspace(
+      organizationId,
+      workspaceId,
+      credentialId,
+    );
+    if (!credential) {
+      throw new NotFoundException("Credential not found.");
+    }
+    if (!this.emailDeliveryRepository) {
+      return { items: [] };
+    }
+    const rows = await this.emailDeliveryRepository.listSummaryByCredentialId(
+      organizationId,
+      credential.id,
+      100,
+    );
+    return {
+      items: rows.map((row) => ({
+        id: row.id,
+        kind: row.kind as EmailDeliveryKindKey,
+        provider: row.provider,
+        status: row.status as EmailDeliveryStatusKey,
+        bounceType: row.bounceType,
+        bounceReason: row.bounceReason,
+        errorSummary: row.errorSummary,
+        sentAt: row.sentAt ? row.sentAt.toISOString() : null,
+        deliveredAt: row.deliveredAt ? row.deliveredAt.toISOString() : null,
+        openedAt: row.openedAt ? row.openedAt.toISOString() : null,
+        clickedAt: row.clickedAt ? row.clickedAt.toISOString() : null,
+        bouncedAt: row.bouncedAt ? row.bouncedAt.toISOString() : null,
+        complainedAt: row.complainedAt ? row.complainedAt.toISOString() : null,
+        createdAt: row.createdAt.toISOString(),
+      })),
+    };
   }
 
   async getPublicCredential(

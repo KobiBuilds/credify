@@ -611,6 +611,7 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
     expect(el.textContent).not.toContain("PDF Certificate");
     expect(el.querySelector('[data-testid="wallet-apple-button"]')).toBeNull();
     expect(el.querySelector('[data-testid="wallet-google-button"]')).toBeNull();
+    expect(el.querySelector('[data-testid="portal-print-button"]')).toBeNull();
 
     const jsonLdLink = Array.from(el.querySelectorAll("a")).find((a) =>
       a.textContent?.includes("Raw OBv3 JSON-LD"),
@@ -662,6 +663,7 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
     expect(el.textContent).not.toContain("PDF Certificate");
     expect(el.querySelector('[data-testid="wallet-apple-button"]')).toBeNull();
     expect(el.querySelector('[data-testid="wallet-google-button"]')).toBeNull();
+    expect(el.querySelector('[data-testid="portal-print-button"]')).toBeNull();
 
     const jsonLdLink = Array.from(el.querySelectorAll("a")).find((a) =>
       a.textContent?.includes("Raw OBv3 JSON-LD"),
@@ -808,5 +810,128 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
     expect(embedEl.querySelector('[data-testid="portal-powered-by-link"]')).toBeNull();
     expect(embedEl.querySelector('[data-testid="portal-plg-cta-card"]')).toBeNull();
     expect(embedEl.querySelector('[data-testid="portal-credential-footer"]')).toBeNull();
+  });
+
+  it("renders 4-step Verification Story (including neutral Self-Declared Domain state) and containment-safe Print button (F045 AC-5)", async () => {
+    const base = makePortalFixture();
+    const printSpy = vi.spyOn(window, "print").mockImplementation(() => undefined);
+
+    // 1. ACTIVE credential with self-declared issuer -> Print shown + neutral Verified DID state
+    const activeEl = await mountPortal(
+      <RecipientPortalClient
+        portal={makePortalFixture({
+          issuer: {
+            ...base.issuer,
+            isDomainVerified: false,
+            verifiedDomain: null,
+          },
+          verification: {
+            ...base.verification,
+            checks: [
+              { name: "proof_signature", passed: true, detail: "Ed25519 signature valid." },
+              { name: "issuer_did", passed: true, detail: "Resolved did:web document." },
+              { name: "revocation_status", passed: true, detail: "Unrevoked." },
+              { name: "validity_window", passed: true, detail: "Within valid range." },
+            ],
+          },
+        })}
+      />,
+    );
+
+    const printBtn = activeEl.querySelector(
+      '[data-testid="portal-print-button"]',
+    ) as HTMLButtonElement | null;
+    expect(printBtn).not.toBeNull();
+    await act(async () => {
+      printBtn!.click();
+    });
+    expect(printSpy).toHaveBeenCalledTimes(1);
+
+    // Open Proof Drawer and inspect 4-step story + collapsible technical details
+    const proofBtn = Array.from(activeEl.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Inspect Cryptographic Proof"),
+    );
+    await act(async () => {
+      proofBtn!.click();
+    });
+    const story = document.body.querySelector('[data-testid="portal-verification-story"]');
+    expect(story).not.toBeNull();
+    expect(story?.textContent).toContain("1. Cryptographic Signature");
+    expect(story?.textContent).toContain("Verified DID (Self-Declared Domain)");
+    expect(story?.textContent).toContain("3. W3C Bitstring Status List");
+    expect(story?.textContent).toContain("4. Validity Window & OB 3.0 Schema");
+    const techDetails = document.body.querySelector('[data-testid="proof-technical-details"]');
+    expect(techDetails).not.toBeNull();
+    expect(techDetails?.hasAttribute("open")).toBe(false);
+
+    // Unmount and verify REVOKED (contained) credential hides Print button (Law #5)
+    if (root) {
+      await act(async () => {
+        root?.unmount();
+      });
+      root = null;
+    }
+    container?.remove();
+    container = null;
+
+    const revokedEl = await mountPortal(
+      <RecipientPortalClient
+        portal={makePortalFixture({
+          credential: {
+            ...base.credential,
+            status: "REVOKED",
+            effectiveStatus: "REVOKED",
+          },
+          verification: {
+            ...base.verification,
+            valid: false,
+            status: "REVOKED",
+          },
+        })}
+      />,
+    );
+    expect(revokedEl.querySelector('[data-testid="portal-print-button"]')).toBeNull();
+    printSpy.mockRestore();
+  });
+
+  it("never reports Step 1 Cryptographic Signature as Verified when verification fails with UNTRUSTED_ISSUER before signature evaluation", async () => {
+    const base = makePortalFixture();
+    const untrustedEl = await mountPortal(
+      <RecipientPortalClient
+        portal={makePortalFixture({
+          verification: {
+            ...base.verification,
+            valid: false,
+            status: "UNTRUSTED_ISSUER",
+            checks: [
+              { name: "proof_structure", passed: true, detail: "Proof structure valid." },
+              {
+                name: "verification_method_status",
+                passed: false,
+                detail: "Signing key revoked.",
+              },
+            ],
+          },
+        })}
+      />,
+    );
+
+    const proofBtn = Array.from(untrustedEl.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Inspect Cryptographic Proof"),
+    );
+    await act(async () => {
+      proofBtn!.click();
+    });
+
+    const story = document.body.querySelector('[data-testid="portal-verification-story"]');
+    expect(story).not.toBeNull();
+    const steps = story!.querySelectorAll("li");
+    expect(steps.length).toBe(4);
+    expect(steps[0]!.textContent).toContain("1. Cryptographic Signature");
+    expect(steps[0]!.textContent).toContain("Not Verified");
+    expect(steps[0]!.textContent).not.toMatch(/(?<!Not )Verified/);
+    expect(steps[0]!.textContent).toContain("issuer's signing key failed verification");
+    expect(steps[1]!.textContent).toContain("Untrusted");
+    expect(steps[1]!.textContent).toContain("Signing key revoked.");
   });
 });

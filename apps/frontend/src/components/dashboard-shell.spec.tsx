@@ -28,6 +28,7 @@ vi.mock("next/link", () => ({
 }));
 
 let mockedEmailVerifiedAt: string | null = "2026-12-01T00:00:00.000Z";
+let mockedOrgRole: string = "OWNER";
 
 vi.mock("../context/tenant-context", () => ({
   persistActiveTenantSelection: vi.fn(),
@@ -43,7 +44,7 @@ vi.mock("../context/tenant-context", () => ({
         id: "org-1",
         name: "Acme Org",
         slug: "acme",
-        role: "OWNER",
+        role: mockedOrgRole,
         workspaces: [{ id: "ws-1", name: "Main", slug: "main", isDefault: true }],
       },
     ],
@@ -51,10 +52,16 @@ vi.mock("../context/tenant-context", () => ({
       id: "org-1",
       name: "Acme Org",
       slug: "acme",
-      role: "OWNER",
+      role: mockedOrgRole,
       workspaces: [{ id: "ws-1", name: "Main", slug: "main", isDefault: true }],
     },
-    activeWorkspace: { id: "ws-1", name: "Main", slug: "main", isDefault: true, role: "OWNER" },
+    activeWorkspace: {
+      id: "ws-1",
+      name: "Main",
+      slug: "main",
+      isDefault: true,
+      role: mockedOrgRole,
+    },
     setActiveOrgId: vi.fn(),
     setActiveWorkspaceId: vi.fn(),
     refreshSession: vi.fn(),
@@ -81,6 +88,7 @@ describe("DashboardShell support link & verification banner (F029 AC-6, F036 AC-
     container = null;
     delete window.__CREDIFY_VARS__;
     mockedEmailVerifiedAt = "2026-12-01T00:00:00.000Z";
+    mockedOrgRole = "OWNER";
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
@@ -315,5 +323,78 @@ describe("DashboardShell support link & verification banner (F029 AC-6, F036 AC-
     expect(advEl.querySelector('a[href="/audit-logs"]')?.getAttribute("aria-current")).toBe("page");
 
     mockedPathname = "/jobs";
+  });
+
+  it("auto-collapses desktop sidebar into slim w-14 Focus Mode on /designs/[id] with max-w-none main, preserves accessible nav links, and toggles cleanly (F044 AC-5)", async () => {
+    mockedPathname = "/designs/dsn_01test";
+    const el = await renderShell();
+
+    const aside = el.querySelector("aside");
+    const main = el.querySelector("main");
+    expect(aside?.className).toContain("w-14");
+    expect(main?.className).toContain("max-w-none");
+    // Accessible nav links stay mounted even in Focus Mode
+    expect(
+      el.querySelector('nav[aria-label="Main navigation"] a[href="/designs"]')?.textContent,
+    ).toContain("Designs");
+    // Org/Workspace pickers hidden while collapsed
+    expect(el.querySelector('select[aria-label="Active organization"]')).toBeNull();
+
+    // Toggling focus expands the sidebar back to w-72
+    const toggleBtn = el.querySelector(
+      'button[data-testid="sidebar-focus-toggle"]',
+    ) as HTMLButtonElement | null;
+    expect(toggleBtn).not.toBeNull();
+    await act(async () => {
+      toggleBtn!.click();
+    });
+    expect(el.querySelector("aside")?.className).toContain("w-72");
+    expect(el.querySelector('select[aria-label="Active organization"]')).not.toBeNull();
+
+    mockedPathname = "/jobs";
+  });
+
+  it("opens ⌘K Command Palette, hides admin routes for non-admins, and suppresses ⌘K while another <dialog open> is active (F045 AC-4)", async () => {
+    mockedOrgRole = "MEMBER";
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const el = await renderShell();
+    // Closed palette makes zero lazy SWR calls
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Another open modal dialog suppresses Cmd+K
+    const blockerDialog = document.createElement("dialog");
+    blockerDialog.setAttribute("open", "");
+    document.body.appendChild(blockerDialog);
+
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }),
+      );
+    });
+    const paletteDialogEl = el
+      .querySelector('[data-testid="command-palette-dialog"]')
+      ?.closest("dialog");
+    expect(paletteDialogEl?.hasAttribute("open")).toBe(false);
+
+    blockerDialog.remove();
+
+    // Now Cmd+K opens palette and hides /billing & /audit-logs for MEMBER
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }),
+      );
+    });
+    expect(paletteDialogEl?.hasAttribute("open")).toBe(true);
+    const listText = paletteDialogEl?.textContent ?? "";
+    expect(listText).toContain("Analytics");
+    expect(listText).not.toContain("Billing");
+    expect(listText).not.toContain("Audit Logs");
   });
 });
