@@ -23,6 +23,7 @@ import {
   type DesignKindValue,
   type DesignPresetValue,
   type DesignStarterCatalogItemDto,
+  type DesignStarterCategory,
   type DesignStarterKey,
   type DesignTemplateDto,
   type DesignTintModeValue,
@@ -87,7 +88,7 @@ function DesignsPageContent() {
   const orgBrandHex = brandingQuery.data?.branding?.brandPrimaryColor ?? "#0F766E";
 
   const [activeTab, setActiveTab] = useState<LibraryTab>("ALL");
-  const [starterFilter, setStarterFilter] = useState<"ALL" | DesignKindValue>("ALL");
+  const [starterFilter, setStarterFilter] = useState<"ALL" | DesignStarterCategory>("ALL");
   const [starterTintPreview, setStarterTintPreview] = useState<DesignTintModeValue>("ORG_BRAND");
   const [cloningStarterKey, setCloningStarterKey] = useState<DesignStarterKey | null>(null);
   const [tryDraft, setTryDraft] = useState<TryPlaygroundDraft | null>(null);
@@ -143,7 +144,7 @@ function DesignsPageContent() {
 
   const filteredStarters = useMemo(() => {
     if (starterFilter === "ALL") return starters;
-    return starters.filter((s) => s.kind === starterFilter);
+    return starters.filter((s) => s.category === starterFilter);
   }, [starters, starterFilter]);
 
   const modalKindStarters = useMemo(
@@ -515,23 +516,30 @@ function DesignsPageContent() {
       {activeTab === "STARTERS" ? (
         <section className="space-y-5" data-testid="starter-gallery-section">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-surface p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              {(["ALL", "CERTIFICATE", "BADGE"] as const).map((filter) => (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { value: "ALL", label: "All" },
+                  { value: "course", label: "Course" },
+                  { value: "certification", label: "Certification" },
+                  { value: "workshop", label: "Workshop" },
+                  { value: "webinar", label: "Webinar" },
+                  { value: "award", label: "Award" },
+                  { value: "event", label: "Event" },
+                  { value: "badge", label: "Badge" },
+                ] as const
+              ).map((filter) => (
                 <button
-                  key={filter}
+                  key={filter.value}
                   type="button"
-                  onClick={() => setStarterFilter(filter)}
+                  onClick={() => setStarterFilter(filter.value)}
                   className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                    starterFilter === filter
+                    starterFilter === filter.value
                       ? "bg-brand/15 text-brand"
                       : "text-muted hover:bg-surface-elevated hover:text-fg"
                   }`}
                 >
-                  {filter === "ALL"
-                    ? "All Starters"
-                    : filter === "CERTIFICATE"
-                      ? "Certificates"
-                      : "Digital Badges"}
+                  {filter.label}
                 </button>
               ))}
             </div>
@@ -594,6 +602,8 @@ function DesignsPageContent() {
                         starterKey={starter.key}
                         tintMode={starterTintPreview}
                         transparentBg={starter.transparentBg}
+                        thumb
+                        lazy
                         alt={starter.name}
                         className={
                           isBadge
@@ -664,7 +674,7 @@ function DesignsPageContent() {
                       </Button>
                       <Button variant="secondary" onClick={() => setActiveTab("STARTERS")}>
                         <Sparkles className="h-4 w-4" aria-hidden="true" />
-                        Browse All 8 Starters
+                        Browse All 24 Starters
                       </Button>
                     </div>
                   ) : undefined
@@ -697,6 +707,8 @@ function DesignsPageContent() {
                             starterKey={starter.key}
                             tintMode="ORG_BRAND"
                             transparentBg={starter.transparentBg}
+                            thumb
+                            lazy
                             alt={starter.name}
                             className="aspect-[4/3] w-full rounded-lg bg-surface-elevated/40"
                           />
@@ -744,6 +756,8 @@ function DesignsPageContent() {
                           tintMode={design.tintMode}
                           accentColorHex={design.accentColorHex}
                           transparentBg={design.transparentBg}
+                          thumb
+                          lazy
                           alt={design.name}
                           className={isBadge ? "h-44 w-44 rounded-lg" : "h-full w-full rounded-lg"}
                         />
@@ -946,7 +960,7 @@ function DesignsPageContent() {
             </div>
 
             {newSource === "STARTER" && (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="grid max-h-64 grid-cols-2 gap-3 overflow-y-auto pr-1 sm:grid-cols-4">
                 {modalKindStarters.map((starter) => {
                   const chosen = selectedStarterKey === starter.key;
                   return (
@@ -969,6 +983,8 @@ function DesignsPageContent() {
                         starterKey={starter.key}
                         tintMode="ORG_BRAND"
                         transparentBg={starter.transparentBg}
+                        thumb
+                        lazy
                         alt={starter.name}
                         className="aspect-[4/3] w-full rounded-md"
                       />

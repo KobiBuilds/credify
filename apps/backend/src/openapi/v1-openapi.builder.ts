@@ -4,8 +4,11 @@ import {
   ALL_ARTIFACT_KINDS,
   ALL_CREDENTIAL_STATUS_MODES,
   ALL_CREDENTIAL_VISIBILITIES,
+  ALL_DESIGN_DATE_FORMATS,
+  ALL_DESIGN_FONT_FAMILIES,
   ALL_DESIGN_KINDS,
   ALL_DESIGN_PRESETS,
+  ALL_DESIGN_STARTER_CATEGORIES,
   ALL_DESIGN_STARTER_KEYS,
   ALL_DESIGN_TINT_MODES,
   ALL_WEBHOOK_EVENTS,
@@ -28,6 +31,9 @@ type ParameterObject = {
 const DESIGN_KINDS = [...ALL_DESIGN_KINDS];
 const DESIGN_PRESETS = [...ALL_DESIGN_PRESETS];
 const DESIGN_STARTER_KEYS = [...ALL_DESIGN_STARTER_KEYS];
+const DESIGN_STARTER_CATEGORIES = [...ALL_DESIGN_STARTER_CATEGORIES];
+const DESIGN_FONT_FAMILIES = [...ALL_DESIGN_FONT_FAMILIES];
+const DESIGN_DATE_FORMATS = [...ALL_DESIGN_DATE_FORMATS];
 const DESIGN_TINT_MODES = [...ALL_DESIGN_TINT_MODES];
 
 const CREDENTIAL_STATUS_MODES = [...ALL_CREDENTIAL_STATUS_MODES];
@@ -119,14 +125,7 @@ const DESIGN_TEXT_ELEMENT_SCHEMA: SchemaObject = {
       anyOf: [
         {
           type: "string",
-          enum: [
-            "NotoSans",
-            "NotoSerif",
-            "DancingScript",
-            "NotoSansGeorgian",
-            "NotoSansArabic",
-            "NotoSansCJK",
-          ],
+          enum: DESIGN_FONT_FAMILIES,
         },
         {
           type: "string",
@@ -141,6 +140,7 @@ const DESIGN_TEXT_ELEMENT_SCHEMA: SchemaObject = {
     align: { type: "string", enum: ["left", "center", "right"] },
     direction: { type: "string", enum: ["ltr", "rtl", "auto"] },
     maxLines: { type: "integer", minimum: 1, maximum: 20 },
+    dateFormat: { type: "string", enum: DESIGN_DATE_FORMATS },
   },
 };
 
@@ -501,6 +501,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
     required: [
       "key",
       "kind",
+      "category",
       "name",
       "description",
       "preset",
@@ -514,6 +515,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
     properties: {
       key: { type: "string", enum: DESIGN_STARTER_KEYS },
       kind: { type: "string", enum: DESIGN_KINDS },
+      category: { type: "string", enum: DESIGN_STARTER_CATEGORIES },
       name: { type: "string" },
       description: { type: "string" },
       preset: { type: "string", enum: DESIGN_PRESETS },

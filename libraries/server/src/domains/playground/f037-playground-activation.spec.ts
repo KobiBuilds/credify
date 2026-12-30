@@ -41,7 +41,7 @@ describe("F037 Server Unit Suite — PlaygroundService, StarterAssetService Cach
     expect(starterService.getTintCacheSizes()).toEqual({ tenant: 1, playground: 32 });
   });
 
-  it("lists 8 starters with thumbnail URLs, serves raw PNG thumbnails, and enforces 3-slot render concurrency semaphore", async () => {
+  it("lists 24 starters with thumbnail URLs, serves PNG thumbnails (legacy + SVG), and enforces 3-slot render concurrency semaphore", async () => {
     const starterService = new StarterAssetService();
     const pendingResolvers: Array<() => void> = [];
     const renderPreviewMock = vi.fn(async (input: Record<string, unknown>) => {
@@ -65,13 +65,15 @@ describe("F037 Server Unit Suite — PlaygroundService, StarterAssetService Cach
     } as never);
 
     const starters = service.listStarters();
-    expect(starters).toHaveLength(8);
+    expect(starters).toHaveLength(24);
     expect(starters[0]?.thumbnailUrl).toBe(
       `/api/public/playground/starters/${starters[0]?.key}/thumbnail`,
     );
 
     const rawThumb = service.getStarterThumbnail("cert_classic_academic");
     expect(rawThumb.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true);
+    const svgThumb = service.getStarterThumbnail("cert_certification_guilloche");
+    expect(svgThumb.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true);
     expect(() => service.getStarterThumbnail("nonexistent_starter")).toThrow(NotFoundException);
 
     // Start 3 concurrent renders (fills MAX_CONCURRENT_PLAYGROUND_RENDERS = 3)

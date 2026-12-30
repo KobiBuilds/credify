@@ -57,6 +57,7 @@ export class DesignsController {
     @Param("key") key: string,
     @Query("tintMode") tintMode: string | undefined,
     @Query("accentColorHex") accentColorHex: string | undefined,
+    @Query("thumb") thumb: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
     const result = await this.designsService.getStarterPreviewPng(
@@ -64,6 +65,7 @@ export class DesignsController {
       key,
       tintMode,
       accentColorHex,
+      thumb === "true",
     );
     res
       .status(200)

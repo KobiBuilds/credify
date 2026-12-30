@@ -316,4 +316,33 @@ describe("DashboardShell support link & verification banner (F029 AC-6, F036 AC-
 
     mockedPathname = "/jobs";
   });
+
+  it("auto-collapses desktop sidebar into slim w-14 Focus Mode on /designs/[id] with max-w-none main, preserves accessible nav links, and toggles cleanly (F044 AC-5)", async () => {
+    mockedPathname = "/designs/dsn_01test";
+    const el = await renderShell();
+
+    const aside = el.querySelector("aside");
+    const main = el.querySelector("main");
+    expect(aside?.className).toContain("w-14");
+    expect(main?.className).toContain("max-w-none");
+    // Accessible nav links stay mounted even in Focus Mode
+    expect(
+      el.querySelector('nav[aria-label="Main navigation"] a[href="/designs"]')?.textContent,
+    ).toContain("Designs");
+    // Org/Workspace pickers hidden while collapsed
+    expect(el.querySelector('select[aria-label="Active organization"]')).toBeNull();
+
+    // Toggling focus expands the sidebar back to w-72
+    const toggleBtn = el.querySelector(
+      'button[data-testid="sidebar-focus-toggle"]',
+    ) as HTMLButtonElement | null;
+    expect(toggleBtn).not.toBeNull();
+    await act(async () => {
+      toggleBtn!.click();
+    });
+    expect(el.querySelector("aside")?.className).toContain("w-72");
+    expect(el.querySelector('select[aria-label="Active organization"]')).not.toBeNull();
+
+    mockedPathname = "/jobs";
+  });
 });

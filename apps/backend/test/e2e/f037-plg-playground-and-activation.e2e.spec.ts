@@ -41,7 +41,7 @@ describe("F037 PLG Public /try Playground & 60-Second Workspace Activation E2E (
     return { cookie, userId: body.user.id };
   }
 
-  it("serves 8 public playground starters, cached raw static PNG thumbnails, and watermarked ephemeral PNG previews with zero DB writes and custom-domain 404/CORS isolation (AC-3)", async () => {
+  it("serves 24 public playground starters, cached PNG thumbnails, and watermarked ephemeral PNG previews with zero DB writes and custom-domain 404/CORS isolation (AC-3)", async () => {
     const startersRes = await fetch(`${ctx.baseUrl}/api/public/playground/starters`);
     expect(startersRes.status).toBe(200);
     const startersBody = (await startersRes.json()) as {
@@ -49,11 +49,12 @@ describe("F037 PLG Public /try Playground & 60-Second Workspace Activation E2E (
         key: string;
         name: string;
         kind: string;
+        category: string;
         thumbnailUrl: string;
         defaultAccentColorHex: string;
       }>;
     };
-    expect(startersBody.items).toHaveLength(8);
+    expect(startersBody.items).toHaveLength(24);
     expect(startersBody.items[0]?.thumbnailUrl).toBe(
       `/api/public/playground/starters/${startersBody.items[0]?.key}/thumbnail`,
     );

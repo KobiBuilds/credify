@@ -8,6 +8,7 @@ import {
   ALL_DESIGN_STARTER_KEYS,
   BRAND_HEX_COLOR_REGEX,
   trimTrailingSlashes,
+  type DesignStarterCategory,
 } from "@credify/helpers";
 import {
   ApiError,
@@ -41,6 +42,9 @@ export function TryPlaygroundClient() {
   const starters = useMemo(() => startersQuery.data?.items ?? [], [startersQuery.data?.items]);
 
   const [kindFilter, setKindFilter] = useState<DesignKindValue>(DEFAULT_PLAYGROUND_KIND);
+  const [certCategory, setCertCategory] = useState<"all" | Exclude<DesignStarterCategory, "badge">>(
+    "all",
+  );
   const [selectedTemplate, setSelectedTemplate] = useState<DesignStarterKey>(
     DEFAULT_PLAYGROUND_STARTER,
   );
@@ -58,8 +62,13 @@ export function TryPlaygroundClient() {
   const activeObjectUrlRef = useRef<string | null>(null);
 
   const visibleStarters = useMemo(
-    () => starters.filter((s) => s.kind === kindFilter),
-    [starters, kindFilter],
+    () =>
+      starters.filter(
+        (s) =>
+          s.kind === kindFilter &&
+          (kindFilter === "BADGE" || certCategory === "all" || s.category === certCategory),
+      ),
+    [starters, kindFilter, certCategory],
   );
 
   const selectedStarter = useMemo(
@@ -71,6 +80,7 @@ export function TryPlaygroundClient() {
   // Switch active starter cleanly when toggling Certificate <-> Badge tab
   function handleKindChange(nextKind: DesignKindValue) {
     setKindFilter(nextKind);
+    setCertCategory("all");
     const firstOfKind = starters.find((s) => s.kind === nextKind);
     if (firstOfKind) {
       setSelectedTemplate(firstOfKind.key);
@@ -200,7 +210,7 @@ export function TryPlaygroundClient() {
             Design your first verifiable credential in seconds
           </h1>
           <p className="max-w-2xl text-sm text-muted">
-            Pick any of our 8 curated Certificate or Digital Badge starters, tint it to your brand
+            Pick any of our 24 curated Certificate or Digital Badge starters, tint it to your brand
             color, preview a live watermarked PNG, and save it straight into your free workspace.
           </p>
         </div>
@@ -249,11 +259,46 @@ export function TryPlaygroundClient() {
           </div>
 
           {/* Static Starter Thumbnails Grid */}
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <p className="text-xs font-semibold uppercase tracking-wider text-muted">
               Starter Template
             </p>
-            <div className="grid grid-cols-2 gap-2.5" data-testid="try-starter-grid">
+            {kindFilter === "CERTIFICATE" && (
+              <div
+                className="flex flex-wrap gap-1.5"
+                role="group"
+                aria-label="Certificate categories"
+              >
+                {(
+                  [
+                    { value: "all", label: "All" },
+                    { value: "course", label: "Course" },
+                    { value: "certification", label: "Certification" },
+                    { value: "workshop", label: "Workshop" },
+                    { value: "webinar", label: "Webinar" },
+                    { value: "award", label: "Award" },
+                    { value: "event", label: "Event" },
+                  ] as const
+                ).map((cat) => (
+                  <button
+                    key={cat.value}
+                    type="button"
+                    onClick={() => setCertCategory(cat.value)}
+                    className={`rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors cursor-pointer ${
+                      certCategory === cat.value
+                        ? "border-brand bg-brand text-brand-fg"
+                        : "border-border bg-bg text-muted hover:text-fg"
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div
+              className="grid max-h-72 grid-cols-2 gap-2.5 overflow-y-auto pr-1"
+              data-testid="try-starter-grid"
+            >
               {visibleStarters.map((starter) => {
                 const active = starter.key === selectedTemplate;
                 const thumbSrc = `${resolvedApiBase}/public/playground/starters/${encodeURIComponent(starter.key)}/thumbnail`;

@@ -1143,7 +1143,7 @@ export interface components {
             heightPx?: number;
             transparentBg?: boolean;
             /** @enum {string} */
-            starterKey?: "cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion";
+            starterKey?: "cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion" | "cert_course_swiss_grid" | "cert_course_ribbon_header" | "cert_certification_guilloche" | "cert_certification_letter_formal" | "cert_certification_obsidian_gold" | "cert_workshop_geometric_band" | "cert_workshop_studio_clean" | "cert_webinar_gradient_frame" | "cert_webinar_spotlight_dark" | "cert_award_laurel_crest" | "cert_event_summit_modern" | "cert_event_conference_portrait" | "badge_course_laurel" | "badge_workshop_diamond" | "badge_award_starburst" | "badge_event_octagon";
             /** @enum {string} */
             tintMode?: "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
             accentColorHex?: string;
@@ -1202,7 +1202,7 @@ export interface components {
             y: number;
             width: number;
             height: number;
-            fontFamily: ("NotoSans" | "NotoSerif" | "DancingScript" | "NotoSansGeorgian" | "NotoSansArabic" | "NotoSansCJK") | string;
+            fontFamily: ("NotoSans" | "NotoSerif" | "DancingScript" | "Cinzel" | "GreatVibes" | "NotoSansGeorgian" | "NotoSansArabic" | "NotoSansCJK") | string;
             minFontSize: number;
             maxFontSize: number;
             /** @enum {integer} */
@@ -1213,6 +1213,8 @@ export interface components {
             /** @enum {string} */
             direction?: "ltr" | "rtl" | "auto";
             maxLines?: number;
+            /** @enum {string} */
+            dateFormat?: "iso" | "long" | "short" | "dmy";
         } | {
             id: string;
             /** @enum {string} */
@@ -1255,9 +1257,11 @@ export interface components {
         };
         DesignStarterCatalogItemDto: {
             /** @enum {string} */
-            key: "cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion";
+            key: "cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion" | "cert_course_swiss_grid" | "cert_course_ribbon_header" | "cert_certification_guilloche" | "cert_certification_letter_formal" | "cert_certification_obsidian_gold" | "cert_workshop_geometric_band" | "cert_workshop_studio_clean" | "cert_webinar_gradient_frame" | "cert_webinar_spotlight_dark" | "cert_award_laurel_crest" | "cert_event_summit_modern" | "cert_event_conference_portrait" | "badge_course_laurel" | "badge_workshop_diamond" | "badge_award_starburst" | "badge_event_octagon";
             /** @enum {string} */
             kind: "CERTIFICATE" | "BADGE";
+            /** @enum {string} */
+            category: "course" | "certification" | "workshop" | "webinar" | "award" | "event" | "badge";
             name: string;
             description: string;
             /** @enum {string} */
@@ -1278,7 +1282,7 @@ export interface components {
             preset: "A4_LANDSCAPE" | "A4_PORTRAIT" | "LETTER_LANDSCAPE" | "LETTER_PORTRAIT" | "BADGE_SQUARE" | "CUSTOM";
             widthPx: number;
             heightPx: number;
-            starterKey: ("cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion") | null;
+            starterKey: ("cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion" | "cert_course_swiss_grid" | "cert_course_ribbon_header" | "cert_certification_guilloche" | "cert_certification_letter_formal" | "cert_certification_obsidian_gold" | "cert_workshop_geometric_band" | "cert_workshop_studio_clean" | "cert_webinar_gradient_frame" | "cert_webinar_spotlight_dark" | "cert_award_laurel_crest" | "cert_event_summit_modern" | "cert_event_conference_portrait" | "badge_course_laurel" | "badge_workshop_diamond" | "badge_award_starburst" | "badge_event_octagon") | null;
             /** @enum {string} */
             tintMode: "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
             accentColorHex: string | null;
@@ -1297,7 +1301,7 @@ export interface components {
             widthPx: number;
             heightPx: number;
             transparentBg: boolean;
-            starterKey: ("cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion") | null;
+            starterKey: ("cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion" | "cert_course_swiss_grid" | "cert_course_ribbon_header" | "cert_certification_guilloche" | "cert_certification_letter_formal" | "cert_certification_obsidian_gold" | "cert_workshop_geometric_band" | "cert_workshop_studio_clean" | "cert_webinar_gradient_frame" | "cert_webinar_spotlight_dark" | "cert_award_laurel_crest" | "cert_event_summit_modern" | "cert_event_conference_portrait" | "badge_course_laurel" | "badge_workshop_diamond" | "badge_award_starburst" | "badge_event_octagon") | null;
             /** @enum {string} */
             tintMode: "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
             accentColorHex: string | null;
@@ -1897,7 +1901,7 @@ export interface components {
             heightPx?: number;
             transparentBg?: boolean;
             /** @enum {string|null} */
-            starterKey?: "cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion" | null;
+            starterKey?: "cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion" | "cert_course_swiss_grid" | "cert_course_ribbon_header" | "cert_certification_guilloche" | "cert_certification_letter_formal" | "cert_certification_obsidian_gold" | "cert_workshop_geometric_band" | "cert_workshop_studio_clean" | "cert_webinar_gradient_frame" | "cert_webinar_spotlight_dark" | "cert_award_laurel_crest" | "cert_event_summit_modern" | "cert_event_conference_portrait" | "badge_course_laurel" | "badge_workshop_diamond" | "badge_award_starburst" | "badge_event_octagon" | null;
             /** @enum {string} */
             tintMode?: "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
             accentColorHex?: string | null;
@@ -2114,7 +2118,7 @@ export interface components {
             widthPx?: number;
             heightPx?: number;
             transparentBg?: boolean;
-            starterKey?: ("cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion") | null;
+            starterKey?: ("cert_classic_academic" | "cert_modern_minimal" | "cert_executive_dark" | "cert_portrait_diploma" | "badge_tech_hex" | "badge_academic_seal" | "badge_crest_shield" | "badge_ribbon_medallion" | "cert_course_swiss_grid" | "cert_course_ribbon_header" | "cert_certification_guilloche" | "cert_certification_letter_formal" | "cert_certification_obsidian_gold" | "cert_workshop_geometric_band" | "cert_workshop_studio_clean" | "cert_webinar_gradient_frame" | "cert_webinar_spotlight_dark" | "cert_award_laurel_crest" | "cert_event_summit_modern" | "cert_event_conference_portrait" | "badge_course_laurel" | "badge_workshop_diamond" | "badge_award_starburst" | "badge_event_octagon") | null;
             /** @enum {string} */
             tintMode?: "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
             accentColorHex?: string | null;

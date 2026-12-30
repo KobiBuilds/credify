@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useSWRConfig } from "swr";
@@ -20,6 +20,7 @@ import {
   Mail,
   Menu,
   Palette,
+  PanelLeft,
   Plus,
   Settings,
   ShieldCheck,
@@ -46,7 +47,7 @@ import { persistActiveTenantSelection, useTenant } from "../context/tenant-conte
 import { slugifyName } from "../lib/navigation";
 import { AccountMenu } from "./account-menu";
 
-interface NavItem {
+export interface NavItem {
   href: string;
   label: string;
   icon: typeof LayoutDashboard;
@@ -54,13 +55,13 @@ interface NavItem {
   exactMatch?: boolean;
 }
 
-interface NavSection {
+export interface NavSection {
   id: string;
   title: string;
   items: readonly NavItem[];
 }
 
-const NAV_SECTIONS: readonly NavSection[] = [
+export const NAV_SECTIONS: readonly NavSection[] = [
   {
     id: "issuance",
     title: "Issuance",
@@ -126,7 +127,14 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     items: section.items.filter((item) => !item.adminOnly || isOrgAdmin),
   })).filter((section) => section.items.length > 0);
 
+  const isDesignStudioRoute = /^\/designs\/[^/]+$/.test(pathname);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(isDesignStudioRoute);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Auto-enter Focus Mode on /designs/[id] and auto-exit when navigating off studio
+  useEffect(() => {
+    setSidebarCollapsed(isDesignStudioRoute);
+  }, [isDesignStudioRoute]);
 
   // Create Org Dialog state
   const [newOrgOpen, setNewOrgOpen] = useState(false);
@@ -249,110 +257,122 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     }
   }
 
-  const renderNavLink = (item: NavItem, onNavigate?: () => void) => {
+  const renderNavLink = (item: NavItem, onNavigate?: () => void, collapsed = false) => {
     const Icon = item.icon;
     const active = isNavItemActive(item, pathname);
     return (
       <Link
         key={item.href}
         href={item.href}
+        title={collapsed ? item.label : undefined}
         onClick={onNavigate}
         aria-current={active ? "page" : undefined}
-        className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+        className={`flex items-center rounded-lg py-2 text-sm font-medium transition-colors ${
+          collapsed ? "justify-center px-0" : "gap-3 px-3"
+        } ${
           active ? "bg-brand/10 text-brand" : "text-muted hover:bg-surface-elevated hover:text-fg"
         }`}
       >
         <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span>{item.label}</span>
+        <span className={collapsed ? "sr-only" : undefined}>{item.label}</span>
       </Link>
     );
   };
 
-  const sidebarContent = (onNavigate?: () => void) => (
+  const sidebarContent = (onNavigate?: () => void, collapsed = false) => (
     <div className="flex h-full flex-col gap-5">
       {/* Brand */}
-      <div className="flex items-center justify-between px-1">
+      <div className={`flex items-center ${collapsed ? "justify-center" : "justify-between px-1"}`}>
         <Link
           href="/"
+          title={collapsed ? "Credify" : undefined}
           onClick={onNavigate}
           className="inline-flex items-center gap-2.5 font-semibold text-fg"
         >
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-white">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand text-white">
             <Award className="h-4 w-4" aria-hidden="true" />
           </span>
-          <span>Credify</span>
+          <span className={collapsed ? "sr-only" : undefined}>Credify</span>
         </Link>
-        <Badge variant="neutral">{activeOrg.role}</Badge>
+        {!collapsed && <Badge variant="neutral">{activeOrg.role}</Badge>}
       </div>
 
-      {/* Org & Workspace Switchers */}
-      <div className="space-y-3 rounded-xl border border-border bg-surface-elevated/60 p-3">
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-muted">Organization</span>
-            <button
-              type="button"
-              onClick={() => {
-                onNavigate?.();
-                setOrgError(null);
-                setNewOrgOpen(true);
-              }}
-              className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline cursor-pointer"
-            >
-              <Plus className="h-3 w-3" aria-hidden="true" />
-              New Org
-            </button>
-          </div>
-          <Select
-            aria-label="Active organization"
-            value={activeOrg.id}
-            onChange={(e) => setActiveOrgId(e.target.value)}
-            options={organizations.map((org) => ({
-              value: org.id,
-              label: org.name,
-            }))}
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-muted">Workspace</span>
-            {isOrgAdmin && (
+      {/* Org & Workspace Switchers (hidden while collapsed in desktop Focus Mode) */}
+      {!collapsed && (
+        <div className="space-y-3 rounded-xl border border-border bg-surface-elevated/60 p-3">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-muted">Organization</span>
               <button
                 type="button"
                 onClick={() => {
                   onNavigate?.();
-                  setWsError(null);
-                  setNewWsOpen(true);
+                  setOrgError(null);
+                  setNewOrgOpen(true);
                 }}
                 className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline cursor-pointer"
               >
                 <Plus className="h-3 w-3" aria-hidden="true" />
-                New Workspace
+                New Org
               </button>
-            )}
+            </div>
+            <Select
+              aria-label="Active organization"
+              value={activeOrg.id}
+              onChange={(e) => setActiveOrgId(e.target.value)}
+              options={organizations.map((org) => ({
+                value: org.id,
+                label: org.name,
+              }))}
+            />
           </div>
-          <Select
-            aria-label="Active workspace"
-            value={activeWorkspace.id}
-            onChange={(e) => setActiveWorkspaceId(e.target.value)}
-            options={activeOrg.workspaces.map((ws) => ({
-              value: ws.id,
-              label: ws.isDefault ? `${ws.name} (Default)` : ws.name,
-            }))}
-          />
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-muted">Workspace</span>
+              {isOrgAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onNavigate?.();
+                    setWsError(null);
+                    setNewWsOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" aria-hidden="true" />
+                  New Workspace
+                </button>
+              )}
+            </div>
+            <Select
+              aria-label="Active workspace"
+              value={activeWorkspace.id}
+              onChange={(e) => setActiveWorkspaceId(e.target.value)}
+              options={activeOrg.workspaces.map((ws) => ({
+                value: ws.id,
+                label: ws.isDefault ? `${ws.name} (Default)` : ws.name,
+              }))}
+            />
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Navigation Sections: Issuance, Organization, Developers (F041 §4.3) */}
       <nav aria-label="Main navigation" className="min-h-0 flex-1 space-y-5 overflow-y-auto pr-0.5">
         {visibleNavSections.map((section) => (
           <div key={section.id} data-testid={`sidebar-section-${section.id}`} className="space-y-1">
-            <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-muted">
+            <p
+              className={
+                collapsed
+                  ? "sr-only"
+                  : "px-3 text-[11px] font-semibold uppercase tracking-wider text-muted"
+              }
+            >
               {section.title}
             </p>
             <div className="space-y-0.5">
-              {section.items.map((item) => renderNavLink(item, onNavigate))}
+              {section.items.map((item) => renderNavLink(item, onNavigate, collapsed))}
             </div>
           </div>
         ))}
@@ -363,14 +383,17 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         <div className="border-t border-border pt-4">
           <a
             href={supportLink.href}
+            title={collapsed ? supportLink.label : undefined}
             {...(supportLink.kind === "url"
               ? { target: "_blank", rel: "noopener noreferrer" }
               : {})}
             onClick={onNavigate}
-            className="flex items-center gap-3 rounded-lg border border-border bg-surface-elevated/40 px-3 py-2 text-sm font-medium text-muted transition-colors hover:bg-surface-elevated hover:text-fg"
+            className={`flex items-center rounded-lg border border-border bg-surface-elevated/40 py-2 text-sm font-medium text-muted transition-colors hover:bg-surface-elevated hover:text-fg ${
+              collapsed ? "justify-center px-0" : "gap-3 px-3"
+            }`}
           >
             <LifeBuoy className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{supportLink.label}</span>
+            <span className={collapsed ? "sr-only" : undefined}>{supportLink.label}</span>
           </a>
         </div>
       )}
@@ -379,9 +402,13 @@ export function DashboardShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-screen bg-bg text-fg">
-      {/* Persistent Viewport-Sticky Desktop Sidebar */}
-      <aside className="sticky top-0 hidden h-screen w-72 shrink-0 border-r border-border bg-surface p-4 lg:flex lg:flex-col">
-        {sidebarContent()}
+      {/* Persistent Viewport-Sticky Desktop Sidebar (Slim w-14 Focus Mode on /designs/[id]) */}
+      <aside
+        className={`sticky top-0 hidden h-screen shrink-0 border-r border-border bg-surface transition-all lg:flex lg:flex-col ${
+          sidebarCollapsed ? "w-14 px-2 py-4" : "w-72 p-4"
+        }`}
+      >
+        {sidebarContent(undefined, sidebarCollapsed)}
       </aside>
 
       {/* Main Column */}
@@ -389,7 +416,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         {/* Sticky Top Bar (Compact Account Menu Pill with Inline Appearance Switcher & Sign Out) */}
         <header
           data-testid="dashboard-top-bar"
-          className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-xs sm:px-8"
+          className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-xs sm:px-6"
         >
           <div className="flex min-w-0 items-center gap-2">
             <Button
@@ -401,6 +428,19 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             >
               <Menu className="h-5 w-5" aria-hidden="true" />
             </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              data-testid="sidebar-focus-toggle"
+              aria-label={
+                sidebarCollapsed ? "Expand navigation sidebar" : "Collapse navigation sidebar"
+              }
+              title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar (Focus Mode)"}
+              onClick={() => setSidebarCollapsed((c) => !c)}
+              className="hidden lg:inline-flex"
+            >
+              <PanelLeft className="h-4 w-4" aria-hidden="true" />
+            </Button>
             <span className="truncate font-semibold text-fg lg:hidden">{activeOrg.name}</span>
           </div>
 
@@ -409,7 +449,13 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-8">
+        <main
+          className={
+            isDesignStudioRoute
+              ? "w-full max-w-none flex-1 p-0"
+              : "mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-8"
+          }
+        >
           {user.emailVerifiedAt === null ? (
             <div
               role="status"

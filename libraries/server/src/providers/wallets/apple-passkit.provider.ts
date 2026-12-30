@@ -194,7 +194,7 @@ export class ApplePassKitProvider implements WalletProvider {
     height: number,
     element: Record<string, unknown>,
   ): Promise<Buffer> {
-    const fonts = this.fontRegistry.getFonts();
+    const fonts = this.fontRegistry.getFonts().filter((f) => f.name === "NotoSans");
     const svg = await satori(element as unknown as Parameters<typeof satori>[0], {
       width,
       height,
@@ -205,7 +205,10 @@ export class ApplePassKitProvider implements WalletProvider {
         style: f.style,
       })),
     });
-    const resvg = new Resvg(svg, { fitTo: { mode: "width", value: width } });
+    const resvg = new Resvg(svg, {
+      fitTo: { mode: "width", value: width },
+      font: { loadSystemFonts: false },
+    });
     return Buffer.from(resvg.render().asPng());
   }
 

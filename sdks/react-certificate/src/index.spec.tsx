@@ -304,4 +304,67 @@ describe("@credify/react-certificate (F030)", () => {
       expect(cjsHtml).toContain("Dist CJS Title");
     }
   });
+
+  it("supports F044 Cinzel/GreatVibes fonts, 24 starter keys, dateFormat validation, and validFrom/expiresAt/publicCode bindings", () => {
+    const compiled = compileCertificateTemplate(
+      <Certificate name="F044 Cert" starterKey="cert_certification_guilloche">
+        <TextField
+          id="heading"
+          text="Certificate of Distinction"
+          fontFamily="Cinzel"
+          fontWeight={700}
+          x={100}
+          y={100}
+          width={800}
+          height={60}
+        />
+        <TextField
+          id="sig"
+          text="Dr. Elena Vance"
+          fontFamily="GreatVibes"
+          fontWeight={400}
+          x={100}
+          y={800}
+          width={400}
+          height={80}
+        />
+        <AutoShrinkText
+          id="issued"
+          binding="Issued {{credential.validFrom}} · Expires {{credential.expiresAt}} · {{credential.publicCode}}"
+          dateFormat="long"
+          x={100}
+          y={600}
+          width={800}
+          height={60}
+        />
+      </Certificate>,
+    );
+
+    expect(compiled.starterKey).toBe("cert_certification_guilloche");
+    expect(compiled.elements).toHaveLength(3);
+    const issuedEl = compiled.elements[2];
+    expect(issuedEl?.type).toBe("text");
+    if (issuedEl?.type === "text") {
+      expect(issuedEl.binding).toBe(
+        "Issued {{valid_from}} · Expires {{expires_at}} · {{public_code}}",
+      );
+      expect(issuedEl.dateFormat).toBe("long");
+    }
+
+    expect(() =>
+      compileCertificateTemplate(
+        <Certificate name="Bad DateFmt">
+          <TextField
+            id="bad-df"
+            binding="credential.issuedAt"
+            dateFormat={"invalid" as never}
+            x={50}
+            y={50}
+            width={300}
+            height={40}
+          />
+        </Certificate>,
+      ),
+    ).toThrow(/dateFormat/);
+  });
 });

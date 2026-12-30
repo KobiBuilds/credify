@@ -4827,7 +4827,23 @@
               "badge_tech_hex",
               "badge_academic_seal",
               "badge_crest_shield",
-              "badge_ribbon_medallion"
+              "badge_ribbon_medallion",
+              "cert_course_swiss_grid",
+              "cert_course_ribbon_header",
+              "cert_certification_guilloche",
+              "cert_certification_letter_formal",
+              "cert_certification_obsidian_gold",
+              "cert_workshop_geometric_band",
+              "cert_workshop_studio_clean",
+              "cert_webinar_gradient_frame",
+              "cert_webinar_spotlight_dark",
+              "cert_award_laurel_crest",
+              "cert_event_summit_modern",
+              "cert_event_conference_portrait",
+              "badge_course_laurel",
+              "badge_workshop_diamond",
+              "badge_award_starburst",
+              "badge_event_octagon"
             ]
           },
           "tintMode": {
@@ -5094,6 +5110,8 @@
                       "NotoSans",
                       "NotoSerif",
                       "DancingScript",
+                      "Cinzel",
+                      "GreatVibes",
                       "NotoSansGeorgian",
                       "NotoSansArabic",
                       "NotoSansCJK"
@@ -5147,6 +5165,15 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 20
+              },
+              "dateFormat": {
+                "type": "string",
+                "enum": [
+                  "iso",
+                  "long",
+                  "short",
+                  "dmy"
+                ]
               }
             }
           },
@@ -5346,6 +5373,7 @@
         "required": [
           "key",
           "kind",
+          "category",
           "name",
           "description",
           "preset",
@@ -5367,7 +5395,23 @@
               "badge_tech_hex",
               "badge_academic_seal",
               "badge_crest_shield",
-              "badge_ribbon_medallion"
+              "badge_ribbon_medallion",
+              "cert_course_swiss_grid",
+              "cert_course_ribbon_header",
+              "cert_certification_guilloche",
+              "cert_certification_letter_formal",
+              "cert_certification_obsidian_gold",
+              "cert_workshop_geometric_band",
+              "cert_workshop_studio_clean",
+              "cert_webinar_gradient_frame",
+              "cert_webinar_spotlight_dark",
+              "cert_award_laurel_crest",
+              "cert_event_summit_modern",
+              "cert_event_conference_portrait",
+              "badge_course_laurel",
+              "badge_workshop_diamond",
+              "badge_award_starburst",
+              "badge_event_octagon"
             ]
           },
           "kind": {
@@ -5375,6 +5419,18 @@
             "enum": [
               "CERTIFICATE",
               "BADGE"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "course",
+              "certification",
+              "workshop",
+              "webinar",
+              "award",
+              "event",
+              "badge"
             ]
           },
           "name": {
@@ -5474,7 +5530,23 @@
                   "badge_tech_hex",
                   "badge_academic_seal",
                   "badge_crest_shield",
-                  "badge_ribbon_medallion"
+                  "badge_ribbon_medallion",
+                  "cert_course_swiss_grid",
+                  "cert_course_ribbon_header",
+                  "cert_certification_guilloche",
+                  "cert_certification_letter_formal",
+                  "cert_certification_obsidian_gold",
+                  "cert_workshop_geometric_band",
+                  "cert_workshop_studio_clean",
+                  "cert_webinar_gradient_frame",
+                  "cert_webinar_spotlight_dark",
+                  "cert_award_laurel_crest",
+                  "cert_event_summit_modern",
+                  "cert_event_conference_portrait",
+                  "badge_course_laurel",
+                  "badge_workshop_diamond",
+                  "badge_award_starburst",
+                  "badge_event_octagon"
                 ]
               },
               {
@@ -5585,7 +5657,23 @@
                   "badge_tech_hex",
                   "badge_academic_seal",
                   "badge_crest_shield",
-                  "badge_ribbon_medallion"
+                  "badge_ribbon_medallion",
+                  "cert_course_swiss_grid",
+                  "cert_course_ribbon_header",
+                  "cert_certification_guilloche",
+                  "cert_certification_letter_formal",
+                  "cert_certification_obsidian_gold",
+                  "cert_workshop_geometric_band",
+                  "cert_workshop_studio_clean",
+                  "cert_webinar_gradient_frame",
+                  "cert_webinar_spotlight_dark",
+                  "cert_award_laurel_crest",
+                  "cert_event_summit_modern",
+                  "cert_event_conference_portrait",
+                  "badge_course_laurel",
+                  "badge_workshop_diamond",
+                  "badge_award_starburst",
+                  "badge_event_octagon"
                 ]
               },
               {
@@ -8031,6 +8119,22 @@
               "badge_academic_seal",
               "badge_crest_shield",
               "badge_ribbon_medallion",
+              "cert_course_swiss_grid",
+              "cert_course_ribbon_header",
+              "cert_certification_guilloche",
+              "cert_certification_letter_formal",
+              "cert_certification_obsidian_gold",
+              "cert_workshop_geometric_band",
+              "cert_workshop_studio_clean",
+              "cert_webinar_gradient_frame",
+              "cert_webinar_spotlight_dark",
+              "cert_award_laurel_crest",
+              "cert_event_summit_modern",
+              "cert_event_conference_portrait",
+              "badge_course_laurel",
+              "badge_workshop_diamond",
+              "badge_award_starburst",
+              "badge_event_octagon",
               null
             ]
           },
@@ -8949,7 +9053,23 @@
                   "badge_tech_hex",
                   "badge_academic_seal",
                   "badge_crest_shield",
-                  "badge_ribbon_medallion"
+                  "badge_ribbon_medallion",
+                  "cert_course_swiss_grid",
+                  "cert_course_ribbon_header",
+                  "cert_certification_guilloche",
+                  "cert_certification_letter_formal",
+                  "cert_certification_obsidian_gold",
+                  "cert_workshop_geometric_band",
+                  "cert_workshop_studio_clean",
+                  "cert_webinar_gradient_frame",
+                  "cert_webinar_spotlight_dark",
+                  "cert_award_laurel_crest",
+                  "cert_event_summit_modern",
+                  "cert_event_conference_portrait",
+                  "badge_course_laurel",
+                  "badge_workshop_diamond",
+                  "badge_award_starburst",
+                  "badge_event_octagon"
                 ]
               },
               {

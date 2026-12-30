@@ -78,6 +78,7 @@ export class PreviewDesignDto {
     achievementDescription?: string;
     issuerName?: string;
     publicCode?: string;
+    issuedAt?: string;
     validFrom?: string;
     expiresAt?: string;
     customFields?: Record<string, string | number | boolean>;

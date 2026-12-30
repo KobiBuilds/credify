@@ -4,7 +4,7 @@ title: Design Studio v2 — Pixel-Accurate Local WYSIWYG, Free Signature Studio,
 milestone: M13
 wedge: W2 / Cloud
 license_zone: AGPL-3.0 + MIT
-status: approved
+status: in-progress
 depends_on: [F007, F030, F037, F041, F043]
 ---
 

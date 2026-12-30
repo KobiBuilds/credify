@@ -4,7 +4,7 @@ title: Day-1 Ops, Analytics & Portal UX Polish — Batch Pagination Fix, EmailDe
 milestone: M13
 wedge: W2 / Cloud
 license_zone: AGPL-3.0
-status: approved
+status: in-progress
 depends_on: [F010, F011, F012, F030, F041, F043]
 ---
 

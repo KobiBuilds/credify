@@ -6,6 +6,10 @@ import satori from "satori";
 import {
   BRAND_HEX_COLOR_REGEX,
   DESIGN_PRESET_DIMENSIONS,
+  fitDesignTextToBox,
+  formatRenderDate,
+  resolveEffectiveFontWeight,
+  type DesignDateFormat,
   type DesignKindValue,
   type DesignOverlayElement,
   type DesignPresetValue,
@@ -441,18 +445,11 @@ export function buildDefaultDesignConfig(
   };
 }
 
-function formatRenderDateYmd(value: Date | string | null | undefined): string {
-  if (value === null || value === undefined) {
-    return "";
-  }
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return "";
-  }
-  return date.toISOString().slice(0, 10);
-}
-
-export function resolveTemplateBinding(binding: string, data: CredentialRenderData): string {
+export function resolveTemplateBinding(
+  binding: string,
+  data: CredentialRenderData,
+  dateFormat: DesignDateFormat = "iso",
+): string {
   const trimmed = binding.trim();
   if (!trimmed.includes("{{")) {
     return trimmed;
@@ -473,11 +470,11 @@ export function resolveTemplateBinding(binding: string, data: CredentialRenderDa
       case "public_code":
         return data.publicCode ?? "";
       case "issued_at":
-        return formatRenderDateYmd(data.issuedAt);
+        return formatRenderDate(data.issuedAt, dateFormat);
       case "valid_from":
-        return formatRenderDateYmd(data.validFrom ?? data.issuedAt);
+        return formatRenderDate(data.validFrom ?? data.issuedAt, dateFormat);
       case "expires_at":
-        return formatRenderDateYmd(data.expiresAt);
+        return formatRenderDate(data.expiresAt, dateFormat);
       default: {
         if (key.startsWith("custom.") && data.customFields) {
           const customKey = key.slice("custom.".length);
@@ -491,96 +488,15 @@ export function resolveTemplateBinding(binding: string, data: CredentialRenderDa
 }
 
 /**
- * Deterministic <AutoShrinkText> binary-search bounding-box fitter (F007 §4.3).
+ * Deterministic <AutoShrinkText> binary-search bounding-box fitter (F007 §4.3, F044 §4.2).
+ * Delegates to shared @credify/helpers fitDesignTextToBox for browser/server parity.
  */
 export function fitTextToBox(
   text: string,
   element: DesignTextElement,
   isWideScript: boolean,
 ): { fittedFontSize: number; warning?: RenderWarningDto } {
-  const minSize = Math.max(8, Math.round(element.minFontSize));
-  const maxSize = Math.max(minSize, Math.round(element.maxFontSize));
-  const maxLines = Math.max(1, element.maxLines ?? 2);
-  const lineHeightFactor = 1.25;
-  const charWidthFactor = isWideScript ? 1.02 : 0.6;
-
-  const fits = (fontSize: number): boolean => {
-    const lineHeight = fontSize * lineHeightFactor;
-    const maxLinesByHeight = Math.max(1, Math.floor(element.height / lineHeight));
-    const allowedLines = Math.min(maxLines, maxLinesByHeight);
-    const avgCharWidth = Math.max(1, fontSize * charWidthFactor);
-    const charsPerLine = Math.max(1, Math.floor(element.width / avgCharWidth));
-
-    const words = text.split(/\s+/).filter((w) => w.length > 0);
-    if (words.length === 0) return true;
-
-    let linesUsed = 1;
-    let currentLineLen = 0;
-
-    for (const word of words) {
-      if (word.length > charsPerLine) {
-        if (currentLineLen > 0) {
-          linesUsed += 1;
-        }
-        const needed = Math.ceil(word.length / charsPerLine);
-        linesUsed += needed - 1;
-        currentLineLen = word.length % charsPerLine || charsPerLine;
-      } else if (currentLineLen === 0) {
-        currentLineLen = word.length;
-      } else if (currentLineLen + 1 + word.length <= charsPerLine) {
-        currentLineLen += 1 + word.length;
-      } else {
-        linesUsed += 1;
-        currentLineLen = word.length;
-      }
-    }
-
-    return linesUsed <= allowedLines && linesUsed * lineHeight <= element.height + 2;
-  };
-
-  if (fits(maxSize)) {
-    return { fittedFontSize: maxSize };
-  }
-
-  let lo = minSize;
-  let hi = maxSize;
-  let best = minSize;
-
-  while (lo <= hi) {
-    const mid = Math.floor((lo + hi) / 2);
-    if (fits(mid)) {
-      best = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-
-  if (!fits(minSize)) {
-    return {
-      fittedFontSize: minSize,
-      warning: {
-        elementId: element.id,
-        binding: element.binding,
-        reason: "TEXT_OVERFLOW",
-        fittedFontSize: minSize,
-      },
-    };
-  }
-
-  if (best === minSize && minSize < maxSize) {
-    return {
-      fittedFontSize: minSize,
-      warning: {
-        elementId: element.id,
-        binding: element.binding,
-        reason: "MIN_FONT_REACHED",
-        fittedFontSize: minSize,
-      },
-    };
-  }
-
-  return { fittedFontSize: best };
+  return fitDesignTextToBox(text, element, isWideScript);
 }
 
 function alignToJustify(align: DesignTextElement["align"]): string {
@@ -629,7 +545,7 @@ export class CredentialRenderService {
     const warnings: RenderWarningDto[] = [];
     for (const element of design.elements) {
       if (element.type !== "text") continue;
-      const text = resolveTemplateBinding(element.binding, data);
+      const text = resolveTemplateBinding(element.binding, data, element.dateFormat);
       if (!text) continue;
       const { isWideScript } = this.fontRegistry.detectTypographyForText(
         text,
@@ -862,7 +778,7 @@ export class CredentialRenderService {
 
     for (const element of design.elements) {
       if (element.type === "text") {
-        const text = resolveTemplateBinding(element.binding, input.data);
+        const text = resolveTemplateBinding(element.binding, input.data, element.dateFormat);
         if (!text) continue;
         const { fontFamily, direction, isWideScript } = this.fontRegistry.detectTypographyForText(
           text,
@@ -874,8 +790,7 @@ export class CredentialRenderService {
           warnings.push(warning);
         }
 
-        const resolvedWeight =
-          fontFamily === "NotoSansCJK" ? 400 : element.fontWeight >= 600 ? 700 : 400;
+        const resolvedWeight = resolveEffectiveFontWeight(fontFamily, element.fontWeight);
 
         children.push({
           type: "div",

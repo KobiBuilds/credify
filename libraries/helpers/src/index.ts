@@ -25,6 +25,11 @@ export {
 } from "./utils/safe-return-to.util.js";
 
 export { computeContrastRatio, getContrastingTextColor } from "./utils/color-contrast.util.js";
+export {
+  fitDesignTextToBox,
+  formatRenderDate,
+  resolveEffectiveFontWeight,
+} from "./utils/design-render.util.js";
 
 export {
   ENTITY_ID_PREFIXES,
@@ -77,15 +82,18 @@ export {
 } from "./contracts/credentials.contracts.js";
 
 export {
+  ALL_DESIGN_DATE_FORMATS,
   ALL_DESIGN_FONT_FAMILIES,
   ALL_DESIGN_KINDS,
   ALL_DESIGN_PRESETS,
+  ALL_DESIGN_STARTER_CATEGORIES,
   ALL_DESIGN_STARTER_KEYS,
   ALL_DESIGN_TINT_MODES,
   DESIGN_PRESET_DIMENSIONS,
   IMAGE_BINDING_REGEX,
   ORG_FONT_FAMILY_REGEX,
   type BuiltInDesignFontFamily,
+  type DesignDateFormat,
   type DesignElementAlign,
   type DesignFontFamily,
   type DesignImageElement,
@@ -97,6 +105,7 @@ export {
   type DesignPreviewResponseDto,
   type DesignQrElement,
   type DesignStarterCatalogItemDto,
+  type DesignStarterCategory,
   type DesignStarterKey,
   type DesignSummaryDto,
   type DesignTemplateDto,

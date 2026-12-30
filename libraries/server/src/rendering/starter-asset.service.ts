@@ -3,15 +3,20 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateSync, inflateSync } from "node:zlib";
 import { Injectable, NotFoundException } from "@nestjs/common";
+import { Resvg } from "@resvg/resvg-js";
 import {
   BRAND_HEX_COLOR_REGEX,
+  type DesignOverlayElement,
   type DesignStarterCatalogItemDto,
   type DesignStarterKey,
   type DesignTintModeValue,
 } from "@credify/helpers";
+import { PROGRAMMATIC_STARTER_SVG_GENERATORS } from "./starter-svg-generators.js";
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const MAX_TINT_CACHE_ENTRIES = 64;
+const MAX_TINT_CACHE_ENTRIES = 192;
+const MAX_THUMBNAIL_CACHE_ENTRIES = 64;
+const THUMBNAIL_WIDTH_PX = 480;
 
 const CRC32_TABLE = new Uint32Array(256);
 for (let i = 0; i < 256; i += 1) {
@@ -263,17 +268,308 @@ interface StarterTintRule {
   saturationBlend: number;
 }
 
-interface StarterDefinition extends DesignStarterCatalogItemDto {
+type PngStarterDefinition = DesignStarterCatalogItemDto & {
+  source: "png";
   fileName: string;
   tintRule: StarterTintRule;
+};
+
+type SvgStarterDefinition = DesignStarterCatalogItemDto & {
+  source: "svg";
+  renderSvg: (accentHex: string) => string;
+};
+
+type StarterDefinition = PngStarterDefinition | SvgStarterDefinition;
+
+function toCatalogItem(def: StarterDefinition): DesignStarterCatalogItemDto {
+  return structuredClone({
+    key: def.key,
+    name: def.name,
+    description: def.description,
+    category: def.category,
+    kind: def.kind,
+    preset: def.preset,
+    widthPx: def.widthPx,
+    heightPx: def.heightPx,
+    transparentBg: def.transparentBg,
+    defaultAccentColorHex: def.defaultAccentColorHex,
+    supportsBrandTint: def.supportsBrandTint,
+    defaultElements: def.defaultElements,
+  });
+}
+
+function buildLandscapeCertElements(opts: {
+  w: number;
+  h: number;
+  dark?: boolean;
+  align?: "left" | "center";
+  xOffset?: number;
+  headingFont?: "Cinzel" | "NotoSerif" | "NotoSans";
+  accentColor: string;
+}): DesignOverlayElement[] {
+  const dark = opts.dark === true;
+  const align = opts.align ?? "center";
+  const x = opts.xOffset ?? (align === "left" ? 180 : 180);
+  const contentW = align === "left" ? opts.w - x - 180 : opts.w - 360;
+  const fgPrimary = dark ? "#f8fafc" : "#0f172a";
+  const fgSecondary = dark ? "#cbd5e1" : "#475569";
+  const headingColor = dark ? "#facc15" : opts.accentColor;
+  const headingFont = opts.headingFont ?? "Cinzel";
+
+  return [
+    {
+      id: "logo",
+      type: "logo",
+      x: align === "left" ? x : Math.round((opts.w - 200) / 2),
+      y: 112,
+      width: 200,
+      height: 82,
+      objectFit: "contain",
+    },
+    {
+      id: "issuer",
+      type: "text",
+      binding: "{{issuer_name}}",
+      x,
+      y: 224,
+      width: contentW,
+      height: 50,
+      fontFamily: headingFont,
+      minFontSize: 16,
+      maxFontSize: 28,
+      fontWeight: 700,
+      color: headingColor,
+      align,
+      direction: "auto",
+      maxLines: 1,
+    },
+    {
+      id: "achievement",
+      type: "text",
+      binding: "{{achievement_name}}",
+      x,
+      y: 300,
+      width: contentW,
+      height: 148,
+      fontFamily: headingFont === "NotoSans" ? "NotoSans" : "NotoSerif",
+      minFontSize: 24,
+      maxFontSize: 60,
+      fontWeight: 700,
+      color: fgPrimary,
+      align,
+      direction: "auto",
+      maxLines: 2,
+    },
+    {
+      id: "recipient",
+      type: "text",
+      binding: "{{recipient_name}}",
+      x,
+      y: 488,
+      width: contentW,
+      height: 126,
+      fontFamily: "NotoSerif",
+      minFontSize: 24,
+      maxFontSize: 62,
+      fontWeight: 700,
+      color: fgPrimary,
+      align,
+      direction: "auto",
+      maxLines: 2,
+    },
+    {
+      id: "description",
+      type: "text",
+      binding: "{{achievement_description}}",
+      x: align === "left" ? x : x + 60,
+      y: 644,
+      width: align === "left" ? contentW - 80 : contentW - 120,
+      height: 128,
+      fontFamily: "NotoSans",
+      minFontSize: 16,
+      maxFontSize: 26,
+      fontWeight: 400,
+      color: fgSecondary,
+      align,
+      direction: "auto",
+      maxLines: 3,
+    },
+    {
+      id: "issued-at",
+      type: "text",
+      binding: "Awarded on {{issued_at}}",
+      x,
+      y: opts.h - 210,
+      width: 520,
+      height: 48,
+      fontFamily: "NotoSans",
+      minFontSize: 14,
+      maxFontSize: 22,
+      fontWeight: 400,
+      color: fgSecondary,
+      align: "left",
+      direction: "auto",
+      maxLines: 1,
+      dateFormat: "long",
+    },
+    {
+      id: "qr",
+      type: "qr",
+      x: opts.w - 310,
+      y: opts.h - 280,
+      size: 160,
+      foregroundColor: "#0f172a",
+      backgroundColor: "#ffffff",
+    },
+  ];
+}
+
+function buildPortraitCertElements(opts: {
+  accentColor: string;
+  headingFont?: "Cinzel" | "NotoSerif" | "NotoSans";
+  topOffset?: number;
+}): DesignOverlayElement[] {
+  const top = opts.topOffset ?? 440;
+  const headingFont = opts.headingFont ?? "Cinzel";
+  return [
+    {
+      id: "logo",
+      type: "logo",
+      x: 495,
+      y: top - 110,
+      width: 200,
+      height: 84,
+      objectFit: "contain",
+    },
+    {
+      id: "issuer",
+      type: "text",
+      binding: "{{issuer_name}}",
+      x: 150,
+      y: top,
+      width: 891,
+      height: 52,
+      fontFamily: headingFont,
+      minFontSize: 16,
+      maxFontSize: 28,
+      fontWeight: 700,
+      color: opts.accentColor,
+      align: "center",
+      direction: "auto",
+      maxLines: 1,
+    },
+    {
+      id: "achievement",
+      type: "text",
+      binding: "{{achievement_name}}",
+      x: 130,
+      y: top + 84,
+      width: 931,
+      height: 170,
+      fontFamily: "NotoSerif",
+      minFontSize: 24,
+      maxFontSize: 58,
+      fontWeight: 700,
+      color: "#0f172a",
+      align: "center",
+      direction: "auto",
+      maxLines: 3,
+    },
+    {
+      id: "recipient",
+      type: "text",
+      binding: "{{recipient_name}}",
+      x: 130,
+      y: top + 300,
+      width: 931,
+      height: 140,
+      fontFamily: "NotoSerif",
+      minFontSize: 22,
+      maxFontSize: 56,
+      fontWeight: 700,
+      color: "#1e293b",
+      align: "center",
+      direction: "auto",
+      maxLines: 2,
+    },
+    {
+      id: "description",
+      type: "text",
+      binding: "{{achievement_description}}",
+      x: 165,
+      y: top + 476,
+      width: 861,
+      height: 180,
+      fontFamily: "NotoSans",
+      minFontSize: 16,
+      maxFontSize: 26,
+      fontWeight: 400,
+      color: "#475569",
+      align: "center",
+      direction: "auto",
+      maxLines: 4,
+    },
+    {
+      id: "issued-at",
+      type: "text",
+      binding: "Awarded on {{issued_at}}",
+      x: 150,
+      y: 1360,
+      width: 480,
+      height: 48,
+      fontFamily: "NotoSans",
+      minFontSize: 14,
+      maxFontSize: 22,
+      fontWeight: 400,
+      color: "#334155",
+      align: "left",
+      direction: "auto",
+      maxLines: 1,
+      dateFormat: "long",
+    },
+    {
+      id: "qr",
+      type: "qr",
+      x: 865,
+      y: 1295,
+      size: 160,
+      foregroundColor: "#0f172a",
+      backgroundColor: "#ffffff",
+    },
+  ];
+}
+
+function buildBadgeElements(fontFamily: "Cinzel" | "NotoSans" = "Cinzel"): DesignOverlayElement[] {
+  return [
+    { id: "logo", type: "logo", x: 372, y: 290, width: 280, height: 140, objectFit: "contain" },
+    {
+      id: "badge-title",
+      type: "text",
+      binding: "{{achievement_name}}",
+      x: 242,
+      y: 472,
+      width: 540,
+      height: 185,
+      fontFamily,
+      minFontSize: 22,
+      maxFontSize: 44,
+      fontWeight: 700,
+      color: "#ffffff",
+      align: "center",
+      direction: "auto",
+      maxLines: 3,
+    },
+  ];
 }
 
 const STARTER_DEFINITIONS: readonly StarterDefinition[] = [
   {
+    source: "png",
     key: "cert_classic_academic",
     name: "Classic Academic",
     description:
       "Warm ivory guilloché double border with subtle center rosette and institutional typography.",
+    category: "certification",
     kind: "CERTIFICATE",
     preset: "A4_LANDSCAPE",
     widthPx: 1684,
@@ -389,10 +685,12 @@ const STARTER_DEFINITIONS: readonly StarterDefinition[] = [
     ],
   },
   {
+    source: "png",
     key: "cert_modern_minimal",
     name: "Modern Minimal",
     description:
       "Crisp Swiss-inspired white canvas with a brand-tinted architectural geometric left ribbon.",
+    category: "course",
     kind: "CERTIFICATE",
     preset: "A4_LANDSCAPE",
     widthPx: 1684,
@@ -508,10 +806,12 @@ const STARTER_DEFINITIONS: readonly StarterDefinition[] = [
     ],
   },
   {
+    source: "png",
     key: "cert_executive_dark",
     name: "Executive Dark",
     description:
       "Deep obsidian matte finish framed with brushed satin champagne-gold art-deco hairlines.",
+    category: "award",
     kind: "CERTIFICATE",
     preset: "A4_LANDSCAPE",
     widthPx: 1684,
@@ -627,10 +927,12 @@ const STARTER_DEFINITIONS: readonly StarterDefinition[] = [
     ],
   },
   {
+    source: "png",
     key: "cert_portrait_diploma",
     name: "Portrait Diploma",
     description:
       "Formal vertical A4 archival diploma with geometric crest ornament and refined border.",
+    category: "certification",
     kind: "CERTIFICATE",
     preset: "A4_PORTRAIT",
     widthPx: 1191,
@@ -746,10 +1048,12 @@ const STARTER_DEFINITIONS: readonly StarterDefinition[] = [
     ],
   },
   {
+    source: "png",
     key: "badge_tech_hex",
     name: "Tech Hexagon",
     description:
       "Transparent metallic platinum hexagon with a brand-tinted inner chamfered emblem face.",
+    category: "badge",
     kind: "BADGE",
     preset: "BADGE_SQUARE",
     widthPx: 1024,
@@ -788,10 +1092,12 @@ const STARTER_DEFINITIONS: readonly StarterDefinition[] = [
     ],
   },
   {
+    source: "png",
     key: "badge_academic_seal",
     name: "Academic Seal",
     description:
       "Transparent rosette certification seal with champagne-gold laurels and brand-tinted rim.",
+    category: "badge",
     kind: "BADGE",
     preset: "BADGE_SQUARE",
     widthPx: 1024,
@@ -830,9 +1136,11 @@ const STARTER_DEFINITIONS: readonly StarterDefinition[] = [
     ],
   },
   {
+    source: "png",
     key: "badge_crest_shield",
     name: "Crest Shield",
     description: "Transparent beveled platinum heraldic shield with a brand-tinted matte face.",
+    category: "badge",
     kind: "BADGE",
     preset: "BADGE_SQUARE",
     widthPx: 1024,
@@ -871,10 +1179,12 @@ const STARTER_DEFINITIONS: readonly StarterDefinition[] = [
     ],
   },
   {
+    source: "png",
     key: "badge_ribbon_medallion",
     name: "Ribbon Medallion",
     description:
       "Transparent award medallion with satin gold bezel and brand-tinted ring and forked ribbons.",
+    category: "badge",
     kind: "BADGE",
     preset: "BADGE_SQUARE",
     widthPx: 1024,
@@ -912,6 +1222,338 @@ const STARTER_DEFINITIONS: readonly StarterDefinition[] = [
       },
     ],
   },
+  // 16 Programmatic Parametric SVG Starters (F044 §4.3)
+  {
+    source: "svg",
+    key: "cert_course_swiss_grid",
+    name: "Course Swiss Grid",
+    description:
+      "Structured Swiss editorial grid with bold vertical brand pillar and crisp dividers.",
+    category: "course",
+    kind: "CERTIFICATE",
+    preset: "A4_LANDSCAPE",
+    widthPx: 1684,
+    heightPx: 1191,
+    transparentBg: false,
+    defaultAccentColorHex: "#2563eb",
+    supportsBrandTint: true,
+    renderSvg: PROGRAMMATIC_STARTER_SVG_GENERATORS.cert_course_swiss_grid,
+    defaultElements: buildLandscapeCertElements({
+      w: 1684,
+      h: 1191,
+      align: "left",
+      xOffset: 200,
+      headingFont: "NotoSans",
+      accentColor: "#2563eb",
+    }),
+  },
+  {
+    source: "svg",
+    key: "cert_course_ribbon_header",
+    name: "Course Ribbon Header",
+    description:
+      "US Letter course completion certificate crowned with a full-width brand banner and star seal.",
+    category: "course",
+    kind: "CERTIFICATE",
+    preset: "LETTER_LANDSCAPE",
+    widthPx: 1584,
+    heightPx: 1224,
+    transparentBg: false,
+    defaultAccentColorHex: "#0d9488",
+    supportsBrandTint: true,
+    renderSvg: PROGRAMMATIC_STARTER_SVG_GENERATORS.cert_course_ribbon_header,
+    defaultElements: buildLandscapeCertElements({
+      w: 1584,
+      h: 1224,
+      headingFont: "NotoSans",
+      accentColor: "#0d9488",
+    }),
+  },
+  {
+    source: "svg",
+    key: "cert_certification_guilloche",
+    name: "Certification Guilloché",
+    description:
+      "Warm ivory executive certification featuring delicate flowing guilloché waves and fine borders.",
+    category: "certification",
+    kind: "CERTIFICATE",
+    preset: "A4_LANDSCAPE",
+    widthPx: 1684,
+    heightPx: 1191,
+    transparentBg: false,
+    defaultAccentColorHex: "#4338ca",
+    supportsBrandTint: true,
+    renderSvg: PROGRAMMATIC_STARTER_SVG_GENERATORS.cert_certification_guilloche,
+    defaultElements: buildLandscapeCertElements({
+      w: 1684,
+      h: 1191,
+      headingFont: "Cinzel",
+      accentColor: "#4338ca",
+    }),
+  },
+  {
+    source: "svg",
+    key: "cert_certification_letter_formal",
+    name: "Formal US Letter",
+    description:
+      "Traditional US Letter institutional certification framed with triple mitered borders.",
+    category: "certification",
+    kind: "CERTIFICATE",
+    preset: "LETTER_LANDSCAPE",
+    widthPx: 1584,
+    heightPx: 1224,
+    transparentBg: false,
+    defaultAccentColorHex: "#1d4ed8",
+    supportsBrandTint: true,
+    renderSvg: PROGRAMMATIC_STARTER_SVG_GENERATORS.cert_certification_letter_formal,
+    defaultElements: buildLandscapeCertElements({
+      w: 1584,
+      h: 1224,
+      headingFont: "Cinzel",
+      accentColor: "#1d4ed8",
+    }),
+  },
+  {
+    source: "svg",
+    key: "cert_certification_obsidian_gold",
+    name: "Obsidian Gold",
+    description:
+      "Dark charcoal prestige certification with geometric corner accents and luminous typography.",
+    category: "certification",
+    kind: "CERTIFICATE",
+    preset: "A4_LANDSCAPE",
+    widthPx: 1684,
+    heightPx: 1191,
+    transparentBg: false,
+    defaultAccentColorHex: "#ca8a04",
+    supportsBrandTint: true,
+    renderSvg: PROGRAMMATIC_STARTER_SVG_GENERATORS.cert_certification_obsidian_gold,
+    defaultElements: buildLandscapeCertElements({
+      w: 1684,
+      h: 1191,
+      dark: true,
+      headingFont: "Cinzel",
+      accentColor: "#ca8a04",
+    }),
+  },
+  {
+    source: "svg",
+    key: "cert_workshop_geometric_band",
+    name: "Workshop Geometric",
+    description:
+      "Dynamic diagonal color band built for technical bootcamps, labs, and hands-on workshops.",
+    category: "workshop",
+    kind: "CERTIFICATE",
+    preset: "A4_LANDSCAPE",
+    widthPx: 1684,
+    heightPx: 1191,
+    transparentBg: false,
+    defaultAccentColorHex: "#7c3aed",
+    supportsBrandTint: true,
+    renderSvg: PROGRAMMATIC_STARTER_SVG_GENERATORS.cert_workshop_geometric_band,
+    defaultElements: buildLandscapeCertElements({
+      w: 1684,
+      h: 1191,
+      align: "left",
+      xOffset: 380,
+      headingFont: "NotoSans",
+      accentColor: "#7c3aed",
+    }),
+  },
+  {
+    source: "svg",
+    key: "cert_workshop_studio_clean",
+    name: "Workshop Studio Clean",
+    description:
+      "Clean rounded US Letter workshop card with crisp studio framing and spacious typography.",
+    category: "workshop",
+    kind: "CERTIFICATE",
+    preset: "LETTER_LANDSCAPE",
+    widthPx: 1584,
+    heightPx: 1224,
+    transparentBg: false,
+    defaultAccentColorHex: "#0284c7",
+    supportsBrandTint: true,
+    renderSvg: PROGRAMMATIC_STARTER_SVG_GENERATORS.cert_workshop_studio_clean,
+    defaultElements: buildLandscapeCertElements({
+      w: 1584,
+      h: 1224,
+      headingFont: "NotoSans",
+      accentColor: "#0284c7",
+    }),
+  },
+  {
+    source: "svg",
+    key: "cert_webinar_gradient_frame",
+    name: "Webinar Frame",
+    description:
+      "Modern gradient outer border tailored for live webinars, masterclasses, and online talks.",
+    category: "webinar",
+    kind: "CERTIFICATE",
+    preset: "A4_LANDSCAPE",
+    widthPx: 1684,
+    heightPx: 1191,
+    transparentBg: false,
+    defaultAccentColorHex: "#4f46e5",
+    supportsBrandTint: true,
+    renderSvg: PROGRAMMATIC_STARTER_SVG_GENERATORS.cert_webinar_gradient_frame,
+    defaultElements: buildLandscapeCertElements({
+      w: 1684,
+      h: 1191,
+      headingFont: "NotoSans",
+      accentColor: "#4f46e5",
+    }),
+  },
+  {
+    source: "svg",
+    key: "cert_webinar_spotlight_dark",
+    name: "Webinar Spotlight Dark",
+    description: "Dark stage-spotlight canvas designed for virtual summits and developer keynotes.",
+    category: "webinar",
+    kind: "CERTIFICATE",
+    preset: "A4_LANDSCAPE",
+    widthPx: 1684,
+    heightPx: 1191,
+    transparentBg: false,
+    defaultAccentColorHex: "#0ea5e9",
+    supportsBrandTint: true,
+    renderSvg: PROGRAMMATIC_STARTER_SVG_GENERATORS.cert_webinar_spotlight_dark,
+    defaultElements: buildLandscapeCertElements({
+      w: 1684,
+      h: 1191,
+      dark: true,
+      headingFont: "NotoSans",
+      accentColor: "#0ea5e9",
+    }),
+  },
+  {
+    source: "svg",
+    key: "cert_award_laurel_crest",
+    name: "Award Laurel Portrait",
+    description: "Vertical A4 honors recognition award with stylized laurel medallion crest.",
+    category: "award",
+    kind: "CERTIFICATE",
+    preset: "A4_PORTRAIT",
+    widthPx: 1191,
+    heightPx: 1684,
+    transparentBg: false,
+    defaultAccentColorHex: "#b45309",
+    supportsBrandTint: true,
+    renderSvg: PROGRAMMATIC_STARTER_SVG_GENERATORS.cert_award_laurel_crest,
+    defaultElements: buildPortraitCertElements({
+      accentColor: "#b45309",
+      headingFont: "Cinzel",
+      topOffset: 490,
+    }),
+  },
+  {
+    source: "svg",
+    key: "cert_event_summit_modern",
+    name: "Event Summit Modern",
+    description:
+      "Contemporary faceted summit pass and participation certificate with crisp header bar.",
+    category: "event",
+    kind: "CERTIFICATE",
+    preset: "A4_LANDSCAPE",
+    widthPx: 1684,
+    heightPx: 1191,
+    transparentBg: false,
+    defaultAccentColorHex: "#059669",
+    supportsBrandTint: true,
+    renderSvg: PROGRAMMATIC_STARTER_SVG_GENERATORS.cert_event_summit_modern,
+    defaultElements: buildLandscapeCertElements({
+      w: 1684,
+      h: 1191,
+      headingFont: "NotoSans",
+      accentColor: "#059669",
+    }),
+  },
+  {
+    source: "svg",
+    key: "cert_event_conference_portrait",
+    name: "Conference Portrait",
+    description: "Vertical A4 conference credential with bold hero banner and elevated card body.",
+    category: "event",
+    kind: "CERTIFICATE",
+    preset: "A4_PORTRAIT",
+    widthPx: 1191,
+    heightPx: 1684,
+    transparentBg: false,
+    defaultAccentColorHex: "#3730a3",
+    supportsBrandTint: true,
+    renderSvg: PROGRAMMATIC_STARTER_SVG_GENERATORS.cert_event_conference_portrait,
+    defaultElements: buildPortraitCertElements({
+      accentColor: "#3730a3",
+      headingFont: "NotoSans",
+      topOffset: 420,
+    }),
+  },
+  {
+    source: "svg",
+    key: "badge_course_laurel",
+    name: "Course Laurel Badge",
+    description: "Transparent circular course emblem with stitched inner track and crown star.",
+    category: "badge",
+    kind: "BADGE",
+    preset: "BADGE_SQUARE",
+    widthPx: 1024,
+    heightPx: 1024,
+    transparentBg: true,
+    defaultAccentColorHex: "#2563eb",
+    supportsBrandTint: true,
+    renderSvg: PROGRAMMATIC_STARTER_SVG_GENERATORS.badge_course_laurel,
+    defaultElements: buildBadgeElements("Cinzel"),
+  },
+  {
+    source: "svg",
+    key: "badge_workshop_diamond",
+    name: "Workshop Diamond",
+    description: "Transparent faceted diamond emblem for hands-on technical workshops and labs.",
+    category: "badge",
+    kind: "BADGE",
+    preset: "BADGE_SQUARE",
+    widthPx: 1024,
+    heightPx: 1024,
+    transparentBg: true,
+    defaultAccentColorHex: "#7c3aed",
+    supportsBrandTint: true,
+    renderSvg: PROGRAMMATIC_STARTER_SVG_GENERATORS.badge_workshop_diamond,
+    defaultElements: buildBadgeElements("NotoSans"),
+  },
+  {
+    source: "svg",
+    key: "badge_award_starburst",
+    name: "Award Starburst",
+    description:
+      "Transparent 24-point fluted honors seal designed for distinction and top-performer badges.",
+    category: "badge",
+    kind: "BADGE",
+    preset: "BADGE_SQUARE",
+    widthPx: 1024,
+    heightPx: 1024,
+    transparentBg: true,
+    defaultAccentColorHex: "#b45309",
+    supportsBrandTint: true,
+    renderSvg: PROGRAMMATIC_STARTER_SVG_GENERATORS.badge_award_starburst,
+    defaultElements: buildBadgeElements("Cinzel"),
+  },
+  {
+    source: "svg",
+    key: "badge_event_octagon",
+    name: "Event Octagon",
+    description:
+      "Transparent geometric octagon badge crafted for conferences, speakers, and community events.",
+    category: "badge",
+    kind: "BADGE",
+    preset: "BADGE_SQUARE",
+    widthPx: 1024,
+    heightPx: 1024,
+    transparentBg: true,
+    defaultAccentColorHex: "#059669",
+    supportsBrandTint: true,
+    renderSvg: PROGRAMMATIC_STARTER_SVG_GENERATORS.badge_event_octagon,
+    defaultElements: buildBadgeElements("NotoSans"),
+  },
 ];
 
 const STARTER_MAP = new Map<DesignStarterKey, StarterDefinition>(
@@ -936,6 +1578,7 @@ export class StarterAssetService {
   private readonly rawCache = new Map<DesignStarterKey, Buffer>();
   private readonly tintedCache = new Map<string, Buffer>();
   private readonly playgroundTintedCache = new Map<string, Buffer>();
+  private readonly thumbnailCache = new Map<string, Buffer>();
   private static readonly MAX_PLAYGROUND_TINT_CACHE_ENTRIES = 32;
 
   getTintCacheSizes(): { tenant: number; playground: number } {
@@ -946,9 +1589,7 @@ export class StarterAssetService {
   }
 
   listCatalog(): DesignStarterCatalogItemDto[] {
-    return STARTER_DEFINITIONS.map(({ fileName: _fileName, tintRule: _tintRule, ...item }) =>
-      structuredClone(item),
-    );
+    return STARTER_DEFINITIONS.map((def) => toCatalogItem(def));
   }
 
   getStarterDefinition(key: string): DesignStarterCatalogItemDto | null {
@@ -956,8 +1597,7 @@ export class StarterAssetService {
     if (!def) {
       return null;
     }
-    const { fileName: _fileName, tintRule: _tintRule, ...item } = def;
-    return structuredClone(item);
+    return toCatalogItem(def);
   }
 
   assertValidStarterKey(key: string): DesignStarterKey {
@@ -993,16 +1633,26 @@ export class StarterAssetService {
     if (!def) {
       throw new NotFoundException(`Unknown starter design key "${key}".`);
     }
-    const fullPath = path.join(this.startersDir, def.fileName);
-    const buf = readFileSync(fullPath);
+    const buf =
+      def.source === "png"
+        ? readFileSync(path.join(this.startersDir, def.fileName))
+        : Buffer.from(
+            new Resvg(def.renderSvg(def.defaultAccentColorHex), {
+              fitTo: { mode: "width", value: def.widthPx },
+              font: { loadSystemFonts: false },
+            })
+              .render()
+              .asPng(),
+          );
     this.rawCache.set(key, buf);
     return buf;
   }
 
   /**
-   * Loads a starter PNG and applies deterministic selective hue-targeted HSL tinting
-   * when an effective target hex color is resolved. Cached up to 64 entries for tenants
-   * and isolated up to 32 entries for unauthenticated playground previews (F037 §4.2).
+   * Loads a starter PNG and applies deterministic brand tinting (selective HSL
+   * recoloring for legacy PNG starters; direct SVG parametric re-rendering for
+   * programmatic SVG starters). Cached up to 192 entries for tenants and
+   * isolated up to 32 entries for unauthenticated playground previews (F037, F044).
    */
   getStarterPngBuffer(
     key: DesignStarterKey,
@@ -1034,8 +1684,17 @@ export class StarterAssetService {
       return cached;
     }
 
-    const rawBuf = this.loadRawStarterPng(key);
-    const tinted = this.applySelectiveTint(rawBuf, effectiveHex, def.tintRule);
+    const tinted =
+      def.source === "svg"
+        ? Buffer.from(
+            new Resvg(def.renderSvg(effectiveHex), {
+              fitTo: { mode: "width", value: def.widthPx },
+              font: { loadSystemFonts: false },
+            })
+              .render()
+              .asPng(),
+          )
+        : this.applySelectiveTint(this.loadRawStarterPng(key), effectiveHex, def.tintRule);
 
     if (targetCache.size >= maxEntries) {
       const oldestKey = targetCache.keys().next().value;
@@ -1045,6 +1704,57 @@ export class StarterAssetService {
     }
     targetCache.set(cacheKey, tinted);
     return tinted;
+  }
+
+  /**
+   * Returns a bounded 480px PNG thumbnail for programmatic SVG starters (cached
+   * up to 64 entries) and falls back to getStarterPngBuffer for legacy PNG starters
+   * so gallery views never rasterize 24 full-resolution 1684px canvases concurrently (F044 §4.3).
+   */
+  getStarterThumbnailPngBuffer(
+    key: DesignStarterKey,
+    options?: {
+      tintMode?: DesignTintModeValue | null;
+      accentColorHex?: string | null;
+      orgBrandPrimaryColor?: string | null;
+      usePlaygroundCache?: boolean;
+    },
+  ): Buffer {
+    const def = STARTER_MAP.get(key);
+    if (!def) {
+      throw new NotFoundException(`Unknown starter design key "${key}".`);
+    }
+
+    if (def.source === "png") {
+      return this.getStarterPngBuffer(key, options);
+    }
+
+    const effectiveHex = this.resolveEffectiveTintHex(options ?? {});
+    const targetHex =
+      effectiveHex && def.supportsBrandTint ? effectiveHex : def.defaultAccentColorHex;
+    const cacheKey = `${key}:${targetHex.toLowerCase()}`;
+    const cached = this.thumbnailCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const rendered = Buffer.from(
+      new Resvg(def.renderSvg(targetHex), {
+        fitTo: { mode: "width", value: Math.min(def.widthPx, THUMBNAIL_WIDTH_PX) },
+        font: { loadSystemFonts: false },
+      })
+        .render()
+        .asPng(),
+    );
+
+    if (this.thumbnailCache.size >= MAX_THUMBNAIL_CACHE_ENTRIES) {
+      const oldestKey = this.thumbnailCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.thumbnailCache.delete(oldestKey);
+      }
+    }
+    this.thumbnailCache.set(cacheKey, rendered);
+    return rendered;
   }
 
   private applySelectiveTint(pngBuffer: Buffer, targetHex: string, rule: StarterTintRule): Buffer {

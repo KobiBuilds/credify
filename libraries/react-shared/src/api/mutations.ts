@@ -799,6 +799,7 @@ export async function fetchStarterPreviewBlobUrl(
   options?: {
     tintMode?: import("./types.js").DesignTintModeValue;
     accentColorHex?: string;
+    thumb?: boolean;
     signal?: AbortSignal;
     baseUrl?: string;
   },
@@ -806,6 +807,7 @@ export async function fetchStarterPreviewBlobUrl(
   const qs = new URLSearchParams();
   if (options?.tintMode) qs.set("tintMode", options.tintMode);
   if (options?.accentColorHex) qs.set("accentColorHex", options.accentColorHex);
+  if (options?.thumb) qs.set("thumb", "true");
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   const resolvedBase = stripTrailingSlashes(options?.baseUrl ?? loadVars().apiBaseUrl);
   const url = `${resolvedBase}/designs/starters/${encodeURIComponent(starterKey)}/preview${suffix}`;

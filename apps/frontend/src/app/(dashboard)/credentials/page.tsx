@@ -705,7 +705,7 @@ function CredentialsHubContent() {
               )}
 
               {certSource === "STARTER" && (
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="grid max-h-56 grid-cols-2 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-4">
                   {certStarters.map((s) => (
                     <button
                       key={s.key}
@@ -722,6 +722,8 @@ function CredentialsHubContent() {
                         workspaceId={workspaceId}
                         starterKey={s.key}
                         tintMode="ORG_BRAND"
+                        thumb
+                        lazy
                         alt={s.name}
                         className="aspect-[4/3] w-full rounded"
                       />
@@ -788,7 +790,7 @@ function CredentialsHubContent() {
               )}
 
               {badgeSource === "STARTER" && (
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="grid max-h-56 grid-cols-2 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-4">
                   {badgeStarters.map((s) => (
                     <button
                       key={s.key}
@@ -806,6 +808,8 @@ function CredentialsHubContent() {
                         starterKey={s.key}
                         tintMode="ORG_BRAND"
                         transparentBg={true}
+                        thumb
+                        lazy
                         alt={s.name}
                         className="aspect-square w-full rounded"
                       />

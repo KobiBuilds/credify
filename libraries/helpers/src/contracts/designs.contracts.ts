@@ -10,6 +10,28 @@ export type DesignPresetValue =
 
 export type DesignTintModeValue = "ORG_BRAND" | "CUSTOM" | "ORIGINAL";
 
+export type DesignStarterCategory =
+  "course" | "certification" | "workshop" | "webinar" | "award" | "event" | "badge";
+
+export const ALL_DESIGN_STARTER_CATEGORIES: readonly DesignStarterCategory[] = [
+  "course",
+  "certification",
+  "workshop",
+  "webinar",
+  "award",
+  "event",
+  "badge",
+] as const;
+
+export type DesignDateFormat = "iso" | "long" | "short" | "dmy";
+
+export const ALL_DESIGN_DATE_FORMATS: readonly DesignDateFormat[] = [
+  "iso",
+  "long",
+  "short",
+  "dmy",
+] as const;
+
 export type DesignStarterKey =
   | "cert_classic_academic"
   | "cert_modern_minimal"
@@ -18,7 +40,23 @@ export type DesignStarterKey =
   | "badge_tech_hex"
   | "badge_academic_seal"
   | "badge_crest_shield"
-  | "badge_ribbon_medallion";
+  | "badge_ribbon_medallion"
+  | "cert_course_swiss_grid"
+  | "cert_course_ribbon_header"
+  | "cert_certification_guilloche"
+  | "cert_certification_letter_formal"
+  | "cert_certification_obsidian_gold"
+  | "cert_workshop_geometric_band"
+  | "cert_workshop_studio_clean"
+  | "cert_webinar_gradient_frame"
+  | "cert_webinar_spotlight_dark"
+  | "cert_award_laurel_crest"
+  | "cert_event_summit_modern"
+  | "cert_event_conference_portrait"
+  | "badge_course_laurel"
+  | "badge_workshop_diamond"
+  | "badge_award_starburst"
+  | "badge_event_octagon";
 
 export const ALL_DESIGN_KINDS: readonly DesignKindValue[] = ["CERTIFICATE", "BADGE"] as const;
 
@@ -46,6 +84,22 @@ export const ALL_DESIGN_STARTER_KEYS: readonly DesignStarterKey[] = [
   "badge_academic_seal",
   "badge_crest_shield",
   "badge_ribbon_medallion",
+  "cert_course_swiss_grid",
+  "cert_course_ribbon_header",
+  "cert_certification_guilloche",
+  "cert_certification_letter_formal",
+  "cert_certification_obsidian_gold",
+  "cert_workshop_geometric_band",
+  "cert_workshop_studio_clean",
+  "cert_webinar_gradient_frame",
+  "cert_webinar_spotlight_dark",
+  "cert_award_laurel_crest",
+  "cert_event_summit_modern",
+  "cert_event_conference_portrait",
+  "badge_course_laurel",
+  "badge_workshop_diamond",
+  "badge_award_starburst",
+  "badge_event_octagon",
 ] as const;
 
 export const DESIGN_PRESET_DIMENSIONS: Record<
@@ -65,6 +119,8 @@ export type BuiltInDesignFontFamily =
   | "NotoSans"
   | "NotoSerif"
   | "DancingScript"
+  | "Cinzel"
+  | "GreatVibes"
   | "NotoSansGeorgian"
   | "NotoSansArabic"
   | "NotoSansCJK";
@@ -78,6 +134,8 @@ export const ALL_DESIGN_FONT_FAMILIES: readonly BuiltInDesignFontFamily[] = [
   "NotoSans",
   "NotoSerif",
   "DancingScript",
+  "Cinzel",
+  "GreatVibes",
   "NotoSansGeorgian",
   "NotoSansArabic",
   "NotoSansCJK",
@@ -99,6 +157,7 @@ export interface DesignTextElement {
   align: DesignElementAlign;
   direction?: "ltr" | "rtl" | "auto";
   maxLines?: number;
+  dateFormat?: DesignDateFormat;
 }
 
 export interface DesignQrElement {
@@ -144,6 +203,7 @@ export interface DesignStarterCatalogItemDto {
   key: DesignStarterKey;
   name: string;
   description: string;
+  category: DesignStarterCategory;
   kind: DesignKindValue;
   preset: DesignPresetValue;
   widthPx: number;
