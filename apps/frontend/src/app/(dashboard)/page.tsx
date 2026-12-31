@@ -140,25 +140,19 @@ export default function DashboardOverviewPage() {
   return (
     <div className="space-y-8">
       {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="text-3xl font-bold tracking-tight text-fg">Welcome back, {user.name}</h1>
-          <div className="flex flex-wrap items-center gap-2 text-xs font-medium uppercase tracking-wider text-muted">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-brand">
-              {activeOrg.name}
-            </h2>
-            <span aria-hidden="true">·</span>
-            <span>{activeWorkspace.name}</span>
-          </div>
-          <p className="text-sm text-muted">
-            Monitor live 30-day issuance metrics, complete your first verified credential, and
-            inspect recent recipients.
-          </p>
+      <div className="space-y-1">
+        <h1 className="text-3xl font-bold tracking-tight text-fg">Welcome back, {user.name}</h1>
+        <div className="flex flex-wrap items-center gap-2 text-xs font-medium uppercase tracking-wider text-muted">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-brand">
+            {activeOrg.name}
+          </h2>
+          <span aria-hidden="true">·</span>
+          <span>{activeWorkspace.name}</span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="brand">{activeOrg.role}</Badge>
-          <Badge variant="neutral">{activeWorkspace.slug}</Badge>
-        </div>
+        <p className="text-sm text-muted">
+          Monitor live 30-day issuance metrics, complete your first verified credential, and inspect
+          recent recipients.
+        </p>
       </div>
 
       {/* Live 30-Day KPI Cards (F037 §4.4) */}
@@ -343,7 +337,7 @@ export default function DashboardOverviewPage() {
               data-testid="activation-step-issue"
               className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-elevated/40 px-4 py-3"
             >
-              <div className="flex items-start gap-3">
+              <div className="flex min-w-0 flex-1 items-start gap-3">
                 {activation?.hasIssuedCredential ? (
                   <CheckCircle2
                     className="mt-0.5 h-5 w-5 shrink-0 text-success"
@@ -358,8 +352,10 @@ export default function DashboardOverviewPage() {
                   </p>
                   <p className="text-xs text-muted">
                     Signs an authentic OB 3.0 credential and emails it to{" "}
-                    <span className="font-mono">{user.email}</span> (works immediately before email
-                    verification).
+                    <span className="font-mono">{user.email}</span>
+                    {user.emailVerifiedAt === null
+                      ? " (works immediately before email verification)."
+                      : "."}
                   </p>
                 </div>
               </div>
@@ -370,6 +366,7 @@ export default function DashboardOverviewPage() {
                   loading={quickIssuing}
                   onClick={() => void handleQuickIssueSelf()}
                   data-testid="quick-issue-self-button"
+                  className="shrink-0"
                 >
                   <Send className="h-3.5 w-3.5" aria-hidden="true" />
                   Send myself a verified credential
@@ -456,7 +453,10 @@ export default function DashboardOverviewPage() {
             description="Use the 1-click checklist above or create a credential to issue your first verifiable Open Badge 3.0 record."
           />
         ) : (
-          <div className="overflow-x-auto">
+          <div
+            tabIndex={0}
+            className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+          >
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-border text-xs uppercase tracking-wider text-muted">

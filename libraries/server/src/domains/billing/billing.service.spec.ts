@@ -411,6 +411,29 @@ describe("BillingService (F034 Flexible Billing Engine)", () => {
     );
   });
 
+  it("computes live rolling-window monthly, annual, and test issuance counts in self-hosted getBillingSummary (QA-001)", async () => {
+    prisma.issuedCredential.count = vi
+      .fn()
+      .mockImplementation((args?: { where?: { isTest?: boolean; issuedAt?: { gte?: Date } } }) => {
+        if (args?.where?.isTest === true) {
+          return Promise.resolve(3);
+        }
+        if (args?.where?.isTest === false && args.where.issuedAt?.gte) {
+          const ageDays = (Date.now() - args.where.issuedAt.gte.getTime()) / 86_400_000;
+          return Promise.resolve(ageDays > 100 ? 42 : 7);
+        }
+        // activeHosted count (no isTest / issuedAt filter)
+        return Promise.resolve(50);
+      });
+
+    const summary = await service.getBillingSummary(orgId);
+    expect(summary.mode).toBe("self-hosted");
+    expect(summary.usage.monthlyIssued).toBe(7);
+    expect(summary.usage.annualIssued).toBe(42);
+    expect(summary.usage.testCredentialsMonthly).toBe(3);
+    expect(summary.usage.activeHosted).toBe(50);
+  });
+
   it("enforces quotas, rolling 30d window rollover, grace_buffer math (no extraCredits inflation), and post-commit alerts (AC-4, AC-5)", async () => {
     process.env.BILLING_ENABLED = "true";
 

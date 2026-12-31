@@ -552,7 +552,10 @@ export default function DomainsPage() {
       return <p className="text-xs text-muted">No DNS records available yet.</p>;
     }
     return (
-      <div className="overflow-x-auto rounded-lg border border-border">
+      <div
+        tabIndex={0}
+        className="overflow-x-auto rounded-lg border border-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+      >
         <table className="w-full text-left text-xs">
           <thead className="border-b border-border bg-surface-elevated text-muted">
             <tr>
@@ -692,7 +695,10 @@ export default function DomainsPage() {
                 Verify TXT Record
               </Button>
             </div>
-            <div className="overflow-x-auto rounded-lg border border-border">
+            <div
+              tabIndex={0}
+              className="overflow-x-auto rounded-lg border border-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+            >
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-border bg-surface-elevated text-muted">
                   <tr>

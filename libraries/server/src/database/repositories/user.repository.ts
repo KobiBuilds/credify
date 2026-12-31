@@ -69,6 +69,24 @@ export class UserRepository {
     });
   }
 
+  async findNamesByIds(ids: readonly string[]): Promise<Map<string, string>> {
+    const uniqueIds = [...new Set(ids.filter((id) => typeof id === "string" && id.length > 0))];
+    if (uniqueIds.length === 0) {
+      return new Map();
+    }
+    const rows = await this.prisma.user.findMany({
+      where: { id: { in: uniqueIds } },
+      select: { id: true, name: true },
+    });
+    const map = new Map<string, string>();
+    for (const row of rows) {
+      if (row.name) {
+        map.set(row.id, row.name);
+      }
+    }
+    return map;
+  }
+
   async findAuthStateByEmail(email: string): Promise<AuthStateUser | null> {
     return this.prisma.user.findFirst({
       where: { email, deletedAt: null },

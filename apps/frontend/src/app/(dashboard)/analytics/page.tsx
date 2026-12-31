@@ -184,7 +184,10 @@ function NativeEngagementSvgChart({ series }: { series: AnalyticsDailyPointDto[]
         )}
       </div>
 
-      <div className="w-full overflow-x-auto">
+      <div
+        tabIndex={0}
+        className="w-full overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+      >
         <svg
           role="img"
           aria-label="Daily engagement trend chart showing views, claims, downloads, and shares"

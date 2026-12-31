@@ -78,6 +78,7 @@ export interface AuditLogDto {
   actorType: AuditActorTypeValue;
   actorId: string | null;
   actorLabel: string | null;
+  actorName?: string | null;
   action: string;
   resourceType: string;
   resourceId: string | null;

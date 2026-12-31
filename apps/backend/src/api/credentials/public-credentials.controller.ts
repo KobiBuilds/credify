@@ -366,6 +366,15 @@ export class PublicCredentialsController {
       .setHeader("Content-Type", `${negotiatedContentType}; charset=utf-8`)
       .setHeader("X-Content-Type-Options", "nosniff");
     if (wantsDownload) {
+      try {
+        await this.analyticsService.recordDownload(credential.id, "jsonld");
+      } catch (err) {
+        this.logger.warn(
+          `Failed to record jsonld download analytics for credential ${credential.id}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
       res.setHeader(
         "Content-Disposition",
         `attachment; filename="credential-${credential.id}.json"`,

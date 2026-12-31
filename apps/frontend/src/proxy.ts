@@ -6,7 +6,12 @@ import {
   type PlatformHostEnv,
 } from "@credify/helpers";
 
-const CUSTOM_DOMAIN_ALLOWED_EXACT = new Set(["/verify", "/favicon.ico", "/robots.txt"]);
+const CUSTOM_DOMAIN_ALLOWED_EXACT = new Set([
+  "/verify",
+  "/favicon.ico",
+  "/icon.svg",
+  "/robots.txt",
+]);
 const CUSTOM_DOMAIN_ALLOWED_PREFIXES = ["/c/", "/p/", "/_next/"];
 
 function isAllowedOnCustomDomain(pathname: string): boolean {
@@ -163,7 +168,7 @@ function applyResponseSecurityHeaders(
  *   and scoped HTTPS HSTS (`includeSubDomains` on platform hosts only).
  * - On custom CNAME domains, applies a strict allowlist:
  *   `/` -> rewrites to `/portal-home`
- *   `/c/*`, `/verify`, `/p/*`, `/_next/*`, `/favicon.ico`, `/robots.txt` -> allowed
+ *   `/c/*`, `/verify`, `/p/*`, `/_next/*`, `/favicon.ico`, `/icon.svg`, `/robots.txt` -> allowed
  *   All other paths (`/login`, `/register`, `/onboarding`, dashboard routes) -> HTTP 404.
  */
 export function proxy(request: NextRequest): NextResponse {

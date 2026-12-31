@@ -550,4 +550,62 @@ describe("@credify/react-shared owned UI primitives", () => {
     });
     expect(container!.querySelector('[data-testid="test-dropdown-panel"]')).toBeNull();
   });
+
+  it("keeps DataTable scroll container keyboard-focusable, Dialog viewport-bounded, and Toast long tokens wrapped (QA-003, QA-004, QA-010)", async () => {
+    let fireLongToast!: () => void;
+
+    function ToastTrigger() {
+      const { toast } = useToast();
+      fireLongToast = () => {
+        toast({
+          title: "Copied DID",
+          description:
+            "did:web:app.example.test:api:organizations:0196f8a2-b3c4-7abc-8def-0123456789ab",
+          variant: "success",
+          durationMs: 0,
+        });
+      };
+      return null;
+    }
+
+    await act(async () => {
+      root!.render(
+        <ToastProvider>
+          <ToastTrigger />
+          <DataTable
+            columns={[{ key: "id", header: "ID", cell: (r: { id: string }) => r.id }]}
+            data={[{ id: "row-1" }]}
+            rowKey={(r) => r.id}
+          />
+          <Dialog open={true} onClose={vi.fn()} title="Navigation" footer={<Button>Done</Button>}>
+            <div>Scrollable content</div>
+          </Dialog>
+        </ToastProvider>,
+      );
+    });
+
+    const tableScrollWrapper = container!.querySelector("table")?.parentElement;
+    expect(tableScrollWrapper?.getAttribute("tabindex")).toBe("0");
+    expect(tableScrollWrapper?.className).toContain("overflow-x-auto");
+
+    const dialogEl = container!.querySelector("dialog");
+    expect(dialogEl?.className).toContain("max-h-[calc(100dvh-2rem)]");
+    expect(dialogEl?.className).toContain("overflow-hidden");
+    const scrollableBody = Array.from(dialogEl?.querySelectorAll("div") ?? []).find((el) =>
+      el.className.includes("overflow-y-auto"),
+    );
+    expect(scrollableBody).toBeDefined();
+    expect(scrollableBody?.className).toContain("min-h-0");
+
+    await act(async () => {
+      fireLongToast();
+    });
+    const descriptionEl = Array.from(document.querySelectorAll("p")).find((p) =>
+      p.textContent?.includes("did:web:app.example.test"),
+    );
+    expect(descriptionEl?.className).toContain("break-words");
+    expect(descriptionEl?.className).toContain("[overflow-wrap:anywhere]");
+    const dismissBtn = document.querySelector('button[aria-label="Dismiss notification"]');
+    expect(dismissBtn?.className).toContain("shrink-0");
+  });
 });

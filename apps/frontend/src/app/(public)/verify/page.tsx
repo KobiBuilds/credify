@@ -450,12 +450,18 @@ function VerifyPageContent() {
             <div>
               <dt className="font-medium text-muted">Proof Format</dt>
               <dd className="mt-0.5 text-fg">
-                {result.proofFormat === "VC_JWT"
-                  ? "VC-JWT"
-                  : result.proofFormat === "DATA_INTEGRITY"
-                    ? "DataIntegrityProof"
-                    : "—"}
-                {result.cryptosuite ? ` (${result.cryptosuite})` : ""}
+                {result.status === "MALFORMED" ? (
+                  "—"
+                ) : (
+                  <>
+                    {result.proofFormat === "VC_JWT"
+                      ? "VC-JWT"
+                      : result.proofFormat === "DATA_INTEGRITY"
+                        ? "DataIntegrityProof"
+                        : "—"}
+                    {result.cryptosuite ? ` (${result.cryptosuite})` : ""}
+                  </>
+                )}
               </dd>
             </div>
             <div>
@@ -477,7 +483,11 @@ function VerifyPageContent() {
             <div>
               <dt className="font-medium text-muted">Expires At</dt>
               <dd className="mt-0.5 text-fg">
-                {result.expiresAt ? new Date(result.expiresAt).toLocaleString() : "Does not expire"}
+                {result.status === "MALFORMED"
+                  ? "—"
+                  : result.expiresAt
+                    ? new Date(result.expiresAt).toLocaleString()
+                    : "Does not expire"}
               </dd>
             </div>
             {result.recipientVerified !== undefined && result.recipientVerified !== null && (

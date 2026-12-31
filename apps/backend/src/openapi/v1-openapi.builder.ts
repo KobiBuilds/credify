@@ -1711,6 +1711,7 @@ const V1_DTO_SCHEMA_OVERRIDES: Record<string, SchemaObject> = {
       actorType: { type: "string", enum: AUDIT_ACTOR_TYPES },
       actorId: { type: "string", nullable: true },
       actorLabel: { type: "string", nullable: true },
+      actorName: { type: "string", nullable: true },
       action: { type: "string" },
       resourceType: { type: "string" },
       resourceId: { type: "string", nullable: true },

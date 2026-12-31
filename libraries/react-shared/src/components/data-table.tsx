@@ -32,7 +32,10 @@ export function DataTable<T>({
   }
 
   return (
-    <div className="overflow-x-auto rounded-xl border border-border bg-surface">
+    <div
+      tabIndex={0}
+      className="overflow-x-auto rounded-xl border border-border bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+    >
       <table className="w-full border-collapse text-left text-sm">
         <thead className="border-b border-border bg-surface-elevated/70 text-xs font-medium uppercase tracking-wider text-muted">
           <tr>
