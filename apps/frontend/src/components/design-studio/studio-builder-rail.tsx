@@ -306,7 +306,7 @@ export function StudioBuilderRail({
             </button>
           </div>
 
-          <div className="space-y-4 overflow-y-auto p-4 text-xs lg:max-h-[calc(100vh-8rem)]">
+          <div className="max-h-[52vh] space-y-4 overflow-y-auto p-4 text-xs lg:max-h-[calc(100vh-8rem)]">
             {/* 1. Templates (Strictly Kind-Scoped) */}
             {activeRail === "templates" && (
               <div className="space-y-3">
@@ -679,7 +679,7 @@ export function StudioBuilderRail({
                 </div>
 
                 <div className="space-y-1.5 border-t border-border pt-3">
-                  <div className="font-medium text-muted">8 Bundled OFL Fonts (Self-Hosted)</div>
+                  <div className="font-medium text-muted">8 Built-In Fonts</div>
                   {BUILTIN_FONT_SPECS.map((f) => (
                     <div
                       key={f.value}
@@ -722,27 +722,44 @@ export function StudioBuilderRail({
             )}
 
             {/* 6. QR Codes (Free) */}
-            {activeRail === "qr" && (
-              <div className="space-y-3 rounded-xl border border-border bg-bg p-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-fg">Verification QR Code</span>
-                  <Badge variant="success">Free</Badge>
-                </div>
-                <p className="text-xs text-muted">
-                  Links directly to the credential verification portal. Checked live for WCAG 4.5:1
-                  scan contrast.
-                </p>
-                <Button
-                  type="button"
-                  variant="primary"
-                  className="w-full"
-                  disabled={!canManage}
-                  onClick={onAddQr}
-                >
-                  Add QR Code
-                </Button>
-              </div>
-            )}
+            {activeRail === "qr" &&
+              (() => {
+                const existingQrCount = elements.filter((el) => el.type === "qr").length;
+                return (
+                  <div className="space-y-3 rounded-xl border border-border bg-bg p-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-fg">Verification QR Code</span>
+                      <Badge variant="success">Free</Badge>
+                    </div>
+                    <p className="text-xs text-muted">
+                      Links directly to the credential verification portal. Checked automatically
+                      for reliable scan contrast.
+                    </p>
+                    {existingQrCount > 0 && (
+                      <div
+                        data-testid="qr-already-exists-notice"
+                        className="rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-2 text-xs text-fg"
+                      >
+                        This design already has{" "}
+                        {existingQrCount === 1
+                          ? "a verification QR code"
+                          : `${existingQrCount} verification QR codes`}
+                        . Adding another is optional — all QR codes link to the same verification
+                        page.
+                      </div>
+                    )}
+                    <Button
+                      type="button"
+                      variant="primary"
+                      className="w-full"
+                      disabled={!canManage}
+                      onClick={onAddQr}
+                    >
+                      Add QR Code
+                    </Button>
+                  </div>
+                );
+              })()}
 
             {/* 7. Layers */}
             {activeRail === "layers" && (

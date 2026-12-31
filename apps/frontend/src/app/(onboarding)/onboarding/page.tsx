@@ -194,7 +194,7 @@ function OnboardingContent() {
                 setSlug(e.target.value.toLowerCase());
               }}
               placeholder="acme-university"
-              hint="3-63 lowercase letters, numbers, or hyphens. Used for did:web and issuer URLs."
+              hint="3-63 lowercase letters, numbers, or hyphens. Used in your public issuer URLs."
             />
 
             {brandPrimaryColor ? (

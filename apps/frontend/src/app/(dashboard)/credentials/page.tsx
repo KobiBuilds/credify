@@ -625,26 +625,31 @@ function CredentialsHubContent() {
         title="New Credential"
         description="Define what earners receive, then choose Certificate, Digital Badge, or both together."
         maxWidthClass="max-w-3xl"
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="new-credential-form"
+              loading={creating}
+              data-testid="submit-new-credential-button"
+            >
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              Create Credential
+            </Button>
+          </>
+        }
       >
-        <form onSubmit={handleCreateCredential} className="space-y-5">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Input
-              label="Credential name"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Cloud Architecture Fundamentals"
-            />
-            <Input
-              label="Default expiration in days (optional)"
-              type="number"
-              min={1}
-              max={36500}
-              value={defaultExpiresDays}
-              onChange={(e) => setDefaultExpiresDays(e.target.value)}
-              placeholder="Never expires"
-            />
-          </div>
+        <form id="new-credential-form" onSubmit={handleCreateCredential} className="space-y-5">
+          <Input
+            label="Credential name"
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Cloud Architecture Fundamentals"
+          />
 
           <div className="space-y-1.5">
             <label htmlFor="new-cred-desc" className="block text-sm font-medium text-fg">
@@ -661,12 +666,34 @@ function CredentialsHubContent() {
             />
           </div>
 
-          <Input
-            label="Criteria narrative (optional)"
-            value={criteriaNarrative}
-            onChange={(e) => setCriteriaNarrative(e.target.value)}
-            placeholder="Pass the practical capstone with 85%+ score."
-          />
+          <details
+            key={createOpen ? "new-cred-details-open" : "new-cred-details-closed"}
+            className="rounded-xl border border-border bg-bg/60 p-3"
+          >
+            <summary className="cursor-pointer select-none text-xs font-semibold text-fg">
+              Optional Details
+              {defaultExpiresDays.trim() || criteriaNarrative.trim()
+                ? " (configured)"
+                : " — expiration & earning criteria"}
+            </summary>
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Input
+                label="Default expiration in days (optional)"
+                type="number"
+                min={1}
+                max={36500}
+                value={defaultExpiresDays}
+                onChange={(e) => setDefaultExpiresDays(e.target.value)}
+                placeholder="Never expires"
+              />
+              <Input
+                label="Criteria narrative (optional)"
+                value={criteriaNarrative}
+                onChange={(e) => setCriteriaNarrative(e.target.value)}
+                placeholder="Pass the practical capstone with 85%+ score."
+              />
+            </div>
+          </details>
 
           {/* 3-Card Deliverable Picker */}
           <div className="space-y-2">
@@ -900,16 +927,6 @@ function CredentialsHubContent() {
               )}
             </div>
           )}
-
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={creating} data-testid="submit-new-credential-button">
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
-              Create Credential
-            </Button>
-          </div>
         </form>
       </Dialog>
 
@@ -918,10 +935,26 @@ function CredentialsHubContent() {
         open={Boolean(issueTarget)}
         onClose={() => setIssueTarget(null)}
         title={`Issue "${issueTarget?.name ?? ""}"`}
-        description="Sign an Open Badges 3.0 credential and render its linked deliverables automatically."
+        description="Issue a verifiable credential and generate its linked deliverables automatically."
         maxWidthClass="max-w-lg"
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={() => setIssueTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="quick-issue-form"
+              loading={issuing}
+              data-testid="submit-quick-issue-button"
+            >
+              <Send className="h-4 w-4" aria-hidden="true" />
+              Issue Credential
+            </Button>
+          </>
+        }
       >
-        <form onSubmit={handleQuickIssue} className="max-h-[75vh] space-y-4 overflow-y-auto pr-1">
+        <form id="quick-issue-form" onSubmit={handleQuickIssue} className="space-y-4">
           <Input
             label="Recipient full name"
             required
@@ -937,16 +970,11 @@ function CredentialsHubContent() {
             onChange={(e) => setRecipientEmail(e.target.value)}
             placeholder="ada@example.org"
           />
-          <SingleIssueExtraFields value={issueExtra} onChange={setIssueExtra} />
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="secondary" onClick={() => setIssueTarget(null)}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={issuing} data-testid="submit-quick-issue-button">
-              <Send className="h-4 w-4" aria-hidden="true" />
-              Issue Credential
-            </Button>
-          </div>
+          <SingleIssueExtraFields
+            value={issueExtra}
+            onChange={setIssueExtra}
+            resetSignal={issueTarget?.id ?? null}
+          />
         </form>
       </Dialog>
     </div>

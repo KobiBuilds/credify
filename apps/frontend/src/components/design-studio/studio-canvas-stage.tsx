@@ -576,8 +576,19 @@ export function StudioCanvasStage({
                         }`}
                       />
                     ) : (
-                      <div className="flex h-full w-full items-center justify-center rounded border border-dashed border-border bg-surface/80 px-2 text-xs font-semibold text-muted">
-                        Org Logo
+                      <div
+                        data-testid={`canvas-logo-placeholder-${el.id}`}
+                        title="Organization logo slot — upload your logo in Settings → Brand Kit"
+                        className={`flex h-full w-full items-center justify-center rounded border border-dashed transition-opacity ${
+                          isSelected
+                            ? "border-brand/70 bg-brand/5 text-brand opacity-100"
+                            : "border-border/60 bg-transparent text-muted opacity-40 hover:opacity-85"
+                        }`}
+                      >
+                        <ImageIcon
+                          className="h-4 w-4 max-h-[65%] max-w-[65%] shrink-0"
+                          aria-hidden="true"
+                        />
                       </div>
                     )}
                   </div>

@@ -45,6 +45,7 @@ test.describe("Milestone 8 — F032 Scheduled validFrom & Opt-In Suspension Brow
     await expect(issueDialog).toBeVisible();
     await issueDialog.getByLabel("Recipient full name").fill("Future Earner");
     await issueDialog.getByLabel("Recipient email").fill("future@example.org");
+    await issueDialog.getByTestId("issue-advanced-options-toggle").click();
     await issueDialog.getByLabel("Valid From (Scheduled Start, UTC)").fill("2030-06-15T14:30");
     await issueDialog.getByTestId("submit-issued-ledger-button").click();
     await expect(issueDialog).toBeHidden();
@@ -63,7 +64,7 @@ test.describe("Milestone 8 — F032 Scheduled validFrom & Opt-In Suspension Brow
     await expect(notYetValidBanner).toContainText("NOT YET VALID");
     await expect(notYetValidBanner).toContainText("June 15, 2030");
     await expect(notYetValidBanner).toContainText("UTC");
-    await expect(page.getByRole("link", { name: "Raw OBv3 JSON-LD" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "OBv3 JSON-LD" })).toBeVisible();
     await expect(page.getByRole("link", { name: /Add to LinkedIn Profile/i })).toHaveCount(0);
 
     // 4. Return to /issued, issue an active credential, suspend it, verify portal SUSPENDED banner & a11y, then reinstate
@@ -98,7 +99,7 @@ test.describe("Milestone 8 — F032 Scheduled validFrom & Opt-In Suspension Brow
     await expect(suspendedBanner).toBeVisible();
     await expect(suspendedBanner).toContainText("SUSPENDED");
     await expect(suspendedBanner).toContainText("Pending CE audit");
-    await expect(page.getByRole("link", { name: "Raw OBv3 JSON-LD" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "OBv3 JSON-LD" })).toBeVisible();
     await expect(page.getByRole("link", { name: /Add to LinkedIn Profile/i })).toHaveCount(0);
 
     const axeResults = await new AxeBuilder({ page })

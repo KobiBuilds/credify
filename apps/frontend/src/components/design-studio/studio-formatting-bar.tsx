@@ -6,9 +6,7 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
-  Award,
   ChevronDown,
-  Eye,
   Grid2x2,
   Redo2,
   RotateCw,
@@ -44,7 +42,6 @@ import {
 } from "./studio-types";
 
 export interface StudioFormattingBarProps {
-  designId: string;
   designKind: DesignKindValue;
   canManage: boolean;
   // Document / Canvas state
@@ -56,6 +53,7 @@ export interface StudioFormattingBarProps {
   tintMode: DesignTintModeValue;
   accentColorHex: string;
   orgBrandColor: string;
+  hasOrgLogo: boolean;
   hasCustomBackground: boolean;
   uploadingBg: boolean;
   uploadingAsset: boolean;
@@ -80,7 +78,7 @@ export interface StudioFormattingBarProps {
   ) => void;
   replaceAssetInputRef: RefObject<HTMLInputElement | null>;
   onReplaceImageFile: (e: ChangeEvent<HTMLInputElement>, elementId: string) => void;
-  // Undo / Redo & Row 2 stage controls
+  // Always-accessible stage & history controls
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -89,13 +87,11 @@ export interface StudioFormattingBarProps {
   onCanvasModeChange: (mode: "sample" | "tags") => void;
   snapEnabled: boolean;
   onToggleSnap: () => void;
-  onOpenPreview: () => void;
 }
 
 const BRAND_SWATCHES = ["#4338ca", "#0f172a", "#0f766e", "#92400e", "#334155"];
 
 export function StudioFormattingBar({
-  designId,
   designKind,
   canManage,
   description,
@@ -106,6 +102,7 @@ export function StudioFormattingBar({
   tintMode,
   accentColorHex,
   orgBrandColor,
+  hasOrgLogo,
   hasCustomBackground,
   uploadingBg,
   uploadingAsset,
@@ -131,7 +128,6 @@ export function StudioFormattingBar({
   onCanvasModeChange,
   snapEnabled,
   onToggleSnap,
-  onOpenPreview,
 }: StudioFormattingBarProps) {
   const isBadge = designKind === "BADGE";
   const isA4 = preset === "A4_LANDSCAPE" || preset === "A4_PORTRAIT";
@@ -151,11 +147,6 @@ export function StudioFormattingBar({
       ...BRAND_SWATCHES,
     ]),
   ).slice(0, 6);
-
-  const newCredentialHref =
-    designKind === "BADGE"
-      ? `/credentials?new=1&badgeDesignId=${encodeURIComponent(designId)}`
-      : `/credentials?new=1&certificateDesignId=${encodeURIComponent(designId)}`;
 
   function renderPositionPopover(el: DesignOverlayElement) {
     const isQr = el.type === "qr";
@@ -764,11 +755,14 @@ export function StudioFormattingBar({
         <span className="rounded-md bg-bg px-2 py-1 text-xs font-medium text-fg">
           Organization Logo
         </span>
+        {!hasOrgLogo && (
+          <span className="text-xs text-muted">Hidden on exports until uploaded</span>
+        )}
         <Link
-          href="/settings#brand"
+          href="/settings?tab=brand"
           className="inline-flex h-8 items-center rounded-lg border border-border bg-bg px-2.5 text-xs font-medium text-brand hover:bg-surface-elevated"
         >
-          Brand &amp; Settings ↗
+          {hasOrgLogo ? "Brand Kit ↗" : "Upload in Brand Kit ↗"}
         </Link>
         <div className="w-32">
           <Select
@@ -797,6 +791,57 @@ export function StudioFormattingBar({
     return (
       <>
         <span className="rounded-md bg-bg px-2 py-1 text-xs font-medium text-muted">Canvas</span>
+
+        {/* Paper Size or Badge Canvas Dimensions */}
+        {!isBadge ? (
+          <div className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-border bg-bg p-0.5">
+            <button
+              type="button"
+              disabled={!canManage}
+              onClick={() => onChangePaperPreset(isPortrait ? "A4_PORTRAIT" : "A4_LANDSCAPE")}
+              className={`rounded-md px-2 py-1 font-medium cursor-pointer disabled:opacity-50 ${
+                isA4 ? "bg-surface text-fg shadow-xs" : "text-muted hover:text-fg"
+              }`}
+            >
+              A4
+            </button>
+            <button
+              type="button"
+              disabled={!canManage}
+              onClick={() =>
+                onChangePaperPreset(isPortrait ? "LETTER_PORTRAIT" : "LETTER_LANDSCAPE")
+              }
+              className={`rounded-md px-2 py-1 font-medium cursor-pointer disabled:opacity-50 ${
+                isLetter ? "bg-surface text-fg shadow-xs" : "text-muted hover:text-fg"
+              }`}
+            >
+              US Letter
+            </button>
+            <button
+              type="button"
+              disabled={!canManage}
+              title="Toggle orientation"
+              onClick={() => {
+                const base = isLetter ? "LETTER" : "A4";
+                onChangePaperPreset(isPortrait ? `${base}_LANDSCAPE` : `${base}_PORTRAIT`);
+              }}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-muted hover:bg-surface-elevated hover:text-fg cursor-pointer disabled:opacity-50"
+            >
+              <span>{isPortrait ? "Portrait" : "Landscape"}</span>
+              <RotateCw className="h-3 w-3" aria-hidden="true" />
+            </button>
+            {preset === "CUSTOM" && (
+              <Badge variant="neutral">
+                {widthPx}×{heightPx}
+              </Badge>
+            )}
+          </div>
+        ) : (
+          <span className="inline-flex h-8 items-center rounded-lg border border-border bg-bg px-2.5 text-xs font-medium text-fg">
+            {widthPx}×{heightPx}
+            {transparentBg ? " Transparent PNG" : " PNG"}
+          </span>
+        )}
 
         {/* Brand Tint Popover */}
         <div className="relative" onClick={(e) => e.stopPropagation()}>
@@ -909,8 +954,8 @@ export function StudioFormattingBar({
 
   return (
     <div className="shrink-0">
-      {/* ROW 1: Crisp 48px Contextual Formatting Bar (overflow-visible so popovers never clip) */}
-      <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-1.5 text-xs">
+      {/* Unified Contextual Toolbar Row (Left: Canvas / Element formatting · Right: Sample/Tags, Snap, Undo/Redo) */}
+      <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-3 py-1.5 text-xs sm:px-4">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {selectedElement && (
             <button
@@ -933,8 +978,41 @@ export function StudioFormattingBar({
                   : renderLogoControls(selectedElement)}
         </div>
 
-        {/* Quiet Undo / Redo Pinned Right */}
-        <div className="flex shrink-0 items-center gap-1">
+        {/* Always-Accessible Stage & History Controls Pinned Right */}
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <div className="inline-flex h-8 items-center rounded-lg border border-border bg-bg p-0.5">
+            <button
+              type="button"
+              onClick={() => onCanvasModeChange("sample")}
+              className={`rounded-md px-2 py-1 font-medium cursor-pointer ${
+                canvasMode === "sample" ? "bg-brand text-brand-fg" : "text-muted hover:text-fg"
+              }`}
+            >
+              Sample
+            </button>
+            <button
+              type="button"
+              onClick={() => onCanvasModeChange("tags")}
+              className={`rounded-md px-2 py-1 font-medium cursor-pointer ${
+                canvasMode === "tags" ? "bg-brand text-brand-fg" : "text-muted hover:text-fg"
+              }`}
+            >
+              {"{{Tags}}"}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            aria-pressed={snapEnabled}
+            onClick={onToggleSnap}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-bg px-2 text-fg hover:bg-surface-elevated cursor-pointer"
+          >
+            <Grid2x2 className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+            <span>Snap: {snapEnabled ? "On" : "Off"}</span>
+          </button>
+
+          <span className="hidden h-4 w-px bg-border sm:inline-block" aria-hidden="true" />
+
           <button
             type="button"
             aria-label="Undo"
@@ -954,124 +1032,6 @@ export function StudioFormattingBar({
             className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-elevated hover:text-fg disabled:opacity-35 cursor-pointer"
           >
             <Redo2 className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-
-      {/* ROW 2: Weightless Borderless Stage Sub-Strip (Paper Size left · Use in Credential & Preview right) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 pb-1 text-xs sm:px-6">
-        <div className="flex flex-wrap items-center gap-2.5">
-          {!isBadge ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-muted">Paper Size:</span>
-              <button
-                type="button"
-                disabled={!canManage}
-                onClick={() => onChangePaperPreset(isPortrait ? "A4_PORTRAIT" : "A4_LANDSCAPE")}
-                className={`rounded-md px-2 py-0.5 font-medium cursor-pointer disabled:opacity-50 ${
-                  isA4
-                    ? "border border-border bg-surface text-fg shadow-xs"
-                    : "text-muted hover:text-fg"
-                }`}
-              >
-                A4
-              </button>
-              <button
-                type="button"
-                disabled={!canManage}
-                onClick={() =>
-                  onChangePaperPreset(isPortrait ? "LETTER_PORTRAIT" : "LETTER_LANDSCAPE")
-                }
-                className={`rounded-md px-2 py-0.5 font-medium cursor-pointer disabled:opacity-50 ${
-                  isLetter
-                    ? "border border-border bg-surface text-fg shadow-xs"
-                    : "text-muted hover:text-fg"
-                }`}
-              >
-                US Letter
-              </button>
-              <button
-                type="button"
-                disabled={!canManage}
-                onClick={() => {
-                  const base = isLetter ? "LETTER" : "A4";
-                  onChangePaperPreset(isPortrait ? `${base}_LANDSCAPE` : `${base}_PORTRAIT`);
-                }}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-muted hover:bg-surface-elevated hover:text-fg cursor-pointer disabled:opacity-50"
-              >
-                <span>{isPortrait ? "Portrait" : "Landscape"}</span>
-                <RotateCw className="h-3 w-3" aria-hidden="true" />
-              </button>
-              {preset === "CUSTOM" && (
-                <Badge variant="neutral">
-                  Custom ({widthPx}×{heightPx})
-                </Badge>
-              )}
-            </div>
-          ) : (
-            <div className="flex items-center gap-1.5 text-muted">
-              <span>Badge Canvas:</span>
-              <span className="rounded-md border border-border bg-surface px-2 py-0.5 font-medium text-fg">
-                {widthPx}×{heightPx}
-                {transparentBg ? " Transparent PNG" : " PNG"}
-              </span>
-            </div>
-          )}
-
-          <span className="hidden h-4 w-px bg-border sm:inline-block" aria-hidden="true" />
-
-          {/* Sample vs {{Tags}} Toggle */}
-          <div className="inline-flex rounded-md border border-border bg-surface p-0.5">
-            <button
-              type="button"
-              onClick={() => onCanvasModeChange("sample")}
-              className={`rounded px-2 py-0.5 font-medium cursor-pointer ${
-                canvasMode === "sample" ? "bg-brand text-brand-fg" : "text-muted hover:text-fg"
-              }`}
-            >
-              Sample
-            </button>
-            <button
-              type="button"
-              onClick={() => onCanvasModeChange("tags")}
-              className={`rounded px-2 py-0.5 font-medium cursor-pointer ${
-                canvasMode === "tags" ? "bg-brand text-brand-fg" : "text-muted hover:text-fg"
-              }`}
-            >
-              {"{{Tags}}"}
-            </button>
-          </div>
-
-          <button
-            type="button"
-            aria-pressed={snapEnabled}
-            onClick={onToggleSnap}
-            className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-1 text-fg hover:bg-surface-elevated cursor-pointer"
-          >
-            <Grid2x2 className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
-            <span>Snap: {snapEnabled ? "On" : "Off"}</span>
-          </button>
-        </div>
-
-        {/* Right: Quiet Use in New Credential Link + Preview Pill */}
-        <div className="flex items-center gap-2">
-          <Link
-            href={newCredentialHref}
-            data-testid="use-in-new-credential-link"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-fg hover:bg-surface-elevated"
-          >
-            <Award className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
-            <span>Use in New Credential</span>
-          </Link>
-
-          <button
-            type="button"
-            data-testid="render-design-preview-button"
-            onClick={onOpenPreview}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-fg shadow-xs hover:bg-surface-elevated cursor-pointer"
-          >
-            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Preview</span>
           </button>
         </div>
       </div>

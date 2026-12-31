@@ -223,7 +223,7 @@ test.describe("Milestone 2 (F009–F012) Full-Stack Browser E2E", () => {
     ).toBeVisible();
     await expect(publicPage.locator('meta[property="og:image"]')).toHaveCount(0);
     await expect(publicPage.getByRole("button", { name: "PDF Certificate" })).toBeDisabled();
-    await expect(publicPage.getByRole("link", { name: "Raw OBv3 JSON-LD" })).toBeVisible();
+    await expect(publicPage.getByRole("link", { name: "OBv3 JSON-LD" })).toBeVisible();
 
     // 7. F012 AC-8: Issuer /analytics dashboard renders live KPIs, native SVG chart, and Top Credentials
     await page.getByRole("link", { name: "Analytics", exact: true }).click();

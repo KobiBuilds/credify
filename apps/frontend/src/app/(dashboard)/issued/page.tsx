@@ -624,10 +624,34 @@ function IssuedCredentialsPageContent() {
         open={issueOpen}
         onClose={() => setIssueOpen(false)}
         title="Issue Credential"
-        description="Issue from a saved Credential definition or create an ad-hoc credential on the fly."
+        description="Issue from a saved Credential or create a one-time custom credential."
         maxWidthClass="max-w-lg"
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={() => setIssueOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              loading={dryRunning}
+              onClick={() => void handleDryRun()}
+            >
+              Dry Run
+            </Button>
+            <Button
+              type="submit"
+              form="issue-ledger-form"
+              loading={issuing}
+              data-testid="submit-issued-ledger-button"
+            >
+              <Send className="h-4 w-4" aria-hidden="true" />
+              Issue Credential
+            </Button>
+          </>
+        }
       >
-        <form onSubmit={handleIssue} className="max-h-[75vh] space-y-4 overflow-y-auto pr-1">
+        <form id="issue-ledger-form" onSubmit={handleIssue} className="space-y-4">
           <div className="flex gap-2">
             <button
               type="button"
@@ -657,7 +681,7 @@ function IssuedCredentialsPageContent() {
                   : "border-border bg-surface text-muted"
               }`}
             >
-              Headless Ad-Hoc
+              One-Time Custom
             </button>
           </div>
 
@@ -724,30 +748,6 @@ function IssuedCredentialsPageContent() {
             </>
           )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Input
-              label="Valid From (Scheduled Start, UTC)"
-              type="datetime-local"
-              value={issueValidFrom}
-              onChange={(e) => setIssueValidFrom(e.target.value)}
-              hint="Optional. Leave blank to activate immediately."
-            />
-            <Select
-              label="Status List Mode"
-              value={issueStatusMode}
-              onChange={(e) => setIssueStatusMode(e.target.value as CredentialStatusMode | "")}
-              options={[
-                { value: "", label: "Use Credential default" },
-                { value: "REVOCATION_ONLY", label: "Revocation only (Strict OB 3.0)" },
-                { value: "SUSPENSION_ONLY", label: "Suspension only (Strict OB 3.0)" },
-                {
-                  value: "REVOCATION_AND_SUSPENSION",
-                  label: "Revocation + Suspension (W3C VC 2.0)",
-                },
-              ]}
-            />
-          </div>
-
           <label className="flex items-center gap-2 rounded-lg border border-border bg-surface-elevated/40 px-3 py-2 text-xs text-fg cursor-pointer">
             <input
               type="checkbox"
@@ -757,8 +757,6 @@ function IssuedCredentialsPageContent() {
             />
             <span>Sandbox TEST mode (watermarked preview, excluded from live analytics)</span>
           </label>
-
-          <SingleIssueExtraFields value={issueExtra} onChange={setIssueExtra} isTest={isTest} />
 
           {dryRunResult ? (
             <div
@@ -774,23 +772,38 @@ function IssuedCredentialsPageContent() {
             </div>
           ) : null}
 
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="secondary" onClick={() => setIssueOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              loading={dryRunning}
-              onClick={() => void handleDryRun()}
-            >
-              Dry Run
-            </Button>
-            <Button type="submit" loading={issuing} data-testid="submit-issued-ledger-button">
-              <Send className="h-4 w-4" aria-hidden="true" />
-              Issue Credential
-            </Button>
-          </div>
+          <SingleIssueExtraFields
+            value={issueExtra}
+            onChange={setIssueExtra}
+            isTest={isTest}
+            resetSignal={issueOpen}
+            advancedSlotCount={(issueValidFrom.trim() ? 1 : 0) + (issueStatusMode ? 1 : 0)}
+            advancedSlot={
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Input
+                  label="Valid From (Scheduled Start, UTC)"
+                  type="datetime-local"
+                  value={issueValidFrom}
+                  onChange={(e) => setIssueValidFrom(e.target.value)}
+                  hint="Optional. Leave blank to activate immediately."
+                />
+                <Select
+                  label="Status List Mode"
+                  value={issueStatusMode}
+                  onChange={(e) => setIssueStatusMode(e.target.value as CredentialStatusMode | "")}
+                  options={[
+                    { value: "", label: "Use Credential default" },
+                    { value: "REVOCATION_ONLY", label: "Revocation only (standard)" },
+                    { value: "SUSPENSION_ONLY", label: "Suspension only (temporary pause)" },
+                    {
+                      value: "REVOCATION_AND_SUSPENSION",
+                      label: "Revocation & suspension",
+                    },
+                  ]}
+                />
+              </div>
+            }
+          />
         </form>
       </Dialog>
 

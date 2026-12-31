@@ -330,6 +330,9 @@ export default function CredentialHubPage() {
   }
 
   function openIssueModal() {
+    setRecipientName("");
+    setRecipientEmail("");
+    setIssueValidFrom("");
     setIssueExtra(INITIAL_SINGLE_ISSUE_EXTRA_STATE);
     setIssueOpen(true);
   }
@@ -1116,8 +1119,18 @@ export default function CredentialHubPage() {
         onClose={() => setIssueOpen(false)}
         title={`Issue "${achievement.name}"`}
         maxWidthClass="max-w-lg"
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={() => setIssueOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="credential-hub-issue-form" loading={issuing}>
+              Issue Credential
+            </Button>
+          </>
+        }
       >
-        <form onSubmit={handleIssue} className="max-h-[75vh] space-y-4 overflow-y-auto pr-1">
+        <form id="credential-hub-issue-form" onSubmit={handleIssue} className="space-y-4">
           <Input
             label="Recipient full name"
             required
@@ -1133,22 +1146,21 @@ export default function CredentialHubPage() {
             onChange={(e) => setRecipientEmail(e.target.value)}
             placeholder="ada@example.org"
           />
-          <Input
-            label="Valid From (Scheduled Start, UTC — optional)"
-            type="datetime-local"
-            value={issueValidFrom}
-            onChange={(e) => setIssueValidFrom(e.target.value)}
-            hint="Leave blank to activate immediately. Interpreted in UTC."
+          <SingleIssueExtraFields
+            value={issueExtra}
+            onChange={setIssueExtra}
+            resetSignal={issueOpen}
+            advancedSlotCount={issueValidFrom.trim() ? 1 : 0}
+            advancedSlot={
+              <Input
+                label="Valid From (Scheduled Start, UTC — optional)"
+                type="datetime-local"
+                value={issueValidFrom}
+                onChange={(e) => setIssueValidFrom(e.target.value)}
+                hint="Leave blank to activate immediately. Interpreted in UTC."
+              />
+            }
           />
-          <SingleIssueExtraFields value={issueExtra} onChange={setIssueExtra} />
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="secondary" onClick={() => setIssueOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={issuing}>
-              Issue Credential
-            </Button>
-          </div>
         </form>
       </Dialog>
 

@@ -17,6 +17,56 @@ import {
 
 const COMPACT_JWS_PATTERN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
+const VERIFICATION_CHECK_LABELS: Record<string, string> = {
+  payload_format: "Credential Payload Format",
+  baked_extraction: "Embedded Credential Extraction",
+  standard_detection: "Credential Standard Detection",
+  schema_validation: "Schema Conformance",
+  proof_presence: "Cryptographic Proof Presence",
+  proof_structure: "Cryptographic Proof Structure",
+  proof_purpose: "Proof Purpose",
+  proof_signature: "Cryptographic Signature",
+  canonicalization: "Canonical Payload Integrity",
+  issuer_did: "Issuer Identity (DID)",
+  verification_method: "Signing Key Resolution",
+  verification_method_controller: "Signing Key Ownership",
+  verification_method_status: "Signing Key Status",
+  public_key_decode: "Public Key Format",
+  validity_window: "Validity Period",
+  revocation_status: "Revocation Status",
+  suspension_status: "Suspension Status",
+  status_list_validity: "Status List Validity",
+  status_list_signature: "Status List Signature",
+  status_list_integrity: "Status List Integrity",
+  status_list_purpose: "Status List Purpose",
+  status_list_unsupported: "Status List Support",
+  credential_refresh: "Credential Refresh",
+  recipient_match: "Recipient Identity Match",
+  subject_identification: "Recipient Identification",
+  selective_disclosure_conformance: "Selective Disclosure Proof",
+  embedded_endorsements: "Embedded Endorsements",
+  jwt_structure: "JWT Structure",
+  jwt_header: "JWT Header",
+  jwt_claims: "JWT Claims",
+  jwt_claim_consistency: "JWT Claim Consistency",
+  jwt_key_reference: "JWT Signing Key Reference",
+};
+
+function formatVerificationCheckLabel(name: string): string {
+  const mapped = VERIFICATION_CHECK_LABELS[name];
+  if (mapped) return mapped;
+  return name
+    .split("_")
+    .filter(Boolean)
+    .map((part) => {
+      if (part === "did" || part === "jwt" || part === "jwk" || part === "url") {
+        return part.toUpperCase();
+      }
+      return part.charAt(0).toUpperCase() + part.slice(1);
+    })
+    .join(" ");
+}
+
 function statusBadgeVariant(
   status: VerificationResultDto["status"],
 ): "success" | "danger" | "warning" | "neutral" {
@@ -162,9 +212,9 @@ function VerifyPageContent() {
           Verify Open Badges 3.0 Credential
         </h1>
         <p className="mt-1 text-sm text-muted">
-          Upload a baked PNG, SVG, or PDF credential or paste JSON-LD / VC-JWT to inspect
-          cryptographic proofs, did:web / did:key / did:jwk keys, W3C Bitstring Status List state,
-          credential refresh, and optional recipient identity matching.
+          Upload a verifiable PNG, SVG, or PDF credential or paste signed JSON-LD / VC-JWT to check
+          digital signatures, issuer identity, live revocation status, and optional recipient
+          matching.
         </p>
       </div>
 
@@ -182,14 +232,14 @@ function VerifyPageContent() {
             placeholder="Recipient email address or DID (e.g. learner@example.com or did:key:...)"
           />
           <p className="text-xs text-muted">
-            When provided, verifies the credential belongs to this recipient (OB 3.0 §9.3). Applies
-            to both uploaded baked files and pasted credentials.
+            When provided, confirms the credential belongs to this recipient. Works with both
+            uploaded files and pasted credentials.
           </p>
         </div>
 
         <div className="border-t border-border pt-4 space-y-1.5">
           <span className="block text-sm font-medium text-fg">
-            Upload Baked Credential File (PNG, SVG, or PDF)
+            Upload Credential File (PNG, SVG, or PDF)
           </span>
           <label
             htmlFor="verify-baked-file-input"
@@ -207,11 +257,10 @@ function VerifyPageContent() {
             <div className="text-sm font-medium text-fg">
               {selectedFileName
                 ? `Selected: ${selectedFileName}`
-                : "Drag and drop a baked PNG, SVG, or PDF file, or click to browse"}
+                : "Drag and drop a PNG, SVG, or PDF credential, or click to browse"}
             </div>
             <p className="text-xs text-muted">
-              Extracts embedded Open Badges 3.0 JSON-LD or Compact JWS (VC-JWT) automatically (max
-              10 MB)
+              Automatically extracts embedded Open Badges 3.0 verification data (max 10 MB)
             </p>
             <input
               id="verify-baked-file-input"
@@ -556,7 +605,14 @@ function VerifyPageContent() {
                     <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden="true" />
                   )}
                   <div className="space-y-0.5">
-                    <div className="font-mono font-medium text-fg">{check.name}</div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-fg">
+                        {formatVerificationCheckLabel(check.name)}
+                      </span>
+                      <code className="rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-[11px] text-muted">
+                        {check.name}
+                      </code>
+                    </div>
                     <div className="text-muted">{check.detail}</div>
                   </div>
                 </li>

@@ -410,9 +410,21 @@ export function IssuedDetailDrawer({
                   </Badge>
                   {credential.isTest ? <Badge variant="warning">Sandbox TEST</Badge> : null}
                   <Badge variant="neutral">Revision {credential.revision}</Badge>
-                  <Badge variant="neutral">{credential.statusMode}</Badge>
+                  <Badge variant="neutral">
+                    {credential.statusMode === "REVOCATION_ONLY"
+                      ? "Revocation Only"
+                      : credential.statusMode === "SUSPENSION_ONLY"
+                        ? "Suspension Only"
+                        : credential.statusMode === "REVOCATION_AND_SUSPENSION"
+                          ? "Revocation & Suspension"
+                          : credential.statusMode}
+                  </Badge>
                   <Badge variant="neutral" data-testid="drawer-visibility-badge">
-                    {credential.visibility ?? "PUBLIC"}
+                    {credential.visibility === "UNLISTED_NOINDEX"
+                      ? "Unlisted"
+                      : credential.visibility === "OWNER_OTP_ONLY"
+                        ? "Owner OTP Only"
+                        : "Public"}
                   </Badge>
                 </div>
 

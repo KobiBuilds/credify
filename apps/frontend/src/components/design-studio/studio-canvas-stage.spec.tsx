@@ -125,5 +125,10 @@ describe("StudioCanvasStage Badge Legibility Preview (QA-002)", () => {
       // Unuploaded org logo placeholder text must not pollute the legibility preview
       expect(overlay!.textContent).not.toContain("Org Logo");
     }
+
+    // Interactive canvas empty Org Logo slot renders a subtle icon-only ghost outline (no clipped text)
+    const ghostLogo = container.querySelector('[data-testid="canvas-logo-placeholder-el-logo"]');
+    expect(ghostLogo).not.toBeNull();
+    expect(ghostLogo!.textContent).toBe("");
   });
 });

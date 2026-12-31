@@ -98,7 +98,8 @@ test.describe("Milestone 8 — F037 PLG /try Playground, 60s Activation Dashboar
     await page.goto("/");
     await expect(page.getByRole("heading", { name: /Welcome back, PLG Founder/i })).toBeVisible();
     await expect(page.getByTestId("dashboard-kpis")).toBeVisible();
-    await expect(page.getByText("Injected dynamically via SSR VariableContext")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Runtime Diagnostics" })).toHaveCount(0);
+    await expect(page.getByText("Loaded dynamically at server runtime")).toHaveCount(0);
 
     await expect(page.getByTestId("activation-progress-badge")).toContainText("2 / 4 complete");
     await expect(page.getByTestId("activation-checklist-steps")).toBeVisible();
@@ -177,11 +178,13 @@ test.describe("Milestone 8 — F037 PLG /try Playground, 60s Activation Dashboar
     await expect(page.getByTestId("activation-progress-badge")).toContainText("4 / 4 complete");
     await expect(page.getByTestId("activation-checklist-steps")).toHaveCount(0);
 
-    // 6. Settings: RuntimeStatusCard visible on self-hosted default + brand color #0F766E persisted
+    // 6. Settings: Brand color #0F766E persisted on Brand Kit tab + RuntimeStatusCard on Diagnostics tab
     await page.goto("/settings");
-    await expect(page.getByRole("heading", { name: "Runtime Diagnostics" })).toBeVisible();
-    await expect(page.getByText("Injected dynamically via SSR VariableContext")).toBeVisible();
     await expect(page.getByLabel("Hex", { exact: true })).toHaveValue("#0F766E");
+    await page.getByTestId("settings-tab-diagnostics").click();
+    await expect(page).toHaveURL(/\/settings\?tab=diagnostics$/);
+    await expect(page.getByRole("heading", { name: "Runtime Diagnostics" })).toBeVisible();
+    await expect(page.getByText("Loaded dynamically at server runtime")).toBeVisible();
 
     // 7. /integrations No-Code Hub (AC-4): exact-match nav, Achievement picker, n8n/Make download, signed-in dry-run
     await page.goto("/integrations");
