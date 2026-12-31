@@ -240,11 +240,9 @@ export function RecipientPortalClient({
   }
 
   function trackJsonLdDownload() {
+    // Raw JSON-LD downloads are recorded authoritatively by the backend on
+    // GET /api/public/credentials/:id?format=jsonld&download=1.
     onDownload?.("jsonld");
-    void recordPublicAnalyticsEvent(
-      { credentialId: credential.id, eventType: "DOWNLOAD", format: "jsonld" },
-      apiBaseUrl,
-    ).catch(() => undefined);
   }
 
   async function handleCopyLink() {

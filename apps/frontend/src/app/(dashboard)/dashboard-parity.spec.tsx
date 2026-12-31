@@ -811,6 +811,7 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
                 actorType: "USER",
                 actorId: "user-1",
                 actorLabel: "user:user-1",
+                actorName: "Ada Lovelace",
                 action: "org_key.rotated",
                 resourceType: "organization_key",
                 resourceId: "key-1",
@@ -838,6 +839,11 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     });
     expect(container!.textContent).toContain("Audit Trail");
     expect(container!.textContent).toContain("GDPR / Privacy (DSAR)");
+    expect(container!.textContent).toContain("Ada Lovelace");
+    const actorCellContainer = Array.from(container!.querySelectorAll("td > div")).find((div) =>
+      div.textContent?.includes("Ada Lovelace"),
+    );
+    expect(actorCellContainer?.className).toContain("items-start");
 
     mockTenant = makeTenant("MEMBER");
     const memberFetch = vi.fn();

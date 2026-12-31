@@ -548,6 +548,25 @@ export class BillingService implements BillingEmailPort, BillingStorageQuotaPort
     });
   }
 
+  async countCredentialsIssuedInWindow(
+    organizationId: string,
+    isTest: boolean,
+    windowStart: Date,
+    db: DbClient = this.prisma,
+  ): Promise<number> {
+    if (!db?.issuedCredential || typeof db.issuedCredential.count !== "function") {
+      return 0;
+    }
+    return db.issuedCredential.count({
+      where: {
+        organizationId,
+        isTest,
+        deletedAt: null,
+        issuedAt: { gte: windowStart },
+      },
+    });
+  }
+
   async loadReservedAndActiveHostedCredentials(
     organizationId: string,
     db: DbClient = this.prisma,
@@ -797,9 +816,16 @@ export class BillingService implements BillingEmailPort, BillingStorageQuotaPort
     );
     const storageUsedBytes = Number(org.storageUsedBytes ?? 0n);
     const utcDay = getUtcDayBucket(now);
+    const monthlyWindowStart = new Date(now.getTime() - MONTHLY_WINDOW_MS);
+    const annualWindowStart = new Date(now.getTime() - ANNUAL_WINDOW_MS);
+    const fallbackTestCount =
+      !billingEnabled && resolveSafetyQuotaCeiling("testCredentialsMonthly") === null;
 
     const [
       activeHostedCount,
+      selfHostedMonthlyIssued,
+      selfHostedAnnualIssued,
+      selfHostedTestMonthlyIssued,
       workspacesCount,
       activeMembersCount,
       pendingInvitesCount,
@@ -820,6 +846,25 @@ export class BillingService implements BillingEmailPort, BillingStorageQuotaPort
       mcpRateCurrent,
     ] = await Promise.all([
       this.countActiveHostedCredentials(organizationId, this.prisma, now),
+      billingEnabled
+        ? Promise.resolve(0)
+        : this.countCredentialsIssuedInWindow(
+            organizationId,
+            false,
+            monthlyWindowStart,
+            this.prisma,
+          ),
+      billingEnabled
+        ? Promise.resolve(0)
+        : this.countCredentialsIssuedInWindow(
+            organizationId,
+            false,
+            annualWindowStart,
+            this.prisma,
+          ),
+      fallbackTestCount
+        ? this.countCredentialsIssuedInWindow(organizationId, true, monthlyWindowStart, this.prisma)
+        : Promise.resolve(0),
       this.workspaceRepository.countActiveInOrg(organizationId),
       this.orgMemberRepository.countActiveByOrganization(organizationId),
       this.orgInviteRepository.countPendingUnexpiredByOrganization(organizationId),
@@ -841,10 +886,16 @@ export class BillingService implements BillingEmailPort, BillingStorageQuotaPort
     ]);
 
     const usage: PlanUsageMap = {
-      monthlyIssued: this.getEffectiveMonthlyIssued(org, now),
-      annualIssued: this.getEffectiveAnnualIssued(org, now),
+      monthlyIssued: billingEnabled
+        ? this.getEffectiveMonthlyIssued(org, now)
+        : selfHostedMonthlyIssued,
+      annualIssued: billingEnabled
+        ? this.getEffectiveAnnualIssued(org, now)
+        : selfHostedAnnualIssued,
       activeHosted: activeHostedCount,
-      testCredentialsMonthly: this.getEffectiveTestMonthlyIssued(org, now),
+      testCredentialsMonthly: fallbackTestCount
+        ? selfHostedTestMonthlyIssued
+        : this.getEffectiveTestMonthlyIssued(org, now),
       maxBatchSize: 0,
       maxConcurrentBatches: concurrentBatchesCount,
       rerendersPerDay: rerendersToday,

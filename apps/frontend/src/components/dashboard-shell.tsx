@@ -54,6 +54,7 @@ export interface NavItem {
   label: string;
   icon: typeof LayoutDashboard;
   adminOnly?: boolean;
+  hideForViewer?: boolean;
   exactMatch?: boolean;
 }
 
@@ -92,8 +93,8 @@ export const NAV_SECTIONS: readonly NavSection[] = [
     id: "developers",
     title: "Developers",
     items: [
-      { href: "/api-keys", label: "API Keys", icon: KeyRound },
-      { href: "/webhooks", label: "Webhooks", icon: Webhook },
+      { href: "/api-keys", label: "API Keys", icon: KeyRound, hideForViewer: true },
+      { href: "/webhooks", label: "Webhooks", icon: Webhook, hideForViewer: true },
       { href: "/jobs", label: "Jobs", icon: Activity },
       { href: "/audit-logs", label: "Audit Logs", icon: ShieldCheck, adminOnly: true },
     ],
@@ -124,9 +125,13 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   } = useTenant();
 
   const isOrgAdmin = activeOrg.role === "OWNER" || activeOrg.role === "ADMIN";
+  const effectiveRole = activeWorkspace?.role ?? activeOrg.role;
+  const isViewer = !isOrgAdmin && effectiveRole === "VIEWER";
   const visibleNavSections = NAV_SECTIONS.map((section) => ({
     ...section,
-    items: section.items.filter((item) => !item.adminOnly || isOrgAdmin),
+    items: section.items.filter(
+      (item) => (!item.adminOnly || isOrgAdmin) && (!item.hideForViewer || !isViewer),
+    ),
   })).filter((section) => section.items.length > 0);
 
   const isDesignStudioRoute = /^\/designs\/[^/]+$/.test(pathname);
@@ -282,132 +287,155 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     );
   };
 
-  const sidebarContent = (onNavigate?: () => void, collapsed = false) => (
-    <div className="flex h-full flex-col gap-5">
-      {/* Brand */}
-      <div className={`flex items-center ${collapsed ? "justify-center" : "justify-between px-1"}`}>
-        <Link
-          href="/"
-          title={collapsed ? "Credify" : undefined}
-          onClick={onNavigate}
-          className="inline-flex items-center gap-2.5 font-semibold text-fg"
+  const sidebarContent = (onNavigate?: () => void, collapsed = false) => {
+    const isMobileDrawer = Boolean(onNavigate);
+    return (
+      <div
+        className={
+          isMobileDrawer
+            ? "flex flex-col gap-4"
+            : "flex h-full min-h-0 flex-1 flex-col gap-4 overflow-hidden"
+        }
+      >
+        {/* Brand */}
+        <div
+          className={`flex shrink-0 items-center ${collapsed ? "justify-center" : "justify-between px-1"}`}
         >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand text-white">
-            <Award className="h-4 w-4" aria-hidden="true" />
-          </span>
-          <span className={collapsed ? "sr-only" : undefined}>Credify</span>
-        </Link>
-        {!collapsed && <Badge variant="neutral">{activeOrg.role}</Badge>}
-      </div>
+          <Link
+            href="/"
+            title={collapsed ? "Credify" : undefined}
+            onClick={onNavigate}
+            className="inline-flex items-center gap-2.5 font-semibold text-fg"
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand text-white">
+              <Award className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <span className={collapsed ? "sr-only" : undefined}>Credify</span>
+          </Link>
+          {!collapsed && <Badge variant="neutral">{activeOrg.role}</Badge>}
+        </div>
 
-      {/* Org & Workspace Switchers (hidden while collapsed in desktop Focus Mode) */}
-      {!collapsed && (
-        <div className="space-y-3 rounded-xl border border-border bg-surface-elevated/60 p-3">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-muted">Organization</span>
-              <button
-                type="button"
-                onClick={() => {
-                  onNavigate?.();
-                  setOrgError(null);
-                  setNewOrgOpen(true);
-                }}
-                className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline cursor-pointer"
-              >
-                <Plus className="h-3 w-3" aria-hidden="true" />
-                New Org
-              </button>
-            </div>
-            <Select
-              aria-label="Active organization"
-              value={activeOrg.id}
-              onChange={(e) => setActiveOrgId(e.target.value)}
-              options={organizations.map((org) => ({
-                value: org.id,
-                label: org.name,
-              }))}
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-muted">Workspace</span>
-              {isOrgAdmin && (
+        {/* Org & Workspace Switchers (hidden while collapsed in desktop Focus Mode) */}
+        {!collapsed && (
+          <div className="shrink-0 space-y-3 rounded-xl border border-border bg-surface-elevated/60 p-3">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-muted">Organization</span>
                 <button
                   type="button"
                   onClick={() => {
                     onNavigate?.();
-                    setWsError(null);
-                    setNewWsOpen(true);
+                    setOrgError(null);
+                    setNewOrgOpen(true);
                   }}
                   className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline cursor-pointer"
                 >
                   <Plus className="h-3 w-3" aria-hidden="true" />
-                  New Workspace
+                  New Org
                 </button>
-              )}
+              </div>
+              <Select
+                aria-label="Active organization"
+                value={activeOrg.id}
+                onChange={(e) => setActiveOrgId(e.target.value)}
+                options={organizations.map((org) => ({
+                  value: org.id,
+                  label: org.name,
+                }))}
+              />
             </div>
-            <Select
-              aria-label="Active workspace"
-              value={activeWorkspace.id}
-              onChange={(e) => setActiveWorkspaceId(e.target.value)}
-              options={activeOrg.workspaces.map((ws) => ({
-                value: ws.id,
-                label: ws.isDefault ? `${ws.name} (Default)` : ws.name,
-              }))}
-            />
-          </div>
-        </div>
-      )}
 
-      {/* Navigation Sections: Issuance, Organization, Developers (F041 §4.3) */}
-      <nav aria-label="Main navigation" className="min-h-0 flex-1 space-y-5 overflow-y-auto pr-0.5">
-        {visibleNavSections.map((section) => (
-          <div key={section.id} data-testid={`sidebar-section-${section.id}`} className="space-y-1">
-            <p
-              className={
-                collapsed
-                  ? "sr-only"
-                  : "px-3 text-[11px] font-semibold uppercase tracking-wider text-muted"
-              }
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-muted">Workspace</span>
+                {isOrgAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onNavigate?.();
+                      setWsError(null);
+                      setNewWsOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" aria-hidden="true" />
+                    New Workspace
+                  </button>
+                )}
+              </div>
+              <Select
+                aria-label="Active workspace"
+                value={activeWorkspace.id}
+                onChange={(e) => setActiveWorkspaceId(e.target.value)}
+                options={activeOrg.workspaces.map((ws) => ({
+                  value: ws.id,
+                  label:
+                    ws.isDefault && ws.name.trim().toLowerCase() !== "default"
+                      ? `${ws.name} (Default)`
+                      : ws.name,
+                }))}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Navigation Sections: Issuance, Organization, Developers (F041 §4.3) */}
+        <nav
+          aria-label="Main navigation"
+          className={
+            isMobileDrawer ? "space-y-4" : "min-h-0 flex-1 space-y-4 overflow-y-auto pr-0.5"
+          }
+        >
+          {visibleNavSections.map((section) => (
+            <div
+              key={section.id}
+              data-testid={`sidebar-section-${section.id}`}
+              className="space-y-1"
             >
-              {section.title}
-            </p>
-            <div className="space-y-0.5">
-              {section.items.map((item) => renderNavLink(item, onNavigate, collapsed))}
+              <p
+                className={
+                  collapsed
+                    ? "sr-only"
+                    : "px-3 text-[11px] font-semibold uppercase tracking-wider text-muted"
+                }
+              >
+                {section.title}
+              </p>
+              <div className="space-y-0.5">
+                {section.items.map((item) => renderNavLink(item, onNavigate, collapsed))}
+              </div>
             </div>
-          </div>
-        ))}
-      </nav>
+          ))}
+        </nav>
 
-      {/* Support Footer (when configured) */}
-      {supportLink && (
-        <div className="border-t border-border pt-4">
-          <a
-            href={supportLink.href}
-            title={collapsed ? supportLink.label : undefined}
-            {...(supportLink.kind === "url"
-              ? { target: "_blank", rel: "noopener noreferrer" }
-              : {})}
-            onClick={onNavigate}
-            className={`flex items-center rounded-lg border border-border bg-surface-elevated/40 py-2 text-sm font-medium text-muted transition-colors hover:bg-surface-elevated hover:text-fg ${
-              collapsed ? "justify-center px-0" : "gap-3 px-3"
-            }`}
-          >
-            <LifeBuoy className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className={collapsed ? "sr-only" : undefined}>{supportLink.label}</span>
-          </a>
-        </div>
-      )}
-    </div>
-  );
+        {/* Support Footer (when configured) */}
+        {supportLink && (
+          <div className="shrink-0 border-t border-border pt-4">
+            <a
+              href={supportLink.href}
+              title={collapsed ? supportLink.label : undefined}
+              {...(supportLink.kind === "url"
+                ? { target: "_blank", rel: "noopener noreferrer" }
+                : {})}
+              onClick={onNavigate}
+              className={`flex items-center rounded-lg border border-border bg-surface-elevated/40 py-2 text-sm font-medium text-muted transition-colors hover:bg-surface-elevated hover:text-fg ${
+                collapsed ? "justify-center px-0" : "gap-3 px-3"
+              }`}
+            >
+              <LifeBuoy className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className={collapsed ? "sr-only" : undefined}>{supportLink.label}</span>
+            </a>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="flex min-h-screen bg-bg text-fg">
       {/* Persistent Viewport-Sticky Desktop Sidebar (Slim w-14 Focus Mode on /designs/[id]) */}
       <aside
-        className={`sticky top-0 hidden h-screen shrink-0 border-r border-border bg-surface transition-all lg:flex lg:flex-col ${
+        className={`sticky top-0 hidden h-screen shrink-0 overflow-hidden border-r border-border bg-surface transition-all lg:flex lg:flex-col ${
           sidebarCollapsed ? "w-14 px-2 py-4" : "w-72 p-4"
         }`}
       >
@@ -431,19 +459,20 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             >
               <Menu className="h-5 w-5" aria-hidden="true" />
             </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              data-testid="sidebar-focus-toggle"
-              aria-label={
-                sidebarCollapsed ? "Expand navigation sidebar" : "Collapse navigation sidebar"
-              }
-              title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar (Focus Mode)"}
-              onClick={() => setSidebarCollapsed((c) => !c)}
-              className="hidden lg:inline-flex"
-            >
-              <PanelLeft className="h-4 w-4" aria-hidden="true" />
-            </Button>
+            <span className="hidden lg:inline-flex" data-testid="sidebar-focus-toggle-wrapper">
+              <Button
+                variant="ghost"
+                size="sm"
+                data-testid="sidebar-focus-toggle"
+                aria-label={
+                  sidebarCollapsed ? "Expand navigation sidebar" : "Collapse navigation sidebar"
+                }
+                title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar (Focus Mode)"}
+                onClick={() => setSidebarCollapsed((c) => !c)}
+              >
+                <PanelLeft className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            </span>
             <span className="truncate font-semibold text-fg lg:hidden">{activeOrg.name}</span>
           </div>
 
@@ -514,7 +543,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         onOpenChange={setCommandPaletteOpen}
         orgId={activeOrg.id}
         workspaceId={activeWorkspace.id}
-        navSections={NAV_SECTIONS}
+        navSections={visibleNavSections}
         isOrgAdmin={isOrgAdmin}
       />
 

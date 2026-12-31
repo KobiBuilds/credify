@@ -654,39 +654,193 @@ export function StudioCanvasStage({
           </div>
           <div className="flex items-end justify-around gap-3 text-muted">
             {[
-              { px: 64, box: "h-10 w-10" },
-              { px: 160, box: "h-16 w-16" },
-              { px: 512, box: "h-24 w-24" },
-            ].map((sz) => (
-              <div key={sz.px} className="flex flex-col items-center gap-1">
-                <div
-                  className={`${sz.box} overflow-hidden rounded-full border border-border`}
-                  style={transparentBg ? CHECKERBOARD_STYLE : undefined}
-                >
-                  {starterKey ? (
-                    <StarterPreviewImage
-                      orgId={orgId}
-                      workspaceId={workspaceId}
-                      starterKey={starterKey}
-                      tintMode={tintMode}
-                      accentColorHex={tintMode === "CUSTOM" ? accentColorHex : null}
-                      alt={`Badge ${sz.px}px preview`}
-                      transparentBg={false}
-                      thumb
-                      lazy={false}
-                      className="h-full w-full"
-                    />
-                  ) : safeBgUrl ? (
-                    <img
-                      src={safeBgUrl}
-                      alt={`Badge ${sz.px}px preview`}
-                      className="h-full w-full object-contain"
-                    />
-                  ) : null}
+              { px: 64, boxPx: 40, box: "h-10 w-10" },
+              { px: 160, boxPx: 64, box: "h-16 w-16" },
+              { px: 512, boxPx: 96, box: "h-24 w-24" },
+            ].map((sz) => {
+              const previewScale =
+                widthPx > 0 && heightPx > 0 ? Math.min(sz.boxPx / widthPx, sz.boxPx / heightPx) : 0;
+              const scaledW = widthPx * previewScale;
+              const scaledH = heightPx * previewScale;
+              return (
+                <div key={sz.px} className="flex flex-col items-center gap-1">
+                  <div
+                    className={`relative ${sz.box} overflow-hidden rounded-full ring-1 ring-border`}
+                    style={transparentBg ? CHECKERBOARD_STYLE : undefined}
+                  >
+                    {starterKey ? (
+                      <StarterPreviewImage
+                        orgId={orgId}
+                        workspaceId={workspaceId}
+                        starterKey={starterKey}
+                        tintMode={tintMode}
+                        accentColorHex={tintMode === "CUSTOM" ? accentColorHex : null}
+                        alt={`Badge ${sz.px}px preview`}
+                        transparentBg={false}
+                        thumb
+                        lazy={false}
+                        className="h-full w-full"
+                      />
+                    ) : safeBgUrl ? (
+                      <img
+                        src={safeBgUrl}
+                        alt={`Badge ${sz.px}px preview`}
+                        className="h-full w-full object-contain"
+                      />
+                    ) : null}
+
+                    {elements.length > 0 && previewScale > 0 && (
+                      <div
+                        aria-hidden="true"
+                        data-testid={`badge-legibility-overlay-${sz.px}`}
+                        className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden"
+                      >
+                        <div
+                          style={{
+                            width: `${scaledW}px`,
+                            height: `${scaledH}px`,
+                          }}
+                          className="relative shrink-0 overflow-hidden"
+                        >
+                          <div
+                            style={{
+                              width: `${widthPx}px`,
+                              height: `${heightPx}px`,
+                              transform: `scale(${previewScale})`,
+                              transformOrigin: "top left",
+                            }}
+                            className="relative"
+                          >
+                            {elements.map((el, idx) => {
+                              const ew = el.type === "qr" ? el.size : el.width;
+                              const eh = el.type === "qr" ? el.size : el.height;
+
+                              if (el.type === "logo") {
+                                if (!orgLogoUrl) return null;
+                                return (
+                                  <img
+                                    key={el.id}
+                                    src={orgLogoUrl}
+                                    alt=""
+                                    style={{
+                                      position: "absolute",
+                                      left: `${el.x}px`,
+                                      top: `${el.y}px`,
+                                      width: `${ew}px`,
+                                      height: `${eh}px`,
+                                      zIndex: idx + 1,
+                                    }}
+                                    className={
+                                      el.objectFit === "cover" ? "object-cover" : "object-contain"
+                                    }
+                                  />
+                                );
+                              }
+
+                              if (el.type === "image") {
+                                const assetUrl = el.storageKey
+                                  ? resolveOverlayAssetUrl(
+                                      el.storageKey,
+                                      apiBaseUrl,
+                                      allowLoopbackHttp,
+                                    )
+                                  : null;
+                                if (!assetUrl) return null;
+                                return (
+                                  <img
+                                    key={el.id}
+                                    src={assetUrl}
+                                    alt=""
+                                    style={{
+                                      position: "absolute",
+                                      left: `${el.x}px`,
+                                      top: `${el.y}px`,
+                                      width: `${ew}px`,
+                                      height: `${eh}px`,
+                                      zIndex: idx + 1,
+                                      ...(el.borderRadius
+                                        ? { borderRadius: `${el.borderRadius}px` }
+                                        : {}),
+                                    }}
+                                    className={
+                                      el.objectFit === "cover" ? "object-cover" : "object-contain"
+                                    }
+                                  />
+                                );
+                              }
+
+                              if (el.type === "qr") {
+                                return (
+                                  <div
+                                    key={el.id}
+                                    style={{
+                                      position: "absolute",
+                                      left: `${el.x}px`,
+                                      top: `${el.y}px`,
+                                      width: `${ew}px`,
+                                      height: `${eh}px`,
+                                      zIndex: idx + 1,
+                                      backgroundColor: el.backgroundColor ?? "#ffffff",
+                                      color: el.foregroundColor ?? "#0f172a",
+                                    }}
+                                    className="flex items-center justify-center rounded p-1"
+                                  >
+                                    <QrCode className="h-full w-full" aria-hidden="true" />
+                                  </div>
+                                );
+                              }
+
+                              const rawText = resolvePreviewBindingText(
+                                el.binding,
+                                el.dateFormat ?? "iso",
+                                sampleData,
+                              );
+                              const wide = isWideScriptText(rawText, el.fontFamily);
+                              const fit = fitDesignTextToBox(rawText, el, wide);
+                              const weight = resolveEffectiveFontWeight(
+                                el.fontFamily,
+                                el.fontWeight,
+                              );
+                              const dir = detectTextDir(rawText, el.direction);
+                              return (
+                                <div
+                                  key={el.id}
+                                  dir={dir}
+                                  style={{
+                                    position: "absolute",
+                                    left: `${el.x}px`,
+                                    top: `${el.y}px`,
+                                    width: `${ew}px`,
+                                    height: `${eh}px`,
+                                    zIndex: idx + 1,
+                                    fontFamily: resolveCanvasCssFontFamily(el.fontFamily),
+                                    fontSize: `${fit.fittedFontSize}px`,
+                                    fontWeight: weight,
+                                    color: el.color,
+                                    lineHeight: 1.25,
+                                    textAlign: el.align,
+                                    justifyContent:
+                                      el.align === "left"
+                                        ? "flex-start"
+                                        : el.align === "right"
+                                          ? "flex-end"
+                                          : "center",
+                                  }}
+                                  className="flex items-center overflow-hidden px-1"
+                                >
+                                  <span className="break-words">{rawText}</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  <span>{sz.px}px</span>
                 </div>
-                <span>{sz.px}px</span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

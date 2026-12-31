@@ -45,6 +45,7 @@ describe("F011 Next.js 16 Host-Aware proxy.ts (AC-3)", () => {
       "/verify",
       "/p/ada-lovelace",
       "/favicon.ico",
+      "/icon.svg",
       "/robots.txt",
     ]) {
       const res = proxy(

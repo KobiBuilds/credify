@@ -1,5 +1,5 @@
 import { createHmac, hkdfSync } from "node:crypto";
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import type {
   AuditActorTypeValue,
   AuditLogDto,
@@ -17,6 +17,7 @@ import {
   AuditLogRepository,
   type AuditLogRecord,
 } from "../../database/repositories/audit-log.repository.js";
+import { UserRepository } from "../../database/repositories/user.repository.js";
 import type { V1ListAuditLogsQueryDto } from "../../dtos/b2b/v1-cursor-query.dtos.js";
 import type {
   ExportAuditLogsQueryDto,
@@ -87,9 +88,31 @@ export interface RecordAuditLogInput {
 export class AuditLogService {
   private readonly logger = new Logger(AuditLogService.name);
 
-  constructor(private readonly auditLogRepository: AuditLogRepository) {}
+  constructor(
+    private readonly auditLogRepository: AuditLogRepository,
+    @Optional() private readonly userRepository?: UserRepository,
+  ) {}
 
-  toDto(row: AuditLogRecord): AuditLogDto {
+  private async resolveActorNameMap(rows: readonly AuditLogRecord[]): Promise<Map<string, string>> {
+    if (!this.userRepository || typeof this.userRepository.findNamesByIds !== "function") {
+      return new Map();
+    }
+    const userIds = rows
+      .filter(
+        (r) => r.actorType === "USER" && typeof r.actorId === "string" && r.actorId.length > 0,
+      )
+      .map((r) => r.actorId as string);
+    if (userIds.length === 0) {
+      return new Map();
+    }
+    return this.userRepository.findNamesByIds(userIds);
+  }
+
+  toDto(row: AuditLogRecord, actorNameMap?: ReadonlyMap<string, string>): AuditLogDto {
+    const actorName =
+      row.actorType === "USER" && row.actorId && actorNameMap
+        ? (actorNameMap.get(row.actorId) ?? null)
+        : null;
     return {
       id: row.id,
       organizationId: row.organizationId,
@@ -97,6 +120,7 @@ export class AuditLogService {
       actorType: row.actorType as AuditActorTypeValue,
       actorId: row.actorId,
       actorLabel: row.actorLabel,
+      actorName,
       action: row.action,
       resourceType: row.resourceType,
       resourceId: row.resourceId,
@@ -180,8 +204,10 @@ export class AuditLogService {
       limit,
     });
 
+    const actorNameMap = await this.resolveActorNameMap(items);
+
     return {
-      items: items.map((row) => this.toDto(row)),
+      items: items.map((row) => this.toDto(row, actorNameMap)),
       total,
       page,
       limit,
@@ -209,7 +235,8 @@ export class AuditLogService {
       cursor,
     });
 
-    return finalizeKeysetPage(rows, limit, (row) => this.toDto(row));
+    const actorNameMap = await this.resolveActorNameMap(rows);
+    return finalizeKeysetPage(rows, limit, (row) => this.toDto(row, actorNameMap));
   }
 
   async exportLogs(
@@ -228,7 +255,8 @@ export class AuditLogService {
       maxRows: MAX_AUDIT_EXPORT_ROWS,
     });
 
-    const dtos = rows.map((row) => this.toDto(row));
+    const actorNameMap = format === "ndjson" ? await this.resolveActorNameMap(rows) : undefined;
+    const dtos = rows.map((row) => this.toDto(row, actorNameMap));
     const dateStamp = new Date().toISOString().slice(0, 10);
 
     if (format === "ndjson") {

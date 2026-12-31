@@ -151,4 +151,81 @@ describe("AuditLogService (F023)", () => {
     const parsed = JSON.parse(ndjsonRes.body.trim()) as { action: string };
     expect(parsed.action).toBe(AUDIT_ACTIONS.ORG_UPDATED);
   });
+
+  it("batch-resolves actorName for USER audit entries while returning null for SYSTEM and API_KEY (QA-013)", async () => {
+    const sampleRows = [
+      {
+        id: "audit-u1",
+        organizationId: "org-1",
+        workspaceId: "ws-1",
+        actorType: "USER",
+        actorId: "user-1",
+        actorLabel: "user:user-1",
+        action: AUDIT_ACTIONS.ORG_UPDATED,
+        resourceType: "organization",
+        resourceId: "org-1",
+        metadataJson: null,
+        ipHash: null,
+        requestId: "req-1",
+        traceId: null,
+        createdAt: new Date("2026-12-01T10:00:00.000Z"),
+      },
+      {
+        id: "audit-sys",
+        organizationId: "org-1",
+        workspaceId: null,
+        actorType: "SYSTEM",
+        actorId: null,
+        actorLabel: "system",
+        action: AUDIT_ACTIONS.ORG_UPDATED,
+        resourceType: "organization",
+        resourceId: "org-1",
+        metadataJson: null,
+        ipHash: null,
+        requestId: "req-2",
+        traceId: null,
+        createdAt: new Date("2026-12-01T10:01:00.000Z"),
+      },
+      {
+        id: "audit-key",
+        organizationId: "org-1",
+        workspaceId: "ws-1",
+        actorType: "API_KEY",
+        actorId: "key-9",
+        actorLabel: "cred_live_xxxx",
+        action: AUDIT_ACTIONS.API_KEY_CREATED,
+        resourceType: "api_key",
+        resourceId: "key-9",
+        metadataJson: null,
+        ipHash: null,
+        requestId: "req-3",
+        traceId: null,
+        createdAt: new Date("2026-12-01T10:02:00.000Z"),
+      },
+    ];
+
+    const repo = {
+      listPaginated: vi.fn(async () => ({ items: sampleRows, total: sampleRows.length })),
+      listCursor: vi.fn(async () => sampleRows),
+    } as unknown as AuditLogRepository;
+
+    const findNamesByIds = vi.fn(
+      async (ids: readonly string[]) => new Map(ids.map((id) => [id, "Ada Lovelace"])),
+    );
+    const userRepo = { findNamesByIds };
+
+    const service = new AuditLogService(repo, userRepo as never);
+    const listed = await service.listLogs("org-1", { page: 1, limit: 25 });
+
+    expect(findNamesByIds).toHaveBeenCalledTimes(1);
+    expect(findNamesByIds).toHaveBeenCalledWith(["user-1"]);
+    expect(listed.items[0]?.actorName).toBe("Ada Lovelace");
+    expect(listed.items[1]?.actorName).toBeNull();
+    expect(listed.items[2]?.actorName).toBeNull();
+
+    const cursored = await service.listLogsCursor("org-1", { limit: 25 });
+    expect(cursored.data[0]?.actorName).toBe("Ada Lovelace");
+    expect(cursored.data[1]?.actorName).toBeNull();
+    expect(cursored.data[2]?.actorName).toBeNull();
+  });
 });

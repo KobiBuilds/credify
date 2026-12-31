@@ -783,6 +783,7 @@ function DesignsPageContent() {
                   >
                     <Link
                       href={`/designs/${design.id}`}
+                      aria-label={`Open ${design.name} in Design Studio`}
                       className="flex aspect-[16/11] w-full items-center justify-center border-b border-border bg-surface-elevated/50 p-4"
                       style={design.transparentBg ? CHECKERBOARD_STYLE : undefined}
                     >

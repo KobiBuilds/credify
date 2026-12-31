@@ -29,6 +29,7 @@ vi.mock("next/link", () => ({
 
 let mockedEmailVerifiedAt: string | null = "2026-12-01T00:00:00.000Z";
 let mockedOrgRole: string = "OWNER";
+let mockedWorkspaceName: string = "Main";
 
 vi.mock("../context/tenant-context", () => ({
   persistActiveTenantSelection: vi.fn(),
@@ -45,7 +46,7 @@ vi.mock("../context/tenant-context", () => ({
         name: "Acme Org",
         slug: "acme",
         role: mockedOrgRole,
-        workspaces: [{ id: "ws-1", name: "Main", slug: "main", isDefault: true }],
+        workspaces: [{ id: "ws-1", name: mockedWorkspaceName, slug: "main", isDefault: true }],
       },
     ],
     activeOrg: {
@@ -53,11 +54,11 @@ vi.mock("../context/tenant-context", () => ({
       name: "Acme Org",
       slug: "acme",
       role: mockedOrgRole,
-      workspaces: [{ id: "ws-1", name: "Main", slug: "main", isDefault: true }],
+      workspaces: [{ id: "ws-1", name: mockedWorkspaceName, slug: "main", isDefault: true }],
     },
     activeWorkspace: {
       id: "ws-1",
-      name: "Main",
+      name: mockedWorkspaceName,
       slug: "main",
       isDefault: true,
       role: mockedOrgRole,
@@ -89,6 +90,7 @@ describe("DashboardShell support link & verification banner (F029 AC-6, F036 AC-
     delete window.__CREDIFY_VARS__;
     mockedEmailVerifiedAt = "2026-12-01T00:00:00.000Z";
     mockedOrgRole = "OWNER";
+    mockedWorkspaceName = "Main";
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
@@ -396,5 +398,83 @@ describe("DashboardShell support link & verification banner (F029 AC-6, F036 AC-
     expect(listText).toContain("Analytics");
     expect(listText).not.toContain("Billing");
     expect(listText).not.toContain("Audit Logs");
+  });
+
+  it("hides /api-keys and /webhooks for VIEWER in both sidebar and CommandPalette, deduplicates Default workspace label, hides focus toggle wrapper on mobile, and closes CommandPalette on first Escape (QA-004, QA-005, QA-015, QA-019)", async () => {
+    mockedOrgRole = "VIEWER";
+    mockedWorkspaceName = "Default";
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const el = await renderShell();
+
+    // Desktop sidebar preserves h-screen and enables internal overflow-hidden + scrollable nav
+    const aside = el.querySelector("aside");
+    expect(aside?.className).toContain("h-screen");
+    expect(aside?.className).toContain("overflow-hidden");
+
+    // Focus toggle button is wrapped in hidden lg:inline-flex so Button's inline-flex never overrides mobile hiding
+    const focusWrapper = el.querySelector('[data-testid="sidebar-focus-toggle-wrapper"]');
+    expect(focusWrapper?.className).toContain("hidden");
+    expect(focusWrapper?.className).toContain("lg:inline-flex");
+    const focusBtn = el.querySelector('[data-testid="sidebar-focus-toggle"]');
+    expect(focusBtn?.className).not.toContain("hidden");
+
+    // Default workspace named "Default" must not render "Default (Default)"
+    const wsSelect = el.querySelector(
+      'select[aria-label="Active workspace"]',
+    ) as HTMLSelectElement | null;
+    expect(wsSelect?.options[0]?.textContent).toBe("Default");
+
+    // VIEWER hides /api-keys, /webhooks, /billing, and /audit-logs while keeping /jobs and /team
+    const navHrefs = Array.from(el.querySelectorAll('nav[aria-label="Main navigation"] a')).map(
+      (a) => a.getAttribute("href"),
+    );
+    expect(navHrefs).not.toContain("/api-keys");
+    expect(navHrefs).not.toContain("/webhooks");
+    expect(navHrefs).not.toContain("/billing");
+    expect(navHrefs).not.toContain("/audit-logs");
+    expect(navHrefs).toContain("/jobs");
+    expect(navHrefs).toContain("/team");
+
+    // Open CommandPalette -> VIEWER also excludes API Keys & Webhooks
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }),
+      );
+    });
+    const paletteDialogEl = el
+      .querySelector('[data-testid="command-palette-dialog"]')
+      ?.closest("dialog");
+    expect(paletteDialogEl?.hasAttribute("open")).toBe(true);
+    expect(paletteDialogEl?.textContent).not.toContain("API Keys");
+    expect(paletteDialogEl?.textContent).not.toContain("Webhooks");
+
+    // Search input uses type="text" and closes immediately on first Escape even with non-empty/no-match query
+    const input = el.querySelector(
+      'input[data-testid="command-palette-input"]',
+    ) as HTMLInputElement | null;
+    expect(input?.type).toBe("text");
+
+    const nativeValueSetter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    await act(async () => {
+      nativeValueSetter?.call(input, "zzzz-no-matches");
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await act(async () => {
+      input!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(paletteDialogEl?.hasAttribute("open")).toBe(false);
   });
 });

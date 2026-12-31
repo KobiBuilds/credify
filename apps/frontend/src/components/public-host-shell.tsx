@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { headers } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ShieldCheck } from "lucide-react";
+import { Award, ShieldCheck } from "lucide-react";
 import { BRAND_HEX_COLOR_REGEX, getContrastingTextColor } from "@credify/helpers";
 import { sanitizeExternalUrl } from "../lib/navigation";
 import {
@@ -10,6 +10,7 @@ import {
   fetchPortalHostContext,
   resolveTrustedRequestHost,
 } from "../lib/portal-ssr";
+import { ThemeToggle } from "./theme-toggle";
 
 export async function PublicHostShell({
   children,
@@ -80,42 +81,45 @@ export async function PublicHostShell({
   return (
     <div className="min-h-screen bg-bg text-fg flex flex-col" style={themeOverrideStyle}>
       <header className="border-b border-border bg-surface/80 backdrop-blur print:hidden">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4 sm:px-6">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-3.5 sm:px-6">
           {issuer ? (
-            <Link href="/" className="flex items-center gap-2.5 font-semibold text-fg">
+            <Link href="/" className="flex min-w-0 items-center gap-2.5 font-semibold text-fg">
               {safeIssuerLogoUrl ? (
                 <img
                   src={safeIssuerLogoUrl}
                   alt={issuer.name}
-                  className="h-8 max-w-[160px] object-contain"
+                  className="h-8 max-w-[140px] shrink-0 object-contain sm:max-w-[160px]"
                 />
               ) : (
-                <ShieldCheck className="h-5 w-5 text-brand" aria-hidden="true" />
+                <ShieldCheck className="h-5 w-5 shrink-0 text-brand" aria-hidden="true" />
               )}
-              <span>{issuer.name}</span>
+              <span className="truncate">{issuer.name}</span>
             </Link>
           ) : (
-            <Link href="/verify" className="flex items-center gap-2 font-semibold text-fg">
-              <ShieldCheck className="h-5 w-5 text-brand" aria-hidden="true" />
-              <span>Credential Verifier</span>
+            <Link href="/verify" className="flex shrink-0 items-center gap-2 font-semibold text-fg">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand text-white">
+                <Award className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <span>Credify</span>
             </Link>
           )}
 
-          <nav className="flex items-center gap-4">
+          <nav className="flex shrink-0 items-center gap-2.5 sm:gap-4">
             <Link
               href="/verify"
-              className="text-sm font-medium text-muted hover:text-fg transition-colors"
+              className="whitespace-nowrap text-sm font-medium text-muted hover:text-fg transition-colors"
             >
               Verify
             </Link>
             {!hostContext.isCustomDomain ? (
               <Link
                 href="/login"
-                className="text-sm font-medium text-muted hover:text-fg transition-colors"
+                className="whitespace-nowrap text-sm font-medium text-muted hover:text-fg transition-colors"
               >
                 Issuer Sign In
               </Link>
             ) : null}
+            <ThemeToggle />
           </nav>
         </div>
       </header>

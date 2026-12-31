@@ -269,9 +269,16 @@ export default function AuditLogsPage() {
       key: "actor",
       header: "Actor",
       cell: (row) => (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col items-start gap-1">
           <Badge variant={actorBadgeVariant(row.actorType)}>{row.actorType}</Badge>
-          {row.actorLabel ? (
+          {row.actorName ? (
+            <div className="min-w-0 max-w-[200px]">
+              <div className="truncate text-xs font-medium text-fg">{row.actorName}</div>
+              {row.actorLabel && row.actorLabel !== row.actorName ? (
+                <div className="truncate font-mono text-[11px] text-muted">{row.actorLabel}</div>
+              ) : null}
+            </div>
+          ) : row.actorLabel ? (
             <span className="max-w-[180px] truncate font-mono text-xs text-muted">
               {row.actorLabel}
             </span>
@@ -590,8 +597,23 @@ export default function AuditLogsPage() {
               </div>
               <div>
                 <dt className="text-muted">Actor</dt>
-                <dd className="font-mono text-fg">
-                  {selectedLog.actorType} {selectedLog.actorLabel ?? selectedLog.actorId ?? ""}
+                <dd className="text-fg">
+                  <span className="font-mono">{selectedLog.actorType}</span>{" "}
+                  {selectedLog.actorName ? (
+                    <>
+                      <span className="font-medium">{selectedLog.actorName}</span>
+                      {selectedLog.actorLabel &&
+                      selectedLog.actorLabel !== selectedLog.actorName ? (
+                        <span className="ml-1 font-mono text-muted">
+                          ({selectedLog.actorLabel})
+                        </span>
+                      ) : null}
+                    </>
+                  ) : (
+                    <span className="font-mono">
+                      {selectedLog.actorLabel ?? selectedLog.actorId ?? ""}
+                    </span>
+                  )}
                 </dd>
               </div>
               <div>

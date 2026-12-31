@@ -335,8 +335,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               aria-hidden="true"
             />
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium text-fg">{item.title}</p>
-              {item.description && <p className="mt-0.5 text-xs text-muted">{item.description}</p>}
+              <p className="break-words [overflow-wrap:anywhere] text-sm font-medium text-fg">
+                {item.title}
+              </p>
+              {item.description && (
+                <p className="mt-0.5 break-words [overflow-wrap:anywhere] text-xs text-muted">
+                  {item.description}
+                </p>
+              )}
               {item.action && (
                 <div className="mt-2">
                   <a
@@ -358,7 +364,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               type="button"
               onClick={() => dismissToast(item.id)}
               aria-label="Dismiss notification"
-              className="rounded-md p-0.5 text-muted hover:bg-surface-elevated hover:text-fg cursor-pointer"
+              className="shrink-0 rounded-md p-0.5 text-muted hover:bg-surface-elevated hover:text-fg cursor-pointer"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>

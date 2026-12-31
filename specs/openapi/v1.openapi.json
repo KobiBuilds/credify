@@ -3978,6 +3978,12 @@
               "null"
             ]
           },
+          "actorName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "action": {
             "type": "string"
           },

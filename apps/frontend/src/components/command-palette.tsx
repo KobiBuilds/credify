@@ -162,6 +162,11 @@ export function CommandPalette({
   }
 
   function handleInputKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onOpenChange(false);
+      return;
+    }
     if (items.length === 0) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
@@ -204,7 +209,7 @@ export function CommandPalette({
           />
           <input
             ref={inputRef}
-            type="search"
+            type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleInputKeyDown}

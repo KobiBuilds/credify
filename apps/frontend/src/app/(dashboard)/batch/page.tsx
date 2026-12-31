@@ -799,7 +799,10 @@ function BatchStudioPageContent() {
             <Button onClick={() => setActiveStep(3)}>Continue to Review &amp; Previews</Button>
           </div>
 
-          <div className="overflow-x-auto rounded-lg border border-border">
+          <div
+            tabIndex={0}
+            className="overflow-x-auto rounded-lg border border-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+          >
             <table className="w-full text-left text-xs">
               <thead className="border-b border-border bg-surface-elevated text-muted">
                 <tr>
