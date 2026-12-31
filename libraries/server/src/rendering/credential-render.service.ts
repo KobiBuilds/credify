@@ -1,8 +1,9 @@
 import { BadRequestException, Injectable, Optional } from "@nestjs/common";
-import { Resvg } from "@resvg/resvg-js";
+import { renderAsync } from "@resvg/resvg-js";
 import { PDFDocument } from "pdf-lib";
 import QRCode from "qrcode";
 import satori from "satori";
+import sharp from "sharp";
 import {
   BRAND_HEX_COLOR_REGEX,
   DESIGN_PRESET_DIMENSIONS,
@@ -663,13 +664,24 @@ export class CredentialRenderService {
 
     let backgroundDataUri: string | null = null;
     if (design.starterKey && this.starterAssetService) {
-      const starterPng = this.starterAssetService.getStarterPngBuffer(design.starterKey, {
+      const tintOpts = {
         tintMode: design.tintMode ?? "ORG_BRAND",
         accentColorHex: design.accentColorHex,
         orgBrandPrimaryColor: input.orgBranding?.brandPrimaryColor,
         usePlaygroundCache: input.usePlaygroundCache === true,
-      });
-      backgroundDataUri = `data:image/png;base64,${starterPng.toString("base64")}`;
+      };
+      if (typeof this.starterAssetService.getStarterBackgroundDataUri === "function") {
+        backgroundDataUri = await this.starterAssetService.getStarterBackgroundDataUri(
+          design.starterKey,
+          tintOpts,
+        );
+      } else {
+        const starterPng = this.starterAssetService.getStarterPngBuffer(
+          design.starterKey,
+          tintOpts,
+        );
+        backgroundDataUri = `data:image/png;base64,${starterPng.toString("base64")}`;
+      }
     } else if (design.backgroundStorageKey) {
       const normalizedBgKey = canonicalizeStorageKey(design.backgroundStorageKey);
       if (normalizedBgKey.startsWith(requiredDesignPrefix)) {
@@ -986,24 +998,37 @@ export class CredentialRenderService {
     return { rawSvg, warnings };
   }
 
-  private rasterizeSvgToPng(rawSvg: string, targetWidthPx: number): Buffer {
-    const pngResvg = new Resvg(rawSvg, {
+  private async rasterizeSvgToRawPng(rawSvg: string, targetWidthPx: number): Promise<Buffer> {
+    const rendered = await renderAsync(rawSvg, {
       fitTo: { mode: "width", value: targetWidthPx },
+      font: { loadSystemFonts: false },
     });
-    return Buffer.from(pngResvg.render().asPng());
+    return Buffer.from(rendered.asPng());
+  }
+
+  private async optimizePngBuffer(rawPng: Buffer, transparentBg: boolean): Promise<Buffer> {
+    let pipeline = sharp(rawPng);
+    if (!transparentBg) {
+      pipeline = pipeline.flatten({ background: "#ffffff" });
+    }
+    return pipeline.png({ palette: true, quality: 92, compressionLevel: 9, effort: 4 }).toBuffer();
   }
 
   private async buildPdfFromPng(
-    pngBuf: Buffer,
+    rawPng: Buffer,
     widthPx: number,
     heightPx: number,
   ): Promise<Buffer> {
+    const jpgBuf = await sharp(rawPng)
+      .flatten({ background: "#ffffff" })
+      .jpeg({ quality: 90, mozjpeg: true })
+      .toBuffer();
     const pdfDoc = await PDFDocument.create();
     const pdfWidthPt = Math.round((widthPx / 144) * 72);
     const pdfHeightPt = Math.round((heightPx / 144) * 72);
     const page = pdfDoc.addPage([pdfWidthPt, pdfHeightPt]);
-    const embeddedPng = await pdfDoc.embedPng(pngBuf);
-    page.drawImage(embeddedPng, {
+    const embeddedJpg = await pdfDoc.embedJpg(jpgBuf);
+    page.drawImage(embeddedJpg, {
       x: 0,
       y: 0,
       width: pdfWidthPt,
@@ -1062,7 +1087,7 @@ export class CredentialRenderService {
     }
 
     if (format === "pdf") {
-      const fullPng = this.rasterizeSvgToPng(rawSvg, design.widthPx);
+      const fullPng = await this.rasterizeSvgToRawPng(rawSvg, design.widthPx);
       const pdfBuf = await this.buildPdfFromPng(fullPng, design.widthPx, design.heightPx);
       return {
         format: "pdf",
@@ -1076,7 +1101,8 @@ export class CredentialRenderService {
     }
 
     const targetWidth = Math.min(design.widthPx, Math.max(120, input.maxWidthPx ?? 640));
-    const pngBuf = this.rasterizeSvgToPng(rawSvg, targetWidth);
+    const rawPng = await this.rasterizeSvgToRawPng(rawSvg, targetWidth);
+    const pngBuf = await this.optimizePngBuffer(rawPng, design.transparentBg);
     return {
       format: "png",
       contentType: "image/png",
@@ -1118,9 +1144,11 @@ export class CredentialRenderService {
     }
 
     const pngStart = performance.now();
-    let rawPng: Buffer;
+    let uncompressedPng: Buffer;
+    let optimizedPng: Buffer;
     try {
-      rawPng = this.rasterizeSvgToPng(rawSvg, design.widthPx);
+      uncompressedPng = await this.rasterizeSvgToRawPng(rawSvg, design.widthPx);
+      optimizedPng = await this.optimizePngBuffer(uncompressedPng, design.transparentBg);
       this.metricsService?.observeRenderDuration("png", (performance.now() - pngStart) / 1000);
     } catch (err) {
       this.metricsService?.recordRenderError("png");
@@ -1130,7 +1158,7 @@ export class CredentialRenderService {
     const pdfStart = performance.now();
     let rawPdf: Buffer;
     try {
-      rawPdf = await this.buildPdfFromPng(rawPng, design.widthPx, design.heightPx);
+      rawPdf = await this.buildPdfFromPng(uncompressedPng, design.widthPx, design.heightPx);
       this.metricsService?.observeRenderDuration("pdf", (performance.now() - pdfStart) / 1000);
     } catch (err) {
       this.metricsService?.recordRenderError("pdf");
@@ -1139,7 +1167,7 @@ export class CredentialRenderService {
 
     if (input.signedPayloadJson) {
       const bakedSvg = this.bakingService.bakeSvg(rawSvg, input.signedPayloadJson);
-      const bakedPng = this.bakingService.bakePng(rawPng, input.signedPayloadJson);
+      const bakedPng = this.bakingService.bakePng(optimizedPng, input.signedPayloadJson);
       const bakedPdf = await this.bakingService.bakePdf(rawPdf, input.signedPayloadJson);
       return {
         svg: bakedSvg,
@@ -1149,7 +1177,7 @@ export class CredentialRenderService {
       };
     }
 
-    return { svg: rawSvg, png: rawPng, pdf: rawPdf, warnings };
+    return { svg: rawSvg, png: optimizedPng, pdf: rawPdf, warnings };
   }
 
   async renderBadgeArtifacts(input: {
@@ -1184,7 +1212,8 @@ export class CredentialRenderService {
     const pngStart = performance.now();
     let rawPng: Buffer;
     try {
-      rawPng = this.rasterizeSvgToPng(rawSvg, design.widthPx);
+      const uncompressed = await this.rasterizeSvgToRawPng(rawSvg, design.widthPx);
+      rawPng = await this.optimizePngBuffer(uncompressed, design.transparentBg);
       this.metricsService?.observeRenderDuration("png", (performance.now() - pngStart) / 1000);
     } catch (err) {
       this.metricsService?.recordRenderError("png");
@@ -1229,7 +1258,8 @@ export class CredentialRenderService {
       skipQr: true,
     });
     const width = Math.min(input.design.widthPx, Math.max(256, input.targetWidthPx ?? 512));
-    return this.rasterizeSvgToPng(rawSvg, width);
+    const uncompressed = await this.rasterizeSvgToRawPng(rawSvg, width);
+    return this.optimizePngBuffer(uncompressed, input.design.transparentBg);
   }
 
   /**
@@ -1274,7 +1304,24 @@ export class CredentialRenderService {
           ? options.brandPrimaryColor
           : "#6366f1";
 
-      const rightVisualNode: SatoriNode | null = options.badgePng
+      let badgeInsetUri: string | null = null;
+      let certInsetUri: string | null = null;
+      if (options.badgePng) {
+        const resizedBadge = await sharp(options.badgePng)
+          .resize({ width: 320, height: 320, fit: "inside", withoutEnlargement: true })
+          .png({ palette: true, quality: 90, compressionLevel: 6, effort: 3 })
+          .toBuffer();
+        badgeInsetUri = `data:image/png;base64,${resizedBadge.toString("base64")}`;
+      } else if (options.certificatePng) {
+        const resizedCert = await sharp(options.certificatePng)
+          .resize({ width: 380, height: 280, fit: "inside", withoutEnlargement: true })
+          .flatten({ background: "#ffffff" })
+          .jpeg({ quality: 86, mozjpeg: true })
+          .toBuffer();
+        certInsetUri = `data:image/jpeg;base64,${resizedCert.toString("base64")}`;
+      }
+
+      const rightVisualNode: SatoriNode | null = badgeInsetUri
         ? {
             type: "div",
             props: {
@@ -1290,7 +1337,7 @@ export class CredentialRenderService {
                 {
                   type: "img",
                   props: {
-                    src: `data:image/png;base64,${options.badgePng.toString("base64")}`,
+                    src: badgeInsetUri,
                     width: 320,
                     height: 320,
                     style: {
@@ -1303,7 +1350,7 @@ export class CredentialRenderService {
               ],
             },
           }
-        : options.certificatePng
+        : certInsetUri
           ? {
               type: "div",
               props: {
@@ -1323,7 +1370,7 @@ export class CredentialRenderService {
                   {
                     type: "img",
                     props: {
-                      src: `data:image/png;base64,${options.certificatePng.toString("base64")}`,
+                      src: certInsetUri,
                       width: 380,
                       height: 280,
                       style: {
@@ -1455,10 +1502,11 @@ export class CredentialRenderService {
         })),
       });
 
-      const ogResvg = new Resvg(ogSvg, {
-        fitTo: { mode: "width", value: OG_WIDTH },
-      });
-      const buf = Buffer.from(ogResvg.render().asPng());
+      const rawOgPng = await this.rasterizeSvgToRawPng(ogSvg, OG_WIDTH);
+      const buf = await sharp(rawOgPng)
+        .flatten({ background: "#0f172a" })
+        .png({ palette: true, quality: 92, compressionLevel: 9, effort: 4 })
+        .toBuffer();
       this.metricsService?.observeRenderDuration("og", (performance.now() - ogStart) / 1000);
       return buf;
     } catch (err) {

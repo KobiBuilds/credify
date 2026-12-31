@@ -286,6 +286,10 @@ export interface PublicPortalDeliverablesDto {
   certificatePreviewUrl: string | null;
   badgePreviewUrl: string | null;
   badgeEmbedHtml: string | null;
+  certificateWidthPx?: number | null;
+  certificateHeightPx?: number | null;
+  badgeWidthPx?: number | null;
+  badgeHeightPx?: number | null;
 }
 
 export interface PublicPortalDownloadsDto {

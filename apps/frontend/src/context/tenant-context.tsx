@@ -12,6 +12,8 @@ import {
 } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  clearClientSessionHint,
+  setClientSessionHint,
   setTenantForbiddenObserver,
   useAuthMe,
   type AuthMeOrgSummary,
@@ -160,10 +162,15 @@ export function TenantProvider({ children }: { children: ReactNode }) {
     }
 
     if (error && error.statusCode === 401) {
+      clearClientSessionHint();
       const query = searchParams?.toString();
       const currentPath = `${pathname || "/"}${query ? `?${query}` : ""}`;
       router.replace(`/login?returnTo=${encodeURIComponent(currentPath)}`);
       return;
+    }
+
+    if (me?.user) {
+      setClientSessionHint();
     }
 
     if (me && me.organizations.length === 0) {

@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
@@ -41,6 +42,7 @@ import { WorkspaceContextGuard } from "../../common/guards/workspace-context.gua
 import { WorkspaceRolesGuard } from "../../common/guards/workspace-roles.guard.js";
 import { ParseEntityIdPipe } from "../../common/pipes/parse-entity-id.pipe.js";
 import type { AuthenticatedRequest } from "../../common/types/request-context.js";
+import { matchesIfNoneMatch } from "../../common/utils/http-cache.util.js";
 
 @Controller("designs")
 @UseGuards(JwtAuthGuard, OrgContextGuard, WorkspaceContextGuard, WorkspaceRolesGuard)
@@ -61,21 +63,36 @@ export class DesignsController {
     @Query("tintMode") tintMode: string | undefined,
     @Query("accentColorHex") accentColorHex: string | undefined,
     @Query("thumb") thumb: string | undefined,
+    @Headers("accept") accept: string | undefined,
+    @Headers("if-none-match") ifNoneMatch: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
+    const preferWebp = typeof accept === "string" && accept.toLowerCase().includes("image/webp");
+    const normalizedTintMode = tintMode?.trim().toUpperCase();
+    const isImmutableTint = normalizedTintMode === "CUSTOM" || normalizedTintMode === "ORIGINAL";
     const result = await this.designsService.getStarterPreviewPng(
       orgId,
       key,
       tintMode,
       accentColorHex,
       thumb === "true",
+      preferWebp,
     );
     res
-      .status(200)
-      .setHeader("Content-Type", result.contentType)
-      .setHeader("Cache-Control", "private, max-age=300")
-      .setHeader("X-Content-Type-Options", "nosniff")
-      .send(result.body);
+      .vary("x-credify-org")
+      .vary("Accept")
+      .setHeader("Cache-Control", isImmutableTint ? "private, max-age=3600" : "private, no-cache")
+      .setHeader("X-Content-Type-Options", "nosniff");
+
+    if (result.etag) {
+      res.setHeader("ETag", result.etag);
+      if (matchesIfNoneMatch(ifNoneMatch, result.etag)) {
+        res.status(304).end();
+        return;
+      }
+    }
+
+    res.status(200).setHeader("Content-Type", result.contentType).send(result.body);
   }
 
   @Post("assets")

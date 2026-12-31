@@ -44,6 +44,24 @@ export class PlaygroundService {
     return this.starterAssetService.getStarterThumbnailPngBuffer(validKey);
   }
 
+  async getStarterThumbnailAsset(
+    key: string,
+    preferWebp = false,
+  ): Promise<{ body: Buffer; contentType: string; etag?: string }> {
+    const validKey = this.starterAssetService.assertValidStarterKey(key);
+    if (typeof this.starterAssetService.getStarterPreviewAsset === "function") {
+      return this.starterAssetService.getStarterPreviewAsset(validKey, {
+        thumb: true,
+        preferWebp,
+        usePlaygroundCache: true,
+      });
+    }
+    return {
+      body: this.starterAssetService.getStarterThumbnailPngBuffer(validKey),
+      contentType: "image/png",
+    };
+  }
+
   getActiveRenderCount(): number {
     return this.activeRenders;
   }

@@ -362,7 +362,8 @@ export class DesignsService {
     tintModeRaw?: string,
     accentColorHex?: string,
     thumb = false,
-  ): Promise<{ body: Buffer; contentType: string }> {
+    preferWebp = false,
+  ): Promise<{ body: Buffer; contentType: string; etag?: string }> {
     const starter = this.starterAssetService.getStarterDefinition(key);
     if (!starter) {
       throw new NotFoundException(`Unknown starter design "${key}".`);
@@ -387,12 +388,24 @@ export class DesignsService {
       );
     }
 
-    const orgBranding = await this.organizationRepository.findBrandingById(organizationId);
+    const orgBranding =
+      tintMode === "ORG_BRAND"
+        ? await this.organizationRepository.findBrandingById(organizationId)
+        : null;
     const tintOptions = {
       tintMode,
       accentColorHex: accentColorHex?.trim() ?? null,
       orgBrandPrimaryColor: orgBranding?.brandPrimaryColor ?? null,
     };
+
+    if (typeof this.starterAssetService.getStarterPreviewAsset === "function") {
+      return this.starterAssetService.getStarterPreviewAsset(starter.key, {
+        ...tintOptions,
+        thumb,
+        preferWebp,
+      });
+    }
+
     const pngBuf = thumb
       ? this.starterAssetService.getStarterThumbnailPngBuffer(starter.key, tintOptions)
       : this.starterAssetService.getStarterPngBuffer(starter.key, tintOptions);

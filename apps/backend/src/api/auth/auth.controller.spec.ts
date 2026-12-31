@@ -169,6 +169,12 @@ describe("AuthController (HTTP + Guards + Cookies)", () => {
           c.startsWith("refresh_token=") && c.includes("HttpOnly") && c.includes("Path=/api/auth"),
       ),
     ).toBe(true);
+    expect(
+      cookies.some(
+        (c) =>
+          c.startsWith("credify_has_session=1") && c.includes("HttpOnly") && c.includes("Path=/"),
+      ),
+    ).toBe(true);
   });
 
   it("GET /api/auth/me accepts Bearer token with precedence over access_token cookie", async () => {
@@ -204,6 +210,7 @@ describe("AuthController (HTTP + Guards + Cookies)", () => {
     const cookies = res.headers["set-cookie"] as unknown as string[];
     expect(cookies.some((c) => c.startsWith("access_token=;"))).toBe(true);
     expect(cookies.some((c) => c.startsWith("refresh_token=;"))).toBe(true);
+    expect(cookies.some((c) => c.startsWith("credify_has_session=;"))).toBe(true);
   });
 
   it("GET /api/auth/oauth/:provider sets oauth_tx cookie and redirects, and callback clears oauth_tx", async () => {

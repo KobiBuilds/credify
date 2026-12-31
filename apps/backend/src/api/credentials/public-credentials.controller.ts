@@ -18,6 +18,7 @@ import {
 } from "@credify/server";
 import { AuthRateLimit } from "../../common/decorators/auth.decorators.js";
 import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
+import { matchesIfNoneMatch } from "../../common/utils/http-cache.util.js";
 
 const SUPPORTED_DATA_INTEGRITY_MEDIA_TYPES = [
   "application/vc+ld+json",
@@ -117,19 +118,23 @@ export class PublicCredentialsController {
     @Headers("host") hostHeader: string | undefined,
     @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
     @Headers("x-credify-portal-secret") portalSecret: string | undefined,
+    @Headers("accept") accept: string | undefined,
+    @Headers("if-none-match") ifNoneMatch: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
-    res.vary("Host").vary("X-Credify-Portal-Host");
+    res.vary("Host").vary("X-Credify-Portal-Host").vary("Accept");
     res.setHeader("Cache-Control", "private, no-store");
     const effectiveHost = this.publicPortalService.resolveEffectivePortalHost(
       hostHeader,
       forwardedPortalHost,
       portalSecret,
     );
+    const preferWebp = typeof accept === "string" && accept.toLowerCase().includes("image/webp");
     const preview = await this.credentialArtifactService.loadPublicPreviewArtifact(
       id,
       artifact,
       effectiveHost,
+      { preferWebp },
     );
 
     if (preview.visibility !== "PUBLIC" || !preview.searchEngineIndexing) {
@@ -140,12 +145,19 @@ export class PublicCredentialsController {
     }
 
     res
-      .status(200)
-      .setHeader("Content-Type", preview.contentType)
       .setHeader("Content-Disposition", "inline")
       .setHeader("X-Content-Type-Options", "nosniff")
-      .setHeader("Cross-Origin-Resource-Policy", "cross-origin")
-      .send(preview.body);
+      .setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+
+    if (preview.etag) {
+      res.setHeader("ETag", preview.etag);
+      if (matchesIfNoneMatch(ifNoneMatch, preview.etag)) {
+        res.status(304).end();
+        return;
+      }
+    }
+
+    res.status(200).setHeader("Content-Type", preview.contentType).send(preview.body);
   }
 
   @Get(":id/og-image")

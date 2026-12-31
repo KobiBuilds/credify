@@ -99,10 +99,15 @@ export function TryPlaygroundClient() {
     ? accentColorHex.trim().toUpperCase()
     : "#4F46E5";
 
-  // 400ms debounced PNG preview with AbortController and Object URL cleanup
+  const hasTriggeredInitialPreviewRef = useRef(false);
+
+  // Instant initial preview (0ms), then 400ms debounced PNG preview on subsequent edits
   useEffect(() => {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
+    const delayMs = hasTriggeredInitialPreviewRef.current ? 400 : 0;
+    hasTriggeredInitialPreviewRef.current = true;
+
+    const runPreview = () => {
       const safeIssuer = issuerName.trim() || "Acme Academy";
       const safeAchievement = achievementName.trim() || "Certified Cloud Architect";
       const safeRecipient = recipientName.trim() || "Ada Lovelace";
@@ -147,10 +152,17 @@ export function TryPlaygroundClient() {
             setRendering(false);
           }
         });
-    }, 400);
+    };
+
+    const timer = delayMs > 0 ? window.setTimeout(runPreview, delayMs) : null;
+    if (delayMs === 0) {
+      runPreview();
+    }
 
     return () => {
-      window.clearTimeout(timer);
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
       controller.abort();
     };
   }, [
@@ -320,6 +332,7 @@ export function TryPlaygroundClient() {
                         src={thumbSrc}
                         alt={starter.name}
                         loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-contain"
                       />
                     </div>

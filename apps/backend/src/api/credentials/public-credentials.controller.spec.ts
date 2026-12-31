@@ -31,6 +31,7 @@ function createMockResponse() {
       body = payload;
       return res;
     }),
+    end: vi.fn(() => res),
   };
 
   return {
@@ -38,6 +39,7 @@ function createMockResponse() {
     getStatus: () => statusCode,
     getHeader: (name: string) => headers.get(name.toLowerCase()),
     getBody: () => body,
+    varyMock: res.vary,
   };
 }
 
@@ -59,7 +61,15 @@ describe("PublicCredentialsController JSON-LD download analytics (QA-009)", () =
       }),
     } as unknown as CredentialsService;
 
-    const artifactService = {} as unknown as CredentialArtifactService;
+    const artifactService = {
+      loadPublicPreviewArtifact: vi.fn().mockResolvedValue({
+        body: Buffer.from("webp-bytes"),
+        contentType: "image/webp",
+        etag: 'W/"pv-w-1234567890abcdef"',
+        visibility: "PUBLIC",
+        searchEngineIndexing: true,
+      }),
+    } as unknown as CredentialArtifactService;
     const publicPortalService = {
       resolveEffectivePortalHost: vi.fn().mockReturnValue("app.example.test"),
       resolveHostContext: vi.fn().mockResolvedValue({
@@ -81,7 +91,7 @@ describe("PublicCredentialsController JSON-LD download analytics (QA-009)", () =
       analyticsService,
     );
 
-    return { controller, analyticsService };
+    return { controller, analyticsService, artifactService };
   }
 
   it("records jsonld download analytics when download=1 is requested on raw JSON-LD", async () => {
@@ -159,5 +169,48 @@ describe("PublicCredentialsController JSON-LD download analytics (QA-009)", () =
     expect(mock.getStatus()).toBe(200);
     expect(typeof mock.getBody()).toBe("string");
     expect(analyticsService.recordDownload).toHaveBeenCalledWith("cred-jsonld-1", "jsonld");
+  });
+
+  it("negotiates WebP previews via Accept header, sets Vary: Accept + ETag, and returns 304 on matching If-None-Match", async () => {
+    const { controller, artifactService } = buildController();
+    const webpMock = createMockResponse();
+
+    await controller.getPublicPreview(
+      "cred-jsonld-1",
+      "certificate",
+      "app.example.test",
+      undefined,
+      undefined,
+      "image/avif,image/webp,image/png,*/*;q=0.8",
+      undefined,
+      webpMock.res,
+    );
+
+    expect(artifactService.loadPublicPreviewArtifact).toHaveBeenCalledWith(
+      "cred-jsonld-1",
+      "certificate",
+      "app.example.test",
+      { preferWebp: true },
+    );
+    expect(webpMock.varyMock).toHaveBeenCalledWith("Accept");
+    expect(webpMock.getStatus()).toBe(200);
+    expect(webpMock.getHeader("content-type")).toBe("image/webp");
+    expect(webpMock.getHeader("etag")).toBe('W/"pv-w-1234567890abcdef"');
+    expect(webpMock.getHeader("cache-control")).toBe("public, max-age=300");
+
+    const notModifiedMock = createMockResponse();
+    await controller.getPublicPreview(
+      "cred-jsonld-1",
+      "certificate",
+      "app.example.test",
+      undefined,
+      undefined,
+      "image/webp",
+      'W/"pv-w-1234567890abcdef"',
+      notModifiedMock.res,
+    );
+
+    expect(notModifiedMock.getStatus()).toBe(304);
+    expect(notModifiedMock.getBody()).toBeNull();
   });
 });

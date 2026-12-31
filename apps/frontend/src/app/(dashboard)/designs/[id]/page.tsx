@@ -85,11 +85,12 @@ export default function DesignStudioPage() {
 
   // Saved baseline for normalized dirty guard
   const [savedSnapshot, setSavedSnapshot] = useState("");
+  const [hydratedDesignId, setHydratedDesignId] = useState<string | null>(null);
   const hydratedDesignKeyRef = useRef<string | null>(null);
 
   // Editor ephemeral UI state (never persisted & never flips isDirty)
   const [activeRail, setActiveRail] = useState<BuilderRailTab>("templates");
-  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [openPopover, setOpenPopover] = useState<StudioPopoverId>(null);
   const [canvasMode, setCanvasMode] = useState<"sample" | "tags">("sample");
@@ -156,7 +157,7 @@ export default function DesignStudioPage() {
 
     hydratedDesignKeyRef.current = key;
     const initialAccent =
-      design.accentColorHex ?? brandingQuery.data?.branding?.brandPrimaryColor ?? "#0F766E";
+      design.accentColorHex ?? brandingQuery.data?.branding?.brandPrimaryColor ?? "#4338ca";
     setName(design.name);
     setDescription(design.description ?? "");
     setPreset(design.preset);
@@ -173,6 +174,14 @@ export default function DesignStudioPage() {
     setOpenPopover(null);
     setUndoStack([]);
     setRedoStack([]);
+    if (!isSameDesign) {
+      const isBlankDesign = !design.starterKey && !design.backgroundStorageKey;
+      setDrawerOpen(isBlankDesign);
+      if (isBlankDesign) {
+        setActiveRail("templates");
+      }
+    }
+    setHydratedDesignId(design.id);
     setSavedSnapshot(
       buildNormalizedDirtySnapshot({
         name: design.name,
@@ -945,6 +954,13 @@ export default function DesignStudioPage() {
     );
   }
 
+  const isHydrated = hydratedDesignId === design.id;
+  const effectiveStarterKey = isHydrated ? starterKey : design.starterKey;
+  const effectiveTintMode = isHydrated ? tintMode : design.tintMode;
+  const effectiveAccentColorHex = isHydrated
+    ? accentColorHex
+    : (design.accentColorHex ?? orgBrandColor);
+
   return (
     <div className="flex min-h-[calc(100vh-3.5rem)] flex-col bg-bg">
       {/* Ultra-Clean 48px Studio Top Bar (Certifier rhythm: Back / H1 + Dot left · Name + Save right) */}
@@ -1017,9 +1033,9 @@ export default function DesignStudioPage() {
           }}
           onCloseDrawer={() => setDrawerOpen(false)}
           starters={startersQuery.data?.items ?? []}
-          activeStarterKey={starterKey}
-          tintMode={tintMode}
-          accentColorHex={accentColorHex}
+          activeStarterKey={effectiveStarterKey}
+          tintMode={effectiveTintMode}
+          accentColorHex={effectiveAccentColorHex}
           onTintModeChange={setTintMode}
           onAccentHexChange={setAccentColorHex}
           onApplyStarter={handleApplyStarter}
@@ -1060,8 +1076,8 @@ export default function DesignStudioPage() {
             widthPx={widthPx}
             heightPx={heightPx}
             transparentBg={transparentBg}
-            tintMode={tintMode}
-            accentColorHex={accentColorHex}
+            tintMode={effectiveTintMode}
+            accentColorHex={effectiveAccentColorHex}
             orgBrandColor={orgBrandColor}
             hasCustomBackground={hasServerCustomBg}
             uploadingBg={uploadingBg}
@@ -1107,9 +1123,9 @@ export default function DesignStudioPage() {
             widthPx={widthPx}
             heightPx={heightPx}
             transparentBg={transparentBg}
-            starterKey={starterKey}
-            tintMode={tintMode}
-            accentColorHex={accentColorHex}
+            starterKey={effectiveStarterKey}
+            tintMode={effectiveTintMode}
+            accentColorHex={effectiveAccentColorHex}
             safeBgUrl={safeBgUrl}
             orgLogoUrl={orgLogoUrl}
             elements={elements}

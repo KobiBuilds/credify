@@ -7,6 +7,7 @@ import {
 
 export const ACCESS_TOKEN_COOKIE = "access_token";
 export const REFRESH_TOKEN_COOKIE = "refresh_token";
+export const SESSION_HINT_COOKIE = "credify_has_session";
 export const OAUTH_TX_COOKIE = "oauth_tx";
 export const LEARNER_SESSION_COOKIE = "credify_learner_session";
 
@@ -39,6 +40,14 @@ export function setAuthCookies(
     path: "/api/auth",
     maxAge: REFRESH_TOKEN_TTL_MS,
   });
+
+  res.cookie(SESSION_HINT_COOKIE, "1", {
+    httpOnly: true,
+    sameSite: "lax",
+    secure,
+    path: "/",
+    maxAge: REFRESH_TOKEN_TTL_MS,
+  });
 }
 
 export function clearAuthCookies(res: Response): void {
@@ -56,6 +65,13 @@ export function clearAuthCookies(res: Response): void {
     sameSite: "lax",
     secure,
     path: "/api/auth",
+  });
+
+  res.clearCookie(SESSION_HINT_COOKIE, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure,
+    path: "/",
   });
 }
 

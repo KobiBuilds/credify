@@ -208,4 +208,71 @@ describe("StarterAssetService (F030 & F044 — 24 Curated Starters & Brand Tinte
     expect(service.getStarterDefinition("does_not_exist")).toBeNull();
     expect(() => service.assertValidStarterKey("does_not_exist")).toThrow(/Unknown starter/i);
   });
+
+  it("embeds programmatic SVG starters as pure vector data URIs and compresses legacy raster starters via sharp", async () => {
+    const svgUri = await service.getStarterBackgroundDataUri("cert_course_swiss_grid", {
+      tintMode: "CUSTOM",
+      accentColorHex: "#0F766E",
+    });
+    expect(svgUri.startsWith("data:image/svg+xml;base64,")).toBe(true);
+    expect(svgUri.length).toBeLessThan(20_000);
+
+    const legacyCertUri = await service.getStarterBackgroundDataUri("cert_classic_academic", {
+      tintMode: "ORG_BRAND",
+      orgBrandPrimaryColor: "#0F766E",
+    });
+    expect(legacyCertUri.startsWith("data:image/jpeg;base64,")).toBe(true);
+    expect(legacyCertUri.length).toBeLessThan(200_000);
+
+    const legacyBadgeUri = await service.getStarterBackgroundDataUri("badge_tech_hex", {
+      tintMode: "ORG_BRAND",
+      orgBrandPrimaryColor: "#0F766E",
+    });
+    expect(legacyBadgeUri.startsWith("data:image/png;base64,")).toBe(true);
+  });
+
+  it("downscales legacy PNG starter thumbnails to <=480px WebP with weak ETag and dedupes concurrent requests", async () => {
+    const sharpMod = (await import("sharp")).default;
+    const [first, second] = await Promise.all([
+      service.getStarterPreviewAsset("cert_classic_academic", {
+        tintMode: "CUSTOM",
+        accentColorHex: "#4F46E5",
+        thumb: true,
+        preferWebp: true,
+      }),
+      service.getStarterPreviewAsset("cert_classic_academic", {
+        tintMode: "CUSTOM",
+        accentColorHex: "#4F46E5",
+        thumb: true,
+        preferWebp: true,
+      }),
+    ]);
+
+    expect(first.contentType).toBe("image/webp");
+    expect(first.etag.startsWith('W/"st-')).toBe(true);
+    expect(first.body.equals(second.body)).toBe(true);
+    expect(first.etag).toBe(second.etag);
+
+    const meta = await sharpMod(first.body).metadata();
+    expect(meta.format).toBe("webp");
+    expect(meta.width ?? 0).toBeLessThanOrEqual(480);
+    expect(first.body.byteLength).toBeLessThan(50_000);
+  });
+
+  it("keeps legacy PNG ORIGINAL and CUSTOM matching defaultAccentColorHex isolated in preview cache", async () => {
+    const def = service.getStarterDefinition("cert_classic_academic")!;
+    const original = await service.getStarterPreviewAsset("cert_classic_academic", {
+      tintMode: "ORIGINAL",
+      thumb: true,
+      preferWebp: false,
+    });
+    const tintedDefault = await service.getStarterPreviewAsset("cert_classic_academic", {
+      tintMode: "CUSTOM",
+      accentColorHex: def.defaultAccentColorHex,
+      thumb: true,
+      preferWebp: false,
+    });
+    expect(original.etag).not.toBe(tintedDefault.etag);
+    expect(original.body.equals(tintedDefault.body)).toBe(false);
+  });
 });
