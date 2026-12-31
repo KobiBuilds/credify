@@ -38,6 +38,8 @@ test.describe("Milestone 1 (F005–F008) Full-Stack Browser E2E", () => {
       // 2. F005: /settings — inspect did:web URI and rotate Ed25519 signing key
       await page.getByRole("link", { name: "Brand & Settings", exact: true }).click();
       await expect(page).toHaveURL(/\/settings$/);
+      await page.getByTestId("settings-tab-keys").click();
+      await expect(page).toHaveURL(/\/settings\?tab=keys$/);
       await expect(page.getByText(/did:web:/i).first()).toBeVisible();
       await page.getByRole("button", { name: /Rotate Key/i }).click();
       const rotateDialog = page.locator("dialog[open]");

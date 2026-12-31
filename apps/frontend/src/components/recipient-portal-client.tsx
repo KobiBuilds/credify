@@ -8,6 +8,7 @@ import {
   Award,
   Bookmark,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Code2,
   Copy,
@@ -93,6 +94,7 @@ export function RecipientPortalClient({
   const { toast } = useToast();
   const [proofDrawerOpen, setProofDrawerOpen] = useState(false);
   const [embedDialogOpen, setEmbedDialogOpen] = useState(false);
+  const [moreFormatsOpen, setMoreFormatsOpen] = useState(false);
   const [activeArtifact, setActiveArtifact] = useState<"certificate" | "badge">(
     portal.deliverables.defaultView,
   );
@@ -518,10 +520,14 @@ export function RecipientPortalClient({
         </div>
       ) : null}
 
-      {/* Main Split Grid */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Visual Preview Column */}
-        <section className="lg:col-span-7 space-y-4">
+      {/* Main Split Grid: Mobile renders Visual -> Verification/Metadata -> Actions/Downloads; Desktop preserves 7/5 split */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:grid-rows-[auto_1fr] lg:items-start">
+        {/* Visual Preview Stage */}
+        <section
+          aria-label="Credential preview"
+          data-testid="portal-visual-section"
+          className="lg:col-span-7 lg:col-start-1 lg:row-start-1 space-y-4"
+        >
           {/* Paired Deliverable Switcher when both Certificate & Digital Badge exist */}
           {!isContained && deliverables.hasCertificate && deliverables.hasBadge ? (
             <div
@@ -632,309 +638,13 @@ export function RecipientPortalClient({
               </div>
             )}
           </div>
-
-          {/* Action Bar */}
-          <div className="rounded-2xl border border-border bg-surface p-5 shadow-sm space-y-4 print:hidden">
-            <div className="flex flex-wrap items-center gap-2.5">
-              {!isSuspended && !isNotYetValid ? (
-                linkedInAction && safeLinkedInUrl ? (
-                  <a
-                    href={safeLinkedInUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-testid="portal-share-linkedin-profile"
-                    onClick={() => trackShare("linkedin_profile")}
-                    className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-sm font-medium text-brand-fg transition-colors hover:bg-brand-hover"
-                  >
-                    <Share2 className="h-4 w-4" aria-hidden="true" />
-                    {linkedInAction.label}
-                  </a>
-                ) : (
-                  <Button
-                    variant="primary"
-                    disabled
-                    title="LinkedIn sharing unavailable for revoked or test credentials"
-                  >
-                    <Share2 className="h-4 w-4" aria-hidden="true" />
-                    Add to LinkedIn Profile
-                  </Button>
-                )
-              ) : null}
-
-              <Button variant="secondary" onClick={handleCopyLink}>
-                <Copy className="h-4 w-4" aria-hidden="true" />
-                Copy Link
-              </Button>
-
-              <Button variant="secondary" onClick={() => setProofDrawerOpen(true)}>
-                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                Inspect Cryptographic Proof
-              </Button>
-
-              {!isContained ? (
-                <Button
-                  variant="secondary"
-                  data-testid="portal-print-button"
-                  onClick={() => {
-                    if (typeof window !== "undefined" && typeof window.print === "function") {
-                      window.print();
-                    }
-                  }}
-                >
-                  <Printer className="h-4 w-4" aria-hidden="true" />
-                  Print
-                </Button>
-              ) : null}
-
-              {showBackpackButton && safeBackpackHref ? (
-                <a
-                  href={safeBackpackHref}
-                  className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border bg-surface-elevated px-3.5 text-sm font-medium text-fg transition-colors hover:border-brand hover:text-brand"
-                >
-                  <Bookmark className="h-4 w-4" aria-hidden="true" />
-                  Save to Backpack
-                </a>
-              ) : null}
-
-              {appleWalletAction ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  data-testid="wallet-apple-button"
-                  onClick={() => {
-                    // Authoritative server-side analytics recorded by PublicWalletController (F017 §4.4)
-                    safeNavigateExternal(appleWalletAction.url, portalUrlOptions);
-                  }}
-                >
-                  <svg
-                    className="h-4 w-4 shrink-0"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <rect x="2" y="5" width="20" height="14" rx="3" />
-                    <path d="M2 10h20" />
-                    <path d="M6 15h4" />
-                  </svg>
-                  {appleWalletAction.label}
-                </Button>
-              ) : null}
-
-              {googleWalletAction ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  data-testid="wallet-google-button"
-                  onClick={() => {
-                    // Authoritative server-side analytics recorded by PublicWalletController (F017 §4.4)
-                    safeOpenExternal(googleWalletAction.url, portalUrlOptions);
-                  }}
-                >
-                  <svg
-                    className="h-4 w-4 shrink-0"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <rect x="3" y="4" width="18" height="16" rx="3" />
-                    <path d="M3 9h18" />
-                    <circle cx="16.5" cy="14.5" r="1.5" />
-                  </svg>
-                  {googleWalletAction.label}
-                </Button>
-              ) : null}
-
-              {extraActions}
-            </div>
-
-            {!isContained && (!isTest || (deliverables.hasBadge && deliverables.badgeEmbedHtml)) ? (
-              <div className="border-t border-border pt-4">
-                <p className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-muted">
-                  Share &amp; Embed
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {!isTest ? (
-                    <>
-                      <a
-                        href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(canonicalPortalUrl)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        data-testid="portal-share-linkedin-feed"
-                        onClick={() => trackShare("linkedin_feed")}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
-                      >
-                        <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        Share to LinkedIn Feed
-                      </a>
-                      <a
-                        href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(`I earned "${credential.achievementName}" from ${issuer.name}!`)}&url=${encodeURIComponent(canonicalPortalUrl)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        data-testid="portal-share-x"
-                        onClick={() => trackShare("x")}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                        Share on X
-                      </a>
-                      <a
-                        href={`mailto:?subject=${encodeURIComponent(`${credential.achievementName} — ${issuer.name}`)}&body=${encodeURIComponent(`View and verify my ${credential.achievementName} credential from ${issuer.name}:\n${canonicalPortalUrl}`)}`}
-                        data-testid="portal-share-email"
-                        onClick={() => trackShare("email")}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
-                      >
-                        <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-                        Share via Email
-                      </a>
-                    </>
-                  ) : null}
-
-                  {deliverables.hasBadge && deliverables.badgeEmbedHtml ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      data-testid="copy-badge-embed-button"
-                      onClick={() => setEmbedDialogOpen(true)}
-                    >
-                      <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      Copy Email Signature / HTML Embed
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            ) : null}
-
-            <div className="border-t border-border pt-4">
-              <p className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-muted">
-                Downloads
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {!isSuspended &&
-                  !isNotYetValid &&
-                  deliverables.hasCertificate &&
-                  (downloads.enabled && safeCertPdfUrl ? (
-                    <a
-                      href={safeCertPdfUrl}
-                      download
-                      onClick={() => onDownload?.("pdf")}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
-                    >
-                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                      PDF Certificate
-                    </a>
-                  ) : (
-                    <Button size="sm" variant="secondary" disabled>
-                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                      PDF Certificate
-                    </Button>
-                  ))}
-
-                {!isSuspended &&
-                  !isNotYetValid &&
-                  deliverables.hasCertificate &&
-                  (downloads.enabled && safeCertPngUrl ? (
-                    <a
-                      href={safeCertPngUrl}
-                      download
-                      onClick={() => onDownload?.("png")}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
-                    >
-                      <FileImage className="h-3.5 w-3.5" aria-hidden="true" />
-                      {deliverables.hasBadge ? "Certificate PNG" : "Baked PNG"}
-                    </a>
-                  ) : (
-                    <Button size="sm" variant="secondary" disabled>
-                      <FileImage className="h-3.5 w-3.5" aria-hidden="true" />
-                      {deliverables.hasBadge ? "Certificate PNG" : "Baked PNG"}
-                    </Button>
-                  ))}
-
-                {!isSuspended &&
-                  !isNotYetValid &&
-                  deliverables.hasCertificate &&
-                  (downloads.enabled && safeCertSvgUrl ? (
-                    <a
-                      href={safeCertSvgUrl}
-                      download
-                      onClick={() => onDownload?.("svg")}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
-                    >
-                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      {deliverables.hasBadge ? "Certificate SVG" : "Baked SVG"}
-                    </a>
-                  ) : (
-                    <Button size="sm" variant="secondary" disabled>
-                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      {deliverables.hasBadge ? "Certificate SVG" : "Baked SVG"}
-                    </Button>
-                  ))}
-
-                {!isSuspended &&
-                  !isNotYetValid &&
-                  deliverables.hasBadge &&
-                  (downloads.enabled && safeBadgePngUrl ? (
-                    <a
-                      href={safeBadgePngUrl}
-                      download
-                      onClick={() => onDownload?.("png")}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
-                    >
-                      <Award className="h-3.5 w-3.5" aria-hidden="true" />
-                      Badge PNG
-                    </a>
-                  ) : (
-                    <Button size="sm" variant="secondary" disabled>
-                      <Award className="h-3.5 w-3.5" aria-hidden="true" />
-                      Badge PNG
-                    </Button>
-                  ))}
-
-                {!isSuspended &&
-                  !isNotYetValid &&
-                  deliverables.hasBadge &&
-                  (downloads.enabled && safeBadgeSvgUrl ? (
-                    <a
-                      href={safeBadgeSvgUrl}
-                      download
-                      onClick={() => onDownload?.("svg")}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
-                    >
-                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      Badge SVG
-                    </a>
-                  ) : (
-                    <Button size="sm" variant="secondary" disabled>
-                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      Badge SVG
-                    </Button>
-                  ))}
-
-                {safeJsonLdUrl ? (
-                  <a
-                    href={safeJsonLdUrl}
-                    download={`credential-${credential.id}.json`}
-                    onClick={trackJsonLdDownload}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
-                  >
-                    <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    Raw OBv3 JSON-LD
-                  </a>
-                ) : null}
-              </div>
-            </div>
-          </div>
         </section>
 
-        {/* Metadata & Issuer Column */}
-        <aside className="lg:col-span-5 space-y-4">
+        {/* Metadata & Issuer Column (Appears directly beneath Visual on mobile, right column on desktop) */}
+        <aside
+          data-testid="portal-metadata-section"
+          className="lg:col-span-5 lg:col-start-8 lg:row-start-1 lg:row-span-2 space-y-4"
+        >
           <div className="rounded-2xl border border-border bg-surface p-6 shadow-sm space-y-5">
             <div className="flex items-center justify-between gap-2">
               <Badge
@@ -1283,6 +993,358 @@ export function RecipientPortalClient({
             ) : null}
           </div>
         </aside>
+
+        {/* Actions, Share & Downloads Card (Below Verification/Metadata on mobile, left col Row 2 on desktop) */}
+        <section
+          aria-label="Credential actions and downloads"
+          data-testid="portal-actions-section"
+          className="lg:col-span-7 lg:col-start-1 lg:row-start-2 rounded-2xl border border-border bg-surface p-5 shadow-sm space-y-4 print:hidden"
+        >
+          <div className="flex flex-wrap items-center gap-2.5">
+            {!isSuspended && !isNotYetValid ? (
+              linkedInAction && safeLinkedInUrl ? (
+                <a
+                  href={safeLinkedInUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="portal-share-linkedin-profile"
+                  onClick={() => trackShare("linkedin_profile")}
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-sm font-medium text-brand-fg transition-colors hover:bg-brand-hover"
+                >
+                  <Share2 className="h-4 w-4" aria-hidden="true" />
+                  {linkedInAction.label}
+                </a>
+              ) : (
+                <Button
+                  variant="primary"
+                  disabled
+                  title="LinkedIn sharing unavailable for revoked or test credentials"
+                >
+                  <Share2 className="h-4 w-4" aria-hidden="true" />
+                  Add to LinkedIn Profile
+                </Button>
+              )
+            ) : null}
+
+            <Button variant="secondary" onClick={handleCopyLink}>
+              <Copy className="h-4 w-4" aria-hidden="true" />
+              Copy Link
+            </Button>
+
+            <Button variant="secondary" onClick={() => setProofDrawerOpen(true)}>
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              Inspect Cryptographic Proof
+            </Button>
+
+            {!isContained ? (
+              <Button
+                variant="secondary"
+                data-testid="portal-print-button"
+                onClick={() => {
+                  if (typeof window !== "undefined" && typeof window.print === "function") {
+                    window.print();
+                  }
+                }}
+              >
+                <Printer className="h-4 w-4" aria-hidden="true" />
+                Print
+              </Button>
+            ) : null}
+
+            {showBackpackButton && safeBackpackHref ? (
+              <a
+                href={safeBackpackHref}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border bg-surface-elevated px-3.5 text-sm font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+              >
+                <Bookmark className="h-4 w-4" aria-hidden="true" />
+                Save to Backpack
+              </a>
+            ) : null}
+
+            {appleWalletAction ? (
+              <Button
+                type="button"
+                variant="secondary"
+                data-testid="wallet-apple-button"
+                onClick={() => {
+                  // Authoritative server-side analytics recorded by PublicWalletController (F017 §4.4)
+                  safeNavigateExternal(appleWalletAction.url, portalUrlOptions);
+                }}
+              >
+                <svg
+                  className="h-4 w-4 shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="2" y="5" width="20" height="14" rx="3" />
+                  <path d="M2 10h20" />
+                  <path d="M6 15h4" />
+                </svg>
+                {appleWalletAction.label}
+              </Button>
+            ) : null}
+
+            {googleWalletAction ? (
+              <Button
+                type="button"
+                variant="secondary"
+                data-testid="wallet-google-button"
+                onClick={() => {
+                  // Authoritative server-side analytics recorded by PublicWalletController (F017 §4.4)
+                  safeOpenExternal(googleWalletAction.url, portalUrlOptions);
+                }}
+              >
+                <svg
+                  className="h-4 w-4 shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="3" y="4" width="18" height="16" rx="3" />
+                  <path d="M3 9h18" />
+                  <circle cx="16.5" cy="14.5" r="1.5" />
+                </svg>
+                {googleWalletAction.label}
+              </Button>
+            ) : null}
+
+            {extraActions}
+          </div>
+
+          {!isContained && (!isTest || (deliverables.hasBadge && deliverables.badgeEmbedHtml)) ? (
+            <div className="border-t border-border pt-4">
+              <p className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-muted">
+                Share &amp; Embed
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {!isTest ? (
+                  <>
+                    <a
+                      href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(canonicalPortalUrl)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="portal-share-linkedin-feed"
+                      onClick={() => trackShare("linkedin_feed")}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                    >
+                      <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Share to LinkedIn Feed
+                    </a>
+                    <a
+                      href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(`I earned "${credential.achievementName}" from ${issuer.name}!`)}&url=${encodeURIComponent(canonicalPortalUrl)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="portal-share-x"
+                      onClick={() => trackShare("x")}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      Share on X
+                    </a>
+                    <a
+                      href={`mailto:?subject=${encodeURIComponent(`${credential.achievementName} — ${issuer.name}`)}&body=${encodeURIComponent(`View and verify my ${credential.achievementName} credential from ${issuer.name}:\n${canonicalPortalUrl}`)}`}
+                      data-testid="portal-share-email"
+                      onClick={() => trackShare("email")}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                    >
+                      <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                      Share via Email
+                    </a>
+                  </>
+                ) : null}
+
+                {deliverables.hasBadge && deliverables.badgeEmbedHtml ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    data-testid="copy-badge-embed-button"
+                    onClick={() => setEmbedDialogOpen(true)}
+                  >
+                    <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Copy Email Signature / HTML Embed
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          {(() => {
+            const hasSecondaryFormats =
+              !isContained &&
+              (deliverables.hasCertificate || deliverables.hasBadge || Boolean(safeJsonLdUrl));
+            return (
+              <div className="border-t border-border pt-4">
+                <p className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-muted">
+                  Downloads
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  {!isSuspended &&
+                    !isNotYetValid &&
+                    deliverables.hasCertificate &&
+                    (downloads.enabled && safeCertPdfUrl ? (
+                      <a
+                        href={safeCertPdfUrl}
+                        download
+                        onClick={() => onDownload?.("pdf")}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                      >
+                        <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                        PDF Certificate
+                      </a>
+                    ) : (
+                      <Button size="sm" variant="secondary" disabled>
+                        <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                        PDF Certificate
+                      </Button>
+                    ))}
+
+                  {!isSuspended &&
+                    !isNotYetValid &&
+                    deliverables.hasCertificate &&
+                    (downloads.enabled && safeCertPngUrl ? (
+                      <a
+                        href={safeCertPngUrl}
+                        download
+                        onClick={() => onDownload?.("png")}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                      >
+                        <FileImage className="h-3.5 w-3.5" aria-hidden="true" />
+                        Certificate PNG
+                      </a>
+                    ) : (
+                      <Button size="sm" variant="secondary" disabled>
+                        <FileImage className="h-3.5 w-3.5" aria-hidden="true" />
+                        Certificate PNG
+                      </Button>
+                    ))}
+
+                  {!isSuspended &&
+                    !isNotYetValid &&
+                    deliverables.hasBadge &&
+                    (downloads.enabled && safeBadgePngUrl ? (
+                      <a
+                        href={safeBadgePngUrl}
+                        download
+                        onClick={() => onDownload?.("png")}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                      >
+                        <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                        Badge PNG
+                      </a>
+                    ) : (
+                      <Button size="sm" variant="secondary" disabled>
+                        <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                        Badge PNG
+                      </Button>
+                    ))}
+
+                  {/* On Revoked/Suspended/Not-Yet-Valid states, surface OBv3 JSON-LD directly for immediate audit access */}
+                  {isContained && safeJsonLdUrl ? (
+                    <a
+                      href={safeJsonLdUrl}
+                      download={`credential-${credential.id}.json`}
+                      onClick={trackJsonLdDownload}
+                      data-testid="portal-download-jsonld"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                    >
+                      <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      OBv3 JSON-LD
+                    </a>
+                  ) : null}
+
+                  {hasSecondaryFormats ? (
+                    <button
+                      type="button"
+                      aria-expanded={moreFormatsOpen}
+                      data-testid="portal-more-formats-toggle"
+                      onClick={() => setMoreFormatsOpen((prev) => !prev)}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-bg px-3 text-xs font-medium text-muted transition-colors hover:border-brand hover:text-fg cursor-pointer"
+                    >
+                      <span>More formats</span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          moreFormatsOpen ? "rotate-180" : ""
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  ) : null}
+                </div>
+
+                {hasSecondaryFormats && moreFormatsOpen ? (
+                  <div
+                    data-testid="portal-more-formats-panel"
+                    className="mt-2.5 flex flex-wrap gap-2 rounded-xl border border-border bg-bg/60 p-2.5"
+                  >
+                    {deliverables.hasCertificate &&
+                      (downloads.enabled && safeCertSvgUrl ? (
+                        <a
+                          href={safeCertSvgUrl}
+                          download
+                          onClick={() => onDownload?.("svg")}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                        >
+                          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                          Certificate SVG
+                        </a>
+                      ) : (
+                        <Button size="sm" variant="secondary" disabled>
+                          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                          Certificate SVG
+                        </Button>
+                      ))}
+
+                    {deliverables.hasBadge &&
+                      (downloads.enabled && safeBadgeSvgUrl ? (
+                        <a
+                          href={safeBadgeSvgUrl}
+                          download
+                          onClick={() => onDownload?.("svg")}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                        >
+                          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                          Badge SVG
+                        </a>
+                      ) : (
+                        <Button size="sm" variant="secondary" disabled>
+                          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                          Badge SVG
+                        </Button>
+                      ))}
+
+                    {safeJsonLdUrl ? (
+                      <a
+                        href={safeJsonLdUrl}
+                        download={`credential-${credential.id}.json`}
+                        onClick={trackJsonLdDownload}
+                        data-testid="portal-download-jsonld"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-3 text-xs font-medium text-fg transition-colors hover:border-brand hover:text-brand"
+                      >
+                        <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        OBv3 JSON-LD
+                      </a>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {!isContained ? (
+                  <p className="mt-2 text-[11px] text-muted">
+                    Includes verifiable Open Badges 3.0 proof embedded in each file.
+                  </p>
+                ) : null}
+              </div>
+            );
+          })()}
+        </section>
       </div>
 
       {/* Platform-only PLG Acquisition CTA Card (F037 §4.4) */}

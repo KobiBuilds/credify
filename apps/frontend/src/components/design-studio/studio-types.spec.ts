@@ -3,6 +3,7 @@ import {
   buildDrawnSignatureSvg,
   buildNormalizedDirtySnapshot,
   clampElementsToCanvas,
+  findNonOverlappingPosition,
   hasDateBinding,
   resolvePreviewBindingText,
   DEFAULT_STUDIO_SAMPLE_DATA,
@@ -93,5 +94,140 @@ describe("Design Studio v2 pure helpers (F044)", () => {
         issuedAt: "2026-01-05",
       }),
     ).toBe("Awarded on January 5, 2026");
+  });
+
+  it("places newly added elements in non-overlapping safe-margin slots", () => {
+    const canvas = { widthPx: 1684, heightPx: 1191 };
+    const preferred = { x: 236, y: 500, width: 1212, height: 140 };
+
+    // Empty canvas uses preferred position directly
+    const first = findNonOverlappingPosition([], preferred, canvas);
+    expect(first).toEqual({ x: 236, y: 500 });
+
+    // Existing element occupying preferred forces a clean non-intersecting vertical shift
+    const existing = [
+      {
+        id: "t1",
+        type: "text" as const,
+        binding: "Existing",
+        x: first.x,
+        y: first.y,
+        width: preferred.width,
+        height: preferred.height,
+        fontFamily: "NotoSans" as const,
+        minFontSize: 16,
+        maxFontSize: 32,
+        fontWeight: 700 as const,
+        color: "#0f172a",
+        align: "center" as const,
+      },
+    ];
+    const second = findNonOverlappingPosition(existing, preferred, canvas);
+    const overlapsY =
+      Math.min(second.y + preferred.height, first.y + preferred.height) -
+      Math.max(second.y, first.y);
+    expect(overlapsY).toBeLessThanOrEqual(0);
+    expect(second.x).toBeGreaterThanOrEqual(0);
+    expect(second.y).toBeGreaterThanOrEqual(0);
+    expect(second.x + preferred.width).toBeLessThanOrEqual(canvas.widthPx);
+    expect(second.y + preferred.height).toBeLessThanOrEqual(canvas.heightPx);
+
+    // Second QR code shifts cleanly away from existing bottom-right QR
+    const qrPreferred = { x: 1424, y: 931, width: 180, height: 180 };
+    const secondQr = findNonOverlappingPosition(
+      [{ id: "q1", type: "qr", x: 1424, y: 931, size: 180 }],
+      qrPreferred,
+      canvas,
+    );
+    const qrOverlapX = Math.min(secondQr.x + 180, 1424 + 180) - Math.max(secondQr.x, 1424);
+    const qrOverlapY = Math.min(secondQr.y + 180, 931 + 180) - Math.max(secondQr.y, 931);
+    expect(qrOverlapX <= 0 || qrOverlapY <= 0).toBe(true);
+  });
+
+  it("enforces symmetric gapPx on left, right, top, and bottom edges of existing elements", () => {
+    const canvas = { widthPx: 1000, heightPx: 1000, marginPx: 20, gapPx: 20 };
+    const existing = [{ id: "q1", type: "qr" as const, x: 400, y: 400, size: 100 }];
+
+    // 10px to the left of existing (violates 20px gap) must move away
+    const tooCloseLeft = findNonOverlappingPosition(
+      existing,
+      { x: 290, y: 400, width: 100, height: 100 },
+      canvas,
+    );
+    expect(tooCloseLeft).not.toEqual({ x: 290, y: 400 });
+
+    // 10px above existing (violates 20px gap) must move away
+    const tooCloseTop = findNonOverlappingPosition(
+      existing,
+      { x: 400, y: 290, width: 100, height: 100 },
+      canvas,
+    );
+    expect(tooCloseTop).not.toEqual({ x: 400, y: 290 });
+
+    // 10px to the right / below existing (violates 20px gap) must also move away
+    const tooCloseRight = findNonOverlappingPosition(
+      existing,
+      { x: 510, y: 400, width: 100, height: 100 },
+      canvas,
+    );
+    expect(tooCloseRight).not.toEqual({ x: 510, y: 400 });
+    const tooCloseBottom = findNonOverlappingPosition(
+      existing,
+      { x: 400, y: 510, width: 100, height: 100 },
+      canvas,
+    );
+    expect(tooCloseBottom).not.toEqual({ x: 400, y: 510 });
+
+    // 25px away on the left satisfies symmetric 20px gap and stays put
+    const safeLeft = findNonOverlappingPosition(
+      existing,
+      { x: 275, y: 400, width: 100, height: 100 },
+      canvas,
+    );
+    expect(safeLeft).toEqual({ x: 275, y: 400 });
+  });
+
+  it("staggers repeated inserts on a fully packed canvas and clamps tiny/negative/oversized edge cases", () => {
+    const canvas = { widthPx: 1684, heightPx: 1191 };
+    const fullOverlay = {
+      id: "bg1",
+      type: "logo" as const,
+      x: 0,
+      y: 0,
+      width: 1684,
+      height: 1191,
+      objectFit: "contain" as const,
+    };
+    const bottomRightQr = { x: 1456, y: 963, width: 180, height: 180 };
+    const firstPacked = findNonOverlappingPosition([fullOverlay], bottomRightQr, canvas);
+    const secondPacked = findNonOverlappingPosition(
+      [fullOverlay, { ...fullOverlay, id: "bg2" }],
+      bottomRightQr,
+      canvas,
+    );
+    expect(firstPacked).not.toEqual(secondPacked);
+    expect(firstPacked.x).toBeGreaterThanOrEqual(0);
+    expect(firstPacked.y).toBeGreaterThanOrEqual(0);
+    expect(firstPacked.x + bottomRightQr.width).toBeLessThanOrEqual(canvas.widthPx);
+    expect(firstPacked.y + bottomRightQr.height).toBeLessThanOrEqual(canvas.heightPx);
+
+    // Tiny badge canvas + negative preferred coordinates clamp safely
+    const tinyClamped = findNonOverlappingPosition(
+      [],
+      { x: -50, y: -30, width: 120, height: 80 },
+      { widthPx: 300, heightPx: 300 },
+    );
+    expect(tinyClamped.x).toBeGreaterThanOrEqual(0);
+    expect(tinyClamped.y).toBeGreaterThanOrEqual(0);
+    expect(tinyClamped.x + 120).toBeLessThanOrEqual(300);
+    expect(tinyClamped.y + 80).toBeLessThanOrEqual(300);
+
+    // Oversized element wider than canvas safely resolves to origin without NaN or negative values
+    const oversized = findNonOverlappingPosition(
+      [],
+      { x: 100, y: 100, width: 600, height: 600 },
+      { widthPx: 500, heightPx: 500 },
+    );
+    expect(oversized).toEqual({ x: 0, y: 0 });
   });
 });

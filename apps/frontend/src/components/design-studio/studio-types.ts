@@ -72,56 +72,56 @@ export const BUILTIN_FONT_SPECS: ReadonlyArray<{
     value: "NotoSans",
     label: "Noto Sans",
     specimenLabel: "Noto Sans (Latin / Cyrillic / Greek)",
-    weightsNote: "400 / 700 · Self-hosted OFL",
+    weightsNote: "Regular & Bold · Built-in",
     singleWeight: false,
   },
   {
     value: "NotoSerif",
     label: "Noto Serif",
     specimenLabel: "Noto Serif (Classic Diploma)",
-    weightsNote: "400 / 700 · Self-hosted OFL",
+    weightsNote: "Regular & Bold · Built-in",
     singleWeight: false,
   },
   {
     value: "Cinzel",
     label: "Cinzel",
     specimenLabel: "Cinzel (Classical Display)",
-    weightsNote: "400 / 700 · Self-hosted OFL",
+    weightsNote: "Regular & Bold · Built-in",
     singleWeight: false,
   },
   {
     value: "DancingScript",
     label: "Dancing Script",
     specimenLabel: "Dancing Script (Calligraphy)",
-    weightsNote: "400 / 700 · Self-hosted OFL",
+    weightsNote: "Regular & Bold · Built-in",
     singleWeight: false,
   },
   {
     value: "GreatVibes",
     label: "Great Vibes",
     specimenLabel: "Great Vibes (Signature Script)",
-    weightsNote: "400 only · Self-hosted OFL",
+    weightsNote: "Regular only · Built-in",
     singleWeight: true,
   },
   {
     value: "NotoSansGeorgian",
     label: "Noto Sans Georgian",
     specimenLabel: "Noto Sans Georgian",
-    weightsNote: "400 / 700 · Server OFL",
+    weightsNote: "Regular & Bold · Built-in",
     singleWeight: false,
   },
   {
     value: "NotoSansArabic",
     label: "Noto Sans Arabic (RTL)",
     specimenLabel: "Noto Sans Arabic (RTL)",
-    weightsNote: "400 / 700 · Server OFL",
+    weightsNote: "Regular & Bold · Built-in",
     singleWeight: false,
   },
   {
     value: "NotoSansCJK",
     label: "Noto Sans CJK",
     specimenLabel: "Noto Sans CJK",
-    weightsNote: "400 only · Server OFL",
+    weightsNote: "Regular only · Built-in",
     singleWeight: true,
   },
 ];
@@ -305,6 +305,141 @@ export function clampElementsToCanvas(
       y: Math.max(0, Math.min(el.y, Math.max(0, heightPx - height))),
     };
   });
+}
+
+interface ElementBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function getElementBox(el: DesignOverlayElement): ElementBox {
+  return el.type === "qr"
+    ? { x: el.x, y: el.y, width: el.size, height: el.size }
+    : { x: el.x, y: el.y, width: el.width, height: el.height };
+}
+
+function computeOverlapArea(a: ElementBox, b: ElementBox, gapPx: number): number {
+  const overlapX = Math.min(a.x + a.width, b.x + b.width + gapPx) - Math.max(a.x, b.x - gapPx);
+  const overlapY = Math.min(a.y + a.height, b.y + b.height + gapPx) - Math.max(a.y, b.y - gapPx);
+  if (overlapX <= 0 || overlapY <= 0) return 0;
+  return overlapX * overlapY;
+}
+
+/**
+ * Finds a deterministic, non-overlapping canvas coordinate near `preferred` so
+ * newly inserted elements do not stack invisibly over existing layers.
+ */
+export function findNonOverlappingPosition(
+  elements: ReadonlyArray<DesignOverlayElement>,
+  preferred: ElementBox,
+  canvas: { widthPx: number; heightPx: number; marginPx?: number; gapPx?: number },
+): { x: number; y: number } {
+  const margin =
+    canvas.marginPx ?? Math.min(48, Math.round(Math.min(canvas.widthPx, canvas.heightPx) * 0.04));
+  const gapPx = canvas.gapPx ?? 10;
+
+  const minX = preferred.width + margin * 2 <= canvas.widthPx ? margin : 0;
+  const maxX = Math.max(minX, canvas.widthPx - preferred.width - (minX > 0 ? margin : 0));
+  const minY = preferred.height + margin * 2 <= canvas.heightPx ? margin : 0;
+  const maxY = Math.max(minY, canvas.heightPx - preferred.height - (minY > 0 ? margin : 0));
+
+  const clampPoint = (x: number, y: number): { x: number; y: number } => ({
+    x: Math.round(Math.max(minX, Math.min(maxX, x))),
+    y: Math.round(Math.max(minY, Math.min(maxY, y))),
+  });
+
+  const existing = elements.map(getElementBox);
+  const totalOverlap = (pt: { x: number; y: number }): number => {
+    const box: ElementBox = {
+      x: pt.x,
+      y: pt.y,
+      width: preferred.width,
+      height: preferred.height,
+    };
+    let sum = 0;
+    for (const other of existing) {
+      sum += computeOverlapArea(box, other, gapPx);
+    }
+    return sum;
+  };
+
+  const base = clampPoint(preferred.x, preferred.y);
+  if (existing.length === 0 || totalOverlap(base) === 0) {
+    return base;
+  }
+
+  const seen = new Set<string>([`${base.x},${base.y}`]);
+  const candidates: Array<{ x: number; y: number }> = [base];
+  const pushCandidate = (x: number, y: number) => {
+    const pt = clampPoint(x, y);
+    const key = `${pt.x},${pt.y}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      candidates.push(pt);
+    }
+  };
+
+  const stepY = Math.max(36, Math.round(preferred.height + gapPx + 8));
+  const stepX = Math.max(48, Math.round(preferred.width * 0.45));
+
+  // 1. Vertical shifts around preferred X, then horizontal shifts
+  for (let ring = 1; ring <= 8; ring += 1) {
+    pushCandidate(base.x, base.y + ring * stepY);
+    pushCandidate(base.x, base.y - ring * stepY);
+    pushCandidate(base.x + ring * stepX, base.y);
+    pushCandidate(base.x - ring * stepX, base.y);
+    pushCandidate(base.x + ring * stepX, base.y + ring * stepY);
+    pushCandidate(base.x - ring * stepX, base.y + ring * stepY);
+    pushCandidate(base.x + ring * stepX, base.y - ring * stepY);
+    pushCandidate(base.x - ring * stepX, base.y - ring * stepY);
+  }
+
+  // 2. Coarse safe-canvas grid sweep for narrow open bands
+  const gridCols = [minX, Math.round((minX + maxX) / 2), maxX];
+  const rowStep = Math.max(32, Math.round((maxY - minY) / 10));
+  for (let y = minY; y <= maxY; y += rowStep) {
+    for (const x of gridCols) {
+      pushCandidate(x, y);
+    }
+  }
+
+  // Pick the zero-overlap candidate closest to preferred
+  let bestZero: { x: number; y: number; distSq: number } | null = null;
+  let bestFallback: { x: number; y: number; overlap: number; distSq: number } | null = null;
+
+  for (const pt of candidates) {
+    const overlap = totalOverlap(pt);
+    const dx = pt.x - base.x;
+    const dy = pt.y - base.y;
+    const distSq = dx * dx + dy * dy;
+    if (overlap === 0) {
+      if (!bestZero || distSq < bestZero.distSq) {
+        bestZero = { ...pt, distSq };
+      }
+    } else if (
+      !bestFallback ||
+      overlap < bestFallback.overlap ||
+      (overlap === bestFallback.overlap && distSq < bestFallback.distSq)
+    ) {
+      bestFallback = { ...pt, overlap, distSq };
+    }
+  }
+
+  if (bestZero) {
+    return { x: bestZero.x, y: bestZero.y };
+  }
+
+  // Canvas is completely packed: cascade offset from base if better or equal to staying stacked
+  const cascadeStep = ((elements.length % 5) + 1) * 28;
+  const cascadeX = base.x + cascadeStep <= maxX ? base.x + cascadeStep : base.x - cascadeStep;
+  const cascadeY = base.y + cascadeStep <= maxY ? base.y + cascadeStep : base.y - cascadeStep;
+  const cascaded = clampPoint(cascadeX, cascadeY);
+  if (bestFallback && bestFallback.overlap < totalOverlap(cascaded)) {
+    return { x: bestFallback.x, y: bestFallback.y };
+  }
+  return cascaded;
 }
 
 /**

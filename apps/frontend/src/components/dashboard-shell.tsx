@@ -564,7 +564,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         open={newOrgOpen}
         onClose={() => setNewOrgOpen(false)}
         title="Create Organization"
-        description="Provision a new issuing organization with its own default workspace and RBAC."
+        description="Create a new issuing organization with its own default workspace and team permissions."
       >
         <form onSubmit={handleCreateOrg} className="space-y-4">
           {orgError && (

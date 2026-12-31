@@ -166,7 +166,7 @@ export default function DashboardOverviewPage() {
             <p className="mt-2 text-2xl font-bold text-fg" data-testid="kpi-issued-count">
               {analyticsQuery.isLoading ? "…" : (kpis?.totalIssued ?? 0).toLocaleString()}
             </p>
-            <p className="mt-1 text-xs text-muted">Signed OB 3.0 credentials</p>
+            <p className="mt-1 text-xs text-muted">Verifiable credentials issued</p>
           </div>
 
           <div className="rounded-2xl border border-border bg-surface p-5">
@@ -351,7 +351,7 @@ export default function DashboardOverviewPage() {
                     3. Issue a real verified credential to yourself in 1 click
                   </p>
                   <p className="text-xs text-muted">
-                    Signs an authentic OB 3.0 credential and emails it to{" "}
+                    Issues a verifiable credential and emails it to{" "}
                     <span className="font-mono">{user.email}</span>
                     {user.emailVerifiedAt === null
                       ? " (works immediately before email verification)."
@@ -397,7 +397,7 @@ export default function DashboardOverviewPage() {
                     4. Open your public portal &amp; preview LinkedIn share
                   </p>
                   <p className="text-xs text-muted">
-                    Inspect cryptographic proof verification, baked PDF/PNG downloads, and the
+                    Inspect cryptographic verification, verifiable PDF &amp; PNG downloads, and the
                     1-click Add to LinkedIn button.
                   </p>
                 </div>

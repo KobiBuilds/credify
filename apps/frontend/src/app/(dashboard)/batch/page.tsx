@@ -122,6 +122,7 @@ function BatchStudioPageContent() {
 
   // Step 1: Upload
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [isDraggingDropzone, setIsDraggingDropzone] = useState(false);
   const [selectedAchievementId, setSelectedAchievementId] = useState(initialAchievementId);
   const [isTestMode, setIsTestMode] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -609,12 +610,21 @@ function BatchStudioPageContent() {
     }
   }, [activeBatchStatus, batchesQuery]);
 
-  function handleDropzoneDragOver(e: DragEvent<HTMLDivElement>) {
+  function handleDropzoneDragOver(e: DragEvent<HTMLLabelElement>) {
     e.preventDefault();
+    if (canWrite) setIsDraggingDropzone(true);
   }
 
-  function handleDropzoneDrop(e: DragEvent<HTMLDivElement>) {
+  function handleDropzoneDragLeave(e: DragEvent<HTMLLabelElement>) {
     e.preventDefault();
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsDraggingDropzone(false);
+    }
+  }
+
+  function handleDropzoneDrop(e: DragEvent<HTMLLabelElement>) {
+    e.preventDefault();
+    setIsDraggingDropzone(false);
     if (!canWrite) return;
     const dropped = e.dataTransfer.files?.[0] ?? null;
     if (dropped) {
@@ -638,8 +648,8 @@ function BatchStudioPageContent() {
         <div>
           <h1 className="text-2xl font-semibold text-fg">Batch Studio</h1>
           <p className="mt-1 text-sm text-muted">
-            Upload messy CSV or XLSX rosters (up to 5,000 rows), inspect fuzzy mappings and
-            zero-Chromium overflow previews, fix rows inline, and dispatch at scale.
+            Upload CSV or XLSX rosters (up to 5,000 rows), review automatic column mappings and
+            instant layout overflow previews, fix rows inline, and dispatch at scale.
           </p>
         </div>
         {preflight ? (
@@ -721,30 +731,55 @@ function BatchStudioPageContent() {
           </div>
 
           <form onSubmit={handleAnalyzeRoster} className="space-y-4">
-            <div
+            <label
+              htmlFor="roster-file-input"
               onDragOver={handleDropzoneDragOver}
+              onDragLeave={handleDropzoneDragLeave}
               onDrop={handleDropzoneDrop}
-              className="rounded-lg border border-dashed border-border bg-bg p-6 text-center space-y-2"
+              data-testid="roster-dropzone"
+              className={`group flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-7 text-center transition-colors focus-within:ring-2 focus-within:ring-brand ${
+                !canWrite
+                  ? "cursor-not-allowed border-border bg-bg/60 opacity-60"
+                  : isDraggingDropzone
+                    ? "cursor-pointer border-brand bg-brand/5"
+                    : "cursor-pointer border-border bg-bg hover:border-brand/70 hover:bg-surface-elevated/40"
+              }`}
             >
-              <FileSpreadsheet className="mx-auto h-8 w-8 text-muted" aria-hidden="true" />
-              <label className="block text-sm font-medium text-fg" htmlFor="roster-file-input">
-                Choose or drop a .csv or .xlsx roster file (max 10 MB / 5,000 rows)
-              </label>
+              <span
+                className={`flex h-11 w-11 items-center justify-center rounded-full border border-border bg-surface text-brand shadow-xs ${
+                  canWrite ? "transition-transform group-hover:scale-105" : ""
+                }`}
+              >
+                <FileSpreadsheet className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <span className="text-sm font-semibold text-fg">
+                {selectedFile
+                  ? "Click or drop to replace roster file"
+                  : "Click to choose a CSV or XLSX file, or drag and drop"}
+              </span>
+              <span className="text-xs text-muted">
+                Supports .csv and .xlsx up to 10 MB / 5,000 rows
+              </span>
               <input
                 id="roster-file-input"
                 type="file"
                 accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 onChange={handleFileChange}
                 disabled={!canWrite}
-                className="mx-auto block text-xs text-muted file:mr-3 file:rounded-md file:border file:border-border file:bg-surface file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-fg"
+                className="sr-only"
               />
               {selectedFile ? (
-                <p className="text-xs text-brand">
-                  Selected: <span className="font-mono">{selectedFile.name}</span> (
-                  {(selectedFile.size / 1024).toFixed(1)} KB)
-                </p>
-              ) : null}
-            </div>
+                <span className="mt-1 inline-flex items-center gap-2 rounded-full border border-brand/30 bg-brand/10 px-3 py-1 text-xs font-medium text-brand">
+                  <span className="font-mono">{selectedFile.name}</span>
+                  <span className="text-muted">({(selectedFile.size / 1024).toFixed(1)} KB)</span>
+                </span>
+              ) : (
+                <span className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium text-fg shadow-xs">
+                  <Upload className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
+                  Browse files
+                </span>
+              )}
+            </label>
 
             <div className="grid gap-4 md:grid-cols-2">
               <Select

@@ -3,7 +3,7 @@
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Save } from "lucide-react";
+import { ArrowLeft, Award, Eye, Save, X } from "lucide-react";
 import {
   ApiError,
   BRAND_HEX_COLOR_REGEX,
@@ -38,6 +38,8 @@ import {
   MAX_UNDO_HISTORY,
   buildNormalizedDirtySnapshot,
   clampElementsToCanvas,
+  findNonOverlappingPosition,
+  hasDateBinding,
   readFileAsBase64,
   resolveOverlayAssetMimeType,
   type BuilderRailTab,
@@ -104,6 +106,7 @@ export default function DesignStudioPage() {
   const [uploadingBg, setUploadingBg] = useState(false);
   const [uploadingAsset, setUploadingAsset] = useState(false);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
+  const [mobileTipDismissed, setMobileTipDismissed] = useState(false);
 
   const overlayAssetInputRef = useRef<HTMLInputElement | null>(null);
   const replaceAssetInputRef = useRef<HTMLInputElement | null>(null);
@@ -175,8 +178,12 @@ export default function DesignStudioPage() {
     setUndoStack([]);
     setRedoStack([]);
     if (!isSameDesign) {
+      const isDesktopViewport =
+        typeof window !== "undefined" && typeof window.matchMedia === "function"
+          ? window.matchMedia("(min-width: 1024px)").matches
+          : true;
       const isBlankDesign = !design.starterKey && !design.backgroundStorageKey;
-      setDrawerOpen(isBlankDesign);
+      setDrawerOpen(isBlankDesign && isDesktopViewport);
       if (isBlankDesign) {
         setActiveRail("templates");
       }
@@ -640,12 +647,22 @@ export default function DesignStudioPage() {
         const isBadge = design.kind === "BADGE";
         const w = Math.round(widthPx * (isBadge ? 0.3 : 0.22));
         const h = Math.round(heightPx * (isBadge ? 0.22 : 0.16));
+        const pos = findNonOverlappingPosition(
+          elements,
+          {
+            x: Math.round((widthPx - w) / 2),
+            y: Math.round(heightPx * (isBadge ? 0.56 : 0.7)),
+            width: w,
+            height: h,
+          },
+          { widthPx, heightPx },
+        );
         const newEl: DesignImageElement = {
           id: `image_${Date.now().toString(36)}`,
           type: "image",
           storageKey: uploaded.storageKey,
-          x: Math.round((widthPx - w) / 2),
-          y: Math.round(heightPx * (isBadge ? 0.56 : 0.7)),
+          x: pos.x,
+          y: pos.y,
           width: w,
           height: h,
           objectFit: "contain",
@@ -686,12 +703,22 @@ export default function DesignStudioPage() {
       pushUndoSnapshot();
       const w = Math.round(widthPx * 0.24);
       const h = Math.round(heightPx * 0.12);
+      const pos = findNonOverlappingPosition(
+        elements,
+        {
+          x: Math.round((widthPx - w) / 2),
+          y: Math.round(heightPx * 0.72),
+          width: w,
+          height: h,
+        },
+        { widthPx, heightPx },
+      );
       const newEl: DesignImageElement = {
         id: `sig_draw_${Date.now().toString(36)}`,
         type: "image",
         storageKey: uploaded.storageKey,
-        x: Math.round((widthPx - w) / 2),
-        y: Math.round(heightPx * 0.72),
+        x: pos.x,
+        y: pos.y,
         width: w,
         height: h,
         objectFit: "contain",
@@ -719,12 +746,22 @@ export default function DesignStudioPage() {
     pushUndoSnapshot();
     const w = Math.round(widthPx * 0.34);
     const h = Math.round(heightPx * 0.1);
+    const pos = findNonOverlappingPosition(
+      elements,
+      {
+        x: Math.round((widthPx - w) / 2),
+        y: Math.round(heightPx * 0.72),
+        width: w,
+        height: h,
+      },
+      { widthPx, heightPx },
+    );
     const newEl: DesignTextElement = {
       id: `sig_text_${Date.now().toString(36)}`,
       type: "text",
       binding: signerName,
-      x: Math.round((widthPx - w) / 2),
-      y: Math.round(heightPx * 0.72),
+      x: pos.x,
+      y: pos.y,
       width: w,
       height: h,
       fontFamily,
@@ -775,13 +812,25 @@ export default function DesignStudioPage() {
               color: "#475569",
               maxLines: 3,
             };
+    const w = Math.round(widthPx * 0.72);
+    const h = Math.round(heightPx * 0.12);
+    const pos = findNonOverlappingPosition(
+      elements,
+      {
+        x: Math.round(widthPx * 0.14),
+        y: Math.round(heightPx * (isBadge ? 0.58 : 0.42)),
+        width: w,
+        height: h,
+      },
+      { widthPx, heightPx },
+    );
     const newEl: DesignTextElement = {
       id: `text_${Date.now().toString(36)}`,
       type: "text",
-      x: Math.round(widthPx * 0.14),
-      y: Math.round(heightPx * (isBadge ? 0.58 : 0.42)),
-      width: Math.round(widthPx * 0.72),
-      height: Math.round(heightPx * 0.12),
+      x: pos.x,
+      y: pos.y,
+      width: w,
+      height: h,
       align: "center",
       direction: "auto",
       ...config,
@@ -798,20 +847,37 @@ export default function DesignStudioPage() {
       setElements((prev) =>
         prev.map((el) =>
           el.id === sel.id && el.type === "text"
-            ? { ...el, binding: el.binding ? `${el.binding} ${binding}` : binding }
+            ? {
+                ...el,
+                binding: el.binding ? `${el.binding} ${binding}` : binding,
+                ...(hasDateBinding(binding) && !el.dateFormat ? { dateFormat: "long" } : {}),
+              }
             : el,
         ),
       );
       return;
     }
+    const w = Math.round(widthPx * 0.68);
+    const h = Math.round(heightPx * 0.09);
+    const pos = findNonOverlappingPosition(
+      elements,
+      {
+        x: Math.round(widthPx * 0.16),
+        y: Math.round(heightPx * 0.62),
+        width: w,
+        height: h,
+      },
+      { widthPx, heightPx },
+    );
     const newEl: DesignTextElement = {
       id: `attr_${Date.now().toString(36)}`,
       type: "text",
       binding,
-      x: Math.round(widthPx * 0.16),
-      y: Math.round(heightPx * 0.62),
-      width: Math.round(widthPx * 0.68),
-      height: Math.round(heightPx * 0.09),
+      ...(hasDateBinding(binding) ? { dateFormat: "long" as const } : {}),
+      x: pos.x,
+      y: pos.y,
+      width: w,
+      height: h,
       fontFamily: "NotoSans",
       minFontSize: 16,
       maxFontSize: 34,
@@ -827,19 +893,38 @@ export default function DesignStudioPage() {
 
   function handleAddQr() {
     if (!design || !canManage) return;
+    const existingQrCount = elements.filter((el) => el.type === "qr").length;
     pushUndoSnapshot();
     const size = Math.min(200, Math.round(Math.min(widthPx, heightPx) * 0.16));
+    const pos = findNonOverlappingPosition(
+      elements,
+      {
+        x: Math.max(0, widthPx - size - 80),
+        y: Math.max(0, heightPx - size - 80),
+        width: size,
+        height: size,
+      },
+      { widthPx, heightPx },
+    );
     const newEl: DesignQrElement = {
       id: `qr_${Date.now().toString(36)}`,
       type: "qr",
-      x: Math.max(0, widthPx - size - 80),
-      y: Math.max(0, heightPx - size - 80),
+      x: pos.x,
+      y: pos.y,
       size,
       foregroundColor: "#0f172a",
       backgroundColor: "#ffffff",
     };
     setElements((prev) => [...prev, newEl]);
     setSelectedId(newEl.id);
+    if (existingQrCount > 0) {
+      toast({
+        variant: "info",
+        title: "Additional QR code added",
+        description:
+          "This design already includes a QR code. All QR codes link to the same verification page.",
+      });
+    }
   }
 
   function handleAddLogo() {
@@ -848,11 +933,21 @@ export default function DesignStudioPage() {
     const isBadge = design.kind === "BADGE";
     const w = Math.round(widthPx * (isBadge ? 0.24 : 0.16));
     const h = Math.round(heightPx * (isBadge ? 0.24 : 0.14));
+    const pos = findNonOverlappingPosition(
+      elements,
+      {
+        x: Math.round((widthPx - w) / 2),
+        y: Math.round(heightPx * (isBadge ? 0.22 : 0.08)),
+        width: w,
+        height: h,
+      },
+      { widthPx, heightPx },
+    );
     const newEl: DesignLogoElement = {
       id: `logo_${Date.now().toString(36)}`,
       type: "logo",
-      x: Math.round((widthPx - w) / 2),
-      y: Math.round(heightPx * (isBadge ? 0.22 : 0.08)),
+      x: pos.x,
+      y: pos.y,
       width: w,
       height: h,
       objectFit: "contain",
@@ -960,11 +1055,15 @@ export default function DesignStudioPage() {
   const effectiveAccentColorHex = isHydrated
     ? accentColorHex
     : (design.accentColorHex ?? orgBrandColor);
+  const newCredentialHref =
+    design.kind === "BADGE"
+      ? `/credentials?new=1&badgeDesignId=${encodeURIComponent(design.id)}`
+      : `/credentials?new=1&certificateDesignId=${encodeURIComponent(design.id)}`;
 
   return (
     <div className="flex min-h-[calc(100vh-3.5rem)] flex-col bg-bg">
-      {/* Ultra-Clean 48px Studio Top Bar (Certifier rhythm: Back / H1 + Dot left · Name + Save right) */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-3 sm:px-4">
+      {/* Row 1: Consolidated Studio Header (Back / Title / Status left · Name / Use / Preview / Save right) */}
+      <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-3 py-1.5 sm:px-4">
         <div className="flex min-w-0 items-center gap-2 text-xs">
           <Link
             href="/designs"
@@ -989,15 +1088,37 @@ export default function DesignStudioPage() {
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <input
             aria-label="Design name"
             type="text"
             disabled={!canManage}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="w-36 truncate rounded-lg border border-border bg-bg px-2.5 py-1.5 text-xs font-medium text-fg focus:border-brand focus:outline-none disabled:opacity-60 sm:w-56"
+            className="w-36 truncate rounded-lg border border-border bg-bg px-2.5 py-1.5 text-xs font-medium text-fg focus:border-brand focus:outline-none disabled:opacity-60 sm:w-52"
           />
+          <Link
+            href={newCredentialHref}
+            data-testid="use-in-new-credential-link"
+            title="Use this design in a new credential"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-bg px-2.5 text-xs font-medium text-fg hover:bg-surface-elevated"
+          >
+            <Award className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
+            <span className="hidden xl:inline">Use in New Credential</span>
+            <span className="xl:hidden">Use</span>
+          </Link>
+          <button
+            type="button"
+            data-testid="render-design-preview-button"
+            onClick={() => {
+              setOpenPopover(null);
+              setPreviewModalOpen(true);
+            }}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-bg px-2.5 text-xs font-semibold text-fg hover:bg-surface-elevated cursor-pointer"
+          >
+            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Preview</span>
+          </button>
           {canManage && (
             <Button
               type="button"
@@ -1013,6 +1134,24 @@ export default function DesignStudioPage() {
           )}
         </div>
       </div>
+
+      {/* Compact Mobile Tip Banner (< lg only, dismissible) */}
+      {!mobileTipDismissed && (
+        <div
+          data-testid="studio-mobile-tip"
+          className="flex items-center justify-between gap-2 border-b border-border bg-surface-elevated/60 px-3 py-1.5 text-xs text-muted lg:hidden"
+        >
+          <span>Best experienced on desktop — tap a tool below to edit.</span>
+          <button
+            type="button"
+            aria-label="Dismiss desktop tip"
+            onClick={() => setMobileTipDismissed(true)}
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted hover:bg-surface hover:text-fg cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       {/* Canvas-First 2-Zone Body (Zero Permanent Right Inspector!) */}
       <div className="flex min-w-0 flex-1 flex-col lg:flex-row">
@@ -1068,7 +1207,6 @@ export default function DesignStudioPage() {
         {/* Right Canvas Workspace (~74–90% viewport!) */}
         <div className="flex min-w-0 flex-1 flex-col bg-bg">
           <StudioFormattingBar
-            designId={design.id}
             designKind={design.kind}
             canManage={canManage}
             description={description}
@@ -1079,6 +1217,7 @@ export default function DesignStudioPage() {
             tintMode={effectiveTintMode}
             accentColorHex={effectiveAccentColorHex}
             orgBrandColor={orgBrandColor}
+            hasOrgLogo={Boolean(orgLogoUrl)}
             hasCustomBackground={hasServerCustomBg}
             uploadingBg={uploadingBg}
             uploadingAsset={uploadingAsset}
@@ -1107,10 +1246,6 @@ export default function DesignStudioPage() {
             onCanvasModeChange={setCanvasMode}
             snapEnabled={snapEnabled}
             onToggleSnap={() => setSnapEnabled((s) => !s)}
-            onOpenPreview={() => {
-              setOpenPopover(null);
-              setPreviewModalOpen(true);
-            }}
           />
 
           <StudioCanvasStage

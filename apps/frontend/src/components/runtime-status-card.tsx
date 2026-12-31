@@ -15,7 +15,7 @@ export function RuntimeStatusCard() {
           </div>
           <div>
             <h2 className="text-base font-semibold text-fg">Runtime Diagnostics</h2>
-            <p className="text-xs text-muted">Injected dynamically via SSR VariableContext</p>
+            <p className="text-xs text-muted">Loaded dynamically at server runtime</p>
           </div>
         </div>
         <Badge variant={vars.selfHosted ? "success" : "brand"}>

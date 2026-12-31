@@ -304,7 +304,7 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
     expect(pdfBtn?.hasAttribute("disabled")).toBe(true);
 
     const jsonLdLink = Array.from(el.querySelectorAll("a")).find((a) =>
-      a.textContent?.includes("Raw OBv3 JSON-LD"),
+      a.textContent?.includes("OBv3 JSON-LD"),
     );
     expect(jsonLdLink?.getAttribute("href")).toContain("?format=jsonld&download=1");
   });
@@ -438,7 +438,7 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
     openSpy.mockRestore();
   });
 
-  it("switches between Certificate and Digital Badge views on paired credentials (F030 AC-11)", async () => {
+  it("switches between Certificate and Digital Badge views on paired credentials and reveals secondary formats under More formats (F030 AC-11)", async () => {
     const base = makePortalFixture();
     const pairedPortal = makePortalFixture({
       credential: {
@@ -470,6 +470,18 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
     const previewImg = () =>
       el.querySelector('img[alt*="Distributed Systems"]') as HTMLImageElement | null;
 
+    // Verify mobile-first DOM hierarchy: Visual -> Metadata/VERIFIED -> Actions/Downloads
+    const visual = el.querySelector('[data-testid="portal-visual-section"]');
+    const metadata = el.querySelector('[data-testid="portal-metadata-section"]');
+    const actions = el.querySelector('[data-testid="portal-actions-section"]');
+    expect(visual && metadata && actions).toBeTruthy();
+    expect(
+      visual!.compareDocumentPosition(metadata!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      metadata!.compareDocumentPosition(actions!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
     expect(previewImg()?.getAttribute("src")).toContain("artifact=certificate");
 
     const badgeTab = Array.from(el.querySelectorAll("button")).find((b) =>
@@ -481,8 +493,20 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
     });
     expect(previewImg()?.getAttribute("src")).toContain("artifact=badge");
     expect(el.textContent).toContain("Badge PNG");
-    expect(el.textContent).toContain("Badge SVG");
     expect(el.textContent).toContain("PDF Certificate");
+    expect(el.querySelector('[data-testid="portal-more-formats-panel"]')).toBeNull();
+
+    const moreFormatsToggle = el.querySelector(
+      '[data-testid="portal-more-formats-toggle"]',
+    ) as HTMLButtonElement | null;
+    expect(moreFormatsToggle).not.toBeNull();
+    await act(async () => {
+      moreFormatsToggle?.click();
+    });
+    const morePanel = el.querySelector('[data-testid="portal-more-formats-panel"]');
+    expect(morePanel?.textContent).toContain("Certificate SVG");
+    expect(morePanel?.textContent).toContain("Badge SVG");
+    expect(morePanel?.textContent).toContain("OBv3 JSON-LD");
   });
 
   it("hides PDF Certificate on badge-only credentials and copies Email Signature HTML Embed recording embed_badge (F030 AC-11)", async () => {
@@ -530,6 +554,13 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
     const el = await mountPortal(<RecipientPortalClient portal={badgeOnlyPortal} />);
     expect(el.textContent).not.toContain("PDF Certificate");
     expect(el.textContent).toContain("Badge PNG");
+
+    const moreToggle = el.querySelector(
+      '[data-testid="portal-more-formats-toggle"]',
+    ) as HTMLButtonElement | null;
+    await act(async () => {
+      moreToggle?.click();
+    });
     expect(el.textContent).toContain("Badge SVG");
 
     const openEmbedBtn = Array.from(el.querySelectorAll("button")).find((b) =>
@@ -614,7 +645,7 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
     expect(el.querySelector('[data-testid="portal-print-button"]')).toBeNull();
 
     const jsonLdLink = Array.from(el.querySelectorAll("a")).find((a) =>
-      a.textContent?.includes("Raw OBv3 JSON-LD"),
+      a.textContent?.includes("OBv3 JSON-LD"),
     );
     expect(jsonLdLink?.getAttribute("href")).toContain("?format=jsonld&download=1");
   });
@@ -666,7 +697,7 @@ describe("F011/F012/F030 RecipientPortalClient", () => {
     expect(el.querySelector('[data-testid="portal-print-button"]')).toBeNull();
 
     const jsonLdLink = Array.from(el.querySelectorAll("a")).find((a) =>
-      a.textContent?.includes("Raw OBv3 JSON-LD"),
+      a.textContent?.includes("OBv3 JSON-LD"),
     );
     expect(jsonLdLink?.getAttribute("href")).toContain("?format=jsonld&download=1");
   });

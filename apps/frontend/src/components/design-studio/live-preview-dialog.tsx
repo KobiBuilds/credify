@@ -133,10 +133,26 @@ export function LivePreviewDialog({
       open={open}
       onClose={onClose}
       title="Live Design Preview"
-      description="Renders your in-memory draft with real Satori typography without saving to the database."
+      description={`Preview your draft with exact ${isBadge ? "badge" : "certificate"} typography before saving.`}
       maxWidthClass="max-w-5xl"
+      footer={
+        <>
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+          <Button
+            type="button"
+            variant="primary"
+            loading={loading}
+            onClick={() => void runPreview(format, sample)}
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Update Preview
+          </Button>
+        </>
+      }
     >
-      <div className="max-h-[80vh] space-y-4 overflow-y-auto pr-1">
+      <div className="space-y-4">
         <div className="grid gap-5 lg:grid-cols-12">
           {/* Left: Editable Sample Data Controls */}
           <div className="space-y-3 lg:col-span-4">
@@ -247,16 +263,6 @@ export function LivePreviewDialog({
                 onChange={(e) => setSample((s) => ({ ...s, expiresAt: e.target.value }))}
               />
             </div>
-
-            <Button
-              type="button"
-              variant="primary"
-              className="w-full"
-              loading={loading}
-              onClick={() => void runPreview(format, sample)}
-            >
-              Update Preview
-            </Button>
           </div>
 
           {/* Right: Live Rendered Output */}
@@ -305,9 +311,7 @@ export function LivePreviewDialog({
 
             {result && (
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="text-muted">
-                  In-memory draft (not saved to DB) · {format.toUpperCase()}
-                </span>
+                <span className="text-muted">Unsaved draft preview · {format.toUpperCase()}</span>
                 {result.warnings.length === 0 ? (
                   <Badge variant="success">All text fits cleanly</Badge>
                 ) : (

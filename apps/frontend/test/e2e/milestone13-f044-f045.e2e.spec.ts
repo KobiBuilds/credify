@@ -167,6 +167,7 @@ test.describe("Milestone 13 — F044 Design Studio v2 & F045 Day-1 Ops, Analytic
     await quickIssueDialog.getByLabel("Recipient full name").fill("Grace Hopper");
     await quickIssueDialog.getByLabel("Recipient email").fill("grace@meridian.test");
     await quickIssueDialog.getByTestId("single-issue-send-email").uncheck();
+    await quickIssueDialog.getByTestId("issue-advanced-options-toggle").click();
     await quickIssueDialog.getByTestId("single-issue-external-id").fill("m13-ext-grace-1");
     await quickIssueDialog.getByTestId("submit-quick-issue-button").click();
     await expect(page.getByText(/Issued to Grace Hopper/i).first()).toBeVisible({

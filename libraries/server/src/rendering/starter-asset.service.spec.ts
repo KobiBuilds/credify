@@ -275,4 +275,18 @@ describe("StarterAssetService (F030 & F044 — 24 Curated Starters & Brand Tinte
     expect(original.etag).not.toBe(tintedDefault.etag);
     expect(original.body.equals(tintedDefault.body)).toBe(false);
   });
+
+  it("sets human-readable long dateFormat on every certificate starter issued_at element", () => {
+    const certStarters = service.listCatalog().filter((s) => s.kind === "CERTIFICATE");
+    expect(certStarters.length).toBeGreaterThanOrEqual(16);
+    for (const starter of certStarters) {
+      const dateElements = starter.defaultElements.filter(
+        (el) => el.type === "text" && el.binding.includes("{{issued_at}}"),
+      );
+      expect(dateElements.length).toBeGreaterThan(0);
+      for (const el of dateElements) {
+        expect(el.type === "text" && el.dateFormat).toBe("long");
+      }
+    }
+  });
 });
