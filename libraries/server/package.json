@@ -68,6 +68,7 @@
     "read-excel-file": "^9.3.28",
     "reflect-metadata": "^0.2.2",
     "satori": "^0.65.0",
+    "sharp": "^0.35.6",
     "stripe": "^23.3.0"
   },
   "devDependencies": {

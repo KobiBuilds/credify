@@ -20,6 +20,7 @@ import {
   type PublicPortalCredentialDto,
 } from "@credify/helpers";
 import { AchievementRepository } from "../../database/repositories/achievement.repository.js";
+import { DesignTemplateRepository } from "../../database/repositories/design-template.repository.js";
 import {
   IssuedCredentialArtifactRepository,
   toIssuedCredentialArtifactDto,
@@ -123,6 +124,8 @@ export class PublicPortalService {
     private readonly achievementRepository?: AchievementRepository,
     @Optional()
     private readonly issuedCredentialArtifactRepository?: IssuedCredentialArtifactRepository,
+    @Optional()
+    private readonly designTemplateRepository?: DesignTemplateRepository,
   ) {}
 
   /**
@@ -351,7 +354,11 @@ export class PublicPortalService {
       });
     }
 
-    const [workspace, achievement, artifactRows] = await Promise.all([
+    const designIdsToLookup = [row.certificateDesignId, row.badgeDesignId].filter(
+      (id): id is string => typeof id === "string" && id.trim().length > 0,
+    );
+
+    const [workspace, achievement, artifactRows, designDimensions] = await Promise.all([
       this.workspaceRepository
         ? this.workspaceRepository.findActiveByIdInOrg(row.organizationId, row.workspaceId)
         : Promise.resolve(null),
@@ -368,7 +375,19 @@ export class PublicPortalService {
             excludeOwnerOnly: true,
           })
         : Promise.resolve([]),
+      designIdsToLookup.length > 0 && this.designTemplateRepository
+        ? this.designTemplateRepository.findDimensionsByIdsInWorkspace(
+            row.organizationId,
+            row.workspaceId,
+            designIdsToLookup,
+          )
+        : Promise.resolve([]),
     ]);
+    const designDimById = new Map(designDimensions.map((d) => [d.id, d]));
+    const certDims = row.certificateDesignId
+      ? designDimById.get(row.certificateDesignId)
+      : undefined;
+    const badgeDims = row.badgeDesignId ? designDimById.get(row.badgeDesignId) : undefined;
 
     const verifiedCustomHost = hostContext.isCustomDomain ? hostContext.hostname : null;
     const portalOrigin = await this.portalUrlService.resolvePortalOrigin(
@@ -440,6 +459,10 @@ export class PublicPortalService {
       certificatePreviewUrl,
       badgePreviewUrl,
       badgeEmbedHtml,
+      ...(certDims
+        ? { certificateWidthPx: certDims.widthPx, certificateHeightPx: certDims.heightPx }
+        : {}),
+      ...(badgeDims ? { badgeWidthPx: badgeDims.widthPx, badgeHeightPx: badgeDims.heightPx } : {}),
     };
 
     const downloads = {

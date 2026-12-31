@@ -272,6 +272,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
       <Link
         key={item.href}
         href={item.href}
+        prefetch={false}
         title={collapsed ? item.label : undefined}
         onClick={onNavigate}
         aria-current={active ? "page" : undefined}
@@ -303,6 +304,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         >
           <Link
             href="/"
+            prefetch={false}
             title={collapsed ? "Credify" : undefined}
             onClick={onNavigate}
             className="inline-flex items-center gap-2.5 font-semibold text-fg"

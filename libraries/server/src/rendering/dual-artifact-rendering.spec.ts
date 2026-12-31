@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
+import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 import type { DesignTemplateRepository } from "../database/repositories/design-template.repository.js";
 import type { IssuedCredentialRepository } from "../database/repositories/issued-credential.repository.js";
@@ -9,11 +10,7 @@ import { CredentialArtifactService } from "./credential-artifact.service.js";
 import { CredentialBakingService } from "./credential-baking.service.js";
 import { CredentialRenderService, type RenderDesignConfig } from "./credential-render.service.js";
 import { FontRegistryService } from "./font-registry.service.js";
-import {
-  StarterAssetService,
-  decodePngRgbOrRgba,
-  encodePngRgbOrRgba,
-} from "./starter-asset.service.js";
+import { StarterAssetService, encodePngRgbOrRgba } from "./starter-asset.service.js";
 
 function makeTinyPng(): Buffer {
   return encodePngRgbOrRgba({
@@ -138,8 +135,11 @@ describe("F030 Dual-Artifact Rendering, Org Logo Slots & Download Semantics", ()
       }),
     ]);
 
-    // Certificate has baked PDF + PNG + SVG
+    // Certificate has baked PDF + PNG + SVG with sharp compression keeping payloads lean
     expect(certOut.pdf.subarray(0, 5).toString("ascii")).toBe("%PDF-");
+    expect(certOut.pdf.byteLength).toBeLessThan(400_000);
+    expect(certOut.png.byteLength).toBeLessThan(750_000);
+    expect(Buffer.byteLength(certOut.svg, "utf8")).toBeLessThan(250_000);
     expect((await bakingService.extractFromBuffer(certOut.pdf, "application/pdf")).payload).toEqual(
       sampleVc,
     );
@@ -147,10 +147,12 @@ describe("F030 Dual-Artifact Rendering, Org Logo Slots & Download Semantics", ()
       sampleVc,
     );
 
-    // Badge has baked transparent RGBA PNG + SVG (and corner pixel stays transparent!)
-    const badgeDecoded = decodePngRgbOrRgba(badgeOut.png);
-    expect(badgeDecoded.colorType).toBe(6);
-    expect(badgeDecoded.pixels[3]).toBe(0);
+    // Badge has baked transparent PNG + SVG (and corner pixel stays transparent!)
+    expect(badgeOut.png.byteLength).toBeLessThan(250_000);
+    const badgeMeta = await sharp(badgeOut.png).metadata();
+    expect(badgeMeta.hasAlpha).toBe(true);
+    const badgeRaw = await sharp(badgeOut.png).ensureAlpha().raw().toBuffer();
+    expect(badgeRaw[3]).toBe(0);
     expect((await bakingService.extractFromBuffer(badgeOut.png, "image/png")).payload).toEqual(
       sampleVc,
     );
@@ -159,10 +161,11 @@ describe("F030 Dual-Artifact Rendering, Org Logo Slots & Download Semantics", ()
         .payload,
     ).toEqual(sampleVc);
 
-    // Static badge emblem PNG is transparent and valid RGBA
-    const emblemDecoded = decodePngRgbOrRgba(emblemPng);
-    expect(emblemDecoded.colorType).toBe(6);
-    expect(emblemDecoded.pixels[3]).toBe(0);
+    // Static badge emblem PNG is transparent and valid
+    const emblemMeta = await sharp(emblemPng).metadata();
+    expect(emblemMeta.hasAlpha).toBe(true);
+    const emblemRaw = await sharp(emblemPng).ensureAlpha().raw().toBuffer();
+    expect(emblemRaw[3]).toBe(0);
 
     // OG social card composes badge thumbnail into 1200x630 PNG
     const ogPng = await renderService.renderOpenGraphPng(renderData, {
@@ -253,7 +256,31 @@ describe("F030 Dual-Artifact Rendering, Org Logo Slots & Download Semantics", ()
     // 3. Requesting badge preview/download on badge-only credential succeeds (default artifact auto-resolves to badge!)
     const preview = await artifactService.loadPublicPreviewArtifact("cred-badge-only");
     expect(preview.contentType).toBe("image/png");
+    expect(preview.etag.startsWith('W/"pv-p-')).toBe(true);
     expect(preview.body.equals(tinyLogoPng)).toBe(true);
+
+    // 3b. Requesting WebP preview negotiates image/webp with weak ETag and serves cache hits without re-reading storage
+    const storageGetSpy = vi.spyOn(storageStub, "get");
+    storageGetSpy.mockClear();
+    const webpFirst = await artifactService.loadPublicPreviewArtifact(
+      "cred-badge-only",
+      "badge",
+      undefined,
+      { preferWebp: true },
+    );
+    expect(webpFirst.contentType).toBe("image/webp");
+    expect(webpFirst.etag.startsWith('W/"pv-w-')).toBe(true);
+    expect(storageGetSpy).toHaveBeenCalledTimes(1);
+
+    const webpSecond = await artifactService.loadPublicPreviewArtifact(
+      "cred-badge-only",
+      "badge",
+      undefined,
+      { preferWebp: true },
+    );
+    expect(webpSecond.etag).toBe(webpFirst.etag);
+    expect(webpSecond.body.equals(webpFirst.body)).toBe(true);
+    expect(storageGetSpy).toHaveBeenCalledTimes(1);
 
     const download = await artifactService.loadPublicDownloadArtifact("cred-badge-only", {
       artifact: "badge",

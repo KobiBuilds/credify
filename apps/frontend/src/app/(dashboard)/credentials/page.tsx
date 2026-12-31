@@ -492,7 +492,7 @@ function CredentialsHubContent() {
               >
                 <Link
                   href={`/credentials/${ach.id}`}
-                  className="relative flex aspect-[16/10] w-full items-center justify-center border-b border-border bg-surface-elevated/50 p-4"
+                  className="relative flex h-48 w-full items-center justify-center overflow-hidden border-b border-border bg-surface-elevated/50 p-4"
                 >
                   {primaryDesign?.starterKey ? (
                     <StarterPreviewImage
@@ -502,6 +502,8 @@ function CredentialsHubContent() {
                       tintMode={primaryDesign.tintMode}
                       accentColorHex={primaryDesign.accentColorHex}
                       transparentBg={primaryDesign.kind === "BADGE"}
+                      thumb
+                      lazy
                       alt={ach.name}
                       className={
                         primaryDesign.kind === "BADGE"
@@ -525,6 +527,8 @@ function CredentialsHubContent() {
                         tintMode={ach.badgeDesign.tintMode}
                         accentColorHex={ach.badgeDesign.accentColorHex}
                         transparentBg={true}
+                        thumb
+                        lazy
                         alt={`${ach.name} badge`}
                         className="h-full w-full rounded-lg"
                       />

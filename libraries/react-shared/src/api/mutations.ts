@@ -60,13 +60,42 @@ export function register(
   });
 }
 
-export function logout(baseUrl?: string): Promise<{ loggedOut: true }> {
-  return apiFetch<{ loggedOut: true }>("/auth/logout", {
-    method: "POST",
-    body: {},
-    skipAuthRefresh: true,
-    baseUrl,
-  });
+export const CLIENT_SESSION_HINT_COOKIE = "credify_session_hint";
+
+export function setClientSessionHint(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const secure =
+    typeof window !== "undefined" && window.location?.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${CLIENT_SESSION_HINT_COOKIE}=1; Path=/; SameSite=Lax; Max-Age=2592000${secure}`;
+}
+
+export function clearClientSessionHint(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const secure =
+    typeof window !== "undefined" && window.location?.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${CLIENT_SESSION_HINT_COOKIE}=; Path=/; SameSite=Lax; Max-Age=0${secure}`;
+}
+
+export function fetchAuthMe(baseUrl?: string): Promise<import("./types.js").AuthMeResponseDto> {
+  return apiFetch<import("./types.js").AuthMeResponseDto>("/auth/me", { baseUrl });
+}
+
+export async function logout(baseUrl?: string): Promise<{ loggedOut: true }> {
+  try {
+    return await apiFetch<{ loggedOut: true }>("/auth/logout", {
+      method: "POST",
+      body: {},
+      skipAuthRefresh: true,
+      baseUrl,
+    });
+  } finally {
+    clearStarterPreviewCache();
+    clearClientSessionHint();
+  }
 }
 
 export function forgotPassword(
@@ -815,6 +844,80 @@ export function uploadDesignAsset(
   });
 }
 
+const MAX_STARTER_PREVIEW_CACHE_ENTRIES = 96;
+const STARTER_PREVIEW_CACHE_TTL_MS = 5 * 60 * 1000;
+
+const starterPreviewBlobCache = new Map<string, { blob: Blob; cachedAt: number }>();
+const inflightStarterPreviewBlobs = new Map<string, Promise<Blob>>();
+let starterPreviewGlobalGen = 0;
+const starterPreviewOrgGen = new Map<string, number>();
+
+export function clearStarterPreviewCache(orgId?: string): void {
+  if (!orgId) {
+    starterPreviewGlobalGen += 1;
+    starterPreviewOrgGen.clear();
+    starterPreviewBlobCache.clear();
+    inflightStarterPreviewBlobs.clear();
+    return;
+  }
+  starterPreviewOrgGen.set(orgId, (starterPreviewOrgGen.get(orgId) ?? 0) + 1);
+  const prefix = `${orgId}|`;
+  for (const key of starterPreviewBlobCache.keys()) {
+    if (key.startsWith(prefix)) {
+      starterPreviewBlobCache.delete(key);
+    }
+  }
+  for (const key of inflightStarterPreviewBlobs.keys()) {
+    if (key.startsWith(prefix)) {
+      inflightStarterPreviewBlobs.delete(key);
+    }
+  }
+}
+
+function setStarterPreviewBlobCache(cacheKey: string, blob: Blob): void {
+  if (starterPreviewBlobCache.has(cacheKey)) {
+    starterPreviewBlobCache.delete(cacheKey);
+  } else if (starterPreviewBlobCache.size >= MAX_STARTER_PREVIEW_CACHE_ENTRIES) {
+    const oldestKey = starterPreviewBlobCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      starterPreviewBlobCache.delete(oldestKey);
+    }
+  }
+  starterPreviewBlobCache.set(cacheKey, { blob, cachedAt: Date.now() });
+}
+
+function createAbortError(): Error {
+  if (typeof DOMException !== "undefined") {
+    return new DOMException("The operation was aborted.", "AbortError");
+  }
+  const err = new Error("The operation was aborted.");
+  err.name = "AbortError";
+  return err;
+}
+
+function raceWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) {
+    return promise;
+  }
+  if (signal.aborted) {
+    return Promise.reject(createAbortError());
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(createAbortError());
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 export async function fetchStarterPreviewBlobUrl(
   orgId: string,
   workspaceId: string,
@@ -827,6 +930,10 @@ export async function fetchStarterPreviewBlobUrl(
     baseUrl?: string;
   },
 ): Promise<string> {
+  if (options?.signal?.aborted) {
+    throw createAbortError();
+  }
+
   const qs = new URLSearchParams();
   if (options?.tintMode) qs.set("tintMode", options.tintMode);
   if (options?.accentColorHex) qs.set("accentColorHex", options.accentColorHex);
@@ -834,30 +941,65 @@ export async function fetchStarterPreviewBlobUrl(
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   const resolvedBase = stripTrailingSlashes(options?.baseUrl ?? loadVars().apiBaseUrl);
   const url = `${resolvedBase}/designs/starters/${encodeURIComponent(starterKey)}/preview${suffix}`;
+  const cacheKey = `${orgId}|${workspaceId}|${url}`;
 
-  const doFetch = () =>
-    fetch(url, {
-      method: "GET",
-      credentials: "include",
-      signal: options?.signal,
-      headers: {
-        "x-credify-org": orgId,
-        "x-credify-workspace": workspaceId,
-        "Credify-Version": CREDIFY_API_VERSION,
-      },
+  const cached = starterPreviewBlobCache.get(cacheKey);
+  if (cached && Date.now() - cached.cachedAt < STARTER_PREVIEW_CACHE_TTL_MS) {
+    starterPreviewBlobCache.delete(cacheKey);
+    starterPreviewBlobCache.set(cacheKey, cached);
+    return URL.createObjectURL(cached.blob);
+  }
+  if (cached) {
+    starterPreviewBlobCache.delete(cacheKey);
+  }
+
+  let blobPromise = inflightStarterPreviewBlobs.get(cacheKey);
+  if (!blobPromise) {
+    const capturedGlobalGen = starterPreviewGlobalGen;
+    const capturedOrgGen = starterPreviewOrgGen.get(orgId) ?? 0;
+    const doFetch = () =>
+      fetch(url, {
+        method: "GET",
+        credentials: "include",
+        headers: {
+          Accept: "image/webp,image/png,*/*;q=0.8",
+          "x-credify-org": orgId,
+          "x-credify-workspace": workspaceId,
+          "Credify-Version": CREDIFY_API_VERSION,
+        },
+      });
+
+    const createdPromise = (async () => {
+      let res = await doFetch();
+      if (res.status === 401) {
+        const refreshed = await refreshAuthSession(resolvedBase);
+        if (refreshed) {
+          res = await doFetch();
+        }
+      }
+      if (!res.ok) {
+        throw new Error(`Failed to load starter preview (${res.status}).`);
+      }
+      const blob = await res.blob();
+      if (
+        capturedGlobalGen === starterPreviewGlobalGen &&
+        capturedOrgGen === (starterPreviewOrgGen.get(orgId) ?? 0)
+      ) {
+        setStarterPreviewBlobCache(cacheKey, blob);
+      }
+      return blob;
+    })();
+
+    blobPromise = createdPromise.finally(() => {
+      if (inflightStarterPreviewBlobs.get(cacheKey) === blobPromise) {
+        inflightStarterPreviewBlobs.delete(cacheKey);
+      }
     });
 
-  let res = await doFetch();
-  if (res.status === 401) {
-    const refreshed = await refreshAuthSession(resolvedBase);
-    if (refreshed) {
-      res = await doFetch();
-    }
+    inflightStarterPreviewBlobs.set(cacheKey, blobPromise);
   }
-  if (!res.ok) {
-    throw new Error(`Failed to load starter preview (${res.status}).`);
-  }
-  const blob = await res.blob();
+
+  const blob = await raceWithSignal(blobPromise, options?.signal);
   return URL.createObjectURL(blob);
 }
 
@@ -1259,12 +1401,12 @@ export function verifyOrgDomainVerification(
   );
 }
 
-export function updateOrgBranding(
+export async function updateOrgBranding(
   orgId: string,
   input: Partial<Omit<import("./types.js").OrganizationBrandingDto, "canHideCredifyBranding">>,
   baseUrl?: string,
 ): Promise<{ branding: import("./types.js").OrganizationBrandingDto }> {
-  return apiFetch<{ branding: import("./types.js").OrganizationBrandingDto }>(
+  const result = await apiFetch<{ branding: import("./types.js").OrganizationBrandingDto }>(
     "/orgs/current/branding",
     {
       method: "PATCH",
@@ -1273,6 +1415,8 @@ export function updateOrgBranding(
       baseUrl,
     },
   );
+  clearStarterPreviewCache(orgId);
+  return result;
 }
 
 export function uploadOrganizationLogo(

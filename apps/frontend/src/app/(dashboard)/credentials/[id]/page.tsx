@@ -618,7 +618,7 @@ export default function CredentialHubPage() {
                 ]}
               />
 
-              <div className="flex aspect-[16/10] w-full items-center justify-center rounded-xl border border-border bg-surface-elevated/40 p-3">
+              <div className="flex h-52 w-full items-center justify-center overflow-hidden rounded-xl border border-border bg-surface-elevated/40 p-3">
                 {selectedCertDesign?.starterKey ? (
                   <StarterPreviewImage
                     orgId={orgId}
@@ -626,6 +626,8 @@ export default function CredentialHubPage() {
                     starterKey={selectedCertDesign.starterKey}
                     tintMode={selectedCertDesign.tintMode}
                     accentColorHex={selectedCertDesign.accentColorHex}
+                    thumb
+                    lazy
                     alt={selectedCertDesign.name}
                     className="h-full w-full rounded"
                   />
@@ -673,7 +675,7 @@ export default function CredentialHubPage() {
                 ]}
               />
 
-              <div className="flex aspect-[16/10] w-full items-center justify-center rounded-xl border border-border bg-surface-elevated/40 p-3">
+              <div className="flex h-52 w-full items-center justify-center overflow-hidden rounded-xl border border-border bg-surface-elevated/40 p-3">
                 {selectedBadgeDesign?.starterKey ? (
                   <StarterPreviewImage
                     orgId={orgId}
@@ -682,6 +684,8 @@ export default function CredentialHubPage() {
                     tintMode={selectedBadgeDesign.tintMode}
                     accentColorHex={selectedBadgeDesign.accentColorHex}
                     transparentBg={true}
+                    thumb
+                    lazy
                     alt={selectedBadgeDesign.name}
                     className="h-40 w-40 rounded-lg"
                   />

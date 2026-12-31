@@ -628,10 +628,8 @@ function DesignsPageContent() {
                     className="flex flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-xs transition-colors hover:border-brand/60"
                   >
                     <div
-                      className={`flex items-center justify-center border-b border-border p-4 ${
-                        isBadge
-                          ? "aspect-square bg-surface-elevated/40"
-                          : "aspect-[16/11] bg-surface-elevated/60"
+                      className={`relative flex h-52 w-full items-center justify-center overflow-hidden border-b border-border p-4 ${
+                        isBadge ? "bg-surface-elevated/40" : "bg-surface-elevated/60"
                       }`}
                     >
                       <StarterPreviewImage
@@ -643,12 +641,8 @@ function DesignsPageContent() {
                         thumb
                         lazy
                         alt={starter.name}
-                        className={
-                          isBadge
-                            ? "h-52 w-52 rounded-xl"
-                            : "h-full w-full rounded-lg border border-border/60"
-                        }
-                        imgClassName="h-full w-full object-contain"
+                        className={isBadge ? "h-44 w-44 rounded-xl" : "h-full w-full rounded-lg"}
+                        imgClassName="h-full w-full object-contain drop-shadow-xs"
                       />
                     </div>
                     <div className="flex flex-1 flex-col justify-between p-4 space-y-3">
@@ -784,7 +778,7 @@ function DesignsPageContent() {
                     <Link
                       href={`/designs/${design.id}`}
                       aria-label={`Open ${design.name} in Design Studio`}
-                      className="flex aspect-[16/11] w-full items-center justify-center border-b border-border bg-surface-elevated/50 p-4"
+                      className="relative flex h-52 w-full items-center justify-center overflow-hidden border-b border-border bg-surface-elevated/50 p-4"
                       style={design.transparentBg ? CHECKERBOARD_STYLE : undefined}
                     >
                       {design.starterKey ? (

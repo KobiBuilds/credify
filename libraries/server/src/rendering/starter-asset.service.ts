@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateSync, inflateSync } from "node:zlib";
 import { Injectable, NotFoundException } from "@nestjs/common";
-import { Resvg } from "@resvg/resvg-js";
+import { Resvg, renderAsync } from "@resvg/resvg-js";
+import sharp from "sharp";
 import {
   BRAND_HEX_COLOR_REGEX,
   type DesignOverlayElement,
@@ -15,7 +17,11 @@ import { PROGRAMMATIC_STARTER_SVG_GENERATORS } from "./starter-svg-generators.js
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const MAX_TINT_CACHE_ENTRIES = 192;
-const MAX_THUMBNAIL_CACHE_ENTRIES = 64;
+const MAX_THUMBNAIL_CACHE_ENTRIES = 128;
+const MAX_BG_DATA_URI_CACHE_ENTRIES = 128;
+const MAX_PLAYGROUND_BG_DATA_URI_CACHE_ENTRIES = 32;
+const MAX_ASYNC_PREVIEW_CACHE_ENTRIES = 192;
+const MAX_PLAYGROUND_ASYNC_PREVIEW_CACHE_ENTRIES = 64;
 const THUMBNAIL_WIDTH_PX = 480;
 
 const CRC32_TABLE = new Uint32Array(256);
@@ -1599,6 +1605,20 @@ export class StarterAssetService {
   private readonly tintedCache = new Map<string, Buffer>();
   private readonly playgroundTintedCache = new Map<string, Buffer>();
   private readonly thumbnailCache = new Map<string, Buffer>();
+  private readonly bgDataUriCache = new Map<string, string>();
+  private readonly playgroundBgDataUriCache = new Map<string, string>();
+  private readonly asyncPreviewCache = new Map<
+    string,
+    { body: Buffer; contentType: string; etag: string }
+  >();
+  private readonly playgroundAsyncPreviewCache = new Map<
+    string,
+    { body: Buffer; contentType: string; etag: string }
+  >();
+  private readonly inflightPreviews = new Map<
+    string,
+    Promise<{ body: Buffer; contentType: string; etag: string }>
+  >();
   private static readonly MAX_PLAYGROUND_TINT_CACHE_ENTRIES = 32;
 
   getTintCacheSizes(): { tenant: number; playground: number } {
@@ -1775,6 +1795,189 @@ export class StarterAssetService {
     }
     this.thumbnailCache.set(cacheKey, rendered);
     return rendered;
+  }
+
+  private setLruCacheEntry<V>(
+    cache: Map<string, V>,
+    cacheKey: string,
+    value: V,
+    maxEntries: number,
+  ): void {
+    if (cache.has(cacheKey)) {
+      cache.delete(cacheKey);
+    } else if (cache.size >= maxEntries) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) {
+        cache.delete(oldestKey);
+      }
+    }
+    cache.set(cacheKey, value);
+  }
+
+  /**
+   * Returns an optimized background data URI for Satori SVG composition:
+   * - Programmatic vector starters embed pure vector SVG directly (zero rasterization).
+   * - Legacy raster certificate backgrounds embed high-quality mozjpeg JPEG.
+   * - Legacy transparent badges embed palette-optimized PNG preserving full alpha.
+   */
+  async getStarterBackgroundDataUri(
+    key: DesignStarterKey,
+    options?: {
+      tintMode?: DesignTintModeValue | null;
+      accentColorHex?: string | null;
+      orgBrandPrimaryColor?: string | null;
+      usePlaygroundCache?: boolean;
+    },
+  ): Promise<string> {
+    const def = STARTER_MAP.get(key);
+    if (!def) {
+      throw new NotFoundException(`Unknown starter design key "${key}".`);
+    }
+
+    const effectiveHex = this.resolveEffectiveTintHex(options ?? {});
+    const svgTargetHex = (
+      effectiveHex && def.supportsBrandTint ? effectiveHex : def.defaultAccentColorHex
+    ).toLowerCase();
+    const tintKey =
+      def.source === "svg"
+        ? svgTargetHex
+        : effectiveHex && def.supportsBrandTint
+          ? effectiveHex.toLowerCase()
+          : "original";
+
+    const targetCache = options?.usePlaygroundCache
+      ? this.playgroundBgDataUriCache
+      : this.bgDataUriCache;
+    const maxEntries = options?.usePlaygroundCache
+      ? MAX_PLAYGROUND_BG_DATA_URI_CACHE_ENTRIES
+      : MAX_BG_DATA_URI_CACHE_ENTRIES;
+    const cacheKey = `${key}:${tintKey}`;
+    const cached = targetCache.get(cacheKey);
+    if (cached) {
+      // Refresh LRU position
+      targetCache.delete(cacheKey);
+      targetCache.set(cacheKey, cached);
+      return cached;
+    }
+
+    let dataUri: string;
+    if (def.source === "svg") {
+      const svgMarkup = def.renderSvg(svgTargetHex);
+      dataUri = `data:image/svg+xml;base64,${Buffer.from(svgMarkup, "utf8").toString("base64")}`;
+    } else {
+      const pngBuf = this.getStarterPngBuffer(key, options);
+      if (def.kind === "CERTIFICATE" && !def.transparentBg) {
+        const jpgBuf = await sharp(pngBuf)
+          .flatten({ background: "#ffffff" })
+          .jpeg({ quality: 88, mozjpeg: true })
+          .toBuffer();
+        dataUri = `data:image/jpeg;base64,${jpgBuf.toString("base64")}`;
+      } else {
+        const optPng = await sharp(pngBuf)
+          .png({ palette: true, quality: 92, compressionLevel: 9, effort: 4 })
+          .toBuffer();
+        dataUri = `data:image/png;base64,${optPng.toString("base64")}`;
+      }
+    }
+
+    this.setLruCacheEntry(targetCache, cacheKey, dataUri, maxEntries);
+    return dataUri;
+  }
+
+  /**
+   * Async, sharp-optimized, LRU-cached & inflight-deduplicated starter preview/thumbnail generator.
+   * Downscales legacy PNG starters to <=480px when thumb=true and supports WebP negotiation.
+   */
+  async getStarterPreviewAsset(
+    key: DesignStarterKey,
+    options?: {
+      tintMode?: DesignTintModeValue | null;
+      accentColorHex?: string | null;
+      orgBrandPrimaryColor?: string | null;
+      thumb?: boolean;
+      preferWebp?: boolean;
+      usePlaygroundCache?: boolean;
+    },
+  ): Promise<{ body: Buffer; contentType: string; etag: string }> {
+    const def = STARTER_MAP.get(key);
+    if (!def) {
+      throw new NotFoundException(`Unknown starter design key "${key}".`);
+    }
+
+    const thumb = options?.thumb === true;
+    const preferWebp = options?.preferWebp === true;
+    const effectiveHex = this.resolveEffectiveTintHex(options ?? {});
+    const svgTargetHex = (
+      effectiveHex && def.supportsBrandTint ? effectiveHex : def.defaultAccentColorHex
+    ).toLowerCase();
+    const tintKey =
+      def.source === "svg"
+        ? svgTargetHex
+        : effectiveHex && def.supportsBrandTint
+          ? effectiveHex.toLowerCase()
+          : "original";
+
+    const targetCache = options?.usePlaygroundCache
+      ? this.playgroundAsyncPreviewCache
+      : this.asyncPreviewCache;
+    const maxEntries = options?.usePlaygroundCache
+      ? MAX_PLAYGROUND_ASYNC_PREVIEW_CACHE_ENTRIES
+      : MAX_ASYNC_PREVIEW_CACHE_ENTRIES;
+    const cacheKey = `${key}:${tintKey}:${thumb ? "thumb" : "full"}:${preferWebp ? "webp" : "png"}`;
+
+    const cached = targetCache.get(cacheKey);
+    if (cached) {
+      targetCache.delete(cacheKey);
+      targetCache.set(cacheKey, cached);
+      return cached;
+    }
+
+    const inflightKey = `${options?.usePlaygroundCache ? "pg" : "org"}:${cacheKey}`;
+    const existingInflight = this.inflightPreviews.get(inflightKey);
+    if (existingInflight) {
+      return existingInflight;
+    }
+
+    const promise = (async () => {
+      let sourcePng: Buffer;
+      if (def.source === "svg") {
+        const targetWidth = thumb ? Math.min(def.widthPx, THUMBNAIL_WIDTH_PX) : def.widthPx;
+        const rendered = await renderAsync(def.renderSvg(svgTargetHex), {
+          fitTo: { mode: "width", value: targetWidth },
+          font: { loadSystemFonts: false },
+        });
+        sourcePng = Buffer.from(rendered.asPng());
+      } else {
+        sourcePng = this.getStarterPngBuffer(key, options);
+      }
+
+      let pipeline = sharp(sourcePng);
+      if (thumb && def.source === "png") {
+        pipeline = pipeline.resize({ width: THUMBNAIL_WIDTH_PX, withoutEnlargement: true });
+      }
+      if (!def.transparentBg && !preferWebp) {
+        pipeline = pipeline.flatten({ background: "#ffffff" });
+      }
+
+      const body = preferWebp
+        ? await pipeline.webp({ quality: thumb ? 80 : 84 }).toBuffer()
+        : await pipeline
+            .png({ palette: true, quality: thumb ? 90 : 92, compressionLevel: 9, effort: 4 })
+            .toBuffer();
+      const contentType = preferWebp ? "image/webp" : "image/png";
+      const etag = `W/"st-${createHash("sha256").update(body).digest("hex").slice(0, 16)}"`;
+      const asset = { body, contentType, etag };
+
+      this.setLruCacheEntry(targetCache, cacheKey, asset, maxEntries);
+      return asset;
+    })();
+
+    this.inflightPreviews.set(inflightKey, promise);
+    try {
+      return await promise;
+    } finally {
+      this.inflightPreviews.delete(inflightKey);
+    }
   }
 
   private applySelectiveTint(pngBuffer: Buffer, targetHex: string, rule: StarterTintRule): Buffer {

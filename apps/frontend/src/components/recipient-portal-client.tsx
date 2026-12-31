@@ -597,15 +597,29 @@ export function RecipientPortalClient({
                   <img
                     src={activePreviewUrl}
                     alt={`${credential.achievementName} digital badge awarded to ${credential.recipientName}`}
+                    width={deliverables.badgeWidthPx ?? 1024}
+                    height={deliverables.badgeHeightPx ?? 1024}
+                    fetchPriority="high"
                     className="h-72 w-72 max-w-full object-contain drop-shadow-md"
                   />
                 </div>
               ) : (
-                <img
-                  src={activePreviewUrl}
-                  alt={`${credential.achievementName} awarded to ${credential.recipientName}`}
-                  className="w-full bg-white object-contain"
-                />
+                <div
+                  data-testid="portal-certificate-stage"
+                  className="w-full bg-white"
+                  style={{
+                    aspectRatio: `${deliverables.certificateWidthPx ?? 1684} / ${deliverables.certificateHeightPx ?? 1191}`,
+                  }}
+                >
+                  <img
+                    src={activePreviewUrl}
+                    alt={`${credential.achievementName} awarded to ${credential.recipientName}`}
+                    width={deliverables.certificateWidthPx ?? 1684}
+                    height={deliverables.certificateHeightPx ?? 1191}
+                    fetchPriority="high"
+                    className="h-full w-full object-contain"
+                  />
+                </div>
               )
             ) : (
               <div className="flex aspect-[16/11] flex-col items-center justify-center bg-surface-elevated p-8 text-center">

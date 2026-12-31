@@ -72,6 +72,18 @@ export interface DesignTemplatePublicRecord extends DesignTemplateRecord {
   deletedAt: Date | null;
 }
 
+export const DESIGN_DIMENSIONS_SELECT = {
+  id: true,
+  widthPx: true,
+  heightPx: true,
+} as const;
+
+export interface DesignDimensionsRecord {
+  id: string;
+  widthPx: number;
+  heightPx: number;
+}
+
 export interface DesignSummaryRecord {
   id: string;
   name: string;
@@ -169,6 +181,26 @@ export class DesignTemplateRepository {
     return db.designTemplate.findFirst({
       where: { id, organizationId, workspaceId },
       select: DESIGN_TEMPLATE_PUBLIC_SELECT,
+    });
+  }
+
+  async findDimensionsByIdsInWorkspace(
+    organizationId: string,
+    workspaceId: string,
+    ids: string[],
+    db: DbClient = this.prisma,
+  ): Promise<DesignDimensionsRecord[]> {
+    const uniqueIds = Array.from(new Set(ids.filter((id) => id.trim().length > 0)));
+    if (uniqueIds.length === 0) {
+      return [];
+    }
+    return db.designTemplate.findMany({
+      where: {
+        organizationId,
+        workspaceId,
+        id: { in: uniqueIds },
+      },
+      select: DESIGN_DIMENSIONS_SELECT,
     });
   }
 

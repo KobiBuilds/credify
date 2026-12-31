@@ -10,8 +10,10 @@ import {
   Button,
   Input,
   TurnstileWidget,
+  fetchAuthMe,
   inspectInvite,
   register,
+  setClientSessionHint,
   useAuthProviders,
   useVariables,
   type InspectOrgInviteResultDto,
@@ -117,7 +119,10 @@ function RegisterForm() {
       if (result.organizationId) {
         persistActiveTenantSelection(result.organizationId);
       }
-      await globalMutate(["/auth/me", apiBaseUrl]);
+      setClientSessionHint();
+      await globalMutate(["/auth/me", apiBaseUrl], fetchAuthMe(apiBaseUrl), {
+        revalidate: false,
+      });
       if (result.organizationId) {
         router.replace(sanitizeClientReturnTo(returnToParam, defaultTarget));
       } else {

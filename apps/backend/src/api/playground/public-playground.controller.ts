@@ -16,6 +16,7 @@ import type { PublicPlaygroundStarterItemDto } from "@credify/helpers";
 import { PlaygroundPreviewDto, PlaygroundService, PublicPortalService } from "@credify/server";
 import { AuthRateLimit } from "../../common/decorators/auth.decorators.js";
 import { AuthRateLimitGuard } from "../../common/guards/auth-rate-limit.guard.js";
+import { matchesIfNoneMatch } from "../../common/utils/http-cache.util.js";
 
 @Controller("public/playground")
 @UseGuards(AuthRateLimitGuard)
@@ -65,16 +66,35 @@ export class PublicPlaygroundController {
     @Headers("x-credify-portal-host") forwardedPortalHost: string | undefined,
     @Headers("x-credify-portal-secret") portalSecret: string | undefined,
     @Res() res: Response,
+    @Headers("accept") accept?: string,
+    @Headers("if-none-match") ifNoneMatch?: string,
   ): Promise<void> {
     await this.assertPlatformHost(hostHeader, forwardedPortalHost, portalSecret, res);
-    const png = this.playgroundService.getStarterThumbnail(key);
+    res.vary("Accept");
+    const preferWebp = typeof accept === "string" && accept.toLowerCase().includes("image/webp");
+    const asset =
+      typeof this.playgroundService.getStarterThumbnailAsset === "function"
+        ? await this.playgroundService.getStarterThumbnailAsset(key, preferWebp)
+        : {
+            body: this.playgroundService.getStarterThumbnail(key),
+            contentType: "image/png",
+            etag: undefined,
+          };
+
     res
-      .status(HttpStatus.OK)
-      .setHeader("Content-Type", "image/png")
       .setHeader("Cache-Control", "public, max-age=86400")
       .setHeader("Cross-Origin-Resource-Policy", "cross-origin")
-      .setHeader("X-Content-Type-Options", "nosniff")
-      .send(png);
+      .setHeader("X-Content-Type-Options", "nosniff");
+
+    if (asset.etag) {
+      res.setHeader("ETag", asset.etag);
+      if (matchesIfNoneMatch(ifNoneMatch, asset.etag)) {
+        res.status(HttpStatus.NOT_MODIFIED).end();
+        return;
+      }
+    }
+
+    res.status(HttpStatus.OK).setHeader("Content-Type", asset.contentType).send(asset.body);
   }
 
   @Post("preview")

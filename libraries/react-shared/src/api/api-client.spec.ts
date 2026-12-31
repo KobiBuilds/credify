@@ -257,4 +257,82 @@ describe("apiFetch", () => {
     expect(changeAttempts).toBe(2);
     expect(expiredJwtFetch).toHaveBeenCalledTimes(3);
   });
+
+  it("deduplicates concurrent fetchStarterPreviewBlobUrl calls, caches Blob responses, and invalidates per org", async () => {
+    const { clearStarterPreviewCache, fetchStarterPreviewBlobUrl } = await import("./mutations.js");
+    clearStarterPreviewCache();
+
+    let urlSeq = 0;
+    const createObjectUrlSpy = vi
+      .spyOn(URL, "createObjectURL")
+      .mockImplementation(() => `blob:starter-${++urlSeq}`);
+
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      expect(headers.get("accept")).toContain("image/webp");
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return new Response(new Uint8Array([82, 73, 70, 70]), {
+        status: 200,
+        headers: { "Content-Type": "image/webp" },
+      });
+    });
+    globalThis.fetch = fetchMock;
+
+    const opts = {
+      tintMode: "ORG_BRAND" as const,
+      thumb: true,
+      baseUrl: "https://certs.example.org/api",
+    };
+
+    const [u1, u2, u3] = await Promise.all([
+      fetchStarterPreviewBlobUrl("org-1", "ws-1", "badge_tech_hex", opts),
+      fetchStarterPreviewBlobUrl("org-1", "ws-1", "badge_tech_hex", opts),
+      fetchStarterPreviewBlobUrl("org-1", "ws-1", "badge_tech_hex", opts),
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(new Set([u1, u2, u3]).size).toBe(3);
+
+    // Subsequent call hits in-memory Blob cache with zero additional fetches
+    const u4 = await fetchStarterPreviewBlobUrl("org-1", "ws-1", "badge_tech_hex", opts);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(u4).toBe("blob:starter-4");
+
+    // Org-scoped invalidation clears cached entries for org-1
+    clearStarterPreviewCache("org-1");
+    await fetchStarterPreviewBlobUrl("org-1", "ws-1", "badge_tech_hex", opts);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Generation fencing: invalidating while a fetch is inflight prevents stale Blob caching
+    clearStarterPreviewCache();
+    let resolveStale!: (res: Response) => void;
+    const staleGate = new Promise<Response>((resolve) => {
+      resolveStale = resolve;
+    });
+    let seq = 0;
+    globalThis.fetch = vi.fn(async () => {
+      seq += 1;
+      if (seq === 1) {
+        return staleGate;
+      }
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 200,
+        headers: { "Content-Type": "image/webp" },
+      });
+    });
+
+    const staleReq = fetchStarterPreviewBlobUrl("org-2", "ws-1", "badge_tech_hex", opts);
+    clearStarterPreviewCache("org-2");
+    const freshReq = fetchStarterPreviewBlobUrl("org-2", "ws-1", "badge_tech_hex", opts);
+    resolveStale(
+      new Response(new Uint8Array([9, 9, 9, 9]), {
+        status: 200,
+        headers: { "Content-Type": "image/webp" },
+      }),
+    );
+    await Promise.all([staleReq, freshReq]);
+    expect(seq).toBe(2);
+
+    createObjectUrlSpy.mockRestore();
+    clearStarterPreviewCache();
+  });
 });

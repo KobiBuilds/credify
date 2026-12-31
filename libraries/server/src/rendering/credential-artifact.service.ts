@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
@@ -6,6 +7,7 @@ import {
   NotFoundException,
   Optional,
 } from "@nestjs/common";
+import sharp from "sharp";
 import {
   computeEffectiveCredentialStatus,
   type CredentialStatusKey,
@@ -90,6 +92,16 @@ export function toRenderDesignConfig(design: DesignTemplateRecord): RenderDesign
 
 @Injectable()
 export class CredentialArtifactService {
+  private static readonly MAX_PUBLIC_PREVIEW_WEBP_CACHE = 64;
+  private readonly publicPreviewWebpCache = new Map<
+    string,
+    { body: Buffer; contentType: string; etag: string }
+  >();
+  private readonly inflightPublicPreviewWebp = new Map<
+    string,
+    Promise<{ body: Buffer; contentType: string; etag: string }>
+  >();
+
   constructor(
     private readonly organizationRepository: OrganizationRepository,
     private readonly issuedCredentialRepository: IssuedCredentialRepository,
@@ -691,16 +703,86 @@ export class CredentialArtifactService {
     };
   }
 
+  private setPublicPreviewWebpCache(
+    cacheKey: string,
+    value: { body: Buffer; contentType: string; etag: string },
+  ): void {
+    if (this.publicPreviewWebpCache.has(cacheKey)) {
+      this.publicPreviewWebpCache.delete(cacheKey);
+    } else if (
+      this.publicPreviewWebpCache.size >= CredentialArtifactService.MAX_PUBLIC_PREVIEW_WEBP_CACHE
+    ) {
+      const oldestKey = this.publicPreviewWebpCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.publicPreviewWebpCache.delete(oldestKey);
+      }
+    }
+    this.publicPreviewWebpCache.set(cacheKey, value);
+  }
+
+  private async resolveWebpPreview(
+    storageKey: string,
+    revision: number,
+    artifactKind: CredentialArtifactKind,
+  ): Promise<{ body: Buffer; contentType: string; etag: string }> {
+    const cacheKey = `${storageKey}:v${revision}:${artifactKind}:webp`;
+    const cached = this.publicPreviewWebpCache.get(cacheKey);
+    if (cached) {
+      this.publicPreviewWebpCache.delete(cacheKey);
+      this.publicPreviewWebpCache.set(cacheKey, cached);
+      return cached;
+    }
+
+    const existing = this.inflightPublicPreviewWebp.get(cacheKey);
+    if (existing) {
+      return existing;
+    }
+
+    const work = (async () => {
+      const obj = await this.storageService.get(storageKey);
+      const maxWidth = artifactKind === "badge" ? 768 : 1400;
+      let body: Buffer;
+      let contentType: string;
+      try {
+        body = await sharp(obj.body)
+          .resize({ width: maxWidth, withoutEnlargement: true })
+          .webp({ quality: 82 })
+          .toBuffer();
+        contentType = "image/webp";
+      } catch {
+        // Defensive fallback for synthetic non-PNG buffers in unit tests.
+        body = obj.body;
+        contentType = "image/png";
+      }
+      const digest = createHash("sha256").update(body).digest("hex").slice(0, 16);
+      const etag = `W/"pv-${contentType === "image/webp" ? "w" : "p"}-${digest}"`;
+      const result = { body, contentType, etag };
+      if (contentType === "image/webp") {
+        this.setPublicPreviewWebpCache(cacheKey, result);
+      }
+      return result;
+    })();
+
+    this.inflightPublicPreviewWebp.set(cacheKey, work);
+    try {
+      return await work;
+    } finally {
+      this.inflightPublicPreviewWebp.delete(cacheKey);
+    }
+  }
+
   /**
-   * Lifecycle-gated inline PNG preview for GET /api/public/credentials/:id/preview?artifact=certificate|badge.
+   * Lifecycle-gated inline PNG/WebP preview for GET /api/public/credentials/:id/preview?artifact=certificate|badge.
    */
   async loadPublicPreviewArtifact(
     credentialIdOrCode: string,
     artifact?: string,
     effectiveHost?: string | null,
+    options?: { preferWebp?: boolean },
   ): Promise<{
     body: Buffer;
     contentType: string;
+    etag: string;
     visibility: CredentialVisibility;
     searchEngineIndexing: boolean;
   }> {
@@ -774,8 +856,16 @@ export class CredentialArtifactService {
       throw new NotFoundException("Credential preview image has not been rendered yet.");
     }
 
-    const [obj, searchEngineIndexing] = await Promise.all([
-      this.storageService.get(key),
+    const effectiveArtifact: CredentialArtifactKind =
+      rawArtifact === "certificate"
+        ? "certificate"
+        : rawArtifact === "badge"
+          ? "badge"
+          : credential.certificatePngKey
+            ? "certificate"
+            : "badge";
+
+    const searchEngineIndexingPromise =
       this.publicPortalService &&
       typeof this.publicPortalService.resolveCredentialSearchEngineIndexing === "function"
         ? this.publicPortalService.resolveCredentialSearchEngineIndexing({
@@ -784,11 +874,31 @@ export class CredentialArtifactService {
             achievementId: credential.achievementId,
             visibility,
           })
-        : Promise.resolve(visibility === "PUBLIC"),
+        : Promise.resolve(visibility === "PUBLIC");
+
+    if (options?.preferWebp) {
+      const [webpAsset, searchEngineIndexing] = await Promise.all([
+        this.resolveWebpPreview(key, credential.revision, effectiveArtifact),
+        searchEngineIndexingPromise,
+      ]);
+      return {
+        body: webpAsset.body,
+        contentType: webpAsset.contentType,
+        etag: webpAsset.etag,
+        visibility,
+        searchEngineIndexing,
+      };
+    }
+
+    const [obj, searchEngineIndexing] = await Promise.all([
+      this.storageService.get(key),
+      searchEngineIndexingPromise,
     ]);
+    const digest = createHash("sha256").update(obj.body).digest("hex").slice(0, 16);
     return {
       body: obj.body,
       contentType: "image/png",
+      etag: `W/"pv-p-${digest}"`,
       visibility,
       searchEngineIndexing,
     };
