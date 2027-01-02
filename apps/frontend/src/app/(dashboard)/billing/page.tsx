@@ -845,7 +845,7 @@ function BillingPageContent() {
                   <div>
                     <h2 className="text-sm font-semibold text-fg">Issuance & Hosting</h2>
                     <p className="mt-0.5 text-xs text-muted">
-                      Active hosted credentials, issuance volume, and asset storage.
+                      Credential hosting, issuance volume, and asset storage.
                     </p>
                   </div>
                   {renderCompactQuotaRows(filterGroupMetrics(ISSUANCE_HOSTING_METRICS))}

@@ -81,14 +81,14 @@ export async function PublicHostShell({
   return (
     <div className="min-h-screen bg-bg text-fg flex flex-col" style={themeOverrideStyle}>
       <header className="border-b border-border bg-surface/80 backdrop-blur print:hidden">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-3.5 sm:px-6">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3 py-3 sm:px-6 sm:py-3.5">
           {issuer ? (
-            <Link href="/" className="flex min-w-0 items-center gap-2.5 font-semibold text-fg">
+            <Link href="/" className="flex min-w-0 items-center gap-2 font-semibold text-fg">
               {safeIssuerLogoUrl ? (
                 <img
                   src={safeIssuerLogoUrl}
                   alt={issuer.name}
-                  className="h-8 max-w-[140px] shrink-0 object-contain sm:max-w-[160px]"
+                  className="h-8 max-w-[120px] shrink-0 object-contain sm:max-w-[160px]"
                 />
               ) : (
                 <ShieldCheck className="h-5 w-5 shrink-0 text-brand" aria-hidden="true" />
@@ -107,14 +107,14 @@ export async function PublicHostShell({
           <nav className="flex shrink-0 items-center gap-1.5 sm:gap-4">
             <Link
               href="/verify"
-              className="inline-flex min-h-[36px] sm:min-h-0 items-center px-1.5 sm:px-0 whitespace-nowrap text-sm font-medium text-muted hover:text-fg transition-colors"
+              className="inline-flex min-h-[36px] sm:min-h-0 items-center px-1 sm:px-0 whitespace-nowrap text-xs sm:text-sm font-medium text-muted hover:text-fg transition-colors"
             >
               Verify
             </Link>
             {!hostContext.isCustomDomain ? (
               <Link
                 href="/login"
-                className="inline-flex min-h-[36px] sm:min-h-0 items-center px-1.5 sm:px-0 whitespace-nowrap text-sm font-medium text-muted hover:text-fg transition-colors"
+                className="inline-flex min-h-[36px] sm:min-h-0 items-center px-1 sm:px-0 whitespace-nowrap text-xs sm:text-sm font-medium text-muted hover:text-fg transition-colors"
               >
                 Issuer Sign In
               </Link>

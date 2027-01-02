@@ -40,7 +40,7 @@ export function ThemeToggle({ fullWidth = false }: ThemeToggleProps = {}) {
             aria-pressed={active}
             aria-label={`Use ${label} theme`}
             title={`${label} theme`}
-            className={`inline-flex min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 items-center justify-center gap-1 rounded-md px-2.5 py-1.5 sm:px-2 sm:py-1 text-xs font-medium transition-colors cursor-pointer ${
+            className={`inline-flex min-h-[36px] min-w-[30px] sm:min-h-0 sm:min-w-0 items-center justify-center gap-1 rounded-md px-1.5 py-1.5 sm:px-2 sm:py-1 text-xs font-medium transition-colors cursor-pointer ${
               active ? "bg-surface text-fg shadow-xs" : "text-muted hover:text-fg"
             }`}
           >
