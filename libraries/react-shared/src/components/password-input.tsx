@@ -42,8 +42,8 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
             type="button"
             disabled={disabled}
             onClick={() => setVisible((prev) => !prev)}
-            aria-label={visible ? "Hide password" : "Show password"}
             aria-pressed={visible}
+            title={visible ? "Hide password" : "Show password"}
             className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-md text-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-brand disabled:pointer-events-none disabled:opacity-50 cursor-pointer"
           >
             {visible ? (
@@ -51,6 +51,7 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
             ) : (
               <Eye className="h-4 w-4" aria-hidden="true" />
             )}
+            <span className="sr-only">{visible ? "Hide password" : "Show password"}</span>
           </button>
         </div>
         {error && (

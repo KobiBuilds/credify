@@ -650,7 +650,7 @@ function BillingPageContent() {
               <div className="grid grid-cols-1 gap-3 border-t border-border pt-4 sm:grid-cols-3">
                 {(
                   [
-                    { key: "monthlyIssued" as PlanQuotaKey, label: "Monthly Issuance" },
+                    { key: "monthlyIssued" as PlanQuotaKey, label: "Monthly" },
                     { key: "activeHosted" as PlanQuotaKey, label: "Active Hosted" },
                     { key: "storageMb" as PlanQuotaKey, label: "Storage", unit: "MB" },
                   ] as const

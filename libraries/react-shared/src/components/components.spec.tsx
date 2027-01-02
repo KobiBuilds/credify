@@ -620,7 +620,8 @@ describe("@credify/react-shared owned UI primitives", () => {
     const toggleBtn = container!.querySelector("button") as HTMLButtonElement;
     expect(input.type).toBe("password");
     expect(input.getAttribute("aria-invalid")).toBe("true");
-    expect(toggleBtn.getAttribute("aria-label")).toBe("Show password");
+    expect(toggleBtn.getAttribute("aria-label")).toBeNull();
+    expect(toggleBtn.textContent).toBe("Show password");
     expect(toggleBtn.getAttribute("aria-pressed")).toBe("false");
     expect(toggleBtn.type).toBe("button");
 
@@ -628,13 +629,14 @@ describe("@credify/react-shared owned UI primitives", () => {
       toggleBtn.click();
     });
     expect(input.type).toBe("text");
-    expect(toggleBtn.getAttribute("aria-label")).toBe("Hide password");
+    expect(toggleBtn.textContent).toBe("Hide password");
     expect(toggleBtn.getAttribute("aria-pressed")).toBe("true");
 
     await act(async () => {
       toggleBtn.click();
     });
     expect(input.type).toBe("password");
+    expect(toggleBtn.textContent).toBe("Show password");
     expect(toggleBtn.getAttribute("aria-pressed")).toBe("false");
   });
 
