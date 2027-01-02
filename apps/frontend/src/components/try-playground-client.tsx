@@ -296,7 +296,7 @@ export function TryPlaygroundClient() {
                     key={cat.value}
                     type="button"
                     onClick={() => setCertCategory(cat.value)}
-                    className={`rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors cursor-pointer ${
+                    className={`min-h-[36px] sm:min-h-0 rounded-full border px-3 py-1.5 sm:px-2.5 sm:py-0.5 text-xs font-medium transition-colors cursor-pointer ${
                       certCategory === cat.value
                         ? "border-brand bg-brand text-brand-fg"
                         : "border-border bg-bg text-muted hover:text-fg"
@@ -308,7 +308,7 @@ export function TryPlaygroundClient() {
               </div>
             )}
             <div
-              className="grid max-h-72 grid-cols-2 gap-2.5 overflow-y-auto pr-1"
+              className="grid max-h-72 grid-cols-1 min-[420px]:grid-cols-2 gap-2.5 overflow-y-auto overflow-x-hidden pr-1"
               data-testid="try-starter-grid"
             >
               {visibleStarters.map((starter) => {
@@ -321,7 +321,7 @@ export function TryPlaygroundClient() {
                     onClick={() => setSelectedTemplate(starter.key)}
                     aria-pressed={active}
                     data-testid={`try-starter-${starter.key}`}
-                    className={`flex flex-col items-start gap-2 rounded-xl border p-2 text-left transition-colors cursor-pointer ${
+                    className={`flex w-full min-w-0 flex-col items-start gap-2 rounded-xl border p-2 text-left transition-colors cursor-pointer ${
                       active
                         ? "border-brand bg-brand/5 ring-2 ring-brand/25"
                         : "border-border bg-bg hover:border-brand/50"
@@ -336,7 +336,9 @@ export function TryPlaygroundClient() {
                         className="h-full w-full object-contain"
                       />
                     </div>
-                    <span className="truncate text-xs font-semibold text-fg">{starter.name}</span>
+                    <span className="w-full truncate text-xs font-semibold text-fg">
+                      {starter.name}
+                    </span>
                   </button>
                 );
               })}
@@ -372,7 +374,7 @@ export function TryPlaygroundClient() {
                     title={swatch.label}
                     onClick={() => setAccentColorHex(swatch.hex)}
                     data-testid={`try-swatch-${swatch.hex.slice(1)}`}
-                    className={`h-7 w-7 rounded-full border-2 transition-transform cursor-pointer ${
+                    className={`h-9 w-9 sm:h-7 sm:w-7 rounded-full border-2 transition-transform cursor-pointer ${
                       normalizedHex === swatch.hex
                         ? "scale-110 border-fg"
                         : "border-border hover:scale-105"
@@ -450,9 +452,13 @@ export function TryPlaygroundClient() {
         >
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-fg">Live Ephemeral Preview</h2>
-                <Badge variant="warning" data-testid="try-watermark-badge">
+                <Badge
+                  variant="warning"
+                  data-testid="try-watermark-badge"
+                  className="whitespace-nowrap shrink-0"
+                >
                   SAMPLE PREVIEW
                 </Badge>
               </div>
@@ -474,17 +480,28 @@ export function TryPlaygroundClient() {
               </div>
             ) : null}
 
-            <div className="flex min-h-[320px] items-center justify-center overflow-hidden rounded-xl border border-border bg-surface-elevated p-4">
+            <div className="relative flex min-h-[320px] items-center justify-center overflow-hidden rounded-xl border border-border bg-surface-elevated p-4">
               {previewObjectUrl ? (
                 <img
                   src={previewObjectUrl}
                   alt={`Sample preview of ${selectedStarter?.name ?? selectedTemplate}`}
                   data-testid="try-preview-image"
-                  className="max-h-[480px] w-auto max-w-full rounded-lg object-contain shadow-sm"
+                  className={`max-h-[480px] w-auto max-w-full rounded-lg object-contain shadow-sm transition-opacity duration-200 ${
+                    rendering ? "opacity-60" : "opacity-100"
+                  }`}
                 />
               ) : (
                 <p className="text-sm text-muted">Generating watermarked preview…</p>
               )}
+              {rendering && previewObjectUrl ? (
+                <div
+                  role="status"
+                  className="pointer-events-none absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/95 px-3 py-1.5 text-xs font-medium text-fg shadow-sm backdrop-blur-xs"
+                >
+                  <RefreshCw className="h-3 w-3 animate-spin text-brand" aria-hidden="true" />
+                  <span>Updating preview…</span>
+                </div>
+              ) : null}
             </div>
           </div>
 

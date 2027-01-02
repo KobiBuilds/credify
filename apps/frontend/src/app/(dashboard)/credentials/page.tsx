@@ -424,7 +424,7 @@ function CredentialsHubContent() {
         description: err instanceof ApiError ? err.message : "Unable to clone credential.",
         action:
           err instanceof ApiError && err.statusCode === 402
-            ? { label: "View Billing", href: "/billing" }
+            ? { label: "View Billing", href: "/billing?tab=plans" }
             : undefined,
       });
     } finally {

@@ -104,17 +104,17 @@ export async function PublicHostShell({
             </Link>
           )}
 
-          <nav className="flex shrink-0 items-center gap-2.5 sm:gap-4">
+          <nav className="flex shrink-0 items-center gap-1.5 sm:gap-4">
             <Link
               href="/verify"
-              className="whitespace-nowrap text-sm font-medium text-muted hover:text-fg transition-colors"
+              className="inline-flex min-h-[36px] sm:min-h-0 items-center px-1.5 sm:px-0 whitespace-nowrap text-sm font-medium text-muted hover:text-fg transition-colors"
             >
               Verify
             </Link>
             {!hostContext.isCustomDomain ? (
               <Link
                 href="/login"
-                className="whitespace-nowrap text-sm font-medium text-muted hover:text-fg transition-colors"
+                className="inline-flex min-h-[36px] sm:min-h-0 items-center px-1.5 sm:px-0 whitespace-nowrap text-sm font-medium text-muted hover:text-fg transition-colors"
               >
                 Issuer Sign In
               </Link>

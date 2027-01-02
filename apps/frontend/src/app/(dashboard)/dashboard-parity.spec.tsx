@@ -404,13 +404,10 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     expect(container!.textContent).toContain("Active Achievements");
     expect(container!.textContent).toContain("Storage Used");
     expect(container!.textContent).toContain("Trial Active (");
-    expect(container!.textContent).toContain("Most Popular");
-    expect(container!.textContent).toContain("$49 / mo");
-    expect(container!.textContent).toContain("Includes 14-day free trial");
-    expect(container!.textContent).toContain("Contact Sales");
-    expect(container!.textContent).toContain("Credit Packs");
-    expect(container!.textContent).toContain("500 Credit Boost");
     expect(container!.textContent).toContain("Manage Subscription");
+    expect(container!.textContent).toContain("Usage & Quotas");
+    expect(container!.textContent).toContain("Plans & Pricing");
+    expect(container!.textContent).toContain("Credit Packs");
 
     // Verify F035 Technical & Safety Limits collapsible disclosure starts collapsed and expands on click
     const techDisclosureBtn = Array.from(container!.querySelectorAll("button")).find((btn) =>
@@ -427,6 +424,18 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     expect(container!.textContent).toContain("120 req/min");
     expect(container!.textContent).toContain("Test Credentials (Rolling 30d)");
 
+    // Switch to Plans & Pricing tab
+    const plansTab = container!.querySelector("#billing-tab-plans") as HTMLButtonElement;
+    expect(plansTab).not.toBeNull();
+    await act(async () => {
+      plansTab.click();
+    });
+    expect(container!.textContent).toContain("Most Popular");
+    expect(container!.textContent).toContain("$49");
+    expect(container!.textContent).toContain("/ mo");
+    expect(container!.textContent).toContain("Includes 14-day free trial");
+    expect(container!.textContent).toContain("Contact Sales");
+
     // Toggle to Annual interval
     const annualBtn = Array.from(container!.querySelectorAll("button")).find(
       (btn) => btn.textContent?.trim() === "Annual",
@@ -435,7 +444,16 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     await act(async () => {
       annualBtn!.click();
     });
-    expect(container!.textContent).toContain("$490 / yr");
+    expect(container!.textContent).toContain("$490");
+    expect(container!.textContent).toContain("/ yr");
+
+    // Switch to Credit Packs tab
+    const creditsTab = container!.querySelector("#billing-tab-credits") as HTMLButtonElement;
+    expect(creditsTab).not.toBeNull();
+    await act(async () => {
+      creditsTab.click();
+    });
+    expect(container!.textContent).toContain("500 Credit Boost");
   });
 
   it("shows enabled Subscribe CTA for an organization manually trialing a paid plan without an active Stripe subscription (F034 Mode B)", async () => {
@@ -523,14 +541,176 @@ describe("Dashboard role gating, billing parity, and milestone empty states", ()
     globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse(trialingSummary));
     await renderUI(<BillingPage />, true);
     await vi.waitFor(() => {
-      expect(container!.textContent).toContain("Subscribe to Pro");
+      expect(container!.querySelector("#billing-tab-plans")).not.toBeNull();
     });
+    const plansTab = container!.querySelector("#billing-tab-plans") as HTMLButtonElement;
+    await act(async () => {
+      plansTab.click();
+    });
+    expect(container!.textContent).toContain("Subscribe to Pro");
     expect(container!.textContent).toContain("Trialing");
     const subscribeBtn = Array.from(container!.querySelectorAll("button")).find(
       (btn) => btn.textContent?.trim() === "Subscribe to Pro",
     );
     expect(subscribeBtn).toBeDefined();
     expect(subscribeBtn?.disabled).toBe(false);
+  });
+
+  it("renders Switch/Upgrade/Annual CTAs, groups shared entitlements, and routes active-sub plan changes through Billing Portal instead of Checkout (QA-009, QA-011, QA-012)", async () => {
+    mockTenant = makeTenant("OWNER");
+    const sharedEntitlements = {
+      hideCredifyBranding: true,
+      customEmail: true,
+      sso: false,
+      walletPasses: true,
+      lms: true,
+      mcp: true,
+    };
+    const activeGrowthSummary: BillingSummaryDto = {
+      billingEnabled: true,
+      meteredOverageEnabled: false,
+      mode: "cloud",
+      planKey: "growth",
+      planLabel: "Growth",
+      isHiddenPlan: false,
+      billingInterval: "month",
+      hasHadSubscription: true,
+      trialEndsAt: null,
+      overage: { mode: "grace_buffer", gracePercent: 10 },
+      inGraceBuffer: false,
+      extraCredits: 0,
+      storageUsedBytes: 1_342_177,
+      overQuotaMetrics: [],
+      hasBillingCustomer: true,
+      hasActiveSubscription: true,
+      billingPeriodStart: "2027-01-01T00:00:00.000Z",
+      billingPeriodEnd: "2027-02-01T00:00:00.000Z",
+      annualPeriodStart: "2027-01-01T00:00:00.000Z",
+      annualPeriodEnd: "2028-01-01T00:00:00.000Z",
+      quotas: makeQuotas({
+        monthlyIssued: 5000,
+        annualIssued: 50000,
+        activeHosted: 50000,
+        designs: 100,
+        workspaces: 10,
+        members: 50,
+        customDomains: 5,
+        storageMb: 10240,
+      }),
+      usage: makeUsage({ monthlyIssued: 1, activeHosted: 1, storageMb: 1 }),
+      entitlements: sharedEntitlements,
+      availablePlans: [
+        {
+          key: "starter",
+          label: "Starter",
+          summary: "Starter plan.",
+          visibility: "public",
+          sortOrder: 10,
+          allowPromoCodes: true,
+          prices: [
+            { key: "monthly", priceLabel: "$29/mo", interval: "month" },
+            { key: "annual", priceLabel: "$290/yr", interval: "year" },
+          ],
+          quotas: makeQuotas({ monthlyIssued: 1000, customDomains: 1, storageMb: 2048 }),
+          entitlements: sharedEntitlements,
+          overage: { mode: "grace_buffer", gracePercent: 10 },
+        },
+        {
+          key: "growth",
+          label: "Growth",
+          summary: "Growth plan.",
+          visibility: "public",
+          sortOrder: 20,
+          badge: "Popular",
+          allowPromoCodes: true,
+          prices: [
+            { key: "monthly", priceLabel: "$99/mo", interval: "month" },
+            { key: "annual", priceLabel: "$990/yr", interval: "year" },
+          ],
+          quotas: makeQuotas({ monthlyIssued: 5000, customDomains: 5, storageMb: 10240 }),
+          entitlements: sharedEntitlements,
+          overage: { mode: "grace_buffer", gracePercent: 10 },
+        },
+        {
+          key: "scale",
+          label: "Scale",
+          summary: "Scale plan.",
+          visibility: "public",
+          sortOrder: 30,
+          allowPromoCodes: true,
+          prices: [
+            { key: "monthly", priceLabel: "$299/mo", interval: "month" },
+            { key: "annual", priceLabel: "$2,990/yr", interval: "year" },
+          ],
+          quotas: makeQuotas({ monthlyIssued: 25000, customDomains: 20, storageMb: 51200 }),
+          entitlements: sharedEntitlements,
+          overage: { mode: "grace_buffer", gracePercent: 10 },
+        },
+      ],
+      availableCreditPacks: [],
+    };
+
+    const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes("/orgs/current/billing/portal")) {
+        return Promise.resolve(jsonResponse({ portalUrl: "https://billing.stripe.com/p/test" }));
+      }
+      if (url.includes("/orgs/current/billing") && (!init?.method || init.method === "GET")) {
+        return Promise.resolve(jsonResponse(activeGrowthSummary));
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    globalThis.fetch = fetchMock;
+
+    await renderUI(<BillingPage />, true);
+    await vi.waitFor(() => {
+      expect(container!.querySelector("#billing-tab-plans")).not.toBeNull();
+    });
+    await act(async () => {
+      (container!.querySelector("#billing-tab-plans") as HTMLButtonElement).click();
+    });
+
+    // Lower tier says "Switch to Starter" (never "Upgrade to Starter"), current is disabled, higher says "Upgrade to Scale"
+    expect(container!.textContent).toContain("Switch to Starter");
+    expect(container!.textContent).not.toContain("Upgrade to Starter");
+    expect(container!.textContent).toContain("Upgrade to Scale");
+    expect(container!.textContent).toContain("Included on all paid plans:");
+
+    const currentBtn = Array.from(container!.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "Current Plan",
+    );
+    expect(currentBtn?.disabled).toBe(true);
+
+    // Toggling to Annual enables "Switch to Annual" on the current Growth tier
+    const annualBtn = Array.from(container!.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "Annual",
+    );
+    await act(async () => {
+      annualBtn!.click();
+    });
+    const switchAnnualBtn = Array.from(container!.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "Switch to Annual",
+    );
+    expect(switchAnnualBtn).toBeDefined();
+    expect(switchAnnualBtn?.disabled).toBe(false);
+
+    // Clicking "Switch to Annual" calls /portal with planKey + priceKey (NOT /checkout)
+    await act(async () => {
+      switchAnnualBtn!.click();
+    });
+    const portalCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).includes("/orgs/current/billing/portal"),
+    );
+    expect(portalCall).toBeDefined();
+    expect(JSON.parse(String(portalCall?.[1]?.body))).toEqual({
+      returnPath: "/billing?tab=plans",
+      planKey: "growth",
+      priceKey: "annual",
+      afterCompletionPath: "/billing?portal=updated",
+    });
+    const checkoutCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).includes("/orgs/current/billing/checkout"),
+    );
+    expect(checkoutCall).toBeUndefined();
   });
 
   it("points /domains to /settings#brand and disables hideCredifyBranding toggle with upgrade link on /settings when canHideCredifyBranding=false (F034 AC-8 + F041)", async () => {

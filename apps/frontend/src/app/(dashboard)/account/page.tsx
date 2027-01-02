@@ -25,6 +25,7 @@ import {
   Dialog,
   ErrorReferenceBadge,
   Input,
+  PasswordInput,
   UserAvatar,
   changeMyPassword,
   removeMyAvatar,
@@ -608,9 +609,8 @@ function AccountPageContent() {
               ) : null}
 
               {hasPassword ? (
-                <Input
+                <PasswordInput
                   label="Current password"
-                  type="password"
                   autoComplete="current-password"
                   required
                   value={currentPassword}
@@ -619,9 +619,8 @@ function AccountPageContent() {
                 />
               ) : null}
 
-              <Input
+              <PasswordInput
                 label="New password"
-                type="password"
                 autoComplete="new-password"
                 required
                 minLength={8}
@@ -632,9 +631,8 @@ function AccountPageContent() {
                 data-testid="account-new-password-input"
               />
 
-              <Input
+              <PasswordInput
                 label="Confirm new password"
-                type="password"
                 autoComplete="new-password"
                 required
                 minLength={8}

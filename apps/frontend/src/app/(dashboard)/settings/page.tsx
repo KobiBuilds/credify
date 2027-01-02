@@ -300,7 +300,7 @@ function SettingsPageContent() {
         description: err instanceof ApiError ? err.message : "Update failed.",
         variant: "error",
         ...(err instanceof ApiError && err.statusCode === 402
-          ? { action: { label: "View Billing", href: "/billing" } }
+          ? { action: { label: "View Billing", href: "/billing?tab=plans" } }
           : {}),
       });
     } finally {
@@ -607,7 +607,7 @@ function SettingsPageContent() {
                 {!canHideCredifyBranding ? (
                   <p className="pl-6 text-xs text-muted">
                     Your current Cloud plan includes Credify attribution on portals and emails.{" "}
-                    <Link href="/billing" className="font-medium text-brand underline">
+                    <Link href="/billing?tab=plans" className="font-medium text-brand underline">
                       Upgrade on Billing
                     </Link>{" "}
                     to remove Credify branding.

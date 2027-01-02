@@ -267,7 +267,10 @@ export {
   addWorkspaceMember,
   attachAchievementEndorsement,
   attachOrgEndorsement,
+  LEARNER_SESSION_HINT_COOKIE,
   clearClientSessionHint,
+  clearLearnerSessionHint,
+  setLearnerSessionHint,
   clearStarterPreviewCache,
   cloneAchievement,
   cloneDesign,
@@ -516,6 +519,7 @@ export {
   type ButtonVariant,
 } from "./components/button.js";
 export { Input, type InputProps } from "./components/input.js";
+export { PasswordInput, type PasswordInputProps } from "./components/password-input.js";
 export { Select, type SelectOption, type SelectProps } from "./components/select.js";
 export { Dialog, type DialogProps } from "./components/dialog.js";
 export {

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -2328,16 +2329,12 @@ export class BillingService implements BillingEmailPort, BillingStorageQuotaPort
     }
   }
 
-  async createCheckoutSession(
-    organizationId: string,
-    dto: CreateBillingCheckoutDto,
-  ): Promise<{ sessionId: string; checkoutUrl: string }> {
-    const provider = this.providerManager.getActiveProvider();
-    if (!provider.isBillingEnabled()) {
-      throw new BadRequestException("Billing checkout is disabled in self-hosted mode.");
-    }
-
-    const plan = provider.getPlan(dto.planKey);
+  private resolveSelfServePlanPrice(
+    provider: ReturnType<BillingProviderManager["getActiveProvider"]>,
+    planKey: string,
+    priceKey?: string,
+  ): { plan: NonNullable<ReturnType<typeof provider.getPlan>>; resolvedPriceKey: string } {
+    const plan = provider.getPlan(planKey);
     if (
       !plan ||
       plan.visibility === "hidden" ||
@@ -2348,24 +2345,42 @@ export class BillingService implements BillingEmailPort, BillingStorageQuotaPort
     ) {
       throw new BadRequestException({
         code: "PLAN_NOT_SELF_SERVE",
-        message: `Plan "${dto.planKey}" is not available for self-serve checkout.`,
+        message: `Plan "${planKey}" is not available for self-serve checkout.`,
       });
     }
 
     let resolvedPriceKey: string;
-    if (dto.priceKey) {
-      if (!Object.prototype.hasOwnProperty.call(plan.prices, dto.priceKey)) {
+    if (priceKey) {
+      if (!Object.prototype.hasOwnProperty.call(plan.prices, priceKey)) {
         throw new BadRequestException({
           code: "PLAN_NOT_SELF_SERVE",
-          message: `Price "${dto.priceKey}" is not configured for plan "${plan.key}".`,
+          message: `Price "${priceKey}" is not configured for plan "${plan.key}".`,
         });
       }
-      resolvedPriceKey = dto.priceKey;
+      resolvedPriceKey = priceKey;
     } else if (Object.prototype.hasOwnProperty.call(plan.prices, "monthly")) {
       resolvedPriceKey = "monthly";
     } else {
       resolvedPriceKey = Object.keys(plan.prices)[0]!;
     }
+
+    return { plan, resolvedPriceKey };
+  }
+
+  async createCheckoutSession(
+    organizationId: string,
+    dto: CreateBillingCheckoutDto,
+  ): Promise<{ sessionId: string; checkoutUrl: string }> {
+    const provider = this.providerManager.getActiveProvider();
+    if (!provider.isBillingEnabled()) {
+      throw new BadRequestException("Billing checkout is disabled in self-hosted mode.");
+    }
+
+    const { plan, resolvedPriceKey } = this.resolveSelfServePlanPrice(
+      provider,
+      dto.planKey,
+      dto.priceKey,
+    );
 
     const successPath = validateRelativeRedirectPath(
       dto.successPath,
@@ -2381,6 +2396,14 @@ export class BillingService implements BillingEmailPort, BillingStorageQuotaPort
     const org = await this.organizationRepository.findBillingById(organizationId);
     if (!org) {
       throw new NotFoundException("Organization not found.");
+    }
+
+    if (org.stripeSubscriptionId) {
+      throw new ConflictException({
+        code: "ACTIVE_SUBSCRIPTION_EXISTS",
+        message:
+          "This organization already has an active subscription. Switch plans via the billing portal to apply automatic proration.",
+      });
     }
 
     const frontendBase = this.getFrontendBaseUrl();
@@ -2469,6 +2492,37 @@ export class BillingService implements BillingEmailPort, BillingStorageQuotaPort
     }
 
     const frontendBase = this.getFrontendBaseUrl();
+    if (dto.planKey) {
+      if (!org.stripeSubscriptionId) {
+        throw new BadRequestException({
+          code: "NO_ACTIVE_SUBSCRIPTION",
+          message:
+            "Organization does not have an active subscription to update. Start checkout instead.",
+        });
+      }
+      const { plan, resolvedPriceKey } = this.resolveSelfServePlanPrice(
+        provider,
+        dto.planKey,
+        dto.priceKey,
+      );
+      const afterCompletionPath = validateRelativeRedirectPath(
+        dto.afterCompletionPath,
+        "/billing?portal=updated",
+        "afterCompletionPath",
+      );
+      return provider.createPortalSession({
+        stripeCustomerId: org.stripeCustomerId,
+        returnUrl: `${frontendBase}${returnPath}`,
+        flow: {
+          type: "subscription_update_confirm",
+          stripeSubscriptionId: org.stripeSubscriptionId,
+          planKey: plan.key,
+          priceKey: resolvedPriceKey,
+          afterCompletionReturnUrl: `${frontendBase}${afterCompletionPath}`,
+        },
+      });
+    }
+
     return provider.createPortalSession({
       stripeCustomerId: org.stripeCustomerId,
       returnUrl: `${frontendBase}${returnPath}`,
@@ -3133,6 +3187,19 @@ export class BillingService implements BillingEmailPort, BillingStorageQuotaPort
     }
 
     // Recurring subscription checkout completion
+    if (org.stripeSubscriptionId && subscriptionId && org.stripeSubscriptionId !== subscriptionId) {
+      this.logger.warn(
+        JSON.stringify({
+          event: "billing.ignored_foreign_checkout_subscription",
+          organizationId: org.id,
+          activeSubscriptionId: org.stripeSubscriptionId,
+          incomingSubscriptionId: subscriptionId,
+          sourceEvent,
+        }),
+      );
+      return org.id;
+    }
+
     const provider = this.providerManager.getActiveProvider();
     const rawPlanKey = asString(metadata?.planKey);
     const validatedPlanKey = rawPlanKey && provider.getPlan(rawPlanKey) ? rawPlanKey : null;
@@ -3191,6 +3258,21 @@ export class BillingService implements BillingEmailPort, BillingStorageQuotaPort
       subscriptionId,
     );
     const subStatus = asString(dataObject.status);
+
+    if (org.stripeSubscriptionId && subscriptionId && org.stripeSubscriptionId !== subscriptionId) {
+      this.logger.warn(
+        JSON.stringify({
+          event: "billing.ignored_foreign_subscription",
+          organizationId: org.id,
+          activeSubscriptionId: org.stripeSubscriptionId,
+          incomingSubscriptionId: subscriptionId,
+          subStatus: subStatus ?? "unknown",
+          source: "subscription.upsert",
+        }),
+      );
+      return { organizationId: org.id, downgradeNotice: null };
+    }
+
     const provider = this.providerManager.getActiveProvider();
     const defaultPlanKey = provider.getDefaultPlanKey();
     const now = new Date();
@@ -3381,6 +3463,21 @@ export class BillingService implements BillingEmailPort, BillingStorageQuotaPort
       customerId,
       subscriptionId,
     );
+
+    if (org.stripeSubscriptionId && subscriptionId && org.stripeSubscriptionId !== subscriptionId) {
+      this.logger.warn(
+        JSON.stringify({
+          event: "billing.ignored_foreign_subscription",
+          organizationId: org.id,
+          activeSubscriptionId: org.stripeSubscriptionId,
+          incomingSubscriptionId: subscriptionId,
+          subStatus: "deleted",
+          source: "subscription.deleted",
+        }),
+      );
+      return { organizationId: org.id, downgradeNotice: null };
+    }
+
     const provider = this.providerManager.getActiveProvider();
     const defaultPlanKey = provider.getDefaultPlanKey();
     const now = new Date();
@@ -3452,6 +3549,21 @@ export class BillingService implements BillingEmailPort, BillingStorageQuotaPort
       customerId,
       subscriptionId,
     );
+
+    if (org.stripeSubscriptionId && subscriptionId && org.stripeSubscriptionId !== subscriptionId) {
+      this.logger.warn(
+        JSON.stringify({
+          event: "billing.ignored_foreign_subscription",
+          organizationId: org.id,
+          activeSubscriptionId: org.stripeSubscriptionId,
+          incomingSubscriptionId: subscriptionId,
+          subStatus: "invoice.paid",
+          source: "invoice.paid",
+        }),
+      );
+      return org.id;
+    }
+
     const billingReason = asString(dataObject.billing_reason);
     const { periodStart, periodEnd } = this.extractInvoicePeriod(dataObject);
     const provider = this.providerManager.getActiveProvider();

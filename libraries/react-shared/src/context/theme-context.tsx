@@ -56,12 +56,12 @@ function applyThemeToDocument(resolved: ResolvedTheme): void {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [preference, setPreferenceState] = useState<ThemePreference>(() => readStoredPreference());
-  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() =>
-    resolveTheme(readStoredPreference()),
-  );
+  const [preference, setPreferenceState] = useState<ThemePreference>("system");
+  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>("light");
+  const [hydrated, setHydrated] = useState(false);
 
   const setPreference = useCallback((next: ThemePreference) => {
+    setHydrated(true);
     setPreferenceState(next);
     try {
       if (typeof window !== "undefined") {
@@ -76,6 +76,19 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    const stored = readStoredPreference();
+    const initialResolved = resolveTheme(stored);
+    setPreferenceState(stored);
+    setResolvedTheme(initialResolved);
+    applyThemeToDocument(initialResolved);
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) {
+      return;
+    }
+
     const currentResolved = resolveTheme(preference);
     setResolvedTheme(currentResolved);
     applyThemeToDocument(currentResolved);
@@ -99,7 +112,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return () => {
       mediaQuery.removeEventListener("change", handleChange);
     };
-  }, [preference]);
+  }, [preference, hydrated]);
 
   return (
     <ThemeContext.Provider value={{ preference, resolvedTheme, setPreference }}>

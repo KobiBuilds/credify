@@ -55,9 +55,24 @@ export interface ResolvedStripePriceMatch {
   interval: BillingInterval;
 }
 
+export type BillingPortalFlowInput =
+  | {
+      type: "subscription_update_confirm";
+      stripeSubscriptionId: string;
+      planKey: string;
+      priceKey: string;
+      afterCompletionReturnUrl: string;
+    }
+  | {
+      type: "subscription_update";
+      stripeSubscriptionId: string;
+      afterCompletionReturnUrl: string;
+    };
+
 export interface BillingPortalInput {
   stripeCustomerId: string;
   returnUrl: string;
+  flow?: BillingPortalFlowInput;
 }
 
 export interface VerifiedBillingWebhookEvent {

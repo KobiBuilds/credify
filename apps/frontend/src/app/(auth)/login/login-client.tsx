@@ -8,6 +8,7 @@ import {
   ApiError,
   Button,
   Input,
+  PasswordInput,
   clearClientSessionHint,
   fetchAuthMe,
   login,
@@ -15,15 +16,22 @@ import {
   useAuthMe,
   useAuthProviders,
   useVariables,
+  type AuthProvidersResponse,
 } from "@credify/react-shared";
 import { buildOAuthStartUrl, sanitizeClientReturnTo } from "../../../lib/navigation";
 
-function LoginForm({ hasSessionCookie }: { hasSessionCookie: boolean }) {
+function LoginForm({
+  hasSessionCookie,
+  initialProviders,
+}: {
+  hasSessionCookie: boolean;
+  initialProviders?: AuthProvidersResponse;
+}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { mutate: globalMutate } = useSWRConfig();
   const { apiBaseUrl, disableRegistration } = useVariables();
-  const { data: providersData } = useAuthProviders();
+  const { data: providersData } = useAuthProviders(initialProviders);
   const { data: me, error: meError } = useAuthMe(hasSessionCookie);
 
   const inviteToken = searchParams.get("inviteToken");
@@ -132,10 +140,9 @@ function LoginForm({ hasSessionCookie }: { hasSessionCookie: boolean }) {
         />
 
         <div className="space-y-1">
-          <Input
+          <PasswordInput
             label="Password"
             name="password"
-            type="password"
             autoComplete="current-password"
             required
             value={password}
@@ -203,10 +210,16 @@ function LoginForm({ hasSessionCookie }: { hasSessionCookie: boolean }) {
   );
 }
 
-export function LoginClient({ hasSessionCookie }: { hasSessionCookie: boolean }) {
+export function LoginClient({
+  hasSessionCookie,
+  initialProviders,
+}: {
+  hasSessionCookie: boolean;
+  initialProviders?: AuthProvidersResponse;
+}) {
   return (
     <Suspense fallback={<p className="text-sm text-muted">Loading sign in...</p>}>
-      <LoginForm hasSessionCookie={hasSessionCookie} />
+      <LoginForm hasSessionCookie={hasSessionCookie} initialProviders={initialProviders} />
     </Suspense>
   );
 }

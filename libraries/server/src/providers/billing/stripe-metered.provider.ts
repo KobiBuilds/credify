@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
-import { BadRequestException, Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable, Logger } from "@nestjs/common";
 import {
   parseBillingPlansJson,
   toPublicCreditPacks,
@@ -28,6 +28,7 @@ interface CachedCatalogState {
 @Injectable()
 export class StripeMeteredProvider implements BillingProvider {
   readonly id = "stripe" as const;
+  private readonly logger = new Logger(StripeMeteredProvider.name);
   private customClient: Stripe | null = null;
   private cachedSecretKey: string | null = null;
   private cachedClient: Stripe | null = null;
@@ -202,6 +203,127 @@ export class StripeMeteredProvider implements BillingProvider {
 
   async createPortalSession(input: BillingPortalInput): Promise<{ portalUrl: string }> {
     const stripe = this.resolveStripeClient();
+
+    if (input.flow?.type === "subscription_update_confirm") {
+      const catalog = this.loadPlanCatalog();
+      const plan = Object.prototype.hasOwnProperty.call(catalog.plans, input.flow.planKey)
+        ? catalog.plans[input.flow.planKey]
+        : undefined;
+      if (
+        !plan ||
+        !plan.prices ||
+        !Object.prototype.hasOwnProperty.call(plan.prices, input.flow.priceKey)
+      ) {
+        throw new BadRequestException({
+          code: "PLAN_NOT_SELF_SERVE",
+          message: `Price "${input.flow.priceKey}" is not configured for plan "${input.flow.planKey}".`,
+        });
+      }
+
+      const priceConfig = plan.prices[input.flow.priceKey]!;
+      try {
+        const subscription = await stripe.subscriptions.retrieve(input.flow.stripeSubscriptionId);
+        const items = subscription.items?.data ?? [];
+        const primaryItem =
+          items.find((item) => item.price?.recurring?.usage_type !== "metered") ?? items[0];
+
+        if (!primaryItem?.id) {
+          throw new Error("Active subscription has no updatable subscription item.");
+        }
+
+        const session = await stripe.billingPortal.sessions.create({
+          customer: input.stripeCustomerId,
+          return_url: input.returnUrl,
+          flow_data: {
+            type: "subscription_update_confirm",
+            subscription_update_confirm: {
+              subscription: input.flow.stripeSubscriptionId,
+              items: [
+                {
+                  id: primaryItem.id,
+                  price: priceConfig.stripePriceId,
+                  quantity: primaryItem.quantity ?? 1,
+                },
+              ],
+            },
+            after_completion: {
+              type: "redirect",
+              redirect: {
+                return_url: input.flow.afterCompletionReturnUrl,
+              },
+            },
+          },
+        });
+        return { portalUrl: session.url };
+      } catch (err) {
+        this.logger.warn(
+          JSON.stringify({
+            event: "billing.portal_confirm_fallback",
+            stripeSubscriptionId: input.flow.stripeSubscriptionId,
+            planKey: input.flow.planKey,
+            priceKey: input.flow.priceKey,
+            reason: err instanceof Error ? err.message : String(err),
+          }),
+        );
+      }
+
+      try {
+        const fallbackUpdateSession = await stripe.billingPortal.sessions.create({
+          customer: input.stripeCustomerId,
+          return_url: input.returnUrl,
+          flow_data: {
+            type: "subscription_update",
+            subscription_update: {
+              subscription: input.flow.stripeSubscriptionId,
+            },
+            after_completion: {
+              type: "redirect",
+              redirect: {
+                return_url: input.flow.afterCompletionReturnUrl,
+              },
+            },
+          },
+        });
+        return { portalUrl: fallbackUpdateSession.url };
+      } catch (err) {
+        this.logger.warn(
+          JSON.stringify({
+            event: "billing.portal_update_fallback",
+            stripeSubscriptionId: input.flow.stripeSubscriptionId,
+            reason: err instanceof Error ? err.message : String(err),
+          }),
+        );
+      }
+    } else if (input.flow?.type === "subscription_update") {
+      try {
+        const updateSession = await stripe.billingPortal.sessions.create({
+          customer: input.stripeCustomerId,
+          return_url: input.returnUrl,
+          flow_data: {
+            type: "subscription_update",
+            subscription_update: {
+              subscription: input.flow.stripeSubscriptionId,
+            },
+            after_completion: {
+              type: "redirect",
+              redirect: {
+                return_url: input.flow.afterCompletionReturnUrl,
+              },
+            },
+          },
+        });
+        return { portalUrl: updateSession.url };
+      } catch (err) {
+        this.logger.warn(
+          JSON.stringify({
+            event: "billing.portal_update_fallback",
+            stripeSubscriptionId: input.flow.stripeSubscriptionId,
+            reason: err instanceof Error ? err.message : String(err),
+          }),
+        );
+      }
+    }
+
     const session = await stripe.billingPortal.sessions.create({
       customer: input.stripeCustomerId,
       return_url: input.returnUrl,

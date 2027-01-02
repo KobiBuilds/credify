@@ -63,7 +63,7 @@ vi.mock("@credify/react-shared", async () => {
 });
 
 import AnalyticsPage from "./page";
-import LearnerBackpackPage from "../../(public)/backpack/page";
+import { BackpackClient } from "../../(public)/backpack/backpack-client";
 import PublicLearnerPortfolioPage from "../../(public)/p/[username]/page";
 
 describe("F012 Analytics & Learner Backpack UI", () => {
@@ -293,7 +293,8 @@ describe("F012 Analytics & Learner Backpack UI", () => {
       message: "If credentials exist for this email, a sign-in link has been sent.",
     });
 
-    const elSignedOut = await mountWithProviders(<LearnerBackpackPage />);
+    const elSignedOut = await mountWithProviders(<BackpackClient hasLearnerSession={false} />);
+    expect(mockUseLearnerBackpack).toHaveBeenCalledWith(false);
     expect(elSignedOut.textContent).toContain("Learner Backpack");
     expect(elSignedOut.textContent).toContain("Send magic sign-in link");
 
@@ -362,7 +363,8 @@ describe("F012 Analytics & Learner Backpack UI", () => {
       sortOrder: 0,
     });
 
-    const elSignedIn = await mountWithProviders(<LearnerBackpackPage />);
+    const elSignedIn = await mountWithProviders(<BackpackClient hasLearnerSession={true} />);
+    expect(mockUseLearnerBackpack).toHaveBeenCalledWith(true);
     expect(elSignedIn.textContent).toContain("ada@example.com");
     expect(elSignedIn.textContent).toContain("Distributed Systems");
 
