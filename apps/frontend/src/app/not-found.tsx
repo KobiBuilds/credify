@@ -50,7 +50,7 @@ export default async function NotFoundPage() {
         : undefined;
 
       return (
-        <div
+        <main
           className="flex min-h-screen flex-col items-center justify-center bg-bg px-4 py-16 text-fg"
           style={themeOverrideStyle}
         >
@@ -93,13 +93,13 @@ export default async function NotFoundPage() {
               </Link>
             </div>
           </div>
-        </div>
+        </main>
       );
     }
 
     // Fail closed for unrecognized or unavailable custom domains (zero platform chrome or links)
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-bg px-4 py-16 text-fg">
+      <main className="flex min-h-screen flex-col items-center justify-center bg-bg px-4 py-16 text-fg">
         <div className="w-full max-w-md rounded-2xl border border-border bg-surface p-8 text-center shadow-sm">
           <p className="font-mono text-xs font-semibold uppercase tracking-widest text-muted">
             404 · Not Found
@@ -107,12 +107,12 @@ export default async function NotFoundPage() {
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-fg">Page not found</h1>
           <p className="mt-2 text-sm text-muted">The requested resource could not be found.</p>
         </div>
-      </div>
+      </main>
     );
   }
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-bg px-4 py-16 text-fg">
+    <main className="flex min-h-screen flex-col items-center justify-center bg-bg px-4 py-16 text-fg">
       <div className="w-full max-w-md rounded-2xl border border-border bg-surface p-8 text-center shadow-sm">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-brand text-white">
           <Award className="h-6 w-6" aria-hidden="true" />
@@ -153,6 +153,6 @@ export default async function NotFoundPage() {
           </div>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

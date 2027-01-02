@@ -225,6 +225,8 @@ export default function TeamPage() {
     }
   }
 
+  const ownerCount = (orgMembers ?? []).filter((m) => m.role.key === "OWNER").length;
+
   const orgMemberColumns = [
     {
       key: "member",
@@ -243,7 +245,9 @@ export default function TeamPage() {
       key: "role",
       header: "Role",
       cell: (row: OrgMemberDto) => {
-        const canEditTarget = isOrgOwner || (isOrgAdmin && row.role.key !== "OWNER");
+        const isSoleOwner = row.role.key === "OWNER" && ownerCount <= 1;
+        const canEditTarget =
+          !isSoleOwner && (isOrgOwner || (isOrgAdmin && row.role.key !== "OWNER"));
         if (!canEditTarget) {
           return <Badge variant="neutral">{row.role.key}</Badge>;
         }
@@ -264,7 +268,9 @@ export default function TeamPage() {
       header: "Actions",
       align: "right" as const,
       cell: (row: OrgMemberDto) => {
-        const canRemoveTarget = isOrgOwner || (isOrgAdmin && row.role.key !== "OWNER");
+        const isSoleOwner = row.role.key === "OWNER" && ownerCount <= 1;
+        const canRemoveTarget =
+          !isSoleOwner && (isOrgOwner || (isOrgAdmin && row.role.key !== "OWNER"));
         if (!canRemoveTarget) {
           return null;
         }
@@ -376,19 +382,96 @@ export default function TeamPage() {
       <section className="space-y-3">
         <h2 className="text-lg font-semibold text-fg">Organization Members</h2>
         {canReadOrgMembers ? (
-          <DataTable
-            columns={orgMemberColumns}
-            data={orgMembers ?? []}
-            rowKey={(row) => row.id}
-            loading={loadingOrgMembers}
-            emptyState={
-              <EmptyState
-                icon={<Users className="h-5 w-5" aria-hidden="true" />}
-                title="No organization members"
-                description="Invite colleagues to collaborate on credentials and workspaces."
+          <>
+            {/* Mobile stacked cards (< sm) prevent horizontal table clipping */}
+            <div className="space-y-3 sm:hidden">
+              {loadingOrgMembers ? (
+                Array.from({ length: 2 }, (_, idx) => (
+                  <div
+                    key={`mobile-member-skeleton-${idx}`}
+                    className="h-24 animate-pulse rounded-xl border border-border bg-surface p-4"
+                  />
+                ))
+              ) : (orgMembers ?? []).length === 0 ? (
+                <EmptyState
+                  icon={<Users className="h-5 w-5" aria-hidden="true" />}
+                  title="No organization members"
+                  description="Invite colleagues to collaborate on credentials and workspaces."
+                />
+              ) : (
+                (orgMembers ?? []).map((row) => {
+                  const isSoleOwner = row.role.key === "OWNER" && ownerCount <= 1;
+                  const canEditTarget =
+                    !isSoleOwner && (isOrgOwner || (isOrgAdmin && row.role.key !== "OWNER"));
+                  const canRemoveTarget = canEditTarget;
+                  return (
+                    <div
+                      key={row.id}
+                      className="rounded-xl border border-border bg-surface p-4 space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-fg">
+                            {row.user.name}{" "}
+                            {row.userId === user.id ? (
+                              <span className="text-xs text-muted">(You)</span>
+                            ) : null}
+                          </p>
+                          <p className="truncate text-xs text-muted">{row.user.email}</p>
+                        </div>
+                        {!canEditTarget ? <Badge variant="neutral">{row.role.key}</Badge> : null}
+                      </div>
+
+                      {(canEditTarget || canRemoveTarget) && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
+                          {canEditTarget ? (
+                            <div className="min-w-[140px] flex-1">
+                              <Select
+                                aria-label={`Role for ${row.user.email}`}
+                                value={row.role.key}
+                                onChange={(e) =>
+                                  handleRoleChange(row, e.target.value as SystemRoleKey)
+                                }
+                                options={assignableRoles}
+                              />
+                            </div>
+                          ) : null}
+                          {canRemoveTarget ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleRemoveOrgMember(row)}
+                              aria-label={`Remove ${row.user.email}`}
+                            >
+                              <Trash2 className="h-4 w-4 text-danger" aria-hidden="true" />
+                              <span>Remove</span>
+                            </Button>
+                          ) : null}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Desktop table (>= sm) */}
+            <div className="hidden sm:block">
+              <DataTable
+                columns={orgMemberColumns}
+                data={orgMembers ?? []}
+                rowKey={(row) => row.id}
+                loading={loadingOrgMembers}
+                emptyState={
+                  <EmptyState
+                    icon={<Users className="h-5 w-5" aria-hidden="true" />}
+                    title="No organization members"
+                    description="Invite colleagues to collaborate on credentials and workspaces."
+                  />
+                }
               />
-            }
-          />
+            </div>
+          </>
         ) : (
           <EmptyState
             icon={<Lock className="h-5 w-5" aria-hidden="true" />}

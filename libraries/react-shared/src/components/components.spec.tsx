@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Button } from "./button.js";
 import { Input } from "./input.js";
+import { PasswordInput } from "./password-input.js";
 import { Select } from "./select.js";
 import { Dialog } from "./dialog.js";
 import { ToastProvider, useToast } from "./toast.js";
@@ -12,6 +13,7 @@ import { EmptyState } from "./empty-state.js";
 import { ErrorReferenceBadge } from "./error-reference-badge.js";
 import { UserAvatar, sanitizeAvatarUrl } from "./user-avatar.js";
 import { DropdownMenu, DropdownMenuGroup } from "./dropdown-menu.js";
+import { THEME_STORAGE_KEY, ThemeProvider, useTheme } from "../context/theme-context.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -607,5 +609,76 @@ describe("@credify/react-shared owned UI primitives", () => {
     expect(descriptionEl?.className).toContain("[overflow-wrap:anywhere]");
     const dismissBtn = document.querySelector('button[aria-label="Dismiss notification"]');
     expect(dismissBtn?.className).toContain("shrink-0");
+  });
+
+  it("toggles PasswordInput visibility with accessible labels and preserves error ARIA linkage (QA-008)", async () => {
+    await act(async () => {
+      root!.render(<PasswordInput label="Password" error="Too short" defaultValue="secret123" />);
+    });
+
+    const input = container!.querySelector("input") as HTMLInputElement;
+    const toggleBtn = container!.querySelector("button") as HTMLButtonElement;
+    expect(input.type).toBe("password");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(toggleBtn.getAttribute("aria-label")).toBeNull();
+    expect(toggleBtn.textContent).toBe("Show password");
+    expect(toggleBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(toggleBtn.type).toBe("button");
+
+    await act(async () => {
+      toggleBtn.click();
+    });
+    expect(input.type).toBe("text");
+    expect(toggleBtn.textContent).toBe("Hide password");
+    expect(toggleBtn.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => {
+      toggleBtn.click();
+    });
+    expect(input.type).toBe("password");
+    expect(toggleBtn.textContent).toBe("Show password");
+    expect(toggleBtn.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("syncs stored ThemeProvider preference on mount without SSR mismatch (QA-001)", async () => {
+    window.localStorage.setItem(THEME_STORAGE_KEY, "dark");
+    document.documentElement.dataset.theme = "dark";
+
+    function Probe() {
+      const { preference, resolvedTheme, setPreference } = useTheme();
+      return (
+        <div>
+          <span data-testid="pref">{preference}</span>
+          <span data-testid="resolved">{resolvedTheme}</span>
+          <button type="button" onClick={() => setPreference("light")}>
+            Switch Light
+          </button>
+        </div>
+      );
+    }
+
+    try {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <Probe />
+          </ThemeProvider>,
+        );
+      });
+
+      expect(container!.querySelector('[data-testid="pref"]')?.textContent).toBe("dark");
+      expect(container!.querySelector('[data-testid="resolved"]')?.textContent).toBe("dark");
+      expect(document.documentElement.dataset.theme).toBe("dark");
+
+      const btn = container!.querySelector("button") as HTMLButtonElement;
+      await act(async () => {
+        btn.click();
+      });
+      expect(container!.querySelector('[data-testid="pref"]')?.textContent).toBe("light");
+      expect(document.documentElement.dataset.theme).toBe("light");
+      expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
+    } finally {
+      window.localStorage.removeItem(THEME_STORAGE_KEY);
+    }
   });
 });

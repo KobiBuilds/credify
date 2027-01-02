@@ -254,5 +254,33 @@ describe("BillingController (Tenant Isolation & RBAC)", () => {
       .set("x-credify-org", orgId)
       .send({ returnPath: "/billing" })
       .expect(201);
+
+    billingServiceMock.createPortalSession.mockResolvedValueOnce({
+      portalUrl: "https://billing.stripe.com/session/confirm-1",
+    });
+    await request(app.getHttpServer())
+      .post("/api/orgs/current/billing/portal")
+      .set("Authorization", `Bearer ${authToken}`)
+      .set("x-credify-org", orgId)
+      .send({
+        returnPath: "/billing?tab=plans",
+        planKey: "growth",
+        priceKey: "annual",
+        afterCompletionPath: "/billing?portal=updated",
+      })
+      .expect(201);
+    expect(billingServiceMock.createPortalSession).toHaveBeenLastCalledWith(orgId, {
+      returnPath: "/billing?tab=plans",
+      planKey: "growth",
+      priceKey: "annual",
+      afterCompletionPath: "/billing?portal=updated",
+    });
+
+    await request(app.getHttpServer())
+      .post("/api/orgs/current/billing/portal")
+      .set("Authorization", `Bearer ${authToken}`)
+      .set("x-credify-org", orgId)
+      .send({ planKey: "INVALID UPPER" })
+      .expect(400);
   });
 });

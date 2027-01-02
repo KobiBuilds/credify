@@ -465,7 +465,7 @@ function BatchStudioPageContent() {
         referenceId: err instanceof ApiError ? err.requestId : undefined,
         action:
           err instanceof ApiError && err.statusCode === 402
-            ? { label: "View Billing", href: "/billing" }
+            ? { label: "View Billing", href: "/billing?tab=plans" }
             : undefined,
       });
     } finally {

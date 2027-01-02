@@ -9,13 +9,16 @@ import type {
   AuthProvidersResponse,
 } from "../api/types.js";
 
-export function useAuthProviders(): SWRResponse<AuthProvidersResponse, ApiError> {
+export function useAuthProviders(
+  fallbackData?: AuthProvidersResponse,
+): SWRResponse<AuthProvidersResponse, ApiError> {
   const { apiBaseUrl } = useVariables();
   return useSWR<AuthProvidersResponse, ApiError>(
     ["/auth/providers", apiBaseUrl],
     ([path, baseUrl]: [string, string]) =>
       apiFetch<AuthProvidersResponse>(path, { baseUrl, skipAuthRefresh: true }),
     {
+      fallbackData,
       revalidateOnFocus: false,
     },
   );

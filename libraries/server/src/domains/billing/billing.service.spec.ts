@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BadRequestException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { AUDIT_ACTIONS, type BillingCatalogV2 } from "@credify/helpers";
 import { BillingService } from "./billing.service.js";
 import { PlanEntitlementRequiredException } from "./plan-entitlement-required.exception.js";
@@ -236,11 +236,11 @@ describe("BillingService (F034 Flexible Billing Engine)", () => {
     extraCredits: 0,
     periodCredentialsIssued: 0,
     annualCredentialsIssued: 0,
-    annualPeriodStart: new Date("2026-01-01T00:00:00.000Z") as Date | null,
-    annualPeriodEnd: new Date("2027-01-01T00:00:00.000Z") as Date | null,
+    annualPeriodStart: new Date(Date.now() - 86_400_000) as Date | null,
+    annualPeriodEnd: new Date(Date.now() + 364 * 86_400_000) as Date | null,
     activeDesignsCount: 0,
-    billingPeriodStart: new Date("2026-12-01T00:00:00.000Z") as Date | null,
-    billingPeriodEnd: new Date("2027-01-01T00:00:00.000Z") as Date | null,
+    billingPeriodStart: new Date(Date.now() - 86_400_000) as Date | null,
+    billingPeriodEnd: new Date(Date.now() + 29 * 86_400_000) as Date | null,
     stripeCustomerId: null as string | null,
     stripeSubscriptionId: null as string | null,
   };
@@ -1197,5 +1197,287 @@ describe("BillingService (F034 Flexible Billing Engine)", () => {
       signPayload(unknownIntervalPayload),
     );
     expect(txMock.organization.update).not.toHaveBeenCalled();
+  });
+
+  it("blocks duplicate subscription checkout with 409 and deep-links plan changes via Stripe Portal subscription_update_confirm with graceful fallback (QA-009)", async () => {
+    process.env.BILLING_ENABLED = "true";
+
+    const subsRetrieve = vi.fn().mockResolvedValue({
+      id: "sub_active_growth",
+      items: {
+        data: [
+          {
+            id: "si_metered_1",
+            quantity: 1,
+            price: { recurring: { usage_type: "metered" } },
+          },
+          {
+            id: "si_licensed_primary",
+            quantity: 1,
+            price: { recurring: { usage_type: "licensed" } },
+          },
+        ],
+      },
+    });
+    const portalCreate = vi.fn().mockResolvedValue({
+      url: "https://billing.stripe.com/p/session/confirm_123",
+    });
+    const checkoutCreate = vi.fn();
+
+    stripeProvider.setClientForTesting({
+      checkout: { sessions: { create: checkoutCreate } },
+      subscriptions: { retrieve: subsRetrieve },
+      billingPortal: { sessions: { create: portalCreate } },
+    } as never);
+
+    orgRepo.findBillingById.mockResolvedValue({
+      ...baseOrg,
+      planKey: "growth",
+      billingInterval: "month",
+      hasHadSubscription: true,
+      stripeCustomerId: "cus_active_1",
+      stripeSubscriptionId: "sub_active_growth",
+    });
+
+    // 1) Duplicate subscription checkout MUST throw ConflictException (409 ACTIVE_SUBSCRIPTION_EXISTS)
+    await expect(
+      service.createCheckoutSession(orgId, { planKey: "starter", priceKey: "monthly" }),
+    ).rejects.toThrow(ConflictException);
+    expect(checkoutCreate).not.toHaveBeenCalled();
+
+    // 2) Portal session with planKey/priceKey deep-links straight to subscription_update_confirm
+    const confirmRes = await service.createPortalSession(orgId, {
+      returnPath: "/billing?tab=plans",
+      planKey: "starter",
+      priceKey: "annual",
+      afterCompletionPath: "/billing?portal=updated",
+    });
+    expect(confirmRes.portalUrl).toBe("https://billing.stripe.com/p/session/confirm_123");
+    expect(subsRetrieve).toHaveBeenCalledWith("sub_active_growth");
+    expect(portalCreate).toHaveBeenCalledWith({
+      customer: "cus_active_1",
+      return_url: "https://app.credify.test/billing?tab=plans",
+      flow_data: {
+        type: "subscription_update_confirm",
+        subscription_update_confirm: {
+          subscription: "sub_active_growth",
+          items: [
+            {
+              id: "si_licensed_primary",
+              price: "price_catalog_starter_yr",
+              quantity: 1,
+            },
+          ],
+        },
+        after_completion: {
+          type: "redirect",
+          redirect: { return_url: "https://app.credify.test/billing?portal=updated" },
+        },
+      },
+    });
+
+    // 3) If subscription_update_confirm fails, gracefully fall back to subscription_update
+    portalCreate.mockReset();
+    portalCreate
+      .mockRejectedValueOnce(new Error("Price not configured in portal"))
+      .mockResolvedValueOnce({ url: "https://billing.stripe.com/p/session/fallback_update" });
+
+    const fallbackRes = await service.createPortalSession(orgId, {
+      returnPath: "/billing?tab=plans",
+      planKey: "starter",
+      priceKey: "monthly",
+    });
+    expect(fallbackRes.portalUrl).toBe("https://billing.stripe.com/p/session/fallback_update");
+    expect(portalCreate).toHaveBeenNthCalledWith(2, {
+      customer: "cus_active_1",
+      return_url: "https://app.credify.test/billing?tab=plans",
+      flow_data: {
+        type: "subscription_update",
+        subscription_update: {
+          subscription: "sub_active_growth",
+        },
+        after_completion: {
+          type: "redirect",
+          redirect: { return_url: "https://app.credify.test/billing?portal=updated" },
+        },
+      },
+    });
+
+    // 4) Passing planKey when org has no active subscription throws BadRequestException
+    orgRepo.findBillingById.mockResolvedValueOnce({
+      ...baseOrg,
+      stripeCustomerId: "cus_active_1",
+      stripeSubscriptionId: null,
+    });
+    await expect(
+      service.createPortalSession(orgId, { planKey: "starter", priceKey: "monthly" }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it("ignores foreign/stale subscription webhooks so canceling or renewing a duplicate subscription never overwrites or wipes the active paid plan (QA-010)", async () => {
+    process.env.BILLING_ENABLED = "true";
+    process.env.STRIPE_WEBHOOK_SECRET = "stripe-unit-webhook-secret-qa010";
+    const signPayload = (body: string) => {
+      const ts = Math.floor(Date.now() / 1000);
+      const sig = createHmac("sha256", process.env.STRIPE_WEBHOOK_SECRET!)
+        .update(`${ts}.${body}`)
+        .digest("hex");
+      return `t=${ts},v1=${sig}`;
+    };
+
+    const activeOrg = {
+      ...baseOrg,
+      planKey: "growth",
+      billingInterval: "month",
+      hasHadSubscription: true,
+      stripeCustomerId: "cus_dup_1",
+      stripeSubscriptionId: "sub_primary_growth",
+    };
+
+    // 1) Foreign customer.subscription.deleted -> MUST NOT downgrade active org to free
+    txMock.organization.findFirst.mockResolvedValueOnce(activeOrg);
+    const foreignDeletePayload = JSON.stringify({
+      id: "evt_foreign_del_1",
+      object: "event",
+      type: "customer.subscription.deleted",
+      data: {
+        object: {
+          id: "sub_stale_starter",
+          customer: "cus_dup_1",
+          status: "canceled",
+          metadata: { organizationId: orgId, planKey: "starter" },
+        },
+      },
+    });
+    const delRes = await service.handleStripeWebhook(
+      Buffer.from(foreignDeletePayload),
+      signPayload(foreignDeletePayload),
+    );
+    expect(delRes.httpStatus).toBe(200);
+    expect(txMock.organization.update).not.toHaveBeenCalled();
+
+    // 2) Foreign customer.subscription.updated (canceled) -> MUST NOT wipe active org
+    txMock.organization.findFirst.mockResolvedValueOnce(activeOrg);
+    const foreignCancelPayload = JSON.stringify({
+      id: "evt_foreign_cancel_1",
+      object: "event",
+      type: "customer.subscription.updated",
+      data: {
+        object: {
+          id: "sub_stale_starter",
+          customer: "cus_dup_1",
+          status: "canceled",
+          metadata: { organizationId: orgId, planKey: "starter" },
+        },
+      },
+    });
+    await service.handleStripeWebhook(
+      Buffer.from(foreignCancelPayload),
+      signPayload(foreignCancelPayload),
+    );
+    expect(txMock.organization.update).not.toHaveBeenCalled();
+
+    // 3) Foreign customer.subscription.updated (active renewal of duplicate Starter) -> MUST NOT overwrite Growth
+    txMock.organization.findFirst.mockResolvedValueOnce(activeOrg);
+    const foreignActivePayload = JSON.stringify({
+      id: "evt_foreign_active_1",
+      object: "event",
+      type: "customer.subscription.updated",
+      data: {
+        object: {
+          id: "sub_stale_starter",
+          customer: "cus_dup_1",
+          status: "active",
+          metadata: { organizationId: orgId, planKey: "starter" },
+          items: {
+            data: [{ price: { id: "price_catalog_starter_mo", recurring: { interval: "month" } } }],
+          },
+        },
+      },
+    });
+    await service.handleStripeWebhook(
+      Buffer.from(foreignActivePayload),
+      signPayload(foreignActivePayload),
+    );
+    expect(txMock.organization.update).not.toHaveBeenCalled();
+
+    // 4) Foreign checkout.session.completed (recurring) -> MUST NOT hijack active subscription
+    txMock.organization.findFirst.mockResolvedValueOnce(activeOrg);
+    const foreignCheckoutPayload = JSON.stringify({
+      id: "evt_foreign_chk_1",
+      object: "event",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_foreign_1",
+          mode: "subscription",
+          payment_status: "paid",
+          customer: "cus_dup_1",
+          subscription: "sub_stale_starter",
+          metadata: { organizationId: orgId, planKey: "starter", billingInterval: "month" },
+        },
+      },
+    });
+    await service.handleStripeWebhook(
+      Buffer.from(foreignCheckoutPayload),
+      signPayload(foreignCheckoutPayload),
+    );
+    expect(txMock.organization.update).not.toHaveBeenCalled();
+
+    // 5) Foreign invoice.paid -> MUST NOT reset counters for active subscription
+    txMock.organization.findFirst.mockResolvedValueOnce(activeOrg);
+    const foreignInvoicePayload = JSON.stringify({
+      id: "evt_foreign_inv_1",
+      object: "event",
+      type: "invoice.paid",
+      data: {
+        object: {
+          customer: "cus_dup_1",
+          subscription: "sub_stale_starter",
+          billing_reason: "subscription_cycle",
+          lines: {
+            data: [
+              {
+                price: { id: "price_catalog_starter_mo", recurring: { interval: "month" } },
+                period: { start: 1_800_000_000, end: 1_802_592_000 },
+              },
+            ],
+          },
+        },
+      },
+    });
+    await service.handleStripeWebhook(
+      Buffer.from(foreignInvoicePayload),
+      signPayload(foreignInvoicePayload),
+    );
+    expect(txMock.organization.update).not.toHaveBeenCalled();
+
+    // 6) Matching primary subscription deletion still resets org cleanly to default plan
+    txMock.organization.findFirst.mockResolvedValueOnce(activeOrg);
+    const matchingDeletePayload = JSON.stringify({
+      id: "evt_match_del_1",
+      object: "event",
+      type: "customer.subscription.deleted",
+      data: {
+        object: {
+          id: "sub_primary_growth",
+          customer: "cus_dup_1",
+          status: "canceled",
+          metadata: { organizationId: orgId, planKey: "growth" },
+        },
+      },
+    });
+    await service.handleStripeWebhook(
+      Buffer.from(matchingDeletePayload),
+      signPayload(matchingDeletePayload),
+    );
+    expect(txMock.organization.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          planKey: "free",
+          stripeSubscriptionId: null,
+        }),
+      }),
+    );
   });
 });

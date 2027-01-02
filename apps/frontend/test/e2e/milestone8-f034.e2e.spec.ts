@@ -84,7 +84,7 @@ test.describe("Milestone 8 — F034 Flexible Billing & Branding Entitlements Bro
     await expect(page.getByText("Upgrade Required")).toBeVisible();
     const upgradeLink = page.getByRole("link", { name: "Upgrade on Billing" });
     await expect(upgradeLink).toBeVisible();
-    await expect(upgradeLink).toHaveAttribute("href", "/billing");
+    await expect(upgradeLink).toHaveAttribute("href", "/billing?tab=plans");
     await expect(page.getByLabel(/Hide .*Powered by Credify/i)).toBeDisabled();
 
     // WCAG 2.1 AA audit on /settings (mobile dark mode)

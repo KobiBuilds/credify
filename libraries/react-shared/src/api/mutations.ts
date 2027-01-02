@@ -61,6 +61,7 @@ export function register(
 }
 
 export const CLIENT_SESSION_HINT_COOKIE = "credify_session_hint";
+export const LEARNER_SESSION_HINT_COOKIE = "credify_learner_session_hint";
 
 export function setClientSessionHint(): void {
   if (typeof document === "undefined") {
@@ -78,6 +79,24 @@ export function clearClientSessionHint(): void {
   const secure =
     typeof window !== "undefined" && window.location?.protocol === "https:" ? "; Secure" : "";
   document.cookie = `${CLIENT_SESSION_HINT_COOKIE}=; Path=/; SameSite=Lax; Max-Age=0${secure}`;
+}
+
+export function setLearnerSessionHint(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const secure =
+    typeof window !== "undefined" && window.location?.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${LEARNER_SESSION_HINT_COOKIE}=1; Path=/; SameSite=Lax; Max-Age=2592000${secure}`;
+}
+
+export function clearLearnerSessionHint(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const secure =
+    typeof window !== "undefined" && window.location?.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${LEARNER_SESSION_HINT_COOKIE}=; Path=/; SameSite=Lax; Max-Age=0${secure}`;
 }
 
 export function fetchAuthMe(baseUrl?: string): Promise<import("./types.js").AuthMeResponseDto> {
@@ -405,7 +424,12 @@ export function createCreditPackCheckout(
 
 export function createBillingPortal(
   orgId: string,
-  input: { returnPath?: string } = {},
+  input: {
+    returnPath?: string;
+    planKey?: string;
+    priceKey?: string;
+    afterCompletionPath?: string;
+  } = {},
   baseUrl?: string,
 ): Promise<BillingPortalResponseDto> {
   return apiFetch<BillingPortalResponseDto>("/orgs/current/billing/portal", {
@@ -1767,11 +1791,11 @@ export function requestLearnerMagicLink(
   });
 }
 
-export function verifyLearnerMagicLink(
+export async function verifyLearnerMagicLink(
   token: string,
   baseUrl?: string,
 ): Promise<{ profile: import("./types.js").LearnerProfileSelfDto }> {
-  return apiFetch<{ profile: import("./types.js").LearnerProfileSelfDto }>(
+  const res = await apiFetch<{ profile: import("./types.js").LearnerProfileSelfDto }>(
     "/learner/auth/verify-magic-link",
     {
       method: "POST",
@@ -1780,15 +1804,21 @@ export function verifyLearnerMagicLink(
       baseUrl,
     },
   );
+  setLearnerSessionHint();
+  return res;
 }
 
-export function logoutLearner(baseUrl?: string): Promise<{ ok: true }> {
-  return apiFetch<{ ok: true }>("/learner/auth/logout", {
-    method: "POST",
-    body: {},
-    skipAuthRefresh: true,
-    baseUrl,
-  });
+export async function logoutLearner(baseUrl?: string): Promise<{ ok: true }> {
+  try {
+    return await apiFetch<{ ok: true }>("/learner/auth/logout", {
+      method: "POST",
+      body: {},
+      skipAuthRefresh: true,
+      baseUrl,
+    });
+  } finally {
+    clearLearnerSessionHint();
+  }
 }
 
 export function updateLearnerProfile(
@@ -1829,12 +1859,16 @@ export function setLearnerCredentialVisibility(
   );
 }
 
-export function deleteLearnerProfile(baseUrl?: string): Promise<{ deleted: true }> {
-  return apiFetch<{ deleted: true }>("/learner/profile", {
-    method: "DELETE",
-    skipAuthRefresh: true,
-    baseUrl,
-  });
+export async function deleteLearnerProfile(baseUrl?: string): Promise<{ deleted: true }> {
+  try {
+    return await apiFetch<{ deleted: true }>("/learner/profile", {
+      method: "DELETE",
+      skipAuthRefresh: true,
+      baseUrl,
+    });
+  } finally {
+    clearLearnerSessionHint();
+  }
 }
 
 // --- F028: OB 3.0 Host OAuth 2.0, External Credentials & ecdsa-sd-2023 Selective Disclosure ---

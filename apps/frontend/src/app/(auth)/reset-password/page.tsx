@@ -3,7 +3,13 @@
 import { type FormEvent, Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ApiError, Button, Input, resetPassword, useVariables } from "@credify/react-shared";
+import {
+  ApiError,
+  Button,
+  PasswordInput,
+  resetPassword,
+  useVariables,
+} from "@credify/react-shared";
 
 function ResetPasswordForm() {
   const searchParams = useSearchParams();
@@ -88,10 +94,9 @@ function ResetPasswordForm() {
             </div>
           )}
 
-          <Input
+          <PasswordInput
             label="New password"
             name="newPassword"
-            type="password"
             autoComplete="new-password"
             required
             minLength={8}
@@ -101,10 +106,9 @@ function ResetPasswordForm() {
             placeholder="At least 8 characters"
           />
 
-          <Input
+          <PasswordInput
             label="Confirm new password"
             name="confirmPassword"
-            type="password"
             autoComplete="new-password"
             required
             minLength={8}
